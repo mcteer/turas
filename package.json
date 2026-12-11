@@ -186,7 +186,7 @@
     "eve": "0.91.0",
     "ipaddr.js": "2.5.0",
     "next": "16.4.3",
-    "node-pg-migrate": "9.0.0",
+    "node-pg-migrate": "9.0.1",
     "officeparser": "8.0.0",
     "parse5": "8.0.0",
     "pg": "8.23.0",
