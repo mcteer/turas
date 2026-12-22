@@ -1,0 +1,10 @@
+{
+  "$schema": "./node_modules/turbo/schema.json",
+  "tasks": {
+    "ci:gate": {
+      "cache": false,
+      "tags": ["ci"],
+      "passThroughEnv": ["npm_execpath", "npm_config_cache"]
+    }
+  }
+}

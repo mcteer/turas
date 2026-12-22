@@ -1,0 +1,201 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import type { tap } from 'node:test/reporters';
+import { type Exit, report } from './command.ts';
+import { digest } from './evidence.ts';
+import { sourceEntries } from './prepare.ts';
+
+// Resolve the reviewed scripts without a shell or a different node from PATH.
+const commands = {
+  lint: ['biome', 'check', 'src', 'scripts', 'tests', 'next.config.ts'],
+  typecheck: ['tsc', '--noEmit'],
+  test: ['node', '--test', 'tests/unit/*.test.ts', 'tests/contract/*.test.ts'],
+  security: ['node', 'scripts/baseline/security.ts'],
+  build: ['next', 'build'],
+  smoke: ['node', 'scripts/baseline/smoke.ts'],
+} as const;
+type Name = keyof typeof commands;
+const steps = Object.keys(commands) as Name[];
+const binaries = {
+  biome: '@biomejs/biome/bin/biome',
+  tsc: 'typescript/bin/tsc',
+  next: 'next/dist/bin/next',
+};
+type Step = {
+  name: string;
+  code: number | null;
+  tests?: number;
+  failures?: number;
+  skipped?: number;
+  deliberate?: boolean;
+  elapsed?: number;
+};
+export type Check = { input: string; steps: Step[] };
+
+export function aggregate(results: Step[]): Exit {
+  if (results.length !== steps.length || !steps.every((name, i) => results[i].name === name))
+    return 1;
+  const tests = results.find((s) => s.name === 'test');
+  if (
+    !tests?.tests ||
+    !Number.isSafeInteger(tests.tests) ||
+    tests.tests < 1 ||
+    tests.skipped !== 0 ||
+    tests.failures !== 0 ||
+    tests.deliberate
+  )
+    return 1;
+  if (results.some((s) => s.code !== 0 && s.code !== 2)) return 1;
+  return results.some((s) => s.code === 2) ? 2 : 0;
+}
+
+// Reporter for the pinned node --test run. Ignore stdout from test files; only
+// structured events can establish an assertion or per-file coverage.
+export default async function* reporter(events: Parameters<typeof tap>[0]) {
+  const passed: [string, number][] = [];
+  let deliberate = false;
+  for await (const event of events) {
+    if (event.type === 'test:fail') {
+      const { details, name, file } = event.data;
+      const cause = details.error.cause as NodeJS.ErrnoException | undefined;
+      if (
+        file &&
+        relative(process.cwd(), file) === 'tests/unit/deliberate.test.ts' &&
+        name === 'drill: isolated baseline assertion' &&
+        cause?.code === 'ERR_ASSERTION' &&
+        cause.message === 'BASE04_DELIBERATE_FAILURE'
+      )
+        deliberate = true;
+    }
+    if (event.type === 'test:summary') {
+      const { file, counts } = event.data;
+      if (file) passed.push([relative(process.cwd(), file), counts.passed]);
+      else yield JSON.stringify({ counts, passed, deliberate });
+    }
+  }
+}
+
+// Reviewed minimum passing cases for each mandatory suite. A new file or more
+// passing tests cannot compensate for an omitted suite or a skipped assertion.
+const minimum = {
+  'tests/contract/commands.test.ts': 1,
+  'tests/contract/denials.test.ts': 12,
+  'tests/contract/gate.test.ts': 12,
+  'tests/contract/handoff.test.ts': 5,
+  'tests/contract/handoff-storage.test.ts': 7,
+  'tests/contract/inventory.test.ts': 1,
+  'tests/contract/postgres.test.ts': 13,
+  'tests/contract/recovery.test.ts': 13,
+  'tests/contract/references.test.ts': 7,
+  'tests/contract/scope.test.ts': 11,
+  'tests/contract/storage-proof.test.ts': 3,
+  'tests/contract/verify.test.ts': 7,
+  'tests/contract/worker.test.ts': 7,
+  'tests/unit/evidence.test.ts': 4,
+  'tests/unit/settings.test.ts': 2,
+  'tests/unit/sources.test.ts': 1,
+  'tests/unit/web-boundary.test.ts': 1,
+};
+export function testSummary(output: string) {
+  const { counts, passed, deliberate } = JSON.parse(output);
+  const { tests, failed: failures, skipped, todo, cancelled } = counts;
+  const byFile = new Map<string, number>(passed);
+  const numbers = [tests, failures, skipped, todo, cancelled, counts.passed, ...byFile.values()];
+  if (
+    !Array.isArray(passed) ||
+    byFile.size !== passed.length ||
+    typeof deliberate !== 'boolean' ||
+    !numbers.every((n) => Number.isSafeInteger(n) && n >= 0) ||
+    tests !== counts.passed + failures + skipped + todo + cancelled ||
+    counts.passed !== [...byFile.values()].reduce((a, b) => a + b, 0) ||
+    Object.entries(minimum).some(([file, n]) => (byFile.get(file) ?? 0) < n)
+  )
+    throw Error('missing mandatory test coverage');
+  return { tests, failures, skipped: skipped + todo + cancelled, deliberate };
+}
+
+// Capture only bounded stdout for parsing. No child inherits trusted CI stdin.
+export async function invoke(cwd: string, args: string[], limit = 120_000) {
+  const child = spawn(process.execPath, args, {
+    cwd,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    detached: true,
+  });
+  let output = '';
+  const stop = () => {
+    if (!child.pid) return;
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e;
+    }
+  };
+  child.stdout.setEncoding('utf8').on('data', (text: string) => {
+    if (output.length + text.length > 4 * 1024 * 1024) stop();
+    else output += text;
+  });
+  const deadline = setTimeout(stop, limit);
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  try {
+    const [code] = await once(child, 'close');
+    return { code: code as number | null, output };
+  } finally {
+    clearTimeout(deadline);
+    process.off('SIGTERM', stop);
+    process.off('SIGINT', stop);
+  }
+}
+
+async function execute(cwd: string, name: Name): Promise<Step> {
+  const [tool, ...args] = commands[name];
+  const scripts = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')).scripts;
+  if (scripts[name] !== commands[name].join(' ')) return { name, code: 2 };
+  const entry = tool === 'node' ? [...args] : [`node_modules/${binaries[tool]}`, ...args];
+  if (name === 'test') entry.splice(1, 0, `--test-reporter=${import.meta.url}`);
+  const { code, output } = await invoke(cwd, entry);
+  if (name === 'test') return { name, code, ...testSummary(output) };
+  if (code === 0 && (name === 'security' || name === 'smoke')) {
+    const result = JSON.parse(output.trim().split('\n').at(-1) ?? '');
+    if (result.command !== name || result.status !== 'pass') return { name, code: 1 };
+  }
+  return { name, code };
+}
+
+/** Uncached and identical for check, both test:gate runs, and the CI gate. */
+export async function runCheck(cwd: string): Promise<Check> {
+  const input = digest(sourceEntries(cwd, true));
+  const results: Step[] = [];
+  for (const name of steps) {
+    const started = performance.now();
+    let step: Step;
+    try {
+      step = await execute(cwd, name);
+    } catch {
+      step = { name, code: 1 };
+    }
+    step.elapsed = Math.round(performance.now() - started);
+    results.push(step);
+    console.log(`check: ${JSON.stringify(step)}`);
+    // Never build unsafe inputs or smoke stale output after a failed build.
+    if ((name === 'security' || name === 'build') && step.code !== 0) break;
+  }
+  if (digest(sourceEntries(cwd, true)) !== input) throw Error('input drift');
+  return { input, steps: results };
+}
+
+if (import.meta.main) {
+  try {
+    const result = await runCheck(process.cwd());
+    report(
+      'BASE04',
+      'check',
+      aggregate(result.steps),
+      'maintainer: inspect failed or missing checks',
+    );
+  } catch {
+    report('BASE04', 'check', 2, 'runner: supply a stable clean package and reviewed tools');
+  }
+}

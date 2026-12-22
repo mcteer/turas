@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { verifyWeb } from '../../scripts/baseline/web-boundary.ts';
+
+test('empty App Router accepts only reviewed web entry points and type dependencies', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'web-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'src/app'), { recursive: true });
+  const put = (file: string, text: string) => writeFileSync(join(root, file), text);
+  put(
+    'next.config.ts',
+    `import type { NextConfig } from 'next';const config: NextConfig={};export default config;`,
+  );
+  put(
+    'src/app/layout.tsx',
+    `import type { ReactNode } from 'react';export default function Layout({children}:{children:ReactNode}){return <body>{children}</body>}`,
+  );
+  const page = 'src/app/page.tsx';
+  const empty = 'export default function Home(){return <main/>}';
+  put(page, empty);
+  verifyWeb(root);
+  for (const alternate of [
+    'proxy.ts',
+    'instrumentation.ts',
+    'instrumentation-client.ts',
+    'pages',
+  ]) {
+    const path = join(root, 'src', alternate);
+    if (alternate === 'pages') mkdirSync(path);
+    else writeFileSync(path, `import './server/operation.ts'`);
+    assert.throws(() => verifyWeb(root));
+    rmSync(path, { recursive: true });
+  }
+  for (const source of [
+    `import '../server/helper.ts'`,
+    `export * from '../server/data.ts'`,
+    `const x=import(name)`,
+    `const x=require('node:fs')`,
+    `import pg from 'pg'`,
+    `void process.env`,
+    `import type { Actor } from '../../tests/fixture.ts'`,
+  ]) {
+    put(page, `${source};${empty}`);
+    assert.throws(() => verifyWeb(root));
+  }
+  put(page, empty);
+  put('src/app/route.ts', 'export function GET(){}');
+  assert.throws(() => verifyWeb(root));
+});
