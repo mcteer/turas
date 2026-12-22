@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import { type ConnectionOptions, checkServerIdentity, type TLSSocket } from 'node:tls';
 import type { Client, ClientConfig } from 'pg';
 import { type Session, verifySession } from './admission.ts';
-import { requireCondition as ensure, type Role, type Run } from './run.ts';
+import { requireCondition as ensure, type Role, type Run, sha } from './run.ts';
 
 // Check effective rights (including PUBLIC). A role membership can confer SET ROLE even
 // when its privileges aren't inherited. Check every required right separately: PostgreSQL
@@ -36,7 +36,7 @@ const sessionSQL = `
 
 // The owner starts this runner with --network none and one container-specific
 // --add-host entry. Never add its trust anchor to the process or cloud trust store.
-async function localTLS(host: string): Promise<ConnectionOptions> {
+export async function localTLS(host: string, fingerprint?: string): Promise<ConnectionOptions> {
   const addresses = await dns.lookup(host, { all: true });
   ensure(
     addresses.length === 1 && addresses[0].family === 4 && addresses[0].address === '127.0.0.1',
@@ -56,6 +56,7 @@ async function localTLS(host: string): Promise<ConnectionOptions> {
     const bytes = await file.readFile();
     ensure(bytes.length === st.size);
     const pin = new X509Certificate(bytes);
+    if (fingerprint !== undefined) ensure(sha(pin.raw) === fingerprint);
     const ca = pin.toString();
     ensure(
       bytes.toString('utf8').trim() === ca.trim() &&

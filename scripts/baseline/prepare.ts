@@ -17,7 +17,8 @@ export function buildInput(path: string) {
     required.includes(path) ||
     path === 'turbo.json' ||
     /^(src|tests|scripts)\/.+\.tsx?$/.test(path) ||
-    /^tests\/integration\/migrations\/\d+-[a-z-]+\.sql$/.test(path)
+    path === 'tests/integration/migrations/001-baseline.sql' ||
+    path === 'tests/integration/migrations/002-customer.sql'
   );
 }
 // Only post-install checks may ignore generated roots. Initial admission always

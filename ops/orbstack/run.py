@@ -78,7 +78,8 @@ def archive(package, tools):
                 return
             if dest.startswith(('app/src/', 'app/tests/', 'app/scripts/')) and not (
                     re.fullmatch(r'app/(src|tests|scripts)/[a-zA-Z0-9_./-]+\.tsx?', dest) or
-                    re.fullmatch(r'app/tests/integration/migrations/[0-9]+-[a-z-]+\.sql', dest)):
+                    dest in ('app/tests/integration/migrations/001-baseline.sql',
+                             'app/tests/integration/migrations/002-customer.sql')):
                 raise ValueError('unexpected source')
             if not path.is_file() or path.stat().st_nlink != 1:
                 raise ValueError('unexpected staging input')
@@ -226,9 +227,47 @@ def execute(name, pair, completed, review, out):
     print(name, 'passed', flush=True)
 
 
-def attest(blob, bootstrap):
-    result = docker('run', '--pull=never', '--platform=linux/arm64', '--rm', '--network', 'none', '-i', '--entrypoint', 'sh',
-                    IMAGE, '-c', STAGE, data=blob)
+def attest(blob, bootstrap, journal=None):
+    # The staging image declares an anonymous volume even when PostgreSQL never starts.
+    # A lost CLI acknowledgement is not proof that Docker discarded either resource.
+    owner = str(uuid.uuid4())
+    label = 'turas.preflight=' + owner
+    if journal:
+        save(journal / 'stage-intent.json', {'owner': owner})
+
+    def owned(cid):
+        if not re.fullmatch('[0-9a-f]{64}', cid):
+            raise ValueError('unconfirmed preflight creation')
+        info, = json.loads(docker('inspect', cid))
+        mount, = info['Mounts']
+        if (info['Id'] != cid or info['Config']['Labels'].get('turas.preflight') != owner or
+                info['Config']['Image'] != IMAGE or info['HostConfig']['NetworkMode'] != 'none' or
+                mount['Type'] != 'volume' or mount['Destination'] != '/var/lib/postgresql' or
+                not re.fullmatch('[0-9a-f]{64}', mount['Name'])):
+            raise ValueError('preflight ownership uncertain')
+        return mount['Name']
+
+    cid = volume = None
+    try:
+        cid = docker('create', '--pull=never', '--platform=linux/arm64', '--network', 'none',
+                     '--label', label, '--security-opt', 'no-new-privileges', '-i', '--entrypoint',
+                     'sh', IMAGE, '-c', STAGE)
+        volume = owned(cid)
+        if journal:
+            save(journal / 'stage-created.json', dict(container=cid, volume=volume))
+        result = docker('start', '-ai', cid, data=blob)
+    finally:
+        if not cid:
+            cid = docker('ps', '-aq', '--no-trunc', '--filter', 'label=' + label)
+        observed = owned(cid)
+        if volume is not None and observed != volume:
+            raise ValueError('preflight volume changed')
+        docker('rm', '-fv', cid)
+        if (docker('ps', '-aq', '--no-trunc', '--filter', 'id=' + cid) or
+                observed in docker('volume', 'ls', '-q').splitlines()):
+            raise ValueError('preflight retirement not confirmed')
+        if journal:
+            save(journal / 'stage-retired.json', dict(container=cid, volume=observed))
     return dict(json.loads(result), image=IMAGE, archive=hashlib.sha256(blob).hexdigest(),
                 supervisor=hashlib.sha256(Path(__file__).read_bytes() + bootstrap).hexdigest())
 

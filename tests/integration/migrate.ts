@@ -7,7 +7,7 @@ const file = new URL('./migrations/001-baseline.sql', import.meta.url);
 
 // No application schema or relation is acceptable, even if empty. Inspect dependencies
 // rather than information_schema views, which can hide objects from restricted roles.
-const freshness = `SELECT
+export const freshness = `SELECT
   NOT EXISTS (SELECT FROM pg_namespace WHERE nspname NOT IN ('public','pg_catalog','pg_toast','information_schema'))
   AND NOT EXISTS (SELECT FROM pg_extension WHERE extname NOT IN ('plpgsql','vector'))
   AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace)
@@ -35,7 +35,7 @@ export async function initialize(
   await apply();
 }
 
-async function installed(client: Client) {
+export async function installed(client: Client) {
   const { rows } = await client.query(`SELECT e.extversion AS version, n.nspname AS schema
     FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'`);
   if (!rows.length) return false;

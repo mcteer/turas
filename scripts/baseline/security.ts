@@ -36,9 +36,16 @@ export function assertLock(manifest: Pins, raw: string, expected: string) {
 
 /** Shared by the source check and smoke's fresh server/static and response scans. */
 export function inspectAsset(bytes: Buffer) {
+  const text = bytes.toString('utf8').replaceAll('\\', '/');
+  // Next's own source maps contain node_modules/next/src/server/ references.
+  // Exempt that prefix only, never a DATA path or the rest of the asset.
   if (
+    /(?<!node_modules\/next\/)src\/server\/|src\/server\/data-/i.test(text) ||
     /private-marker|TURAS_TEST_SECRET_MARKER|design-references\/|tests\/(?:integration|contract|browser|unit)\/|src\/worker\/|scripts\/baseline\/|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/i.test(
-      bytes.toString('utf8').replaceAll('\\', '/'),
+      text,
+    ) ||
+    /customer_data\.|fallback outstanding|restricted observation|other delivery|Engineering rollback passed independently|Approvals stall during an outage|Verified operating log|Contradictory ownership report|Manual case reconciled|Independently checked\.|Competing recovery account/i.test(
+      text,
     )
   )
     throw Error('forbidden web asset');

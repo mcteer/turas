@@ -9,8 +9,22 @@ fail() {
     exit 1
 }
 
-[ "$#" -eq 2 ] && [ "$(id -u)" = 0 ] && [ ! -t 0 ] || fail
-case "$1" in a|b) ;; *) fail ;; esac
+[ "$(id -u)" = 0 ] && [ ! -t 0 ] || fail
+# BASE has exactly two arguments. Only the separate DATA supervisor supplies
+# the third; no role or database identifier is accepted from the caller.
+if [ "$#" -eq 2 ]; then
+    case "$1" in a|b) ;; *) fail ;; esac
+    roles='migrator worker reader'
+    inherit=INHERIT
+elif [ "$#" -eq 3 ] && [ "$3" = DATA-v1 ]; then
+    case "$1" in rollback|a|b) ;; *) fail ;; esac
+    roles='migrator fixture service consumer verifier cleanup'
+    inherit=NOINHERIT
+else
+    fail
+fi
+users=$(printf 'turas_%s,' $roles)
+users=${users%,}
 case "$2" in *[!0123456789abcdef]*) fail ;; esac
 [ "${#2}" -eq 32 ] || fail
 [ -f /.dockerenv ] && [ -d /sys/class/net/lo ] || fail
@@ -62,7 +76,7 @@ CONFIG
 # No catch-all rule: plaintext TCP, other databases and all other roles fail.
 cat >"$data/pg_hba.conf" <<HBA
 local   all        postgres                                 peer
-hostssl $database  turas_migrator,turas_worker,turas_reader 127.0.0.1/32 scram-sha-256
+hostssl $database  $users 127.0.0.1/32 scram-sha-256
 HBA
 
 # Only this newly initialized directory can be stopped on failure. Leave the
@@ -73,10 +87,9 @@ as_postgres "$bin/pg_ctl" -D "$data" -l "$data/postgres.log" -w -t 30 start </de
 peer -d postgres <<SQL
 CREATE DATABASE $database TEMPLATE template0;
 REVOKE ALL ON DATABASE $database FROM PUBLIC;
-CREATE ROLE turas_migrator NOLOGIN;
-CREATE ROLE turas_worker NOLOGIN;
-CREATE ROLE turas_reader NOLOGIN;
-GRANT CONNECT ON DATABASE $database TO turas_migrator, turas_worker, turas_reader;
+SELECT format('CREATE ROLE %I NOLOGIN $inherit', name)
+  FROM unnest(string_to_array('$users', ',')) AS roles(name) \gexec
+GRANT CONNECT ON DATABASE $database TO $users;
 GRANT CREATE ON DATABASE $database TO turas_migrator;
 SQL
 peer -d "$database" <<'SQL'
@@ -88,7 +101,7 @@ SQL
 # With no TTY, psql reads both password prompts from its private stdin and
 # sends a SCRAM verifier, not the plaintext, to PostgreSQL. No shell variable,
 # argument, exported setting or SQL script contains a password.
-for role in migrator worker reader; do
+for role in $roles; do
     file=$credentials/$role
     openssl rand -hex 32 | tr -d '\n' >"$file"
     [ "$(wc -c <"$file")" -eq 64 ] || fail
@@ -98,21 +111,20 @@ for role in migrator worker reader; do
     chmod 0400 "$file"
 done
 
-# Enable all three logins atomically, and only after confirming SCRAM storage.
-peer -d "$database" <<'SQL'
+# Enable the selected logins atomically, and only after confirming SCRAM storage.
+peer -d "$database" <<SQL
 BEGIN;
-DO $$
+DO \$\$
+DECLARE names text[] := string_to_array('$users', ',');
 BEGIN
     IF (SELECT count(*) FROM pg_authid
-        WHERE rolname IN ('turas_migrator','turas_worker','turas_reader')
-          AND rolpassword LIKE 'SCRAM-SHA-256$%') <> 3 THEN
+        WHERE rolname = ANY(names) AND rolpassword LIKE 'SCRAM-SHA-256\$%') <> cardinality(names) THEN
         RAISE EXCEPTION 'incomplete SCRAM setup';
     END IF;
 END;
-$$;
-ALTER ROLE turas_migrator LOGIN;
-ALTER ROLE turas_worker LOGIN;
-ALTER ROLE turas_reader LOGIN;
+\$\$;
+SELECT format('ALTER ROLE %I LOGIN', name)
+  FROM unnest(string_to_array('$users', ',')) AS roles(name) \gexec
 COMMIT;
 SQL
 trap - EXIT HUP INT TERM
