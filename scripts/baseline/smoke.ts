@@ -1,0 +1,140 @@
+import { execFile, spawn } from 'node:child_process';
+import { subscribe } from 'node:diagnostics_channel';
+import { once } from 'node:events';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { promisify } from 'node:util';
+import { assertEmptyPage } from '../../tests/browser/smoke.spec.ts';
+import { type Exit, report } from './command.ts';
+import { inspectAsset } from './security.ts';
+
+const host = '127.0.0.1';
+const port = 3000;
+const next = 'node_modules/next/dist/bin/next';
+const worker = 'src/worker/main.ts';
+
+// In addition to the runner's network sandbox, catch even a local database or
+// storage attempt in either child. Stop synchronously before Node connects.
+const guard = `${import.meta.url.split('?')[0]}?child`;
+if (import.meta.url === guard) {
+  subscribe('net.client.socket', () => process.exit(1));
+}
+
+function inspectBuild(path: string) {
+  const stat = lstatSync(path);
+  if (stat.isDirectory()) {
+    for (const name of readdirSync(path)) inspectBuild(join(path, name));
+  } else if (stat.isFile()) {
+    inspectAsset(readFileSync(path));
+  } else {
+    throw Error('unexpected build entry');
+  }
+}
+
+async function idle(signal: AbortSignal) {
+  const { stdout } = await promisify(execFile)(process.execPath, ['--import', guard, worker], {
+    timeout: 30_000,
+    killSignal: 'SIGKILL',
+    maxBuffer: 16_384,
+    signal,
+  });
+  const lines = stdout.trim().split('\n');
+  const observation = JSON.parse(lines.at(-1) ?? '');
+  if (lines[0] !== 'idle' || observation.command !== 'worker' || observation.status !== 'pass') {
+    throw Error('idle worker failed');
+  }
+}
+
+async function checkServer(shutdown: AbortSignal) {
+  const started = performance.now();
+  const deadline = AbortSignal.any([shutdown, AbortSignal.timeout(60_000)]);
+  const server = spawn(
+    process.execPath,
+    ['--import', guard, next, 'start', '--hostname', host, '--port', String(port)],
+    {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    },
+  );
+  const closed = once(server, 'close');
+  const lines = createInterface({ input: server.stdout });
+  const ready = Promise.withResolvers<void>();
+  // Next emits this only after its own bind. Never probe a listener just because
+  // the port is open; another process could have taken it after the preflight.
+  lines.on('line', (line) => {
+    if (line.includes('Ready in ')) ready.resolve();
+  });
+  const stop = () => server.kill('SIGTERM');
+  shutdown.addEventListener('abort', stop, { once: true });
+  deadline.addEventListener('abort', () => ready.reject(Error('startup interrupted')), {
+    once: true,
+  });
+  try {
+    await Promise.race([
+      ready.promise,
+      closed.then(() => {
+        throw Error('server exited');
+      }),
+    ]);
+    const response = await fetch(`http://${host}:${port}/`, {
+      redirect: 'error',
+      signal: deadline,
+    });
+    await response.body?.cancel();
+    if (response.status !== 200) throw Error('server not ready');
+    console.log(`Server startup: ${Math.round(performance.now() - started)} ms`);
+    await assertEmptyPage(inspectAsset);
+    if (server.exitCode !== null || server.signalCode !== null) throw Error('server exited');
+  } finally {
+    shutdown.removeEventListener('abort', stop);
+    lines.close();
+    stop();
+    const force = setTimeout(() => server.kill('SIGKILL'), 5000);
+    try {
+      await closed;
+    } finally {
+      clearTimeout(force);
+    }
+  }
+}
+
+async function smoke() {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  let code: Exit = 2;
+  let remedy = 'runner: free 127.0.0.1:3000 and use a clean offline build with WebKit';
+  try {
+    const probe = createServer((socket) => socket.destroy());
+    await once(probe.listen(port, host), 'listening');
+    await probe[Symbol.asyncDispose]();
+    if (
+      readdirSync('.').some((name) => name.startsWith('.env')) ||
+      ![next, worker, '.next/BUILD_ID'].every(existsSync)
+    )
+      throw Error('missing prerequisite');
+    const { webkit } = await import('playwright');
+    if (!existsSync(webkit.executablePath())) throw Error('missing WebKit');
+    code = 1;
+    remedy = 'maintainer: check the built asset exclusions';
+    inspectBuild('.next/server');
+    inspectBuild('.next/static');
+    remedy = 'maintainer: verify credential-free idle worker exit';
+    await idle(controller.signal);
+    controller.signal.throwIfAborted();
+    remedy = 'maintainer: check server startup, WebKit assertions and cleanup';
+    await checkServer(controller.signal);
+    controller.signal.throwIfAborted();
+    code = 0;
+  } catch {
+    // Child logs and browser errors can contain sensitive payloads or paths.
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+    report('BASE02', 'smoke', code, remedy);
+  }
+}
+
+if (import.meta.main) await smoke();

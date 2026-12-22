@@ -1,0 +1,19 @@
+# Owner-managed environment files must stay local.
+.env
+.env.*
+!.env.example
+
+.DS_Store
+
+# Generated application, dependency and test artifacts
+node_modules/
+.next/
+.turbo/
+dist/
+build/
+coverage/
+test-results/
+playwright-report/
+next-env.d.ts
+*.tsbuildinfo
+*.log

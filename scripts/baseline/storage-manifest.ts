@@ -1,0 +1,196 @@
+import { createHash } from 'node:crypto';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { isBuiltin } from 'node:module';
+import { join, posix } from 'node:path';
+import ts from 'typescript';
+import { digest } from './evidence.ts';
+import type { Manifest } from './proofs.ts';
+
+const dispatcher = 'tests/integration/dispatch.ts';
+// Non-import edges: child process entries, policy, fixed SQL and independent oracle.
+const roots = [
+  dispatcher,
+  'tests/integration/storage.ts',
+  'tests/integration/fixtures.ts',
+  'tests/integration/storage.test.ts',
+  'tests/integration/migrations/001-baseline.sql',
+  'tests/contract/cases.ts',
+  'tests/contract/storage-proof.test.ts',
+  'src/worker/main.ts',
+  'scripts/baseline/storage-manifest.ts',
+  'scripts/baseline/proofs.ts',
+  'package.json',
+  'package-lock.json',
+  'tsconfig.json',
+];
+
+function dependencies(file: string, source: string) {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const paths = new Set<string>();
+  const unknown = () => {
+    throw Error('unresolved storage dependency');
+  };
+  function add(expression: ts.Expression | undefined, dynamic = false) {
+    // The reserved handoff entry may not exist until BASE05. Strip only a type assertion,
+    // never resolve a variable or execute the dispatcher to infer the import target.
+    if (
+      expression &&
+      ts.isAsExpression(expression) &&
+      expression.type.kind === ts.SyntaxKind.StringKeyword
+    )
+      expression = expression.expression;
+    if (!expression || !ts.isStringLiteralLike(expression)) return unknown();
+    const spec = expression.text;
+    if (isBuiltin(spec) || spec === 'pg' || spec === 'typescript') return;
+    if (!spec.startsWith('.') || !spec.endsWith('.ts')) return unknown();
+    const relative = posix.join(posix.dirname(file), spec);
+    if (relative.startsWith('tests/integration/handoff')) {
+      if (file === dispatcher && dynamic && spec === './handoff.ts') return;
+      return unknown();
+    }
+    paths.add(relative);
+  }
+  function visit(node: ts.Node) {
+    if (ts.isImportDeclaration(node)) add(node.moduleSpecifier);
+    if (ts.isExportDeclaration(node) && node.moduleSpecifier) add(node.moduleSpecifier);
+    if (ts.isImportEqualsDeclaration(node)) unknown();
+    if (ts.isCallExpression(node)) {
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) add(node.arguments[0], true);
+      if (
+        ts.isIdentifier(node.expression) &&
+        ['require', 'eval', 'createRequire'].includes(node.expression.text)
+      )
+        unknown();
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return paths;
+}
+
+/** Recompute in the runner's reviewed, read-only clean package, never in an untrusted reference tree. */
+function snapshot(root: string, migration?: Uint8Array): Manifest {
+  const entries = new Map<string, string>();
+  function include(file: string) {
+    if (entries.has(file)) return;
+    if (
+      !roots.includes(file) &&
+      !/^(?:src\/(?:server|worker)|tests\/(?:integration|contract)|scripts\/baseline)\/[a-zA-Z0-9_.-]+\.ts$/.test(
+        file,
+      )
+    )
+      throw Error('unapproved storage dependency');
+    let path = root;
+    for (const part of file.split('/')) {
+      if (!/^[a-zA-Z0-9][\w.-]*$/.test(part) || !readdirSync(path).includes(part))
+        throw Error('missing dependency');
+      path = join(path, part);
+      if (lstatSync(path).isSymbolicLink()) throw Error('linked dependency');
+    }
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.nlink !== 1) throw Error('invalid storage input');
+    const bytes = readFileSync(path);
+    if (
+      file === 'tests/integration/migrations/001-baseline.sql' &&
+      migration &&
+      !bytes.equals(migration)
+    )
+      throw Error('migration differs from reviewed input');
+    entries.set(file, createHash('sha256').update(bytes).digest('hex'));
+    if (file.endsWith('.ts'))
+      for (const child of dependencies(file, bytes.toString('utf8'))) include(child);
+    if (file === 'package.json') {
+      const cfg = JSON.parse(bytes.toString('utf8'));
+      if (
+        cfg.type !== 'module' ||
+        ['pretest:storage', 'posttest:storage'].some((key) => Object.hasOwn(cfg.scripts, key)) ||
+        cfg.engines.node !== process.versions.node ||
+        cfg.engines.npm !== '11.21.3' ||
+        cfg.packageManager !== 'npm@11.21.3' ||
+        cfg.scripts['test:storage'] !== 'node tests/integration/dispatch.ts'
+      )
+        throw Error('unsupported storage toolchain');
+    }
+  }
+  for (const file of roots) include(file);
+  // File, child-process and SQL edges need not be imports. Cover the complete storage
+  // implementation directories, excluding only the two reserved, separately loaded entries.
+  for (const dir of [
+    'src/server',
+    'src/worker',
+    'tests/integration',
+    'tests/integration/migrations',
+  ]) {
+    const base = join(root, dir);
+    if (!lstatSync(base).isDirectory()) throw Error('invalid storage directory');
+    for (const name of readdirSync(base)) {
+      const path = `${dir}/${name}`;
+      if (
+        [
+          'tests/integration/migrations',
+          'tests/integration/handoff.ts',
+          'tests/integration/handoff-reader.ts',
+        ].includes(path)
+      )
+        continue;
+      include(path);
+    }
+  }
+  // Resolve the installation being attested, not the verifier's enclosing package.
+  function installed(name: string) {
+    const modules = join(root, 'node_modules');
+    const dir = join(modules, name);
+    const file = join(dir, 'package.json');
+    if (
+      !lstatSync(modules).isDirectory() ||
+      !lstatSync(dir).isDirectory() ||
+      !lstatSync(file).isFile()
+    )
+      throw Error('unverified storage installation');
+    const pkg = JSON.parse(readFileSync(file, 'utf8'));
+    if (pkg.name !== name) throw Error('unexpected storage dependency');
+    return pkg.version;
+  }
+  const pg = installed('pg');
+  if (
+    pg !== '8.23.1' ||
+    ts.version !== '6.0.3' ||
+    installed('typescript') !== ts.version ||
+    process.version !== 'v24.24.0'
+  )
+    throw Error('storage runtime drift');
+  const tools = [
+    pg,
+    1,
+    process.version,
+    '11.21.3',
+    process.platform,
+    process.arch,
+    ts.version,
+    digest([...entries]),
+  ];
+  return { version: 1, digest: createHash('sha256').update(JSON.stringify(tools)).digest('hex') };
+}
+export function storageManifest(root = process.cwd()): Manifest {
+  return snapshot(root);
+}
+
+/** Bind the already-opened SQL buffer to the independently reviewed tree, before any DDL. */
+export function assertMigration(approved: Manifest, bytes: Uint8Array, root = process.cwd()) {
+  if (
+    !bytes?.byteLength ||
+    approved?.version !== 1 ||
+    approved.digest !== snapshot(root, bytes).digest
+  )
+    throw Error('unreviewed migration');
+}
+export function assertFrozen(approved: Manifest, root = process.cwd()) {
+  if (approved?.version !== 1 || approved.digest !== storageManifest(root).digest)
+    throw Error('storage inputs changed; stop and obtain independent review');
+}
+
+/** The check must synchronously reauthenticate the grant and recompute the frozen inputs. */
+export function guardMutation<T>(check: () => void, effect: () => T): T {
+  check();
+  return effect();
+}

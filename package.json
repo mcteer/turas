@@ -1,0 +1,45 @@
+{
+  "name": "turas",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.24.0",
+    "npm": "11.21.3"
+  },
+  "packageManager": "npm@11.21.3",
+  "scripts": {
+    "inventory": "node scripts/baseline/inventory.ts",
+    "verify:baseline": "node scripts/baseline/verify.ts",
+    "test": "node --test tests/unit/*.test.ts tests/contract/*.test.ts",
+    "lint": "biome check src scripts tests next.config.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1 --port 3000",
+    "worker": "node src/worker/main.ts",
+    "smoke": "node scripts/baseline/smoke.ts",
+    "references": "node scripts/baseline/references.ts",
+    "test:storage": "node tests/integration/dispatch.ts",
+    "security": "node scripts/baseline/security.ts",
+    "check": "node scripts/baseline/check.ts",
+    "test:gate": "node scripts/baseline/gate.ts",
+    "ci:gate": "node scripts/baseline/ci-gate.ts"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "pg": "8.23.1",
+    "playwright": "1.66.1",
+    "turbo": "2.11.17",
+    "typescript": "6.0.3"
+  }
+}

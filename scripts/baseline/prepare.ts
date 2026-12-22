@@ -1,0 +1,103 @@
+import { createHash } from 'node:crypto';
+import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { digest } from './evidence.ts';
+
+const required = [
+  'package.json',
+  'package-lock.json',
+  'next.config.ts',
+  'biome.json',
+  'tsconfig.json',
+];
+const roots = ['src', 'tests', 'scripts'];
+// The full-source review and the staged package must project the same files.
+export function buildInput(path: string) {
+  return (
+    required.includes(path) ||
+    path === 'turbo.json' ||
+    /^(src|tests|scripts)\/.+\.tsx?$/.test(path) ||
+    /^tests\/integration\/migrations\/\d+-[a-z-]+\.sql$/.test(path)
+  );
+}
+// Only post-install checks may ignore generated roots. Initial admission always
+// uses the stricter inputs() below; neither mode follows links into other trees.
+export function sourceEntries(root: string, installed = false) {
+  const entries: [string, string][] = [];
+  function walk(relative: string) {
+    const path = join(root, relative),
+      stat = lstatSync(path);
+    if (stat.isDirectory()) {
+      if (relative && !roots.includes(relative.split('/')[0])) throw Error('unexpected directory');
+      const files = readdirSync(path);
+      if (!files.length) throw Error('empty directory');
+      for (const name of files) {
+        if (
+          installed &&
+          !relative &&
+          ['node_modules', '.next', '.turbo', 'next-env.d.ts'].includes(name)
+        ) {
+          const output = lstatSync(join(path, name));
+          if (
+            name === 'next-env.d.ts'
+              ? !output.isFile() || output.nlink !== 1
+              : !output.isDirectory()
+          )
+            throw Error('unexpected output');
+          continue;
+        }
+        if (
+          !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name) ||
+          /^(credentials?|secrets?|tokens?)(\.|$)/i.test(name)
+        )
+          throw Error('unapproved path');
+        walk(relative ? `${relative}/${name}` : name);
+      }
+      return;
+    }
+    if (!stat.isFile() || stat.nlink !== 1 || !buildInput(relative))
+      throw Error('unexpected input');
+    entries.push([relative, createHash('sha256').update(readFileSync(path)).digest('hex')]);
+  }
+  walk('');
+  if (!required.every((name) => entries.some(([file]) => file === name)))
+    throw Error('missing configuration');
+  return entries;
+}
+export function inputs(root: string) {
+  return digest(sourceEntries(root));
+}
+// Only a trusted launcher may supply isolation evidence, a reviewed digest and the durable run registry.
+export function prepare(
+  root: string,
+  review: { run: string; node: string; npm: string; isolated: boolean; digest: string },
+  used: Set<string>,
+) {
+  if (
+    review.isolated !== true ||
+    review.node !== process.version ||
+    review.node !== 'v24.24.0' ||
+    review.npm !== '11.21.3' ||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(review.run) ||
+    used.has(review.run)
+  )
+    throw Error('runner: require isolation, pinned tools and unused run ID');
+  const value = inputs(root);
+  if (value !== review.digest) throw Error('reviewer: input drift');
+  used.add(review.run);
+  return value;
+}
+
+/** Bind protected admission to the complete reviewed tree, independently of storage-only drift.
+ * The child is launched directly by the admitted parent without an npm environment. */
+export function assertPackage(expected: string, child: boolean) {
+  if (realpathSync(join(import.meta.dirname, '../..')) !== realpathSync(process.cwd()))
+    throw Error('storage launcher outside reviewed package');
+  if (digest(sourceEntries(process.cwd(), true)) !== expected) throw Error('unapproved package');
+  if (child) return;
+  const launcher = process.env.npm_execpath;
+  const pinned = realpathSync(join(dirname(process.execPath), 'npm'));
+  if (!launcher || realpathSync(launcher) !== pinned) throw Error('untrusted package launcher');
+  const npm = JSON.parse(readFileSync(join(dirname(pinned), '..', 'package.json'), 'utf8'));
+  if (npm.name !== 'npm' || npm.version !== '11.21.3') throw Error('unapproved package manager');
+}
