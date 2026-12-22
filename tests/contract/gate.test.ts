@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,13 +12,23 @@ const digest = (value: unknown) => hash(JSON.stringify(value));
 test('security excludes private, synthetic secret and test artifacts without printing payloads', async () => {
   const { inspectAsset } = await import('../../scripts/baseline/security.ts');
   inspectAsset(Buffer.from('<main></main>'));
+  const framework =
+    '../../../../node_modules/next/src/server/app-render/get-script-nonce-from-header.ts';
+  inspectAsset(Buffer.from(framework));
   for (const marker of [
+    `${framework}:src/server/operation.ts`,
+    'node_modules/next/src/server/data-command.ts',
     'private-marker',
     'TURAS_TEST_SECRET_MARKER',
     'design-references/visual-mocks/home.html',
     'tests/integration/dispatch.ts',
     'scripts/baseline/gate.ts',
     'src/worker/main.ts',
+    'src/server/data-customer.ts',
+    'customer_data.submit_proposal',
+    'fallback outstanding',
+    'Manual case reconciled. Service restored.',
+    'restricted observation',
   ]) {
     assert.throws(
       () => inspectAsset(Buffer.from(`prefix:${marker}:suffix`)),
@@ -276,8 +287,16 @@ test('CI compares the full approved package in both directions, not only submitt
     ['package.json', hash('manifest')],
     ['scripts/baseline/references.ts', hash('checker')],
     ['src/app/page.tsx', hash('app')],
+    ['src/server/data-policy.ts', hash('policy')],
+    ['src/worker/data-delivery.ts', hash('consumer')],
     ['tests/contract/references.test.ts', hash('synthetic test')],
+    ['tests/integration/data-fixtures.ts', hash('fixtures')],
+    ['tests/integration/data-postgres.ts', hash('adapter')],
+    ['tests/integration/data-proof.ts', hash('proof')],
+    ['tests/integration/data-run.ts', hash('launcher')],
+    ['tests/integration/data-worker.ts', hash('worker')],
     ['tests/integration/migrations/001-baseline.sql', hash('migration')],
+    ['tests/integration/migrations/002-customer.sql', hash('customer migration')],
     ['turbo.json', hash('task')],
   ];
   const files: FileRow[] = [
@@ -304,6 +323,81 @@ test('CI compares the full approved package in both directions, not only submitt
     reviews(bundle, anchor, now, [['package.json', hash('drift')], ...built.slice(1)]),
     2,
   );
+});
+
+test('DATA clean projection admits only the two reviewed SQL paths and no private inputs', async () => {
+  const { buildInput } = await import('../../scripts/baseline/prepare.ts');
+  for (const path of [
+    'tests/integration/migrations/001-baseline.sql',
+    'tests/integration/migrations/002-customer.sql',
+  ])
+    assert.equal(buildInput(path), true, path);
+  for (const path of [
+    'tests/integration/migrations/002-baseline.sql',
+    'tests/integration/migrations/002-customer-extra.sql',
+    'tests/integration/migrations/003-customer.sql',
+    'tests/integration/002-customer.sql',
+    'design-references/private.ts',
+    'specs/private.md',
+    'ops/orbstack/data.py',
+    'tests/integration/grant.json',
+    '.env.local',
+  ])
+    assert.equal(buildInput(path), false, path);
+});
+
+test('the active package includes both migrations and the DATA rehearsal boundary', async () => {
+  const { sourceEntries } = await import('../../scripts/baseline/prepare.ts');
+  const paths = sourceEntries(process.cwd(), true).map(([path]) => path);
+  assert.deepEqual(paths.filter((path) => path.endsWith('.sql')).sort(), [
+    'tests/integration/migrations/001-baseline.sql',
+    'tests/integration/migrations/002-customer.sql',
+  ]);
+  for (const name of ['data-run', 'data-postgres', 'data-proof']) {
+    assert.ok(paths.includes(`tests/integration/${name}.ts`), name);
+  }
+});
+
+test('DATA adapters cannot enter the web graph via page, layout or Next config', async (t) => {
+  const { verifyWeb } = await import('../../scripts/baseline/web-boundary.ts');
+  const root = mkdtempSync(join(tmpdir(), 'data-web-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'src/app'), { recursive: true });
+  const entries = [
+    ['src/app/page.tsx', `import '../../tests/integration/data-postgres.ts'`],
+    ['src/app/layout.tsx', `import type { Run } from '../../tests/integration/data-run.ts'`],
+    ['next.config.ts', `import('./tests/integration/data-fixtures.ts')`],
+  ];
+  for (const [path] of entries) writeFileSync(join(root, path), 'export default {}');
+  verifyWeb(root);
+  for (const [path, edge] of entries) {
+    writeFileSync(join(root, path), `${edge};export default {}`);
+    assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+    writeFileSync(join(root, path), 'export default {}');
+  }
+  verifyWeb(process.cwd());
+});
+
+test('a direct DATA launch cannot supply its own target or authority', () => {
+  const entry = 'tests/integration/data-run.ts';
+  const forged = JSON.stringify({ approved: true, child: true, actor: 'private-marker' });
+  for (const args of [[], ['--target', 'private-marker'], ['--child']]) {
+    const result = spawnSync(
+      process.execPath,
+      ['--permission', `--allow-fs-read=${process.cwd()}/`, entry, ...args],
+      {
+        env: Object.create(null),
+        input: args.length ? forged : '',
+        encoding: 'utf8',
+        timeout: 5000,
+        killSignal: 'SIGKILL',
+      },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
+    assert.equal(result.status, 2);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-marker/);
+  }
 });
 
 test('CI blocks missing pre-edit classifications and never downgrades templates', async () => {
@@ -349,8 +443,14 @@ test('post-install exclusions never relax clean admission or follow output symli
   assert.throws(() => sourceEntries(root, true));
 });
 
-test('the pinned Node summary must be complete, unique and consistent', async () => {
-  const { testSummary } = await import('../../scripts/baseline/check.ts');
+const dataFloors = {
+  'tests/contract/data-access.test.ts': 33,
+  'tests/contract/data-customer.test.ts': 33,
+  'tests/contract/data-delivery.test.ts': 14,
+  'tests/unit/data-measures.test.ts': 9,
+  'tests/unit/data-rubric.test.ts': 18,
+};
+function coverageFixture() {
   const suites = [
     ...[
       'commands',
@@ -369,11 +469,34 @@ test('the pinned Node summary must be complete, unique and consistent', async ()
     ].map((n) => `tests/contract/${n}.test.ts`),
     ...['evidence', 'settings', 'sources', 'web-boundary'].map((n) => `tests/unit/${n}.test.ts`),
   ];
-  const passed = suites.map((file) => [file, 20]);
-  const counts = { tests: 340, passed: 340, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
+  const passed: [string, number][] = suites.map((file) => [file, 20]);
+  passed.push(...Object.entries(dataFloors));
+  const counts = { tests: 447, passed: 447, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
+  return { counts, passed, suites };
+}
+
+for (const [file, floor] of Object.entries(dataFloors)) {
+  for (const remaining of [0, floor - 1]) {
+    test(`coverage rejects ${remaining ? 'undercounted' : 'omitted'} ${file} despite unrelated passes`, async () => {
+      const { testSummary } = await import('../../scripts/baseline/check.ts');
+      const { counts, passed } = coverageFixture();
+      const rows = passed.filter(([path]) => path !== file);
+      if (remaining) rows.push([file, remaining]);
+      rows.push(['tests/unit/another.test.ts', floor - remaining]);
+      assert.throws(
+        () => testSummary(JSON.stringify({ counts, passed: rows, deliberate: false })),
+        /missing mandatory test coverage/,
+      );
+    });
+  }
+}
+
+test('the pinned Node summary must be complete, unique and consistent', async () => {
+  const { testSummary } = await import('../../scripts/baseline/check.ts');
+  const { suites, counts, passed } = coverageFixture();
   const summary = JSON.stringify({ counts, passed, deliberate: false });
   assert.deepEqual(testSummary(summary), {
-    tests: 340,
+    tests: 447,
     failures: 0,
     skipped: 0,
     deliberate: false,
@@ -381,7 +504,7 @@ test('the pinned Node summary must be complete, unique and consistent', async ()
   for (const bad of [
     '',
     summary + summary,
-    summary.replace('"passed":340', '"passed":0'),
+    summary.replace('"passed":447', '"passed":0'),
     summary.replace('"todo":0', '"other":0'),
   ])
     assert.throws(() => testSummary(bad));

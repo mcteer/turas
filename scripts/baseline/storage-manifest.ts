@@ -6,6 +6,8 @@ import ts from 'typescript';
 import { digest } from './evidence.ts';
 import type { Manifest } from './proofs.ts';
 
+const baseline = 'tests/integration/migrations/001-baseline.sql';
+const customer = 'tests/integration/migrations/002-customer.sql';
 const dispatcher = 'tests/integration/dispatch.ts';
 // Non-import edges: child process entries, policy, fixed SQL and independent oracle.
 const roots = [
@@ -13,7 +15,8 @@ const roots = [
   'tests/integration/storage.ts',
   'tests/integration/fixtures.ts',
   'tests/integration/storage.test.ts',
-  'tests/integration/migrations/001-baseline.sql',
+  baseline,
+  customer,
   'tests/contract/cases.ts',
   'tests/contract/storage-proof.test.ts',
   'src/worker/main.ts',
@@ -24,7 +27,12 @@ const roots = [
   'tsconfig.json',
 ];
 
+// Cache only the pure parser result, never file identity, bytes for hashing,
+// approved digests or permissions. Resolve every edge against the live tree.
+const parsed = new Map<string, { source: string; paths: ReadonlySet<string> }>();
 function dependencies(file: string, source: string) {
+  const previous = parsed.get(file);
+  if (previous?.source === source) return previous.paths;
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const paths = new Set<string>();
   const unknown = () => {
@@ -65,11 +73,13 @@ function dependencies(file: string, source: string) {
     ts.forEachChild(node, visit);
   }
   visit(tree);
+  if (parsed.size >= 128) parsed.clear();
+  if (source.length <= 256 * 1024) parsed.set(file, { source, paths });
   return paths;
 }
 
 /** Recompute in the runner's reviewed, read-only clean package, never in an untrusted reference tree. */
-function snapshot(root: string, migration?: Uint8Array): Manifest {
+function snapshot(root: string, migration?: { path: string; bytes: Uint8Array }): Manifest {
   const entries = new Map<string, string>();
   function include(file: string) {
     if (entries.has(file)) return;
@@ -90,11 +100,7 @@ function snapshot(root: string, migration?: Uint8Array): Manifest {
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.nlink !== 1) throw Error('invalid storage input');
     const bytes = readFileSync(path);
-    if (
-      file === 'tests/integration/migrations/001-baseline.sql' &&
-      migration &&
-      !bytes.equals(migration)
-    )
+    if (file === migration?.path && !bytes.equals(migration.bytes))
       throw Error('migration differs from reviewed input');
     entries.set(file, createHash('sha256').update(bytes).digest('hex'));
     if (file.endsWith('.ts'))
@@ -180,9 +186,18 @@ export function assertMigration(approved: Manifest, bytes: Uint8Array, root = pr
   if (
     !bytes?.byteLength ||
     approved?.version !== 1 ||
-    approved.digest !== snapshot(root, bytes).digest
+    approved.digest !== snapshot(root, { path: baseline, bytes }).digest
   )
     throw Error('unreviewed migration');
+}
+/** The domain migration is never interchangeable with the sample SQL. */
+export function assertDataMigration(approved: Manifest, bytes: Uint8Array, root = process.cwd()) {
+  if (
+    !bytes?.byteLength ||
+    approved?.version !== 1 ||
+    approved.digest !== snapshot(root, { path: customer, bytes }).digest
+  )
+    throw Error('unreviewed customer migration');
 }
 export function assertFrozen(approved: Manifest, root = process.cwd()) {
   if (approved?.version !== 1 || approved.digest !== storageManifest(root).digest)

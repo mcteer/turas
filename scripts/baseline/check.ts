@@ -81,6 +81,9 @@ export default async function* reporter(events: Parameters<typeof tap>[0]) {
 // passing tests cannot compensate for an omitted suite or a skipped assertion.
 const minimum = {
   'tests/contract/commands.test.ts': 1,
+  'tests/contract/data-access.test.ts': 33,
+  'tests/contract/data-customer.test.ts': 33,
+  'tests/contract/data-delivery.test.ts': 14,
   'tests/contract/denials.test.ts': 12,
   'tests/contract/gate.test.ts': 12,
   'tests/contract/handoff.test.ts': 5,
@@ -93,6 +96,8 @@ const minimum = {
   'tests/contract/storage-proof.test.ts': 3,
   'tests/contract/verify.test.ts': 7,
   'tests/contract/worker.test.ts': 7,
+  'tests/unit/data-measures.test.ts': 9,
+  'tests/unit/data-rubric.test.ts': 18,
   'tests/unit/evidence.test.ts': 4,
   'tests/unit/settings.test.ts': 2,
   'tests/unit/sources.test.ts': 1,

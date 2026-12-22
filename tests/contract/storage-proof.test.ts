@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -126,11 +126,16 @@ test('freeze includes transitive code, policy, tools, seeds, SQL, dispatcher and
     ['tests/integration/policy.ts', `import '../../src/server/rules.ts'`],
     ['src/server/rules.ts', 'export {}'],
     ['tests/integration/migrations/001-baseline.sql', 'select 1'],
+    ['tests/integration/migrations/002-customer.sql', 'select 2'],
     ...[
       'tests/contract/cases',
       'tests/contract/storage-proof.test',
       'tests/integration/storage.test',
       'tests/integration/fixtures',
+      'tests/integration/data-run',
+      'tests/integration/data-fixtures',
+      'tests/integration/data-proof',
+      'src/worker/data-delivery',
       'src/worker/main',
       'src/worker/child',
       'tests/integration/background',
@@ -155,6 +160,24 @@ test('freeze includes transitive code, policy, tools, seeds, SQL, dispatcher and
   assert.equal(frozen.version, 1);
   assertMigration(frozen, Buffer.from('select 1'), root);
   assert.throws(() => assertMigration(frozen, Buffer.from('select 2'), root));
+  const { assertDataMigration } = await import('../../scripts/baseline/storage-manifest.ts');
+  assertDataMigration(frozen, Buffer.from('select 2'), root);
+  for (const sql of ['', 'select 1', 'select 2;'])
+    assert.throws(() => assertDataMigration(frozen, Buffer.from(sql), root));
+  const data = 'tests/integration/migrations/002-customer.sql';
+  const extra = 'tests/integration/migrations/003-unreviewed.sql';
+  put(extra, 'select 3');
+  assert.throws(() => storageManifest(root));
+  rmSync(join(root, extra));
+  rmSync(join(root, data));
+  assert.throws(() => storageManifest(root));
+  put('linked.sql', 'select 2');
+  symlinkSync(join(root, 'linked.sql'), join(root, data));
+  assert.throws(() => storageManifest(root));
+  rmSync(join(root, data));
+  put(data, 'select 1');
+  assert.throws(() => assertDataMigration(frozen, Buffer.from('select 1'), root));
+  put(data, 'select 2');
   put('README.md', 'prose');
   put('tests/integration/handoff.ts', 'export {}');
   assertFrozen(frozen, root);
