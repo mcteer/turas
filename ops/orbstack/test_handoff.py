@@ -72,7 +72,9 @@ class Handoff(unittest.TestCase):
 
     def test_new_lifecycle_or_changed_volume_invalidates_approval(self):
         from handoff import lifecycle, IMAGE
-        state = dict(Id='a' * 64, Image=IMAGE.split('@')[1], Path='sleep', Args=['infinity'],
+        # Regression: docker inspect's .Image is the image ID, NOT the registry manifest
+        # digest. A genuinely safe retained instance must still pass the gate.
+        state = dict(Id='a' * 64, Image='sha256:' + 'b' * 64, Path='sleep', Args=['infinity'],
                      Config=dict(Image=IMAGE, Labels={'turas.baseline':'owner'}),
                      HostConfig=dict(Privileged=False, NetworkMode='none', PortBindings={},
                                      SecurityOpt=['no-new-privileges'], RestartPolicy={'Name':'no'}),
@@ -89,3 +91,38 @@ class Handoff(unittest.TestCase):
         state['HostConfig']['Privileged'] = True
         with self.assertRaises(ValueError):
             fingerprint()
+
+    def test_request_receipt_deadline_is_generous_and_injectable(self):
+        # Regression (DeepSec): a fixed 120s receipt deadline was shorter than the
+        # operator's worst-case post-request work (pg_ctl 30s+20s waits + exercise() +
+        # docker), so a *successful* handoff was reported 'unavailable'. The default must
+        # comfortably exceed that work; the deadline is injectable and honored.
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from request import request, RECEIPT_TIMEOUT_SECONDS
+        self.assertGreaterEqual(RECEIPT_TIMEOUT_SECONDS, 600)
+        with TemporaryDirectory() as name:
+            out = Path(name)
+            (out / 'ready').write_text('9999999999')  # valid (unexpired) approval window
+            with self.assertRaises(RuntimeError):
+                request(out, timeout_seconds=0)  # zero budget surfaces 'unavailable'
+            self.assertTrue((out / 'request').exists())
+
+    def test_private_output_dir_rejects_writable_parent(self):
+        # Regression (DeepSec, MEDIUM): the two-person-control receipts live in the output
+        # evidence dir; its parent must not be group/world-writable (else the dir could be
+        # swapped out from under us) and the dir itself is created owner-only.
+        import os
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from handoff import private_output_dir
+        with TemporaryDirectory() as name:
+            parent = Path(name)
+            os.chmod(parent, 0o700)
+            out = parent / 'evidence'
+            private_output_dir(out)
+            self.assertEqual(out.stat().st_mode & 0o077, 0)  # owner-only
+            os.chmod(parent, 0o775)  # group-writable parent
+            with self.assertRaises(ValueError):
+                private_output_dir(parent / 'evidence2')
+            os.chmod(parent, 0o700)  # restore so cleanup can recurse

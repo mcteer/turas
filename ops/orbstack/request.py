@@ -7,7 +7,14 @@ import time
 import uuid
 
 
-def request(out):
+# The operator's worst-case post-request path (pg_ctl start -w -t 30, exercise(),
+# pg_ctl stop -t 20, docker staging) far exceeds a short poll. Bound receipt waiting
+# generously so a successful handoff is not reported 'unavailable'; genuine operator
+# failures still surface early via the 'failed' receipt. Injectable for tests.
+RECEIPT_TIMEOUT_SECONDS = 900
+
+
+def request(out, timeout_seconds=RECEIPT_TIMEOUT_SECONDS):
     if (not (out / 'ready').is_file() or time.time() >= float((out / 'ready').read_text())
             or any((out / f).exists() for f in ['failed', 'delivered.json', 'stopped.json'])):
         raise ValueError('wait for operator readiness')
@@ -18,7 +25,7 @@ def request(out):
         os.link(tmp, out / 'request')
     finally:
         tmp.unlink()
-    deadline = time.monotonic() + 120
+    deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
         if (out / 'failed').exists():
             break

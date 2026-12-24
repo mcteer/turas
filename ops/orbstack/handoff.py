@@ -261,7 +261,9 @@ def load(root, name):
 def lifecycle(info, cid, label):
     # A restart or a different backing volume requires a fresh external review.
     host, config, state = info['HostConfig'], info['Config'], info['State']
-    require(info['Id'] == cid and info['Image'] == IMAGE.split('@')[1] and config['Image'] == IMAGE
+    # config['Image'] is the digest-pinned creation reference; docker's top-level .Image
+    # is the image ID (≠ the registry manifest digest), so the reference is the image check.
+    require(info['Id'] == cid and config['Image'] == IMAGE
             and 'turas.baseline=' + config['Labels']['turas.baseline'] == label
             and info['Path'] == 'sleep' and info['Args'] == ['infinity'] and not config.get('Healthcheck')
             and state['Status'] == 'exited' and not host['Privileged'] and not host.get('CapAdd')
@@ -282,6 +284,16 @@ def consume(prior, verdict):
     return expires
 
 
+def private_output_dir(out):
+    # The evidence directory holds two-person-control receipts (ready/request/failed/
+    # delivered.json). Create it owner-only and require its parent not be group- or
+    # world-writable, so the receipt directory cannot be swapped out from under us.
+    require(out.parent.is_dir(), 'private output parent missing')
+    require(out.parent.stat().st_mode & 0o022 == 0, 'private output parent required')
+    out.mkdir(mode=0o700)
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ['package', 'tools', 'prior', 'out']:
@@ -295,7 +307,7 @@ def main():
     prior, out = args.prior.resolve(), args.out.resolve()
     excluded = [HERE.parents[1], args.package, args.tools, prior]
     require(not any(out.is_relative_to(p.resolve()) for p in excluded), 'private output required')
-    out.mkdir(mode=0o700)
+    private_output_dir(out)
     blob = archive(args.package.resolve(), args.tools.resolve())
     review = attest(blob, (HERE / 'bootstrap.sh').read_bytes())
     review['handoff'] = hashlib.sha256(Path(__file__).read_bytes() + (HERE / 'request.py').read_bytes()).hexdigest()
