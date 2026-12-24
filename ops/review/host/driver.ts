@@ -1,0 +1,166 @@
+/**
+ * Host driver for the protected managed execution (feature 003).
+ *
+ * Binds one issued grant to the live provider and runs the reserved native
+ * attempt through `runManagedTask`. Every transport is injected so the whole
+ * path is testable without a sandbox: the SDK transport is the default, a
+ * fake `SandboxTransport` replaces it in tests, and the provider `get` port is
+ * a single-send, redirect-rejecting, byte-capped authenticated fetch. The
+ * driver never retries a mutation and never publishes; publication is bound
+ * by `runManagedTask` around the host's `status` ports.
+ */
+import { existsSync } from 'node:fs';
+import { runManagedTask } from '../main.ts';
+import { type CiApproval, type CiPorts } from '../ci.ts';
+import type { ManagedPorts, ManagedRequest } from '../managed.ts';
+import type { StatusPorts } from '../managed-status.ts';
+import { initializeRecords, openRecords, preflightId } from '../records.ts';
+import { dispatchBinding } from '../release.ts';
+import { type VercelCredentials, resolveCredentials } from './vercel-auth.ts';
+import { materializePublicTree } from './files.ts';
+import { githubStatusPorts } from './github-status.ts';
+import { SdkTransport } from './sdk-transport.ts';
+import type { HostStore } from './store.ts';
+import type { SandboxTransport } from './transport.ts';
+import { type ManagedContext, managedPorts } from './vercel-ports.ts';
+
+const MAX_GET_BYTES = 4 * 1024 * 1024;
+
+/** Protected, authenticated Vercel provider reads. Never retried, never
+ * redirected, byte-capped before parsing; cancellation is honored. */
+export function vercelGet(token: string, fetchImpl: typeof fetch = fetch): CiPorts['get'] {
+  return async (path: string, signal: AbortSignal): Promise<unknown> => {
+    signal.throwIfAborted();
+    if (!path.startsWith('/') || path.startsWith('//') || path.split('/').includes('..'))
+      throw Error(`provider path invalid: ${path}`);
+    const response = await fetchImpl(`https://api.vercel.com${path}`, {
+      redirect: 'error',
+      signal,
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: 'application/json',
+        'accept-encoding': 'identity',
+      },
+    });
+    if (!response.ok) throw Error(`provider GET ${path} returned ${response.status}`);
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of response.body as AsyncIterable<Uint8Array>) {
+      size += chunk.length;
+      if (size > MAX_GET_BYTES) throw Error(`provider GET ${path} exceeded the byte cap`);
+      chunks.push(chunk);
+    }
+    signal.throwIfAborted();
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  };
+}
+
+export type HostDriverDeps = {
+  store: HostStore;
+  /** Local clone the candidate head must exist in (git archive source). */
+  repository: string;
+  /** Repository root carrying `.vercel/project.json` and `.tools/`. */
+  cwd: string;
+  githubToken(): Promise<string>;
+  now?(): number;
+  fetchImpl?: typeof fetch;
+  transport?: SandboxTransport;
+  credentials?: VercelCredentials;
+  /** Status port override for offline tests; defaults to the live GitHub ports. */
+  status?: StatusPorts;
+  timeoutMs?: number;
+};
+
+export type HostDriverResult = Awaited<ReturnType<typeof runManagedTask>>;
+
+/** The durable ledger is created once with the store; a half-initialized pair
+ * is corruption, never something to guess past. */
+function openHostRecords(ledger: string, checkpoint: string) {
+  const hasLedger = existsSync(ledger),
+    hasCheckpoint = existsSync(checkpoint);
+  if (!hasLedger && !hasCheckpoint) initializeRecords(ledger, checkpoint);
+  if (hasLedger !== hasCheckpoint) throw Error('host records ledger/checkpoint mismatch');
+  return openRecords(ledger, checkpoint);
+}
+
+export async function runHostDriver(deps: HostDriverDeps): Promise<HostDriverResult> {
+  const now = deps.now ?? (() => Date.now());
+  const grant = deps.store.loadGrant();
+  if (!grant) throw Error('host driver: no active grant');
+  const request = grant.request;
+  const { approved, challenge, operation } = request;
+  // The managed-ref flow always carries a preflight-shaped candidate; the
+  // runtime identity checks in runManagedTask re-validate this shape.
+  const ci = approved as CiApproval;
+  const candidate = ci.candidate;
+  if (candidate.repository !== 'mcteer/turas') throw Error('host driver: repository mismatch');
+  const signal = AbortSignal.timeout(deps.timeoutMs ?? 780_000);
+
+  const credentials = deps.credentials ?? (await resolveCredentials(deps.cwd));
+  const materialized = await materializePublicTree(
+    deps.repository,
+    candidate.head,
+    { projection: candidate.projection, controls: ci.controls },
+    signal,
+  );
+  const records = openHostRecords(deps.store.ledgerPath, deps.store.checkpointPath);
+  const status = deps.status ?? githubStatusPorts(await deps.githubToken(), deps.store);
+
+  const context: ManagedContext = {
+    teamId: ci.teamId,
+    ref: ci.ref,
+    head: candidate.head,
+    invocationId: ci.invocationId,
+    attempt: ci.attempt,
+    projection: candidate.projection,
+    controls: ci.controls,
+    qualification: ci.qualification,
+    challenge,
+    plan: request.plan,
+  };
+  const ports = managedPorts(context, {
+    transport: deps.transport ?? new SdkTransport(credentials),
+    files: async () => materialized.files,
+    now,
+  });
+  const host: Omit<ManagedPorts, 'publish'> & Pick<CiPorts, 'get'> & { status: typeof status } = {
+    ...ports,
+    records,
+    async admission(current: AbortSignal) {
+      current.throwIfAborted();
+      const active = deps.store.loadGrant();
+      if (!active) return null;
+      const { request: stored } = active;
+      const at = now();
+      if (
+        !Number.isSafeInteger(at) ||
+        at < 0 ||
+        stored.requestedAt < ci.issued ||
+        stored.requestedAt >= ci.expires ||
+        at >= ci.expires
+      )
+        return null;
+      return stored;
+    },
+    get: vercelGet(credentials.token, deps.fetchImpl),
+    status,
+  };
+
+  // Canonical budget reservation (mirrors tests/managed-fixture.ts): one
+  // native attempt, bound to this dispatch identity, never re-chargeable.
+  const {
+    invocationId: _invocation,
+    candidate: { pr: _pr, ...cand },
+    ...pin
+  } = structuredClone(ci);
+  const binding = dispatchBinding({ ...pin, candidate: cand }, preflightId(cand));
+  records.reserveNative(operation, binding, 1, {
+    unit: 'attempts',
+    limit: 1,
+    scope: `managed.${candidate.head}`,
+  });
+
+  const result = await runManagedTask(request, host, signal);
+  deps.store.saveEvidence(challenge, result);
+  return result;
+}
