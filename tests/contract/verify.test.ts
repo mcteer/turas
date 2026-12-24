@@ -19,9 +19,10 @@ import { initial, type Work } from '../../scripts/baseline/ledger.ts';
 import { type Bundle, verify } from '../../scripts/baseline/verify.ts';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-const approval = (b: Bundle) => hash(JSON.stringify(b));
+const approval = (b: unknown) => hash(JSON.stringify(b));
 const storageManifest = { version: 1, digest: hash('storage-manifest') } as const;
-const reconcile = (b: Bundle) => verify(b, approval(b), storageManifest);
+const history = { scope: 'history-v1' } as const;
+const reconcile = (b: Bundle) => verify(b, approval(b), storageManifest, history);
 const input = hash('clean');
 const startup = ['install', 'lint', 'typecheck', 'test', 'build', 'smoke', 'worker', 'settings'];
 const checks = ['security', 'check', 'denials', 'test:gate'];
@@ -157,12 +158,18 @@ test('runner supplies a private current review on stdin; plain, stale and altere
       writeFileSync(file, bytes, { mode });
       const fd = openSync(file, 'r');
       try {
-        const r = spawnSync(process.execPath, [script], {
+        const r = spawnSync(process.execPath, [script, '--history-v1'], {
           cwd,
           encoding: 'utf8',
           stdio: [fd, 'pipe', 'pipe'],
         });
         assert.equal(r.status, code, r.stderr);
+        assert.match(r.stdout, /history-v1: historical evidence only/);
+        assert.doesNotMatch(r.stdout, /Release gate|CI\/hosted verified/);
+        assert.equal(
+          JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '').command,
+          'verify:baseline --history-v1',
+        );
         if (partialReport) {
           for (const row of bundle.rows) {
             const status = row.id === 'BASE04' || row.id === 'BASE05' ? 'outstanding:' : 'verified';
@@ -179,13 +186,130 @@ test('runner supplies a private current review on stdin; plain, stale and altere
     rmSync(root, { recursive: true });
   }
 });
+function releaseFixture() {
+  const b = fixture();
+  b.version = 2;
+  b.revision = 'c'.repeat(40);
+  for (const row of [...b.rows, ...b.observations]) row.revision = b.revision;
+  const binding = {
+    version: 2,
+    candidate: hash('candidate'),
+    attempt: hash('attempt'),
+    reference: hash('decision'),
+  };
+  const decision = { ...binding, input: b.input, revision: b.revision, state: 'passed' };
+  get(b, 'ci:gate').artifacts = [binding.reference];
+  return { bundle: { ...b, decision }, binding };
+}
+
+test('release accepts only a closed detached v2 binding and the exact linked gate artifact', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'current-review-'));
+  t.after(() => rmSync(root, { recursive: true }));
+  const cwd = join(root, 'candidate');
+  mkdirSync(cwd);
+  const script = fileURLToPath(new URL('../../scripts/baseline/verify.ts', import.meta.url));
+  const { bundle, binding } = releaseFixture();
+  const { decision } = bundle;
+  function run(value: unknown, overrides: Record<string, unknown> = {}) {
+    const dir = join(root, 'evidence');
+    mkdirSync(dir, { mode: 0o700 });
+    writeFileSync(join(dir, 'ledger.json'), JSON.stringify(value), { mode: 0o400 });
+    const file = join(dir, 'detached.json');
+    const review = {
+      ...binding,
+      storageManifest,
+      validUntil: Date.now() + 60000,
+      approvedDigest: approval(value),
+      ...overrides,
+    };
+    writeFileSync(file, JSON.stringify(review), { mode: 0o400 });
+    const fd = openSync(file, 'r');
+    try {
+      return spawnSync(process.execPath, [script], {
+        cwd,
+        encoding: 'utf8',
+        stdio: [fd, 'pipe', 'pipe'],
+      });
+    } finally {
+      closeSync(fd);
+      rmSync(dir, { recursive: true });
+    }
+  }
+  const result = run(bundle);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Release gate: CI\/hosted verified/);
+  assert.equal(
+    JSON.parse(result.stdout.trim().split('\n').at(-1) ?? '').command,
+    'verify:baseline',
+  );
+  for (const change of [
+    { scope: 'history-v1' },
+    { unknown: true },
+    { validUntil: 1 },
+    { attempt: undefined },
+  ])
+    assert.equal(run(bundle, change).status, 2);
+  for (const change of [{ extra: true }, { state: 'failed' }, { reference: undefined }]) {
+    const changed = { ...bundle, decision: { ...decision, ...change } };
+    assert.equal(run(changed).status, 2);
+  }
+  for (const field of ['candidate', 'attempt', 'reference']) {
+    const changed = structuredClone(bundle);
+    Object.assign(changed.decision, { [field]: 'invalid' });
+    if (field === 'reference') get(changed, 'ci:gate').artifacts = ['invalid'];
+    assert.equal(run(changed, { [field]: 'invalid' }).status, 2);
+  }
+  const mixed = { ...bundle, storageInput: bundle.input };
+  assert.equal(run(mixed).status, 2);
+  const uncommitted = structuredClone(bundle);
+  for (const item of [
+    uncommitted,
+    uncommitted.decision,
+    ...uncommitted.rows,
+    ...uncommitted.observations,
+  ])
+    item.revision = 'no-commit';
+  assert.equal(run(uncommitted).status, 2);
+  const linked = get(bundle, 'ci:gate');
+  linked.artifacts.push(hash('extra'));
+  assert.equal(run(bundle).status, 2);
+  // Retaining history must not let an unlinked passing observation replace the current one.
+  bundle.observations.unshift({
+    ...linked,
+    id: crypto.randomUUID(),
+    artifacts: [binding.reference],
+  });
+  linked.artifacts = [hash('wrong')];
+  assert.equal(run(bundle).status, 2);
+});
+
+test('a protected v2 decision cannot replace any original proof or upgrade a historical envelope', () => {
+  const { bundle, binding } = releaseFixture();
+  const current = (value: Bundle) => verify(value, approval(value), storageManifest, binding);
+  assert.deepEqual(current(bundle), []);
+  assert.ok(reconcile(bundle).length);
+  assert.ok(current(fixture()).length);
+  for (const version of [1, 3]) {
+    assert.ok(current({ ...bundle, version }).length);
+    assert.ok(current({ ...bundle, decision: { ...bundle.decision, version } }).length);
+    assert.ok(verify(bundle, approval(bundle), storageManifest, { ...binding, version }).length);
+  }
+  for (const o of bundle.observations) {
+    const missing = structuredClone(bundle);
+    missing.observations = missing.observations.filter((item) => item.id !== o.id);
+    for (const row of missing.rows) row.evidence = row.evidence.filter((id) => id !== o.id);
+    assert.ok(current(missing).includes(o.work), `${o.work} ${o.command}`);
+  }
+});
+
 test('candidate JSON cannot authenticate itself or alter an approved snapshot', () => {
   const b = fixture(),
     trusted = approval(b);
   assert.deepEqual(reconcile(b), []);
   assert.ok(verify(b).length);
-  b.rows[0].owner = 'forged';
   assert.ok(verify(b, trusted, storageManifest).length);
+  b.rows[0].owner = 'forged';
+  assert.ok(verify(b, trusted, storageManifest, history).length);
 });
 test('matching old storage proofs cannot attest the current storage closure', () => {
   const b = { ...fixture(), storageManifest };
@@ -197,9 +321,9 @@ test('matching old storage proofs cannot attest the current storage closure', ()
     { version: 1, digest: 'unbound' },
     { version: 1, digest: hash('changed dependency') },
   ]) {
-    assert.deepEqual(verify(b, trusted, current), ['BASE04', 'BASE05']);
+    assert.deepEqual(verify(b, trusted, current, history), ['BASE04', 'BASE05']);
   }
-  assert.deepEqual(verify(b, trusted, storageManifest), []);
+  assert.deepEqual(verify(b, trusted, storageManifest, history), []);
   get(b, 'read-control').artifacts[0] = hash('other');
   assert.deepEqual(reconcile(b), ['BASE05']);
 });
