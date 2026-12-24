@@ -183,10 +183,13 @@ test('scope, CLI, revision and detached authority must agree; release still requ
     assert.equal(run(b, {}, args).status, 2);
   const release = { scope: undefined, storageInput: undefined };
   const full = fixture(true);
-  assert.equal(run(full, release, []).status, 0);
+  const history = ['--history-v1'];
+  assert.equal(run(full, release, history).status, 0);
+  assert.equal(run(full, release, []).status, 2);
   assert.equal(run(full, release, local).status, 2);
   assert.equal(run(full, { storageInput: full.input }, []).status, 2);
   step(full, 'deepsec').input = hash('stale');
+  assert.equal(run(full, release, history).status, 2);
   assert.equal(run(full, release, []).status, 2);
   for (const name of pair) step(b, name).input = b.input;
   assert.equal(run(b, release, []).status, 2);
@@ -194,6 +197,75 @@ test('scope, CLI, revision and detached authority must agree; release still requ
   for (const row of [...b.rows, ...b.observations]) row.revision = b.revision;
   assert.equal(run(b, { storageInput: b.input }).status, 2);
 });
+// The protected operator supplies the current decision reference out of band.
+// BASE rows and observations keep their own schema; a v2 envelope alone is not proof.
+function nativeHandoff() {
+  const b = fixture(true);
+  b.version = 2;
+  b.revision = 'b'.repeat(40);
+  for (const row of [...b.rows, ...b.observations]) row.revision = b.revision;
+  const binding = {
+    version: 2,
+    candidate: hash('current candidate'),
+    attempt: hash('current task run'),
+    reference: hash('protected aggregate'),
+  };
+  const decision = { ...binding, revision: b.revision, input: b.input, state: 'passed' };
+  step(b, 'ci:gate').artifacts = [binding.reference];
+  return {
+    bundle: { ...b, decision },
+    approval: { ...binding, scope: undefined, storageInput: undefined },
+  };
+}
+
+test('v2 handoff joins the current protected decision to BASE04 and fresh BASE05 only', () => {
+  const { bundle, approval } = nativeHandoff();
+  const result = run(bundle, approval, []);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /BASE04 operator: verified/);
+  assert.match(result.stdout, /BASE05 reviewer: verified/);
+  for (const key of ['candidate', 'attempt', 'reference']) {
+    assert.equal(run(bundle, { ...approval, [key]: hash('stale') }, []).status, 2, key);
+  }
+  for (const change of [
+    { state: 'pending' },
+    { state: 'blocked' },
+    { revision: 'c'.repeat(40) },
+    { input: storageInput },
+  ]) {
+    const changed = { ...bundle, decision: { ...bundle.decision, ...change } };
+    assert.equal(run(changed, approval, []).status, 2);
+  }
+  for (const command of ['ci:gate', 'fresh-a', 'handoff-a', 'independent-review']) {
+    const copy = structuredClone(bundle);
+    const receipt = step(copy, command);
+    if (command === 'ci:gate') receipt.artifacts = [hash('unrelated gate')];
+    else if (command === 'independent-review') receipt.contributor = copy.author;
+    else receipt.input = storageInput;
+    assert.equal(run(copy, approval, []).status, 2, command);
+  }
+});
+
+test('v2 handoff rejects version mixing, downgrade and local-001 as release proof', () => {
+  const { bundle, approval } = nativeHandoff();
+  const history = fixture(true);
+  const historicalApproval = { scope: undefined, storageInput: undefined };
+  assert.equal(run(history, approval, []).status, 2);
+  assert.equal(run(bundle, historicalApproval, []).status, 2);
+  assert.equal(run(bundle, approval, ['--history-v1']).status, 2);
+  assert.equal(run(bundle, approval, local).status, 2);
+  assert.equal(run(fixture(), { ...approval, scope: 'local-001', storageInput }).status, 2);
+  for (const version of [1, 3]) {
+    const mixed = { ...bundle, decision: { ...bundle.decision, version } };
+    assert.equal(run(mixed, approval, []).status, 2);
+  }
+  // A v1 reader must not silently discard a v2 decision, even on reapproval.
+  const downgrade = { ...history, decision: { ...bundle.decision, state: 'failed' } };
+  assert.equal(run(downgrade, historicalApproval, []).status, 2);
+  assert.equal(run(downgrade, historicalApproval, ['--history-v1']).status, 2);
+  assert.equal(run(history, historicalApproval, []).status, 2);
+});
+
 test('local evidence never consumes hosted verdicts even if unlinked or relabelled', () => {
   for (const name of [...hosted, 'human-approval', 'dspy-gepa']) {
     const b = fixture();

@@ -63,24 +63,76 @@ def docker(*args, data=b'', timeout=60):
     return result.stdout.decode().strip()
 
 
+def application_files(package):
+    # Match sourceEntries(installed=true) on the original package: projecting a
+    # hand-picked subset first would hide alternate layouts from the staged check.
+    configs = ('package.json', 'package-lock.json', 'biome.json', 'next.config.ts',
+               'turbo.json', 'tsconfig.json')
+    roots = ('src', 'scripts', 'tests')
+    outputs = {'node_modules', '.next', '.turbo', 'next-env.d.ts'}
+    migrations = {'tests/integration/migrations/001-baseline.sql',
+                  'tests/integration/migrations/002-customer.sql'}
+    reserved = {'design-references', 'private', 'specs', 'docs', 'dist', 'build', 'coverage',
+                'node_modules', 'test-results', 'playwright-report', 'input.sha256'}
+
+    def children(directory):
+        if not stat.S_ISDIR(directory.lstat().st_mode):
+            raise ValueError('expected source directory')
+        names = sorted(item.name for item in directory.iterdir())
+        if not names or len({name.lower() for name in names}) != len(names):
+            raise ValueError('empty or aliased source directory')
+        return names
+
+    def walk(directory):
+        for name in children(directory):
+            path = directory / name
+            relative = path.relative_to(package).as_posix()
+            if (not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]*', name) or
+                    name.lower().endswith(('.', '.pem', '.key', '.p12', '.pfx')) or
+                    name.lower() in reserved or
+                    re.match(r'(credentials?|secrets?|tokens?|id_rsa|id_ed25519)(\.|$)', name, re.I) or
+                    relative.lower() == 'src/agent'):
+                raise ValueError('unapproved source path')
+            if stat.S_ISDIR(path.lstat().st_mode):
+                yield from walk(path)
+                continue
+            extensions = ('.md', '.ts') if relative.startswith('agent/') else ('.ts', '.tsx')
+            if not relative.endswith(extensions) and relative not in migrations:
+                raise ValueError('unexpected source')
+            yield relative
+
+    names = set(children(package))
+    required = set(configs + roots)
+    if not required <= names or names - required - outputs - {'agent'}:
+        raise ValueError('unexpected application layout')
+    for name in names & outputs:
+        entry = (package / name).lstat()
+        if name == 'next-env.d.ts':
+            if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1:
+                raise ValueError('unexpected generated file')
+        elif not stat.S_ISDIR(entry.st_mode):
+            raise ValueError('unexpected generated directory')
+    files = list(configs)
+    for root in (*roots, 'agent'):
+        if root in names:
+            files.extend(walk(package / root))
+    if not migrations.issubset(files):
+        raise ValueError('missing migration')
+    return files
+
+
 def archive(package, tools):
     # No Docker build context, host mounts, application secrets or native Mac binaries.
+    sources = application_files(package)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w') as tar:
-        def add(path, dest):
-            if path.resolve() != path.absolute() or path.name.startswith('.env'):
+        def add(path, dest, tree=False):
+            if path.is_symlink() or path.resolve() != path.absolute() or path.name.startswith('.env'):
                 raise ValueError('unsafe staging input')
-            if path.is_symlink():
-                raise ValueError('linked staging input')
-            if path.is_dir():
+            if tree and path.is_dir():
                 for item in sorted(path.iterdir()):
-                    add(item, dest + '/' + item.name)
+                    add(item, dest + '/' + item.name, tree=True)
                 return
-            if dest.startswith(('app/src/', 'app/tests/', 'app/scripts/')) and not (
-                    re.fullmatch(r'app/(src|tests|scripts)/[a-zA-Z0-9_./-]+\.tsx?', dest) or
-                    dest in ('app/tests/integration/migrations/001-baseline.sql',
-                             'app/tests/integration/migrations/002-customer.sql')):
-                raise ValueError('unexpected source')
             if not path.is_file() or path.stat().st_nlink != 1:
                 raise ValueError('unexpected staging input')
             info = tarfile.TarInfo(dest)
@@ -89,9 +141,8 @@ def archive(package, tools):
             info.size = len(content)
             tar.addfile(info, io.BytesIO(content))
         add(tools / 'bin/node', 'usr/local/bin/node')
-        add(tools / 'lib/node_modules/npm', 'usr/local/lib/node_modules/npm')
-        for name in ['package.json', 'package-lock.json', 'biome.json', 'next.config.ts',
-                     'turbo.json', 'tsconfig.json', 'src', 'scripts', 'tests']:
+        add(tools / 'lib/node_modules/npm', 'usr/local/lib/node_modules/npm', tree=True)
+        for name in sources:
             add(package / name, 'app/' + name)
         lock = json.loads((package / 'package-lock.json').read_bytes())['packages']
         todo, seen = ['pg', 'typescript'], set()
@@ -103,7 +154,7 @@ def archive(package, tools):
                 raise ValueError('unexpected storage dependency')
             seen.add(name)
             dep = 'node_modules/' + name
-            add(package / dep, 'app/' + dep)
+            add(package / dep, 'app/' + dep, tree=True)
             todo.extend(lock[dep].get('dependencies', {}))
     return buf.getvalue()
 
