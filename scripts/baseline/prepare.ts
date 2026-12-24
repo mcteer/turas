@@ -45,8 +45,11 @@ export const setupInputs = Object.freeze([
 ]);
 // Keep the publisher and the hosted launcher on one public path contract.
 export function publicInput(path: string) {
+  if (path === '.gitignore') return true;
+  // Operator documentation (public, read-only Markdown); the directory is
+  // allowed in the guest walk but is not a source-projection input.
+  if (/^docs\/[a-z0-9._/-]+\.md$/.test(path)) return true;
   return (
-    path === '.gitignore' ||
     setupInputs.includes(path) ||
     (path.split('/').every(sourcePart) &&
       (buildInput(path) ||

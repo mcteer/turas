@@ -32,3 +32,13 @@ Thumbs.db
 *.swp
 .vscode/
 .idea/
+.vercel
+.env*
+
+# Agent/harness state: outside the guest public-export contract
+# (scripts/baseline/ci-setup.ts inventoryForCi walks only the product tree).
+/.agents/
+/.specify/
+/AGENTS.md
+/turas-rebuild-roadmap.md
+/specs/

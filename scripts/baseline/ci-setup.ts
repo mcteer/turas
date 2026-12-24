@@ -58,7 +58,10 @@ export function inventoryForCi(root: string) {
       assert.ok(path === '.gitignore' || /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name));
       assert.ok(!/^(credentials?|secrets?|tokens?)(\.|$)/i.test(name));
       if (st.isDirectory()) {
-        assert.ok(['ops', 'src', 'scripts', 'tests', 'agent'].includes(path.split('/')[0]));
+        // docs/ is operator documentation mandated by the contract's own task
+        // texts (release.md references docs/baseline/runbook.md); it is public,
+        // read-only Markdown and never a source projection input.
+        assert.ok(['ops', 'src', 'scripts', 'tests', 'agent', 'docs'].includes(path.split('/')[0]));
         walk(path);
       } else {
         assert.ok(st.isFile() && st.nlink === 1);
