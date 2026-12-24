@@ -1,6 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { observation } from './evidence.ts';
 import type { Work } from './ledger.ts';
+// Next augments ProcessEnv with a required NODE_ENV for application code.
+// A clean subprocess deliberately receives no application environment at all.
+export function emptyEnvironment() {
+  return {} as NodeJS.ProcessEnv;
+}
 export type Exit = 0 | 1 | 2;
 export function outcome(r: {
   code: number | null;
