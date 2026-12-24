@@ -17,8 +17,10 @@ export const required: Record<Work, string[]> = {
   BASE04: [...offline, ...ci, ...fresh],
   BASE05: ['inventory', ...startup, ...references, ...offline, ...handoff, 'independent-review'],
 };
+type Binding = { version: number; candidate: string; attempt: string; reference: string };
 export type Bundle = {
   version: number;
+  decision?: Binding & { revision: string; input: string; state: string };
   rows: Row[];
   observations: Observation[];
   author: string;
@@ -33,20 +35,67 @@ const bound = (value: string) =>
   !['unbound', 'local', 'unknown'].includes(value);
 
 // Aggregate only independently reviewed summaries. Detailed grant, storage and CI validation belongs to their issuers.
-type LocalReview = { scope: 'local-001'; storageInput?: string };
+type Review = Binding | { scope: 'history-v1' } | { scope: 'local-001'; storageInput: string };
+const bundleFields = [
+  'version',
+  'rows',
+  'observations',
+  'author',
+  'second',
+  'reviewer',
+  'revision',
+  'input',
+];
+const bindings = ['candidate', 'attempt', 'reference'] as const;
+function exact(record: object, fields: string[]) {
+  return (
+    Object.keys(record).length === fields.length &&
+    fields.every((key) => Object.hasOwn(record, key))
+  );
+}
+
+// An explicit historical review may retain a v1 storage snapshot for audit.
+// Only the detached storage manifest is authoritative in every mode.
+function matchesReview(b: Bundle, review: Review) {
+  if ('scope' in review) {
+    if (b.version !== 1) return false;
+    if (review.scope === 'history-v1')
+      return (
+        exact(review, ['scope']) &&
+        (exact(b, bundleFields) ||
+          (exact(b, [...bundleFields, 'storageManifest']) &&
+            'storageManifest' in b &&
+            !!storageDigest(b.storageManifest)))
+      );
+    return (
+      review.scope === 'local-001' &&
+      exact(review, ['scope', 'storageInput']) &&
+      exact(b, bundleFields) &&
+      b.revision === 'no-commit' &&
+      fingerprint(review.storageInput)
+    );
+  }
+  const d = b.decision;
+  return (
+    b.version === 2 &&
+    exact(b, [...bundleFields, 'decision']) &&
+    exact(review, ['version', ...bindings]) &&
+    review.version === 2 &&
+    d?.version === 2 &&
+    exact(d, ['version', ...bindings, 'revision', 'input', 'state']) &&
+    bindings.every((key) => fingerprint(review[key]) && d[key] === review[key]) &&
+    d.state === 'passed' &&
+    /^[a-f0-9]{40}$/.test(b.revision) &&
+    d.revision === b.revision &&
+    d.input === b.input
+  );
+}
 const hostedSteps = [...ci, 'dspy-gepa', 'human-approval'];
-function reconcile(
-  b: Bundle,
-  currentStorageDigest: string | undefined,
-  local?: LocalReview,
-): Work[] {
+function reconcile(b: Bundle, currentStorageDigest: string | undefined, review: Review): Work[] {
   validateRows(b.rows);
+  const local = 'scope' in review && review.scope === 'local-001' ? review : undefined;
   if (
-    b.version !== 1 ||
-    (local &&
-      (local.scope !== 'local-001' ||
-        b.revision !== 'no-commit' ||
-        (local.storageInput !== undefined && !fingerprint(local.storageInput)))) ||
+    !matchesReview(b, review) ||
     !fingerprint(b.input) ||
     !bound(b.author) ||
     !bound(b.reviewer) ||
@@ -106,6 +155,9 @@ function reconcile(
           !bound(o.run) ||
           !bound(o.contributor) ||
           !o.artifacts.length ||
+          (step === 'ci:gate' &&
+            'reference' in review &&
+            (o.artifacts.length !== 1 || o.artifacts[0] !== review.reference)) ||
           o.expected !== 'pass'
         )
           return false;
@@ -141,8 +193,8 @@ function reconcile(
         if (step !== 'test:gate' && o.corrects !== '') return false;
         const hosted = hostedSteps.includes(step);
         const protectedCase = fresh.includes(step) || handoff.includes(step);
-        const review = step === 'review' || step === 'independent-review';
-        const who = review
+        const reviewerStep = step === 'review' || step === 'independent-review';
+        const who = reviewerStep
           ? b.reviewer
           : hosted
             ? 'ci-runner'
@@ -249,15 +301,16 @@ export function verify(
   b: Bundle,
   approvedDigest?: string,
   storageManifest?: unknown,
-  local?: LocalReview,
+  review?: Review,
 ): Work[] {
   try {
     if (
+      !review ||
       !approvedDigest ||
       createHash('sha256').update(JSON.stringify(b)).digest('hex') !== approvedDigest
     )
       return [...ids];
-    return reconcile(b, storageDigest(storageManifest), local);
+    return reconcile(b, storageDigest(storageManifest), review);
   } catch {
     return [...ids];
   }
@@ -272,20 +325,21 @@ if (import.meta.main) {
   const defaults = initial();
   const args = process.argv.slice(2);
   const local = args.length === 1 && args[0] === '--local-001';
+  const history = args.length === 1 && args[0] === '--history-v1';
   let rows = defaults,
     blocked = [...ids];
   let observations: Observation[] = [];
   try {
     // npm forwards stdin. Require a detached approval; never wait on a pipe.
-    if (args.length && !local) throw Error('unsupported verification scope');
-    const review = readPrivate(0, 1024);
-    const { version, approvedDigest, validUntil, storageManifest, scope, storageInput } = review;
-    const keys = ['version', 'approvedDigest', 'validUntil', 'storageManifest'];
-    if (local) keys.push('scope', 'storageInput');
+    if (args.length && !local && !history) throw Error('unsupported verification scope');
+    const { approvedDigest, validUntil, storageManifest, version, ...fields } = readPrivate(
+      0,
+      1024,
+    );
     if (
-      (local && scope !== 'local-001') ||
-      Object.keys(review).some((key) => !keys.includes(key)) ||
-      version !== 1 ||
+      (local && fields.scope !== 'local-001') ||
+      (history && Object.keys(fields).length !== 0) ||
+      version !== (local || history ? 1 : 2) ||
       !Number.isSafeInteger(validUntil) ||
       validUntil <= Date.now() ||
       !fingerprint(approvedDigest)
@@ -304,7 +358,7 @@ if (import.meta.main) {
         bundle,
         approvedDigest,
         storageManifest,
-        local ? { scope, storageInput } : undefined,
+        local ? fields : history ? { scope: 'history-v1' } : { version, ...fields },
       );
       if (blocked.length < ids.length) {
         rows = bundle.rows;
@@ -319,13 +373,15 @@ if (import.meta.main) {
   console.log(
     local
       ? 'local-001: local development only; CI/hosted pending (DeepSec and prompt reviews required before Preview)'
-      : `Release gate: CI/hosted ${blocked.includes('BASE04') ? 'unverified' : 'verified'}`,
+      : history
+        ? 'history-v1: historical evidence only; no current eligibility'
+        : `Release gate: CI/hosted ${blocked.includes('BASE04') ? 'unverified' : 'verified'}`,
   );
   console.log(
-    `Local verification: ${blocked.length ? 'outstanding' : 'passed'}; simulated evidence excluded; Preview: unverified; Production: unverified`,
+    `${history ? 'Historical' : local ? 'Local' : 'Baseline'} verification: ${blocked.length ? 'outstanding' : 'passed'}; simulated evidence excluded; Preview: unverified; Production: unverified`,
   );
   console.log(
-    'Supported commands: npm ci, npm test; npm run inventory, lint, typecheck, build, start, smoke, worker, references, security; npm run check, npm run test:gate, npm run ci:gate, npm run test:storage -- --case NAME, npm run verify:baseline [-- --local-001]',
+    'Supported commands: npm ci, npm test; npm run inventory, lint, typecheck, build, start, smoke, worker, references, security; npm run check, npm run test:gate, npm run ci:gate, npm run test:storage -- --case NAME, npm run verify:baseline [-- --local-001 | --history-v1]',
   );
   for (const row of rows) {
     const remedy =
@@ -348,7 +404,11 @@ if (import.meta.main) {
   }
   report(
     'BASE05',
-    local ? 'verify:baseline --local-001' : 'verify:baseline',
+    local
+      ? 'verify:baseline --local-001'
+      : history
+        ? 'verify:baseline --history-v1'
+        : 'verify:baseline',
     blocked.length ? 2 : 0,
     'owners must supply outstanding independent evidence',
   );
