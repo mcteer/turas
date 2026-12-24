@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { type NativeSummary, type SummaryPins, verifySummary } from './ci-summary.ts';
 import type { Exit } from './command.ts';
 import { digest, fingerprint } from './evidence.ts';
 import { relativePath, revisionPattern } from './ledger.ts';
@@ -59,6 +60,7 @@ function prompts(inventory: Inventory, coverage: Coverage, tracked: boolean) {
     if (
       decision[1] ||
       kind === 'instruction' ||
+      (path.startsWith('agent/') && path.endsWith('.md')) ||
       /(?:^|\/)(?:(?:agents|instructions?|skills?)\.md|templates?\/|[^/]*template[^/]*$)/i.test(
         path,
       )
@@ -93,6 +95,26 @@ export function reviews(
     const bundle = value as Bundle;
     const trust = authority as Approval;
     if (
+      // Version 1 is historical only: never reinterpret a hybrid native record.
+      [trust, bundle, bundle.deepsec, bundle.prompt].some((record) =>
+        [
+          'attempt',
+          'projection',
+          'input',
+          'task',
+          'summary',
+          'controls',
+          'tools',
+          'suites',
+          'withdrawn',
+          'changed',
+          'reference',
+          'issued',
+          'expires',
+        ].some((field) => field in record),
+      ) ||
+      'version' in bundle.deepsec ||
+      'version' in bundle.prompt ||
       trust.version !== 1 ||
       bundle.version !== 1 ||
       !Number.isSafeInteger(now) ||
@@ -144,6 +166,136 @@ export function reviews(
     if (!changed)
       return prompt.status === 'not-applicable' && prompt.evaluation === undefined ? 0 : 2;
     return prompt.status === 'pass' && evaluated(prompt.evaluation) ? 0 : 2;
+  } catch {
+    return 2;
+  }
+}
+
+type NativeBinding = {
+  version: 2;
+  candidate: string;
+  attempt: string;
+  projection: string;
+  policy: string;
+};
+type NativeVerdict = NativeBinding & { issued: number; expires: number; reference: string };
+export type ReviewBundleV2 = NativeBinding & {
+  input: string;
+  task: 'ci:checks';
+  summary?: NativeSummary;
+  deepsec?: NativeVerdict & { issuer: 'vercel-labs-deepsec'; status: 'pass' | 'fail' };
+  prompt?: NativeVerdict & {
+    issuer: 'independent-review';
+    status: 'pass' | 'fail' | 'not-applicable';
+  };
+};
+export type ReviewApprovalV2 = NativeBinding &
+  SummaryPins & {
+    input: string;
+    approvedDigest: string;
+    validUntil: number;
+    withdrawn: readonly string[];
+    changed: boolean;
+  };
+
+const bindingKeys = ['version', 'candidate', 'attempt', 'projection', 'policy'] as const;
+function fields(record: object, required: readonly string[], optional: readonly string[] = []) {
+  return (
+    Object.getPrototypeOf(record) === Object.prototype &&
+    required.every((k) => Object.hasOwn(record, k)) &&
+    Reflect.ownKeys(record).every((k) => {
+      const descriptor = Object.getOwnPropertyDescriptor(record, k);
+      return (
+        typeof k === 'string' &&
+        (required.includes(k) || optional.includes(k)) &&
+        descriptor?.enumerable &&
+        'value' in descriptor
+      );
+    })
+  );
+}
+const time = (n: number) => Number.isSafeInteger(n) && n >= 0;
+
+/** The protected caller authenticates the detached approval and current withdrawal
+ * list. A digest supplied by the candidate itself is never authority. */
+export function reviewsV2(value: unknown, authority: unknown, now: number): Exit {
+  return evaluateV2(value, authority, now, false);
+}
+
+/** A prompt failure alone must never authorize a security repair notification. */
+export function hasSecurityFailure(value: unknown, authority: unknown, now: number): boolean {
+  return evaluateV2(value, authority, now, true) === 1;
+}
+
+function evaluateV2(value: unknown, authority: unknown, now: number, failureOnly: boolean): Exit {
+  try {
+    const bundle = value as ReviewBundleV2;
+    const approval = authority as ReviewApprovalV2;
+    if (
+      !fields(approval, [
+        ...bindingKeys,
+        'input',
+        'controls',
+        'tools',
+        'suites',
+        'approvedDigest',
+        'validUntil',
+        'withdrawn',
+        'changed',
+      ]) ||
+      !fields(bundle, [...bindingKeys, 'input', 'task'], ['summary', 'deepsec', 'prompt']) ||
+      approval.version !== 2 ||
+      !time(now) ||
+      !time(approval.validUntil) ||
+      approval.validUntil <= now ||
+      typeof approval.changed !== 'boolean' ||
+      ![
+        approval.candidate,
+        approval.attempt,
+        approval.projection,
+        approval.policy,
+        approval.input,
+        approval.controls,
+      ].every(fingerprint) ||
+      !Array.isArray(approval.withdrawn) ||
+      !Array.from(approval.withdrawn).every(fingerprint) ||
+      new Set(approval.withdrawn).size !== approval.withdrawn.length ||
+      !bindingKeys.every((k) => bundle[k] === approval[k]) ||
+      bundle.input !== approval.input ||
+      bundle.task !== 'ci:checks' ||
+      approval.approvedDigest !== hash(bundle)
+    )
+      return 2;
+
+    function decision(kind: 'deepsec' | 'prompt'): Exit {
+      const proof = bundle[kind];
+      if (
+        !proof ||
+        !fields(proof, [...bindingKeys, 'issued', 'expires', 'reference', 'issuer', 'status']) ||
+        !bindingKeys.every((k) => proof[k] === approval[k]) ||
+        proof.issuer !== (kind === 'deepsec' ? 'vercel-labs-deepsec' : 'independent-review') ||
+        !time(proof.issued) ||
+        proof.issued > now ||
+        !time(proof.expires) ||
+        proof.expires <= now ||
+        !fingerprint(proof.reference) ||
+        approval.withdrawn.includes(proof.reference)
+      )
+        return 2;
+      if (proof.status === 'fail') return 1;
+      const expected = kind === 'prompt' && !approval.changed ? 'not-applicable' : 'pass';
+      return proof.status === expected ? 0 : 2;
+    }
+    // Evaluate independent adverse evidence even when the other decision or
+    // terminal CI observation is unavailable. Passing always requires all three.
+    const scan = decision('deepsec');
+    if (failureOnly) return scan === 1 ? 1 : 2;
+    const prompt = decision('prompt');
+    if (scan === 1 || prompt === 1) return 1;
+    if (scan !== 0 || prompt !== 0 || bundle.deepsec?.reference === bundle.prompt?.reference)
+      return 2;
+    verifySummary(bundle.summary, approval);
+    return 0;
   } catch {
     return 2;
   }
