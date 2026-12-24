@@ -23,6 +23,7 @@
     "security": "node scripts/baseline/security.ts",
     "check": "node scripts/baseline/check.ts",
     "test:gate": "node scripts/baseline/gate.ts",
+    "ci:checks": "/bin/bash scripts/baseline/ci-dependencies.sh --supervise",
     "ci:gate": "node scripts/baseline/ci-gate.ts"
   },
   "dependencies": {
