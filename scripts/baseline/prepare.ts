@@ -10,15 +10,45 @@ const required = [
   'biome.json',
   'tsconfig.json',
 ];
-const roots = ['src', 'tests', 'scripts'];
+const roots = ['src', 'tests', 'scripts', 'agent'];
+function sourcePart(name: string) {
+  return (
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name) &&
+    !name.endsWith('.') &&
+    !/\.(pem|key|p12|pfx)$/i.test(name) &&
+    !/^(credentials?|secrets?|tokens?|id_rsa|id_ed25519)(\.|$)/i.test(name) &&
+    !/^(design-references|private|specs|docs|dist|build|coverage|node_modules|test-results|playwright-report|input\.sha256)$/i.test(
+      name,
+    )
+  );
+}
+
 // The full-source review and the staged package must project the same files.
 export function buildInput(path: string) {
+  if (!path.split('/').every(sourcePart) || /^src\/agent\//i.test(path)) return false;
+  if (path.startsWith('agent/')) return /\.(md|ts)$/.test(path);
   return (
     required.includes(path) ||
     path === 'turbo.json' ||
     /^(src|tests|scripts)\/.+\.tsx?$/.test(path) ||
     path === 'tests/integration/migrations/001-baseline.sql' ||
     path === 'tests/integration/migrations/002-customer.sql'
+  );
+}
+export const setupInputs = Object.freeze([
+  'vercel.json',
+  'scripts/baseline/ci-bootstrap.sh',
+  'scripts/baseline/ci-dependencies.sh',
+]);
+// Keep the publisher and the hosted launcher on one public path contract.
+export function publicInput(path: string) {
+  return (
+    path === '.gitignore' ||
+    (path.split('/').every(sourcePart) &&
+      (buildInput(path) ||
+        setupInputs.includes(path) ||
+        /^ops\/(review|orbstack)\/.+\.(ts|py|sh)$/.test(path) ||
+        /^ops\/review\/(package(-lock)?\.json|evaluation\/requirements\.lock)$/.test(path)))
   );
 }
 // Only post-install checks may ignore generated roots. Initial admission always
@@ -32,6 +62,8 @@ export function sourceEntries(root: string, installed = false) {
       if (relative && !roots.includes(relative.split('/')[0])) throw Error('unexpected directory');
       const files = readdirSync(path);
       if (!files.length) throw Error('empty directory');
+      if (new Set(files.map((name) => name.toLowerCase())).size !== files.length)
+        throw Error('aliased input');
       for (const name of files) {
         if (
           installed &&
@@ -47,11 +79,7 @@ export function sourceEntries(root: string, installed = false) {
             throw Error('unexpected output');
           continue;
         }
-        if (
-          !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name) ||
-          /^(credentials?|secrets?|tokens?)(\.|$)/i.test(name)
-        )
-          throw Error('unapproved path');
+        if (!sourcePart(name)) throw Error('unapproved path');
         walk(relative ? `${relative}/${name}` : name);
       }
       return;
