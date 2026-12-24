@@ -275,7 +275,16 @@ export function gateway({ apiKey, fetch }: Ports) {
               toolChoice: 'none',
               output: req.kind === 'judge' ? Output.object({ schema: answer }) : Output.text(),
               providerOptions: {
-                gateway: { only: [provider], zeroDataRetention: true, sessionAffinity: false },
+                gateway: {
+                  only: [provider],
+                  zeroDataRetention: true,
+                  sessionAffinity: false,
+                  // Prompt caching is opt-in; 'auto' lets the Gateway apply each
+                  // provider's strategy (explicit markers for Anthropic/Bedrock
+                  // Kimi/GLM/Ergo, implicit for DeepSeek/Google). Repeated judge
+                  // rubric/system prefixes then bill at the cache-read rate.
+                  caching: 'auto',
+                },
                 ...(provider === 'openai' ? { openai: { store: false } } : {}),
               },
               onWarning: () => {

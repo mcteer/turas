@@ -133,7 +133,12 @@ test('the pinned SDK sends the exact model and reflection prompts once, not tool
       { role: 'user', content: [{ type: 'text', text: model.user }] },
     ]);
     assert.deepEqual(body.providerOptions, {
-      gateway: { only: ['openai'], zeroDataRetention: true, sessionAffinity: false },
+      gateway: {
+        only: ['openai'],
+        zeroDataRetention: true,
+        sessionAffinity: false,
+        caching: 'auto',
+      },
       openai: { store: false },
     });
     assert.equal(body.tools, undefined);
@@ -155,6 +160,7 @@ test('each authorized judge returns one closed answer before the separate genera
       only: [route.provider],
       zeroDataRetention: true,
       sessionAffinity: false,
+      caching: 'auto',
     });
     assert.equal(body.tools, undefined);
     assert.deepEqual(body.toolChoice, { type: 'none' });
