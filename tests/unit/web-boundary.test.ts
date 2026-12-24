@@ -50,3 +50,29 @@ test('empty App Router accepts only reviewed web entry points and type dependenc
   put('src/app/route.ts', 'export function GET(){}');
   assert.throws(() => verifyWeb(root));
 });
+
+test('eve has one root outside Next, with no runtime or type edge into the web graph', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'web-eve-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const path of ['src/app', 'agent/skills/example'])
+    mkdirSync(join(root, path), { recursive: true });
+  for (const file of ['src/app/layout.tsx', 'src/app/page.tsx', 'next.config.ts'])
+    writeFileSync(join(root, file), 'export default {}');
+  writeFileSync(join(root, 'agent/instructions.md'), 'Synthetic only.');
+  writeFileSync(join(root, 'agent/skills/example/SKILL.md'), 'Synthetic skill.');
+  verifyWeb(root);
+  for (const edge of [
+    "import '../../agent/tools/x'",
+    "import type { X } from '../../agent/tools/x'",
+    "import 'eve'",
+  ]) {
+    writeFileSync(join(root, 'src/app/page.tsx'), edge);
+    assert.throws(() => verifyWeb(root));
+  }
+  writeFileSync(join(root, 'src/app/page.tsx'), 'export default {}');
+  mkdirSync(join(root, 'src/agent'));
+  assert.throws(() => verifyWeb(root));
+  rmSync(join(root, 'src/agent'), { recursive: true });
+  writeFileSync(join(root, 'agent/package.json'), '{}');
+  assert.throws(() => verifyWeb(root));
+});

@@ -1,0 +1,8 @@
+{
+  "ci": {
+    "bootstrapping": {
+      "installCommand": "bash scripts/baseline/ci-bootstrap.sh",
+      "installEnv": {}
+    }
+  }
+}
