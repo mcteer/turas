@@ -87,7 +87,11 @@ export async function requestChecks(projection: string, p: Port) {
   const challenge = randomBytes(32).toString('hex');
   p.signal.throwIfAborted();
   p.emit(`TURAS_CI_REQUEST_V1 ${challenge} ${projection}`);
-  for (let i = 0; i < 24; i++) {
+  // The protected host answers after a full managed run (prepare + verify),
+  // whose budget is the approved plan timeout (at most 30 minutes by contract).
+  // Poll past that budget so a slow but valid answer is never abandoned; the
+  // launcher cap below stays above the plan timeout for the same reason.
+  for (let i = 0; i < 57; i++) {
     if (i) await p.pause();
     let result: { target: ReturnType<typeof route>; digest: string; exit: number } | undefined;
     for (const target of routes) {
@@ -134,7 +138,7 @@ async function read(path: string, signal: AbortSignal) {
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
 }
 if (import.meta.main) {
-  const signal = AbortSignal.timeout(785000);
+  const signal = AbortSignal.timeout(1860000);
   try {
     assert.equal(process.versions.node, '24.24.0');
     assert.equal(process.argv.length, 2);
