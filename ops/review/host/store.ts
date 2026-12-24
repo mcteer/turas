@@ -8,11 +8,7 @@
  * every load revalidates shape and permissions so a substituted file fails
  * closed instead of granting authority.
  */
-import {
-  createPrivateKey,
-  type KeyObject,
-  generateKeyPairSync,
-} from 'node:crypto';
+import { createPrivateKey, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import {
   closeSync,
   constants,
@@ -20,8 +16,8 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   writeFileSync,
 } from 'node:fs';
@@ -91,7 +87,8 @@ function readPrivate(path: string): string {
 function writePrivate(path: string, data: string) {
   writeFileSync(path, data, { mode: 0o600, flush: true });
   const st = lstatSync(path);
-  if (st.nlink !== 1 || (st.mode & 0o7777) !== 0o600) throw Error(`host store write invalid: ${path}`);
+  if (st.nlink !== 1 || (st.mode & 0o7777) !== 0o600)
+    throw Error(`host store write invalid: ${path}`);
 }
 function json(value: unknown): unknown {
   const parsed = JSON.parse(value as string);
@@ -109,6 +106,7 @@ export type HostStore = {
   listRefs(): RefEntry[];
   findRef(ref: string): RefEntry | null;
   addRef(entry: RefEntry): void;
+  rebindRef(ref: string, head: string): void;
   saveEvidence(challenge: string, body: unknown): void;
   loadEvidence(challenge: string): unknown | null;
 };
@@ -188,9 +186,27 @@ export function ensureStore(root: string): HostStore {
         throw Error(`ref or head already registered: ${entry.ref}`);
       writePrivate(refsPath, JSON.stringify({ version: 1, refs: [...refs, entry] }));
     },
+    /** Move a registered managed lane to a new candidate head. The lane,
+     * writer, and registration time persist; the head uniqueness invariant of
+     * addRef applies, so a head can never be claimed by two lanes. */
+    rebindRef(ref: string, head: string): void {
+      if (!/^refs\/heads\/ci\/managed\/[0-9a-f]{64}$/.test(ref)) throw Error('ref invalid');
+      if (!/^[0-9a-f]{40}$/.test(head)) throw Error('head invalid');
+      const refs = this.listRefs();
+      const index = refs.findIndex((entry) => entry.ref === ref);
+      if (index < 0) throw Error(`ref not registered: ${ref}`);
+      if (refs.some((entry, i) => i !== index && entry.head === head))
+        throw Error(`head already registered: ${head}`);
+      const next = [...refs];
+      next[index] = { ...refs[index], head };
+      writePrivate(refsPath, JSON.stringify({ version: 1, refs: next }));
+    },
     saveEvidence(challenge: string, body: unknown): void {
       if (!/^[0-9a-f]{64}$/.test(challenge)) throw Error('evidence challenge invalid');
-      writePrivate(join(evidenceDir, `${challenge}.json`), JSON.stringify({ version: 1, challenge, savedAt: Date.now(), body }));
+      writePrivate(
+        join(evidenceDir, `${challenge}.json`),
+        JSON.stringify({ version: 1, challenge, savedAt: Date.now(), body }),
+      );
     },
     loadEvidence(challenge: string): unknown | null {
       if (!/^[0-9a-f]{64}$/.test(challenge)) return null;

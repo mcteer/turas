@@ -10,30 +10,39 @@
  * by `runManagedTask` around the host's `status` ports.
  */
 import { existsSync } from 'node:fs';
+import type { CiApproval, CiPorts } from '../ci.ts';
 import { runManagedTask } from '../main.ts';
-import { type CiApproval, type CiPorts } from '../ci.ts';
-import type { ManagedPorts, ManagedRequest } from '../managed.ts';
+import type { ManagedPorts } from '../managed.ts';
 import type { StatusPorts } from '../managed-status.ts';
 import { initializeRecords, openRecords, preflightId } from '../records.ts';
 import { dispatchBinding } from '../release.ts';
-import { type VercelCredentials, resolveCredentials } from './vercel-auth.ts';
 import { materializePublicTree } from './files.ts';
 import { githubStatusPorts } from './github-status.ts';
 import { SdkTransport } from './sdk-transport.ts';
 import type { HostStore } from './store.ts';
 import type { SandboxTransport } from './transport.ts';
+import { resolveCredentials, type VercelCredentials } from './vercel-auth.ts';
 import { type ManagedContext, managedPorts } from './vercel-ports.ts';
 
 const MAX_GET_BYTES = 4 * 1024 * 1024;
 
 /** Protected, authenticated Vercel provider reads. Never retried, never
- * redirected, byte-capped before parsing; cancellation is honored. */
-export function vercelGet(token: string, fetchImpl: typeof fetch = fetch): CiPorts['get'] {
+ * redirected, byte-capped before parsing; cancellation is honored. Provider
+ * resources are team-scoped: every read carries the owning teamId or the API
+ * answers 404 as if the resource did not exist. */
+export function vercelGet(
+  token: string,
+  teamId: string,
+  fetchImpl: typeof fetch = fetch,
+): CiPorts['get'] {
   return async (path: string, signal: AbortSignal): Promise<unknown> => {
     signal.throwIfAborted();
     if (!path.startsWith('/') || path.startsWith('//') || path.split('/').includes('..'))
       throw Error(`provider path invalid: ${path}`);
-    const response = await fetchImpl(`https://api.vercel.com${path}`, {
+    if (!/^team_[\w-]{1,128}$/.test(teamId)) throw Error(`provider team invalid: ${teamId}`);
+    const url = new URL(`https://api.vercel.com${path}`);
+    url.searchParams.set('teamId', teamId);
+    const response = await fetchImpl(url.toString(), {
       redirect: 'error',
       signal,
       headers: {
@@ -142,7 +151,7 @@ export async function runHostDriver(deps: HostDriverDeps): Promise<HostDriverRes
         return null;
       return stored;
     },
-    get: vercelGet(credentials.token, deps.fetchImpl),
+    get: vercelGet(credentials.token, credentials.teamId, deps.fetchImpl),
     status,
   };
 

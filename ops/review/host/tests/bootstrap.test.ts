@@ -1,8 +1,8 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { bootstrapManagedRef } from '../bootstrap.ts';
 import { FIXED_NOW, makeStore } from './host-fixture.ts';
@@ -106,6 +106,56 @@ test('a second bootstrap is idempotent and reuses the key', async (t) => {
   assert.equal(first.ref, second.ref);
   assert.equal(second.created, false);
   assert.equal(second.pushed, false);
+});
+
+test('rebind moves the lane to a new head, preserving writer and registration', async (t) => {
+  const repos = makeRepos(t);
+  const store = makeStore(t);
+  const out = await bootstrapManagedRef({
+    store,
+    repository: repos.repo,
+    remote: repos.remote,
+    head: repos.head1,
+    now: () => FIXED_NOW,
+    push: true,
+  });
+  store.rebindRef(out.ref, repos.head2);
+  const entry = store.findRef(out.ref);
+  assert.ok(entry);
+  assert.equal(entry.head, repos.head2);
+  assert.equal(entry.writer, 14141920);
+  assert.equal(entry.createdAt, FIXED_NOW);
+  assert.equal(store.listRefs().length, 1);
+});
+
+test('rebind validates the ref, the head, and head uniqueness', async (t) => {
+  const repos = makeRepos(t);
+  const store = makeStore(t);
+  const out = await bootstrapManagedRef({
+    store,
+    repository: repos.repo,
+    remote: repos.remote,
+    head: repos.head1,
+    now: () => FIXED_NOW,
+    push: true,
+  });
+  await assert.rejects(async () => store.rebindRef('refs/heads/main', repos.head2), /ref invalid/);
+  await assert.rejects(async () => store.rebindRef(out.ref, 'z'.repeat(40)), /head invalid/);
+  await assert.rejects(
+    async () => store.rebindRef(`refs/heads/ci/managed/${'9'.repeat(64)}`, repos.head2),
+    /ref not registered/,
+  );
+  store.addRef({
+    ref: `refs/heads/ci/managed/${'8'.repeat(64)}`,
+    head: 'a'.repeat(40),
+    writer: 14141920,
+    createdAt: FIXED_NOW,
+  });
+  await assert.rejects(
+    async () => store.rebindRef(out.ref, 'a'.repeat(40)),
+    /head already registered/,
+  );
+  assert.equal(store.findRef(out.ref)?.head, repos.head1);
 });
 
 test('a pinned ref rejects a different head', async (t) => {

@@ -19,6 +19,7 @@ const run = promisify(execFile);
 
 const USAGE = `usage:
   cli.ts bootstrap --store <dir> --repository <path> --head <40hex> [--push] [--remote <name>]
+  cli.ts bind --store <dir> --ref <refs/heads/ci/managed/64hex> --head <40hex>
   cli.ts issue --store <dir> --request <file.json>
   cli.ts run --store <dir> --repository <path> --cwd <path>
 `;
@@ -50,24 +51,28 @@ const fingerprint = (s: unknown) => typeof s === 'string' && /^[0-9a-f]{64}$/.te
 function validateRequest(request: unknown): void {
   if (typeof request !== 'object' || request === null) throw Error('request invalid');
   const { approved, plan, challenge, requestedAt, operation } = request as Record<string, unknown>;
-  if (!fingerprint(challenge) || !fingerprint(operation)) throw Error('request fingerprints invalid');
+  if (!fingerprint(challenge) || !fingerprint(operation))
+    throw Error('request fingerprints invalid');
   if (!Number.isSafeInteger(requestedAt)) throw Error('request requestedAt invalid');
   const approval = approved as Record<string, unknown> | undefined;
   const candidate = approval?.candidate as Record<string, unknown> | undefined;
   if (!approval || !candidate) throw Error('request approval invalid');
-  if (!/^refs\/heads\/ci\/managed\/[0-9a-f]{64}$/.test(String(approval.ref))) throw Error('approval ref invalid');
+  if (!/^refs\/heads\/ci\/managed\/[0-9a-f]{64}$/.test(String(approval.ref)))
+    throw Error('approval ref invalid');
   if (candidate.repository !== 'mcteer/turas') throw Error('approval repository invalid');
   if (!/^[0-9a-f]{40}$/.test(String(candidate.head))) throw Error('approval head invalid');
   for (const name of ['issued', 'expires', 'attempt']) {
     if (!Number.isSafeInteger(approval[name])) throw Error(`approval ${name} invalid`);
   }
   for (const name of ['qualification', 'controls', 'invocationId', 'teamId']) {
-    if (typeof approval[name] !== 'string' || !approval[name]) throw Error(`approval ${name} invalid`);
+    if (typeof approval[name] !== 'string' || !approval[name])
+      throw Error(`approval ${name} invalid`);
   }
   const managedPlan = plan as Record<string, unknown> | undefined;
   if (!managedPlan) throw Error('plan invalid');
   for (const name of ['reference', 'projectId', 'image', 'writer']) {
-    if (typeof managedPlan[name] !== 'string' || !managedPlan[name]) throw Error(`plan ${name} invalid`);
+    if (typeof managedPlan[name] !== 'string' || !managedPlan[name])
+      throw Error(`plan ${name} invalid`);
   }
   if (!Array.isArray(managedPlan.allow) || !managedPlan.allow.every((d) => typeof d === 'string'))
     throw Error('plan allow invalid');
@@ -85,11 +90,20 @@ async function main(argv: string[]): Promise<number> {
       store,
       repository: value(options, 'repository'),
       head: value(options, 'head'),
-      remote: typeof options.get('remote') === 'string' ? (options.get('remote') as string) : 'origin',
+      remote:
+        typeof options.get('remote') === 'string' ? (options.get('remote') as string) : 'origin',
       push: options.get('push') === true,
       now,
     });
     console.log(JSON.stringify(out));
+    return 0;
+  }
+  if (command === 'bind') {
+    // Move the managed lane to a new candidate head after an authorized push.
+    store.rebindRef(value(options, 'ref'), value(options, 'head'));
+    console.log(
+      JSON.stringify({ ok: true, ref: value(options, 'ref'), head: value(options, 'head') }),
+    );
     return 0;
   }
   if (command === 'issue') {
