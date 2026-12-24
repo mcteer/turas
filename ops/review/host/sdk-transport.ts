@@ -36,7 +36,13 @@ export class SdkTransport implements SandboxTransport {
 
   async #raw(path: string, signal: AbortSignal): Promise<unknown> {
     signal.throwIfAborted();
-    const response = await fetch(`${API}${path}`, {
+    // Sandbox resources are team-scoped like every other Vercel CI resource:
+    // without the owning teamId the API answers 404, which this reader maps
+    // to "absent" and would silently corrupt creation observations.
+    const url = new URL(`${API}${path}`);
+    if (path.startsWith('/v2/sandboxes'))
+      url.searchParams.set('teamId', this.#credentials.teamId);
+    const response = await fetch(url.toString(), {
       method: 'GET',
       redirect: 'error',
       signal,

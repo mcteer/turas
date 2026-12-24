@@ -103,7 +103,9 @@ export async function runHostDriver(deps: HostDriverDeps): Promise<HostDriverRes
   const ci = approved as CiApproval;
   const candidate = ci.candidate;
   if (candidate.repository !== 'mcteer/turas') throw Error('host driver: repository mismatch');
-  const signal = AbortSignal.timeout(deps.timeoutMs ?? 780_000);
+  // The driver must outlive the whole managed execution: the plan timeout may
+  // be 30 minutes (contract maximum), so the default covers it with margin.
+  const signal = AbortSignal.timeout(deps.timeoutMs ?? 1_900_000);
 
   const credentials = deps.credentials ?? (await resolveCredentials(deps.cwd));
   const materialized = await materializePublicTree(
