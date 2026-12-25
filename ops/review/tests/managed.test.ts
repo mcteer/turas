@@ -37,6 +37,18 @@ test('a first push has no invented PR and requires the original preflight bindin
   s.ports.admission = async () => pin;
   assert.equal((await runManaged(pin, s.ports)).state, 'published');
 });
+test('the managed lane answers an authorized rerun under its own attempt binding', async (t) => {
+  // The quickstart §3.2 repeat re-dispatches the same frozen candidate under a
+  // later attempt number: the lane must bind the preflight identity for every
+  // attempt, exactly like the first push, and settle nothing extra.
+  const s = setup(t, undefined, undefined, 2);
+  const { pr: _, ...candidate } = s.request.approved.candidate;
+  s.request.approved.candidate = candidate;
+  assert.equal((await s.run()).state, 'published');
+  const db = s.reopen();
+  assert.equal(db.effect(attemptId(s.request.approved), 'managed')?.state, 'confirmed');
+  assert.equal(db.effect(s.operation, 'native')?.state, 'uncertain');
+});
 test('deny withdrawn, mismatched, cancelled or expired dispatch before creation', async (t) => {
   for (const change of [
     'withdraw',

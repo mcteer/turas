@@ -117,6 +117,49 @@ test('live admission rejects completion, cancellation, retries, result injection
   );
 });
 
+test('managed-lane revalidation admits the authorized rerun against completed predecessors', async () => {
+  const f = fixture(2);
+  const messages = f.messages();
+  f.messages = () => [messages[0]];
+  // Only the current attempt is in flight; the completed predecessor stays
+  // terminal so the gap-free history check can bind the rerun to attempt 2.
+  const current = f.history.at(-1);
+  assert.ok(current);
+  current.status = 'jobs_on_hive_dispatched';
+  Reflect.deleteProperty(current, 'completed');
+  Reflect.deleteProperty(current, 'runConclusion');
+  f.invocation.status = 'jobs_on_hive_dispatched';
+  Reflect.deleteProperty(f.invocation, 'completed');
+  Reflect.deleteProperty(f.invocation, 'runConclusion');
+  for (const run of [f.job.run, f.task.run]) Reflect.deleteProperty(run, 'completed');
+  const { pr: _, ...candidate } = f.approved.candidate;
+  f.approved.candidate = candidate;
+  const ports = { now: () => f.now, get: async (path: string) => structuredClone(f.read(path)) };
+  assert.deepEqual(await activeManagedRequest(f.approved, ports, new AbortController().signal), {
+    challenge: f.receipt.challenge,
+    requestedAt: epoch + 5001,
+  });
+  // The predecessor must stay terminal: a predecessor still in flight rejects,
+  // proving history() — not the removed first-attempt gate — does the work.
+  const g = fixture(2);
+  const gMessages = g.messages();
+  g.messages = () => [gMessages[0]];
+  const predecessor = g.history[0];
+  assert.ok(predecessor);
+  predecessor.status = 'jobs_on_hive_dispatched';
+  Reflect.deleteProperty(predecessor, 'completed');
+  Reflect.deleteProperty(predecessor, 'runConclusion');
+  g.invocation.status = 'jobs_on_hive_dispatched';
+  Reflect.deleteProperty(g.invocation, 'completed');
+  Reflect.deleteProperty(g.invocation, 'runConclusion');
+  for (const run of [g.job.run, g.task.run]) Reflect.deleteProperty(run, 'completed');
+  const { pr: _g, ...gCandidate } = g.approved.candidate;
+  g.approved.candidate = gCandidate;
+  await assert.rejects(
+    activeManagedRequest(g.approved, { now: () => g.now, get: async (path) => structuredClone(g.read(path)) }, new AbortController().signal),
+  );
+});
+
 test('admission never relays raw transport errors', async () => {
   const { f, read } = activeFixture();
   f.read = () => {

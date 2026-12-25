@@ -10,14 +10,14 @@ import { dispatchBinding } from '../release.ts';
 import { epoch, fixture } from './ci-fixture.ts';
 
 const hash = (b: string | Uint8Array) => createHash('sha256').update(b).digest('hex');
-export function managedFixture(t: TestContext, ref?: string, omit?: string) {
+export function managedFixture(t: TestContext, ref?: string, omit?: string, attempt = 1) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'managed-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ledger = join(root, 'ledger'),
     anchor = join(root, 'checkpoint');
   initializeRecords(ledger, anchor);
   const reopen = () => openRecords(ledger, anchor);
-  const f = fixture();
+  const f = fixture(attempt);
   const { approved, receipt, provider } = f;
   if (ref !== undefined) approved.candidate.repository = 'mcteer/turas';
   const plan = f.boundary.plan;

@@ -645,8 +645,10 @@ export async function activeManagedRequest(
     const pin = structuredClone(approved);
     if ('pr' in pin.candidate) candidateId(pin.candidate);
     else {
+      // Every managed-lane attempt revalidates against the provider's gap-free
+      // attempt history; history() binds the grant to its current attempt, so
+      // an authorized native rerun is admitted exactly like the first dispatch.
       preflightId(pin.candidate);
-      check(pin.attempt === 1);
     }
     checkDispatch(pin);
     check(/^refs\/heads\/ci\/managed\/[0-9a-f]{64}$/.test(pin.ref));

@@ -102,7 +102,10 @@ function identity({ approved, operation, plan, challenge, requestedAt }: Managed
   const bindings: string[] = [];
   if ('pr' in candidate)
     bindings.push(dispatchBinding({ ...approved, candidate }, candidateId(candidate)));
-  if (approved.attempt === 1) {
+  // The managed lane binds the preflight identity on every attempt (the
+  // candidate is identical across a native rerun, and the binding carries the
+  // attempt number); the PR lane keeps its original first-attempt binding.
+  if (!('pr' in candidate) || approved.attempt === 1) {
     const { pr: __, ...first } = 'pr' in candidate ? candidate : { ...candidate, pr: undefined };
     bindings.push(dispatchBinding({ ...pin, candidate: first }, preflightId(first)));
   }
