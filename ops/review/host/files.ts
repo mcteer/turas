@@ -8,7 +8,7 @@
  * collected as bytes for upload. The temporary tree never leaves the host.
  */
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,7 +32,9 @@ function run(args: string[], cwd: string | undefined, signal: AbortSignal): Prom
     child.on('error', rejectPromise);
     child.on('close', (code) => {
       signal.removeEventListener('abort', abort);
-      code === 0 ? resolvePromise() : rejectPromise(Error(`git ${args[0]} failed: ${failure.slice(0, 400)}`));
+      code === 0
+        ? resolvePromise()
+        : rejectPromise(Error(`git ${args[0]} failed: ${failure.slice(0, 400)}`));
     });
   });
 }
@@ -56,7 +58,8 @@ function collect(root: string): GuestFile[] {
         continue;
       }
       if (st.isDirectory()) {
-        if (!topLevel.has(path.split('/')[0])) throw Error(`unexpected top-level directory: ${path}`);
+        if (!topLevel.has(path.split('/')[0]))
+          throw Error(`unexpected top-level directory: ${path}`);
         walk(path);
         continue;
       }
@@ -85,7 +88,14 @@ export async function materializePublicTree(
 ): Promise<Materialized> {
   if (!/^[0-9a-f]{40}$/.test(head)) throw Error('head invalid');
   await run(['-C', repository, 'cat-file', '-e', `${head}^{commit}`], undefined, signal);
-  const root = join(realpathSync(tmpdir()), `turas-host-${createHash('sha256').update(head).digest('hex').slice(0, 16)}`);
+  // The head-keyed name is diagnostic only — the tree is always re-extracted
+  // (entry and finally both remove the root) — so the random suffix costs
+  // nothing and keeps concurrent materializations of the same head from
+  // deleting each other's tree mid-extraction.
+  const root = join(
+    realpathSync(tmpdir()),
+    `turas-host-${createHash('sha256').update(head).digest('hex').slice(0, 16)}-${randomBytes(6).toString('hex')}`,
+  );
   rmSync(root, { recursive: true, force: true });
   mkdirSync(root, { recursive: true, mode: 0o700 });
   try {
@@ -93,7 +103,12 @@ export async function materializePublicTree(
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const extract = spawn('tar', ['-x', '-C', root], { stdio: ['pipe', 'ignore', 'pipe'] });
-    archive.stdout!.pipe(extract.stdin!);
+    // Spawned children always carry these pipes; narrow once so the stream
+    // wiring below is assertion-free.
+    const archiveOut = archive.stdout;
+    const extractIn = extract.stdin;
+    if (!archiveOut || !extractIn) throw Error('archive pipes unavailable');
+    archiveOut.pipe(extractIn);
     // Both ends must exit before the tree is inspected: resolving on the
     // archive alone races the still-writing extractor.
     const exited = (child: ReturnType<typeof spawn>, label: string) =>
@@ -109,7 +124,7 @@ export async function materializePublicTree(
       extract.kill('SIGKILL');
     };
     signal.addEventListener('abort', abort, { once: true });
-    extract.stdin!.on('error', () => {});
+    extractIn.on('error', () => {});
     await closed;
     signal.removeEventListener('abort', abort);
     signal.throwIfAborted();
