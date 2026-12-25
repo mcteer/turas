@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 
+# Private design sources are never part of the public code export.
+/design-references/
+
 .DS_Store
 
 # Generated application, dependency and test artifacts
@@ -17,3 +20,25 @@ playwright-report/
 next-env.d.ts
 *.tsbuildinfo
 *.log
+
+# Local operator and editor artifacts
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/
+.vercel
+.env*
+
+# Agent/harness state: outside the guest public-export contract
+# (scripts/baseline/ci-setup.ts inventoryForCi walks only the product tree).
+/.agents/
+/.specify/
+/AGENTS.md
+/turas-rebuild-roadmap.md
+/specs/

@@ -9,6 +9,12 @@ export function verifyWeb(root: string) {
   const fail = () => {
     throw Error('unexpected entry or runtime dependency in baseline web graph');
   };
+  // Eve discovers the package root. A nested package changes discovery and
+  // resolution independently of the inspected Next entry points.
+  if (readdirSync(root).includes('agent')) {
+    const agent = join(root, 'agent');
+    if (!lstatSync(agent).isDirectory() || readdirSync(agent).includes('package.json')) fail();
+  }
   // Next also discovers Pages Router, proxy and instrumentation files outside app/.
   if (
     !lstatSync(src).isDirectory() ||

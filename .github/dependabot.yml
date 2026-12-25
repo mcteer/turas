@@ -1,0 +1,16 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - /
+      - /ops/review
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    # Leave majors ungrouped. Security proposals use GitHub's separate setting.
+    groups:
+      routine:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
