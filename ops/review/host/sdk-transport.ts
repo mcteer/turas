@@ -17,6 +17,7 @@ import type {
   SandboxTransport,
   SessionObservation,
 } from './transport.ts';
+import { isDenyAllPolicy } from './transport.ts';
 import type { VercelCredentials } from './vercel-auth.ts';
 
 const API = 'https://api.vercel.com';
@@ -87,8 +88,17 @@ export class SdkTransport implements SandboxTransport {
     if (value === null) return null;
     const session = value.session;
     if (!session || typeof session.id !== 'string') fail(`session observation for ${name}`);
+    // The provider splits one observation across two records: identity and
+    // resource fields (name, image, persistent) live on the sandbox record;
+    // the session record carries the runtime fields. Flatten both so the
+    // SessionObservation contract holds. Missing fields stay undefined and
+    // fail closed at the port layer instead of passing silently.
+    const sandbox = value.sandbox;
     return {
       ...session,
+      name: sandbox?.name ?? session.sourceSandboxName,
+      image: sandbox?.image,
+      persistent: sandbox?.persistent,
       resumed: value.resumed,
     } as SessionObservation & { resumed: boolean };
   }
@@ -140,7 +150,10 @@ export class SdkTransport implements SandboxTransport {
     await session.mkDir('/opt/turas', { signal });
     await session.writeFiles(
       files.map(({ path, content }) => ({
-        path,
+        // The provider resolves relative paths under the session cwd
+        // (/vercel); the guest contract pins the tree at /opt/turas, so
+        // every upload path is made absolute against that root.
+        path: path.startsWith('/') ? path : `/opt/turas/${path}`,
         content: Buffer.from(content),
         // The port contract carries bytes only; shell scripts keep the
         // executable convention, everything else is a regular file.
@@ -207,8 +220,16 @@ export class SdkTransport implements SandboxTransport {
     const session = sandbox.currentSession();
     if (session.sessionId !== sessionId) fail('deny session mismatch');
     await session.update({ networkPolicy: 'deny-all' }, { signal });
-    const observed = await this.#session(name, signal);
-    if (observed?.networkPolicy !== 'deny-all') fail('deny-all not observed');
+    // The switch propagates asynchronously; confirm it through fresh
+    // authenticated reads until observed, bounded so a stuck switch fails.
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      signal.throwIfAborted();
+      const observed = await this.#session(name, signal);
+      if (isDenyAllPolicy(observed?.networkPolicy)) return;
+      if (Date.now() >= deadline) fail('deny-all not observed');
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
   }
 
   async observe(name: string, signal: AbortSignal) {

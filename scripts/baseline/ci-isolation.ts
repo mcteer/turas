@@ -242,10 +242,16 @@ function verifyMounts(base: string) {
     sameObject(fs.statSync(`${base}/root${target}`), fs.lstatSync(source));
   }
   // An extra nested mount could shadow approved bytes or expose guest sockets
-  // even when its parent is read-only. Only bwrap's minimal --dev remains.
+  // even when its parent is read-only. Only bwrap's minimal --dev remains,
+  // plus the provider-injected proxy CA certificate: read-only public key
+  // material that neither shadows approved bytes nor exposes guest sockets.
   for (const row of rows) {
-    if (!observed.has(row[4]))
-      assert.match(row[4], /^\/dev(?:\/(?:pts|null|full|random|urandom|zero|tty))?$/);
+    if (observed.has(row[4])) continue;
+    if (row[4] === '/usr/local/share/ca-certificates/vercel-proxy-ca.crt') {
+      assert.equal(row[5].split(',')[0], 'ro');
+      continue;
+    }
+    assert.match(row[4], /^\/dev(?:\/(?:pts|null|full|random|urandom|zero|tty))?$/);
   }
 }
 

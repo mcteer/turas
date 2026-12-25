@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import type { ManagedEvidence, ManagedPlan, ManagedReceipt } from '../ci.ts';
 import type { ManagedPorts } from '../managed.ts';
 import type { SandboxTransport } from './transport.ts';
+import { isDenyAllPolicy } from './transport.ts';
 
 const sha = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const JOB_DEFINITION_ID = 'jobd1_Turborepo';
@@ -121,8 +122,7 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
     for (const row of rows) {
       const hit = recorded.get(row.id);
       if (!hit) {
-        if (row.name !== 'tar')
-          throw Error(`unrecorded provider command ${row.id} (${row.name})`);
+        if (row.name !== 'tar') throw Error(`unrecorded provider command ${row.id} (${row.name})`);
         continue;
       }
       if (row.exitCode !== null && row.exitCode !== hit.exitCode)
@@ -136,7 +136,7 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
   function policyOf(session: { networkPolicy: unknown }, denied: boolean) {
     const value = session.networkPolicy;
     if (denied) {
-      if (value !== 'deny-all') throw Error('deny-all not echoed');
+      if (!isDenyAllPolicy(value)) throw Error('deny-all not echoed');
       return { mode: 'deny-all' } as const;
     }
     const echo = value as { mode?: unknown; allowedDomains?: unknown } | null;
@@ -232,7 +232,13 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
       if (s.observation && JSON.stringify(s.observation.policy) !== JSON.stringify(policy))
         throw Error('policy regression');
       if (!s.observation)
-        s.observation = { policy: policyOf(session, false), snapshots: [], mounts: [], ports: [], credentials: [] };
+        s.observation = {
+          policy: policyOf(session, false),
+          snapshots: [],
+          mounts: [],
+          ports: [],
+          credentials: [],
+        };
       return {
         name,
         id: sessionId,
@@ -264,8 +270,7 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
       }
       if (s.stoppedAt === null) {
         const observed = await deps.transport.observe(name, signal);
-        if (!observed.removed && observed.session)
-          s.stoppedAt = observed.session.stoppedAt ?? null;
+        if (!observed.removed && observed.session) s.stoppedAt = observed.session.stoppedAt ?? null;
         if (s.stoppedAt === null) throw Error('stop not observed');
       }
       await deps.transport.remove(name, signal);
@@ -279,7 +284,12 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
     async readback(name) {
       const s = current();
       if (name !== s.name || !s.sessionId) throw Error('readback precondition');
-      if (s.removedAt === null || s.stoppedAt === null || s.denyAt === null || s.transferredAt === null)
+      if (
+        s.removedAt === null ||
+        s.stoppedAt === null ||
+        s.denyAt === null ||
+        s.transferredAt === null
+      )
         throw Error('observations incomplete');
       if (s.commands.length !== 2) throw Error('command count');
       const [prepare, verify] = s.commands;
@@ -294,7 +304,11 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
         context.projection,
         context.controls,
       ];
-      const command = (c: Recorded, stage: string, exit: number): ManagedReceipt['commands'][number] => ({
+      const command = (
+        c: Recorded,
+        stage: string,
+        exit: number,
+      ): ManagedReceipt['commands'][number] => ({
         id: c.id,
         sessionId: s.sessionId!,
         writer: s.writer,

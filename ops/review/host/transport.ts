@@ -79,3 +79,10 @@ export type SandboxTransport = {
   stop(sessionId: string, name: string, signal: AbortSignal): Promise<number>;
   remove(name: string, signal: AbortSignal): Promise<void>;
 };
+
+/** The provider reads a denied network policy back as {mode:'deny-all'}
+ * (custom as {mode:'custom', allowedDomains}); the bare string form is
+ * accepted for completeness. Anything else is not a denial. */
+export function isDenyAllPolicy(value: unknown): boolean {
+  return value === 'deny-all' || (value as { mode?: unknown } | null)?.mode === 'deny-all';
+}
