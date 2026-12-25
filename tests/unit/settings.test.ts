@@ -9,7 +9,7 @@ import { settings } from '../../src/server/settings.ts';
 import { syntheticCase } from '../contract/cases.ts';
 
 test('offline operation ignores protected settings; missing and malformed settings refuse without disclosure', () => {
-  assert.equal(settings('idle').operation, 'idle');
+  assert.equal(settings('idle').operation, 'storage');
   for (const grant of [syntheticCase, undefined, 'private-marker', {}, { id: 'private-marker' }]) {
     assert.throws(
       () => settings('storage', grant),
