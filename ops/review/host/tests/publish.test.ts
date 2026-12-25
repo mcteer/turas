@@ -234,8 +234,13 @@ test('the host retains readback evidence so publish re-authorizes against it', a
   });
   assert.equal(result.state, 'published');
   assert.equal(result.status, 0);
-  // The retained evidence served the publish phase; the driver's terminal
-  // result record remains the store's final body for the challenge.
+  // The retained evidence served the publish phase; the terminal result must
+  // be MERGED into the store body, never replace it, so the readback receipt
+  // evidence survives the run for audit and rehearsal review (D480).
   const retained = store.loadEvidence(challenge);
   assert.ok(retained && typeof retained === 'object', 'evidence missing after the run');
+  const body = retained as Record<string, unknown>;
+  assert.deepEqual(body.plan, request.plan, 'readback plan must survive the terminal save');
+  assert.ok('receipt' in body, 'readback receipt evidence must survive the terminal save');
+  assert.equal((body.result as { state?: string } | undefined)?.state, 'published');
 });

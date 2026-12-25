@@ -162,8 +162,9 @@ export async function runHostDriver(deps: HostDriverDeps): Promise<HostDriverRes
     // Retain the final observation under the challenge before the publish
     // phase re-authorizes against it: github-status authorize() reloads
     // exactly this store entry, and publishReceipt validates it with
-    // verifyManaged before signing. The terminal result record below replaces
-    // the body once the run ends; this copy serves the publication window.
+    // verifyManaged before signing. The terminal result record below is
+    // merged into this body once the run ends; it serves the publication
+    // window and survives afterwards as audit/receipt evidence (D480).
     async readback(name, signal) {
       const evidence = await ports.readback(name, signal);
       deps.store.saveEvidence(challenge, { plan: request.plan, ...evidence });
@@ -194,7 +195,16 @@ export async function runHostDriver(deps: HostDriverDeps): Promise<HostDriverRes
   });
 
   const result = await runManagedTask(request, host, signal);
-  deps.store.saveEvidence(challenge, result);
+  // Merge, never replace: the readback receipt evidence (plan + observation)
+  // must survive the run for audit and rehearsal review (D480). authorize()
+  // already consumed this body during publish, so merging is safe. Runs that
+  // ended before any readback (blocked/failed) keep the terminal result as
+  // the whole body, preserving the pre-fix shape for those paths.
+  const retainedBody = deps.store.loadEvidence(challenge);
+  deps.store.saveEvidence(
+    challenge,
+    retainedBody && typeof retainedBody === 'object' ? { ...retainedBody, result } : result,
+  );
   if (result.state === 'published' && retirementDigest) {
     // Count-only settlement: the attempt consumed its slot; the terminal
     // receipt digest and the independent shutdown observation authenticate
