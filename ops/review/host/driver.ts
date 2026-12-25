@@ -155,6 +155,16 @@ export async function runHostDriver(deps: HostDriverDeps): Promise<HostDriverRes
     },
     get: vercelGet(credentials.token, credentials.teamId, deps.fetchImpl),
     status,
+    // Retain the final observation under the challenge before the publish
+    // phase re-authorizes against it: github-status authorize() reloads
+    // exactly this store entry, and publishReceipt validates it with
+    // verifyManaged before signing. The terminal result record below replaces
+    // the body once the run ends; this copy serves the publication window.
+    async readback(name, signal) {
+      const evidence = await ports.readback(name, signal);
+      deps.store.saveEvidence(challenge, { plan: request.plan, ...evidence });
+      return evidence;
+    },
   };
 
   // Canonical budget reservation (mirrors tests/managed-fixture.ts): one
