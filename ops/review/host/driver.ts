@@ -9,6 +9,7 @@
  * driver never retries a mutation and never publishes; publication is bound
  * by `runManagedTask` around the host's `status` ports.
  */
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import type { CiApproval, CiPorts } from '../ci.ts';
 import { runManagedTask } from '../main.ts';
@@ -134,6 +135,9 @@ export async function runHostDriver(deps: HostDriverDeps): Promise<HostDriverRes
     files: async () => materialized.files,
     now,
   });
+  // Captured from the readback's independent retirement observation during
+  // the run; consumed for count-only settlement after the terminal result.
+  let retirementDigest: string | null = null;
   const host: Omit<ManagedPorts, 'publish'> & Pick<CiPorts, 'get'> & { status: typeof status } = {
     ...ports,
     records,
@@ -163,12 +167,20 @@ export async function runHostDriver(deps: HostDriverDeps): Promise<HostDriverRes
     async readback(name, signal) {
       const evidence = await ports.readback(name, signal);
       deps.store.saveEvidence(challenge, { plan: request.plan, ...evidence });
+      // Retain the independent shutdown observation (session stop/removal)
+      // for count-only settlement of the native reservation.
+      const retirement = evidence.receipt.retirement;
+      if (retirement)
+        retirementDigest = createHash('sha256').update(JSON.stringify(retirement)).digest('hex');
       return evidence;
     },
   };
 
-  // Canonical budget reservation (mirrors tests/managed-fixture.ts): one
-  // native attempt, bound to this dispatch identity, never re-chargeable.
+  // Canonical budget reservation (mirrors tests/managed-fixture.ts): each
+  // native attempt is bound to its dispatch identity and never re-chargeable.
+  // The head scope admits the fresh attempt plus the one authorized native
+  // rerun per quickstart §3.2; an unsettled (uncertain) attempt still
+  // quarantines the head, and a third attempt requires a new head.
   const {
     invocationId: _invocation,
     candidate: { pr: _pr, ...cand },
@@ -177,11 +189,41 @@ export async function runHostDriver(deps: HostDriverDeps): Promise<HostDriverRes
   const binding = dispatchBinding({ ...pin, candidate: cand }, preflightId(cand));
   records.reserveNative(operation, binding, 1, {
     unit: 'attempts',
-    limit: 1,
+    limit: 2,
     scope: `managed.${candidate.head}`,
   });
 
   const result = await runManagedTask(request, host, signal);
   deps.store.saveEvidence(challenge, result);
+  if (result.state === 'published' && retirementDigest) {
+    // Count-only settlement: the attempt consumed its slot; the terminal
+    // receipt digest and the independent shutdown observation authenticate
+    // it, and the context binds the settlement to this dispatch identity.
+    // The dispatch observation record already holds the publication receipt
+    // digest and receipts are globally unique across effects, so the native
+    // settlement charges the terminal result record itself.
+    const terminalReceipt = createHash('sha256').update(JSON.stringify(result)).digest('hex');
+    const context = createHash('sha256')
+      .update(
+        JSON.stringify([
+          operation,
+          challenge,
+          candidate.head,
+          ci.invocationId,
+          ci.attempt,
+          result.digest,
+          result.state,
+          retirementDigest,
+        ]),
+      )
+      .digest('hex');
+    try {
+      records.settleNative(operation, binding, terminalReceipt, null, context, retirementDigest);
+    } catch (error) {
+      // A settlement gap must not invalidate a published run; the head stays
+      // quarantined and the failure is surfaced for reconciliation.
+      console.error('MANAGED_SETTLE_FAIL:', error instanceof Error ? error.message : error);
+    }
+  }
   return result;
 }
