@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fingerprint, type Observation, validate } from '../../../scripts/baseline/evidence.ts';
 import { initial } from '../../../scripts/baseline/ledger.ts';
 import { type Bundle, required, verify } from '../../../scripts/baseline/verify.ts';
+import { type Detached, verifyBaseline } from '../baseline.ts';
 import { candidateId } from '../records.ts';
 import { attemptId } from '../release.ts';
 import { collectHostedEvidence } from './operator.ts';
@@ -63,12 +64,19 @@ export function localEvidence(root: string, pins: Pins) {
   return rows;
 }
 
-/** Stage for independent review only. No approval, publication or replay of external JSON. */
+/** Only the independent signed follow-up can select an already staged bundle. */
 export async function stageBaseline(
   host: Parameters<typeof collectHostedEvidence>[0],
   root: string,
   expected: Pins,
   attestation: { reference: string; expires: number },
+  receipt?: {
+    purpose: 'turas-baseline-verification/v1';
+    stagedDigest: string;
+    attestation: string;
+    detached: Detached;
+  },
+  signal = AbortSignal.timeout(30000),
 ) {
   try {
     const { reference, expires } = attestation;
@@ -92,6 +100,33 @@ export async function stageBaseline(
     assert.equal(decision.revision, pins.revision);
     assert.equal(decision.input, pins.input);
     assert.deepEqual(localEvidence(root, pins), local);
+    signal.throwIfAborted();
+    const prior = receipt === undefined ? reference : receipt.attestation;
+    assert.ok(fingerprint(prior) && host.records.available(prior));
+    const path = join(root, `review-${candidate}-${attempt}-${prior}.json`);
+    let saved: string | undefined;
+    try {
+      saved = readPrivate(path);
+    } catch (error) {
+      if (receipt !== undefined || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    let expiresAt = aggregate.expires;
+    if (saved !== undefined) {
+      // A retry must recover the same digest, not manufacture another run. Only
+      // IDs and timing vary on recollection; every result and reference must match.
+      const staged = JSON.parse(saved);
+      assert.equal(staged.attestation, prior);
+      assert.deepEqual(staged.aggregate.decision, decision);
+      assert.ok(Number.isSafeInteger(staged.aggregate.expires));
+      expiresAt = Math.min(expiresAt, staged.aggregate.expires);
+      const retained: Observation[] = staged.bundle.observations.slice(local.length);
+      assert.equal(retained.length, ci.length);
+      for (const [i, row] of retained.entries()) {
+        const { id, timestamp, elapsed } = row;
+        assert.deepEqual(row, { ...ci[i], id, timestamp, elapsed });
+        ci[i] = row;
+      }
+    }
     const observations = [...local, ...ci];
     const rows = initial();
     for (const row of rows) {
@@ -128,11 +163,41 @@ export async function stageBaseline(
       ),
       [],
     );
-    const path = join(root, `review-${candidate}-${attempt}-${reference}.json`);
-    const bytes = JSON.stringify({ attestation: reference, aggregate, bundle });
-    assert.ok(host.provider.now() < aggregate.expires && unchanged());
-    publishPrivate(path, bytes);
-    return { path, digest };
+    const current = () => {
+      signal.throwIfAborted();
+      assert.ok(host.provider.now() < expiresAt && unchanged());
+      assert.ok(host.records.available(prior) && host.records.available(digest));
+      if (saved !== undefined) assert.ok(readPrivate(path) === saved);
+      assert.deepEqual(localEvidence(root, pins), local);
+    };
+    if (saved !== undefined) assert.deepEqual(JSON.parse(saved).bundle, bundle);
+    current();
+    if (receipt !== undefined) {
+      assert.equal(receipt.purpose, 'turas-baseline-verification/v1');
+      assert.ok(saved !== undefined);
+      assert.equal(receipt.stagedDigest, createHash('sha256').update(saved).digest('hex'));
+      const { detached } = receipt;
+      assert.deepEqual(detached.storageManifest, { version: 1, digest: pins.storage });
+      assert.equal(detached.approvedDigest, digest);
+      expiresAt = Math.min(expiresAt, detached.validUntil);
+      current();
+      const verified = await verifyBaseline(bundle, detached, signal);
+      assert.equal(verified.status, 0);
+      assert.deepEqual(verified.decision, decision);
+      current();
+      return {
+        path,
+        digest,
+        verified: true,
+        attestation: prior,
+        stagedDigest: receipt.stagedDigest,
+      };
+    }
+    const bytes = saved ?? JSON.stringify({ attestation: reference, aggregate, bundle });
+    if (saved === undefined) publishPrivate(path, bytes);
+    assert.ok(readPrivate(path) === bytes);
+    const stagedDigest = createHash('sha256').update(bytes).digest('hex');
+    return { path, digest, verified: false, attestation: prior, stagedDigest };
   } catch {
     return null;
   }

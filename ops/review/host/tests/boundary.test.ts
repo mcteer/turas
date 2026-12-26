@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { readdirSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import test, { type TestContext } from 'node:test';
 import { routineReference } from '../../../../scripts/baseline/reviews.ts';
 import { verifyBaseline } from '../../baseline.ts';
@@ -13,13 +14,16 @@ import { nativeFixture } from '../../tests/ci-fixture.ts';
 import { controlledReview } from '../../tests/rehearsal.ts';
 import { localEvidence, stageBaseline } from '../assembly.ts';
 import { terminalCiPorts } from '../boundary.ts';
+import { receiveDelivery } from '../broker-delivery.ts';
+import { captureEvidence } from '../capture.ts';
 import { collectHostedEvidence, type HostedReview, runHostedReview } from '../operator.ts';
 import { stageInstalled } from '../stage.ts';
 import { readPrivate } from '../store.ts';
 import { makeStore } from './host-fixture.ts';
+import { nativeRequest } from './native-fixture.ts';
 
 function setup(t: TestContext, admitted = true) {
-  const f = nativeFixture();
+  const f = nativeFixture(1, nativeRequest().approved.ref);
   const { approved, boundary: audit } = f;
   const { candidate, ref } = approved;
   candidate.repository = 'mcteer/turas';
@@ -496,7 +500,34 @@ test('BASE04 collection requires independent current records, not a completed ba
     body.expires = f.now + 1000;
     raw = signed();
     assert.deepEqual(readdirSync(root), before);
-    const staged = await stage();
+    const broker = makeStore(t).root;
+    const reader = readFileSync(new URL('../evidence-reader.ts', import.meta.url));
+    writeFileSync(join(broker, 'evidence-reader.mjs'), reader, { mode: 0o400 });
+    writeFileSync(
+      join(broker, 'baseline-reviewer.pem'),
+      publicKey.export({ type: 'spki', format: 'pem' }),
+      { mode: 0o400 },
+    );
+    const grant = { ...nativeRequest({ requestedAt: f.now - 2 }), approved: host.approved };
+    const deliver = async () => {
+      const signal = AbortSignal.timeout(10000);
+      const source = { root: broker, role: 'review' as const, grant, now: () => f.now };
+      const delivery = await receiveDelivery(Readable.from([Buffer.from(signed())]), signal, {
+        ...source,
+        active: () => active,
+      });
+      const capture = await captureEvidence({
+        ...source,
+        publicKey,
+        reader: createHash('sha256').update(reader).digest('hex'),
+        signal,
+        available: (ref) => deps.records.available(ref),
+      });
+      raw = capture.read();
+      assert.equal(raw, delivery.read());
+      return stage();
+    };
+    const staged = await deliver();
     assert.ok(staged);
     const bytes = readPrivate(staged.path);
     const { bundle: assembled, aggregate } = JSON.parse(bytes);
@@ -535,7 +566,43 @@ test('BASE04 collection requires independent current records, not a completed ba
       );
     }
     assert.equal((await verifyBaseline(assembled, detached, AbortSignal.timeout(10000))).status, 0);
-    assert.equal(await stage(), null);
+    assert.equal(staged.verified, false);
+    assert.deepEqual(await deliver(), staged);
+    body.issued = f.now;
+    // Only an independent follow-up may authorize the exact bytes staged above.
+    const receipt = {
+      purpose: 'turas-baseline-verification/v1',
+      stagedDigest: createHash('sha256').update(bytes).digest('hex'),
+      attestation: JSON.parse(bytes).attestation,
+      detached: { ...detached, validUntil: Math.max(Date.now(), f.now) + 60000 },
+    };
+    assert.equal(staged.stagedDigest, receipt.stagedDigest);
+    assert.equal(staged.attestation, receipt.attestation);
+    Object.assign(body, { baseline: receipt });
+    raw = signed();
+    const verified = await deliver();
+    assert.equal(verified?.digest, staged.digest);
+    assert.equal(verified?.path, staged.path);
+    assert.equal(verified?.verified, true);
+    assert.equal((await deliver())?.verified, true);
+    body.expires = f.now + 2000;
+    raw = signed();
+    f.now += 1000;
+    assert.equal(await stage(), null, 'a fresh signature cannot extend the original stage');
+    f.now -= 1000;
+    for (const wrong of [
+      { ...receipt, purpose: 'review' },
+      { ...receipt, stagedDigest: '0'.repeat(64) },
+      { ...receipt, attestation: '../not-a-reference' },
+      { ...receipt, detached: { ...receipt.detached, approvedDigest: '1'.repeat(64) } },
+      { ...receipt, detached: { ...receipt.detached, validUntil: f.now } },
+    ]) {
+      Object.assign(body, { baseline: wrong });
+      raw = signed();
+      assert.equal(await stage(), null);
+    }
+    assert.equal(readPrivate(staged.path), bytes);
+    Reflect.deleteProperty(body, 'baseline');
     body.expires = f.now + 2000;
     raw = signed();
     const renewed = await stage();

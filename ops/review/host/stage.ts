@@ -107,15 +107,23 @@ function verifiedSnapshot(source: Omit<Stage, 'root'>) {
       return changed;
     },
   };
-  return { host, pins, attestation: { reference, expires }, browser: body.browser, now };
+  return {
+    host,
+    pins,
+    attestation: { reference, expires },
+    browser: body.browser,
+    now,
+    receipt: body.baseline,
+  };
 }
 
 /** Terminal collection and pre-terminal admission use the same issuer but never
  * substitute a running browser task for a completed one. */
-export async function stageInstalled(source: Stage) {
+export async function stageInstalled(source: Stage, signal = AbortSignal.timeout(30000)) {
   try {
-    const { host, pins, attestation } = verifiedSnapshot(source);
-    return await stageBaseline(host, source.root, pins, attestation);
+    signal.throwIfAborted();
+    const { host, pins, attestation, receipt } = verifiedSnapshot(source);
+    return await stageBaseline(host, source.root, pins, attestation, receipt, signal);
   } catch {
     return null;
   }

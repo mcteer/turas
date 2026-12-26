@@ -21,7 +21,8 @@ function check(ok: unknown): asserts ok {
 
 /** Only the separately installed operator may stage or receive signed review evidence. */
 export async function installedCommand(argv: string[]) {
-  check(argv.length === 1 && ['stage', 'deliver-review', 'deliver-browser'].includes(argv[0]));
+  const commands = ['stage', 'deliver-review', 'deliver-terminal', 'deliver-browser'];
+  check(argv.length === 1 && commands.includes(argv[0]));
   const writer = argv[0] === 'deliver-browser';
   const signal = AbortSignal.timeout(writer ? 240000 : 30000);
   const root = join(userInfo().homedir, '.local/share/turas/managed-host');
@@ -71,16 +72,20 @@ export async function installedCommand(argv: string[]) {
           .update(readPrivate(join(root, 'evidence-reader.mjs')))
           .digest('hex') === evidenceReader));
   check(current());
-  if (argv[0] === 'deliver-review' || writer) {
+  let delivery: { read(): string } | undefined;
+  if (argv[0] !== 'stage') {
     check(!process.stdin.isTTY && evidenceReader !== 'files-v1');
-    const delivered = await receiveDelivery(process.stdin, signal, {
+    delivery = await receiveDelivery(process.stdin, signal, {
       root,
       grant: request,
       role: 'review',
       active: current,
       now: Date.now,
     });
-    if (!writer) return 0;
+    if (argv[0] === 'deliver-review') return 0;
+  }
+  if (writer) {
+    check(delivery);
     check('pr' in approved.candidate);
     const pin = { ...approved, candidate: approved.candidate };
     const scope = readProjectScope(cwd);
@@ -90,7 +95,7 @@ export async function installedCommand(argv: string[]) {
         approved: pin,
         records,
         publicKey: reviewKey,
-        read: delivered.read,
+        read: delivery.read,
         active: () => current() && same(readProjectScope(cwd), scope),
         provider: { now: Date.now, get: vercelGet(pin), pulls: readManagedPulls },
       },
@@ -119,17 +124,32 @@ export async function installedCommand(argv: string[]) {
           now: Date.now,
           available: (ref) => records.available(ref),
         });
-  const result = await stageInstalled({
-    root: baseline,
-    records,
-    approved: { ...approved, candidate: approved.candidate },
-    publicKey: reviewKey,
-    active: () => current() && same(readProjectScope(cwd), scope),
-    read: captured ? captured.read : () => readPrivate(join(root, `${attempt}.review.json`)),
-    provider: { now: Date.now, get: vercelGet(approved), pulls: readManagedPulls },
-  });
+  if (delivery) check(captured && captured.read() === delivery.read());
+  const result = await stageInstalled(
+    {
+      root: baseline,
+      records,
+      approved: { ...approved, candidate: approved.candidate },
+      publicKey: reviewKey,
+      active: () =>
+        current() &&
+        same(readProjectScope(cwd), scope) &&
+        (!delivery || delivery.read() === captured?.read()),
+      read: captured ? captured.read : () => readPrivate(join(root, `${attempt}.review.json`)),
+      provider: { now: Date.now, get: vercelGet(approved), pulls: readManagedPulls },
+    },
+    signal,
+  );
   check(result);
-  console.log('Staged for independent review only:', result.digest);
+  if (delivery) {
+    // Staged is not a successful terminal verdict, even on an identical retry.
+    const state = result.verified ? 'verified' : 'staged';
+    const { digest, attestation, stagedDigest } = result;
+    console.log(JSON.stringify({ state, digest, attestation, stagedDigest }));
+    return result.verified ? 0 : 2;
+  }
+  const label = result.verified ? 'Baseline verified:' : 'Staged for independent review only:';
+  console.log(label, result.digest);
   return 0;
 }
 if (import.meta.main)

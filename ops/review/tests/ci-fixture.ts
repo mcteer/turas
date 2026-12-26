@@ -216,7 +216,7 @@ function providerFixture<T extends Record<string, string>>(
 }
 
 /** Native CI has no managed request, Sandbox receipt or signed handoff. */
-export function nativeFixture(attempt = 1) {
+export function nativeFixture(attempt = 1, branch = 'refs/heads/ci/native') {
   const summary = {
     version: 3,
     projection: candidate.projection,
@@ -232,13 +232,9 @@ export function nativeFixture(attempt = 1) {
       cancelled: 0,
     })),
   };
-  const base = providerFixture(
-    attempt,
-    'refs/heads/ci/native',
-    hash('native qualification'),
-    nativeTools,
-    () => [nativePrefix + JSON.stringify(summary)],
-  );
+  const base = providerFixture(attempt, branch, hash('native qualification'), nativeTools, () => [
+    nativePrefix + JSON.stringify(summary),
+  ]);
   const { approved, current, requests, proof: boundary } = base;
   const webkit = structuredClone(base.task);
   const webkitId = 'tskd1_Ly8jY2k6d2Via2l0';
