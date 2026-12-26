@@ -70,7 +70,6 @@ export async function runManagedTask(
 ) {
   const request = structuredClone(input);
   const { approved, challenge, requestedAt } = request;
-  const signal = AbortSignal.any([AbortSignal.timeout(780000), ...(cancel ? [cancel] : [])]);
   async function live(current: AbortSignal) {
     if (
       approved.candidate.repository !== 'mcteer/turas' ||
@@ -87,6 +86,9 @@ export async function runManagedTask(
     current.throwIfAborted();
   }
   try {
+    // The driver budgets setup and cleanup. Standalone callers get the approved
+    // duration plus two minutes; runManaged enforces the plan deadline itself.
+    const signal = cancel ?? AbortSignal.timeout(request.plan.timeout + 120_000);
     await live(signal);
     return await runManaged(
       request,

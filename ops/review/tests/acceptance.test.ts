@@ -649,7 +649,7 @@ test('mandatory operator suites reject omissions, substitutions, duplicates and 
     aggregate: 6,
     baseline: 4,
     catchup: 5,
-    'ci-dependencies': 6,
+    'ci-dependencies': 7,
     ci: 160,
     decision: 45,
     evaluation: 33,
@@ -666,11 +666,12 @@ test('mandatory operator suites reject omissions, substitutions, duplicates and 
     recommendations: 52,
     records: 42,
     release: 13,
-    smoke: 9,
+    smoke: 11,
+    storage: 7,
   });
   const workers = report({ 'worker-calibration': 4, 'worker-review': 4, worker: 6 });
   const check = (a = core, b = workers) => operatorCoverage(JSON.stringify(a), JSON.stringify(b));
-  assert.equal(check(), 627);
+  assert.equal(check(), 637);
   for (const lane of [core, workers]) {
     const reject = (value: typeof core) =>
       assert.throws(() => (lane === core ? check(value, workers) : check(core, value)));

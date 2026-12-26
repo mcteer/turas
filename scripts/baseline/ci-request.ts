@@ -72,7 +72,7 @@ type Port = {
   signal: AbortSignal;
   get(path: string): Promise<unknown>;
   emit(line: string): void;
-  pause(): Promise<void>;
+  pause(ms: number): Promise<void>;
 };
 export async function requestChecks(projection: string, p: Port) {
   p.signal.throwIfAborted();
@@ -87,12 +87,12 @@ export async function requestChecks(projection: string, p: Port) {
   const challenge = randomBytes(32).toString('hex');
   p.signal.throwIfAborted();
   p.emit(`TURAS_CI_REQUEST_V1 ${challenge} ${projection}`);
-  // The protected host answers after a full managed run (prepare + verify),
-  // whose budget is the approved plan timeout (at most 30 minutes by contract).
-  // Poll past that budget so a slow but valid answer is never abandoned; the
-  // launcher cap below stays above the plan timeout for the same reason.
-  for (let i = 0; i < 57; i++) {
-    if (i) await p.pause();
+  // Reserve two reads for discovery/readback and four for rate-limit retries.
+  // Space complete rounds over 30m20s, accounting for time spent reading both lanes.
+  const rounds = 54 / routes.length;
+  const started = performance.now();
+  for (let i = 0; i < rounds; i++) {
+    if (i) await p.pause(Math.max(0, started + (i * 1_820_000) / (rounds - 1) - performance.now()));
     let result: { target: ReturnType<typeof route>; digest: string; exit: number } | undefined;
     for (const target of routes) {
       p.signal.throwIfAborted();
@@ -114,28 +114,48 @@ export async function requestChecks(projection: string, p: Port) {
   }
   throw Error('controller unavailable');
 }
-async function read(path: string, signal: AbortSignal) {
-  const response = await fetch(api + path, {
-    credentials: 'omit',
-    redirect: 'error',
-    cache: 'no-store',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'Accept-Encoding': 'identity',
-      'User-Agent': 'turas-ci',
-      'X-GitHub-Api-Version': '2022-11-28',
-    },
-  });
-  assert.ok(response.status === 200 && !response.headers.has('link') && response.body);
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.length;
-    assert.ok(size <= 524288);
-    chunks.push(chunk);
-  }
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+/** One anonymous request budget for the entire handoff, including retries. */
+export function publicReader(
+  signal: AbortSignal,
+  send: typeof fetch = fetch,
+  pause = (ms: number) => delay(ms, undefined, { signal }),
+) {
+  let retries = 4;
+  return async (path: string) => {
+    for (;;) {
+      signal.throwIfAborted();
+      const response = await send(api + path, {
+        credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'Accept-Encoding': 'identity',
+          'User-Agent': 'turas-ci',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+      });
+      if (response.status === 403 || response.status === 429) {
+        const seconds = response.headers.get('retry-after');
+        await response.body?.cancel();
+        if (!seconds || !/^\d{1,2}$/.test(seconds) || Number(seconds) > 30 || !retries)
+          throw Error('public status unavailable');
+        retries--;
+        await pause(Math.max(1, Number(seconds)) * 1000);
+        continue;
+      }
+      assert.ok(response.status === 200 && !response.headers.has('link') && response.body);
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const chunk of response.body) {
+        size += chunk.length;
+        assert.ok(size <= 524288);
+        chunks.push(chunk);
+      }
+      return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+    }
+  };
 }
 if (import.meta.main) {
   const signal = AbortSignal.timeout(1860000);
@@ -145,9 +165,9 @@ if (import.meta.main) {
     const { projection } = inventoryForCi(process.cwd());
     process.exitCode = await requestChecks(projection, {
       signal,
-      get: (path) => read(path, signal),
+      get: publicReader(signal),
       emit: (line) => console.log(line),
-      pause: () => delay(32000, undefined, { signal }),
+      pause: (ms) => delay(ms, undefined, { signal }),
     });
   } catch {
     console.log('verification unavailable: managed handoff');

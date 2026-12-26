@@ -8,7 +8,7 @@ const core = {
   aggregate: 6,
   baseline: 4,
   catchup: 5,
-  'ci-dependencies': 6,
+  'ci-dependencies': 7,
   ci: 160,
   decision: 45,
   evaluation: 33,
@@ -25,7 +25,8 @@ const core = {
   recommendations: 52,
   records: 42,
   release: 13,
-  smoke: 9,
+  smoke: 11,
+  storage: 7,
 };
 const workers = { 'worker-calibration': 4, 'worker-review': 4, worker: 6 };
 

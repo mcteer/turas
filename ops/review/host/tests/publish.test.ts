@@ -140,7 +140,11 @@ function scriptedTransport(
   } as SandboxTransport;
 }
 
-test('the host retains readback evidence so publish re-authorizes against it', async (t) => {
+test('the host retains readback evidence so publish re-authorizes against it', (t) => publish(t));
+
+test('an approved 15-minute run can publish after 14 minutes', (t) => publish(t, 840_000));
+
+async function publish(t: TestContext, elapsed = 0) {
   const store = makeStore(t);
   const { head, projection, controls } = headFingerprints(t);
 
@@ -173,6 +177,10 @@ test('the host retains readback evidence so publish re-authorizes against it', a
   // The fixture plan is the only shape checkManagedPlan accepts offline
   // (fingerprinted reference, pinned sandbox image, allowlisted egress).
   request.plan = structuredClone(f.boundary.plan);
+  if (elapsed) {
+    request.plan.timeout = 900_000;
+    request.approved.expires = FIXED_NOW + 1_000_000;
+  }
   request.approved.invocationId = f.receipt.invocationId;
   request.approved.teamId = f.receipt.teamId;
   request.approved.ref = ref;
@@ -220,6 +228,24 @@ test('the host retains readback evidence so publish re-authorizes against it', a
     ) as unknown as typeof fetch;
   }) as unknown as typeof fetch;
 
+  const transport = scriptedTransport(request.plan as never, now, stdout);
+  if (elapsed) {
+    // AbortSignal.timeout uses internal timers, so fake its clock explicitly.
+    const deadlines: { at: number; controller: AbortController }[] = [];
+    t.mock.method(AbortSignal, 'timeout', (delay: number) => {
+      const controller = new AbortController();
+      deadlines.push({ at: tick + delay, controller });
+      return controller.signal;
+    });
+    const command = transport.command;
+    transport.command = async (...args) => {
+      if (args[1].args[1] === '--verify') {
+        tick += elapsed;
+        for (const deadline of deadlines) if (deadline.at <= tick) deadline.controller.abort();
+      }
+      return command(...args);
+    };
+  }
   saveGrant(store, request, now);
   const result = await runHostDriver({
     store,
@@ -228,14 +254,15 @@ test('the host retains readback evidence so publish re-authorizes against it', a
     githubToken: async () => 'tok',
     now,
     credentials: { token: 'vt', teamId: 'team_test', projectId: 'prj_test' },
-    transport: scriptedTransport(request.plan as never, now, stdout),
+    transport,
     fetchImpl,
     status,
   });
   assert.equal(result.state, 'published');
   assert.equal(result.status, 0);
+  assert.ok(tick >= FIXED_NOW + elapsed);
   // The retained evidence served the publish phase; the driver's terminal
   // result record remains the store's final body for the challenge.
   const retained = store.loadEvidence(challenge);
   assert.ok(retained && typeof retained === 'object', 'evidence missing after the run');
-});
+}

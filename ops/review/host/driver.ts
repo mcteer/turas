@@ -10,6 +10,7 @@
  * by `runManagedTask` around the host's `status` ports.
  */
 import { existsSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import type { CiApproval, CiPorts } from '../ci.ts';
 import { runManagedTask } from '../main.ts';
 import type { ManagedPorts } from '../managed.ts';
@@ -134,25 +135,25 @@ export async function runHostDriver(deps: HostDriverDeps): Promise<HostDriverRes
     files: async () => materialized.files,
     now,
   });
+  function activeRequest(current: AbortSignal) {
+    current.throwIfAborted();
+    const active = deps.store.loadGrant();
+    if (!active || !isDeepStrictEqual(active.request, request)) return null;
+    const at = now();
+    if (
+      ![at, ci.issued, ci.expires, request.requestedAt].every(Number.isSafeInteger) ||
+      at < 0 ||
+      request.requestedAt < ci.issued ||
+      request.requestedAt > at ||
+      at >= ci.expires
+    )
+      return null;
+    return active.request;
+  }
   const host: Omit<ManagedPorts, 'publish'> & Pick<CiPorts, 'get'> & { status: typeof status } = {
     ...ports,
     records,
-    async admission(current: AbortSignal) {
-      current.throwIfAborted();
-      const active = deps.store.loadGrant();
-      if (!active) return null;
-      const { request: stored } = active;
-      const at = now();
-      if (
-        !Number.isSafeInteger(at) ||
-        at < 0 ||
-        stored.requestedAt < ci.issued ||
-        stored.requestedAt >= ci.expires ||
-        at >= ci.expires
-      )
-        return null;
-      return stored;
-    },
+    admission: async (current) => activeRequest(current),
     get: vercelGet(credentials.token, credentials.teamId, deps.fetchImpl),
     status,
     // Retain the final observation under the challenge before the publish
@@ -175,6 +176,8 @@ export async function runHostDriver(deps: HostDriverDeps): Promise<HostDriverRes
     ...pin
   } = structuredClone(ci);
   const binding = dispatchBinding({ ...pin, candidate: cand }, preflightId(cand));
+  // Setup can outlive the grant. Reload without yielding before charging the attempt.
+  if (!activeRequest(signal)) return { state: 'blocked' };
   records.reserveNative(operation, binding, 1, {
     unit: 'attempts',
     limit: 1,

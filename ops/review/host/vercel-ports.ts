@@ -55,14 +55,6 @@ type State = {
   stoppedAt: number | null;
   removedAt: number | null;
   commands: Recorded[];
-  /** Last full provider observation while the session was alive. */
-  observation: {
-    policy: { mode: 'custom'; allowedDomains: string[] } | { mode: 'deny-all' };
-    snapshots: unknown[];
-    mounts: [];
-    ports: [];
-    credentials: [];
-  } | null;
 };
 
 export type ManagedPortsDeps = {
@@ -86,7 +78,6 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
       stoppedAt: null,
       removedAt: null,
       commands: [],
-      observation: null,
     };
     return state;
   };
@@ -95,19 +86,22 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
     return state;
   };
 
-  async function observeSession(name: string, signal: AbortSignal) {
+  async function observeSession(name: string, signal: AbortSignal, retiring = false) {
     const observed = await deps.transport.observe(name, signal);
     if (observed.removed || !observed.session) throw Error('session observation absent');
     const session = observed.session;
     const s = current();
     if (
+      typeof session.id !== 'string' ||
+      !/^sbx_[a-zA-Z0-9]{12,64}$/.test(session.id) ||
+      (s.sessionId !== null && session.id !== s.sessionId) ||
       session.name !== name ||
       session.projectId !== plan.projectId ||
       session.image !== plan.image ||
       session.architecture !== 'amd64' ||
       session.persistent !== false ||
       session.timeout !== plan.timeout ||
-      session.status !== 'running'
+      (session.status !== 'running' && !(retiring && session.status === 'stopped'))
     )
       throw Error('session observation mismatch');
     return { observed, session };
@@ -141,8 +135,7 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
     }
     const echo = value as { mode?: unknown; allowedDomains?: unknown } | null;
     if (
-      !echo ||
-      echo.mode !== 'custom' ||
+      echo?.mode !== 'custom' ||
       !Array.isArray(echo.allowedDomains) ||
       [...echo.allowedDomains].sort().join() !== [...plan.allow].sort().join() ||
       echo.allowedDomains.length !== plan.allow.length
@@ -209,13 +202,7 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
       if (id !== s.sessionId || s.denyAt !== null) throw Error('deny precondition');
       await deps.transport.deny(id, s.name, signal);
       const { session } = await observeSession(s.name, signal);
-      s.observation = {
-        policy: policyOf(session, true),
-        snapshots: [],
-        mounts: [],
-        ports: [],
-        credentials: [],
-      };
+      policyOf(session, true);
       s.denyAt = deps.now();
     },
 
@@ -226,19 +213,13 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
       const sessionId = s.sessionId;
       if (!sessionId) throw Error('inspect before creation');
       const { session, observed } = await observeSession(name, signal);
-      if (s.sessionId && session.id !== s.sessionId) throw Error('session changed');
+      let policy: ReturnType<typeof policyOf>;
+      try {
+        policy = policyOf(session, s.denyAt !== null);
+      } catch (cause) {
+        throw Error('policy regression', { cause });
+      }
       await observedCommands(s, signal);
-      const policy = s.observation?.policy ?? policyOf(session, false);
-      if (s.observation && JSON.stringify(s.observation.policy) !== JSON.stringify(policy))
-        throw Error('policy regression');
-      if (!s.observation)
-        s.observation = {
-          policy: policyOf(session, false),
-          snapshots: [],
-          mounts: [],
-          ports: [],
-          credentials: [],
-        };
       return {
         name,
         id: sessionId,
@@ -262,28 +243,34 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
     async retire(name, id, signal) {
       const s = current();
       if (name !== s.name) throw Error('retire name mismatch');
-      // Preserve the complete independent observation before removal.
-      if (s.sessionId && s.stoppedAt === null) {
-        const { session } = await observeSession(name, signal).catch(() => ({ session: null }));
-        if (session && session.id === s.sessionId && session.status === 'running')
-          s.stoppedAt = await deps.transport.stop(s.sessionId, name, signal);
-      }
-      if (s.stoppedAt === null) {
-        const observed = await deps.transport.observe(name, signal);
-        if (!observed.removed && observed.session) s.stoppedAt = observed.session.stoppedAt ?? null;
-        if (s.stoppedAt === null) throw Error('stop not observed');
-      }
+      if (id !== null && id !== s.sessionId) throw Error('retire session mismatch');
+      // A lost create ACK leaves no local ID. Only a fresh, plan-matching
+      // observation of this run's exact name can authorize cleanup.
+      const { session } = await observeSession(name, signal, true);
+      const stoppedAt =
+        session.status === 'running'
+          ? await deps.transport.stop(session.id, name, signal)
+          : session.stoppedAt;
+      if (!stoppedAt || !Number.isSafeInteger(stoppedAt) || stoppedAt < 0)
+        throw Error('stop not observed');
+      s.stoppedAt = stoppedAt;
       await deps.transport.remove(name, signal);
       const after = await deps.transport.observe(name, signal);
-      if (!after.removed || after.history.length !== 0 || after.snapshots.length !== 0)
+      if (
+        !after.removed ||
+        after.session !== null ||
+        after.history.length !== 0 ||
+        after.snapshots.length !== 0
+      )
         throw Error('removal not proven');
       s.removedAt = deps.now();
-      return { name, remaining: [], snapshots: [] };
+      return { name, remaining: after.history as [], snapshots: after.snapshots as [] };
     },
 
     async readback(name) {
       const s = current();
-      if (name !== s.name || !s.sessionId) throw Error('readback precondition');
+      const sessionId = s.sessionId;
+      if (name !== s.name || !sessionId) throw Error('readback precondition');
       if (
         s.removedAt === null ||
         s.stoppedAt === null ||
@@ -310,7 +297,7 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
         exit: number,
       ): ManagedReceipt['commands'][number] => ({
         id: c.id,
-        sessionId: s.sessionId!,
+        sessionId,
         writer: s.writer,
         name: '/bin/bash',
         args: args(stage),
@@ -337,7 +324,7 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
         qualification: context.qualification,
         challenge: context.challenge,
         session: {
-          id: s.sessionId,
+          id: sessionId,
           name,
           projectId: plan.projectId,
           image: plan.image,
@@ -360,7 +347,7 @@ export function managedPorts(context: ManagedContext, deps: ManagedPortsDeps): M
             'failure' in summary ? (summary as { failure: { status: number } }).failure.status : 0,
           ),
         ],
-        retirement: { sessionId: s.sessionId, stoppedAt: s.stoppedAt, removedAt: s.removedAt },
+        retirement: { sessionId, stoppedAt: s.stoppedAt, removedAt: s.removedAt },
         summary,
       };
       const provider: ManagedEvidence['provider'] = {

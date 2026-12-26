@@ -132,3 +132,66 @@ test('separate correction lane cannot move or duplicate the selected head during
     }
   }
 });
+
+test('two lanes stay inside the anonymous request budget through a full managed run', async () => {
+  const routes = ['1', '2'].map((c) => ({
+    ref: `refs/heads/ci/managed/${c.repeat(64)}`,
+    object: { type: 'commit', sha: c.repeat(40) },
+  }));
+  let requests = 0;
+  let elapsed = 0;
+  await assert.rejects(
+    requestChecks(projection, {
+      signal: new AbortController().signal,
+      emit() {},
+      async pause(ms) {
+        elapsed = Math.max(elapsed, ms);
+      },
+      async get(path) {
+        requests++;
+        return path.startsWith('/git/') ? routes : [];
+      },
+    }),
+    /controller unavailable/,
+  );
+  assert.ok(requests + 1 <= 60, `including final ref check: ${requests + 1}`);
+  assert.ok(elapsed > 1_800_000 && elapsed < 1_860_000);
+});
+
+test('public reads respect bounded rate-limit delays and reject other denials', async () => {
+  const { publicReader } = await import('../../scripts/baseline/ci-request.ts');
+  for (const status of [403, 429]) {
+    const delays: number[] = [];
+    let calls = 0;
+    const get = publicReader(
+      new AbortController().signal,
+      async () =>
+        ++calls === 1
+          ? new Response(null, { status, headers: { 'Retry-After': '3' } })
+          : Response.json([]),
+      async (ms) => {
+        delays.push(ms);
+      },
+    );
+    assert.deepEqual(await get('/status'), []);
+    assert.deepEqual(delays, [3000]);
+  }
+  let calls = 0;
+  const limited = publicReader(
+    new AbortController().signal,
+    async () => {
+      calls++;
+      return new Response(null, { status: 429, headers: { 'Retry-After': '1' } });
+    },
+    async () => {},
+  );
+  await assert.rejects(limited('/status'), /public status unavailable/);
+  assert.equal(calls, 5);
+  for (const status of [304, 403, 429]) {
+    const get = publicReader(
+      new AbortController().signal,
+      async () => new Response(null, { status }),
+    );
+    await assert.rejects(get('/status'));
+  }
+});

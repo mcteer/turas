@@ -65,10 +65,10 @@ timeout(){
 `;
   writeFileSync(file('calls'), '');
   writeFileSync(file('setup'), setup + source.replaceAll('/etc/os-release', 'os-release'));
-  function run() {
-    const result = spawnSync('/bin/bash', ['setup'], {
+  function run(env: Record<string, string> = {}) {
+    const result = spawnSync('/bin/bash', ['-p', 'setup'], {
       cwd: root,
-      env: {},
+      env,
       timeout: 5000,
       encoding: 'utf8',
     });
@@ -79,6 +79,15 @@ timeout(){
   }
   return { file, parent, run, calls: () => readFileSync(file('calls'), 'utf8') };
 }
+
+test('bootstrap fixes tool lookup and rejects inherited overrides before preparation', (t) => {
+  const f = bootstrap(t);
+  for (const key of ['BASH_ENV', 'ENV', 'NODE_OPTIONS', 'NODE_PATH', 'LD_PRELOAD']) {
+    assert.equal(f.run({ [key]: '' }), 2, key);
+    assert.equal(f.calls(), '');
+  }
+  assert.equal(f.run({ PATH: f.parent }), 0);
+});
 
 test('Amazon Linux retains a frozen npm cache and checked local Turbo without installing browsers', (t) => {
   const f = bootstrap(t);
@@ -277,7 +286,10 @@ test('only the reviewed Ubuntu checks task is selected; no review, deployment or
   });
   assert.deepEqual(load('vercel.json'), {
     ci: {
-      bootstrapping: { installCommand: 'bash scripts/baseline/ci-bootstrap.sh', installEnv: {} },
+      bootstrapping: {
+        installCommand: '/bin/bash -p scripts/baseline/ci-bootstrap.sh',
+        installEnv: {},
+      },
     },
   });
 });

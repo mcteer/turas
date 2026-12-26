@@ -32,7 +32,7 @@ For first review only, `node scripts/baseline/corrections.ts` creates a separate
 
 ## Final package evidence
 
-For v2, freeze the private inventory, approved outgoing Git tree and application projection separately per the [ledger](ledger.md#v2-decision-and-attempt-records). The author and a distinct second contributor each use a new clean copy of the **same final revision and input**. Repeat startup, reference comparison, the six-step aggregate and the linked deliberate failure and correction below. Independently review the current launcher and collector first: do not reuse a helper that assumes `no-commit`, an obsolete path list or v1 output. Keep captures and refusal checks private. The maintainer verifies actual suite membership against the approved files and [application floors](../../scripts/baseline/check.ts) (278 mandatory cases across the current suites), not just a green total.
+For v2, freeze the private inventory, approved outgoing Git tree and application projection separately per the [ledger](ledger.md#v2-decision-and-attempt-records). The author and a distinct second contributor each use a new clean copy of the **same final revision and input**. Repeat startup, reference comparison, the six-step aggregate and the linked deliberate failure and correction below. Independently review the current launcher and collector first: do not reuse a helper that assumes `no-commit`, an obsolete path list or v1 output. Keep captures and refusal checks private. The maintainer verifies actual suite membership against the approved files and [application floors](../../scripts/baseline/check.ts) (280 mandatory cases across the current suites), not just a green total.
 
 The storage operator obtains independent review of the final package for fresh BASE A/B, recovery A, both cleanups and separate retained-A handoff and retirement as below. Also obtain the **separate** [DATA01–05 rehearsal](../../specs/002-customer-data-foundation/quickstart.md#3-supervised-integration-rehearsal) with its own reviewed supervisor, rollback target, distinct fresh A/B, operation grants, verification and cleanup. Never share targets, permissions or receipts across the procedures. Record denials and verify retirement even after failure. No prior-package exception. Reconcile local results privately before collecting real hosted proof; this step alone cannot pass the default verifier.
 
@@ -52,7 +52,8 @@ node --test --test-reporter=./scripts/baseline/check.ts \
   ops/review/tests/managed-status.test.ts ops/review/tests/managed.test.ts \
   ops/review/tests/meter.test.ts ops/review/tests/readiness.test.ts \
   ops/review/tests/recommendations.test.ts ops/review/tests/records.test.ts \
-  ops/review/tests/release.test.ts ops/review/tests/smoke.test.ts >core.json
+  ops/review/tests/release.test.ts ops/review/tests/smoke.test.ts \
+  ops/review/tests/storage.test.ts >core.json
 ```
 
 Only in the private worker stage, with an empty environment and independently pinned offline runtime, inputs and dependencies (no public pin files):
@@ -63,7 +64,7 @@ node --test --test-concurrency=1 --test-reporter=./scripts/baseline/check.ts \
   ops/review/tests/worker.test.ts >workers.json
 ```
 
-Only after **both** exits are zero, run the trusted [coverage verifier](../../ops/review/coverage.ts) on those unchanged files. Require 613 core tests in 22 files and 14 worker tests in three files (627 total), no skips, substitutions, cancellations or todos. In the locked Python environment also run the controlled evaluation tests. Retire the private worker stage and verify cleanup.
+Only after **both** exits are zero, run the trusted [coverage verifier](../../ops/review/coverage.ts) on those unchanged files. Require 623 core tests in 23 files and 14 worker tests in three files (637 total), no skips, substitutions, cancellations or todos. In the locked Python environment also run the controlled evaluation tests. Retire the private worker stage and verify cleanup.
 
 ```sh
 node ops/review/coverage.ts 3<core.json 4<workers.json

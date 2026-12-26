@@ -41,8 +41,7 @@ export class SdkTransport implements SandboxTransport {
     // without the owning teamId the API answers 404, which this reader maps
     // to "absent" and would silently corrupt creation observations.
     const url = new URL(`${API}${path}`);
-    if (path.startsWith('/v2/sandboxes'))
-      url.searchParams.set('teamId', this.#credentials.teamId);
+    if (path.startsWith('/v2/sandboxes')) url.searchParams.set('teamId', this.#credentials.teamId);
     const response = await fetch(url.toString(), {
       method: 'GET',
       redirect: 'error',
@@ -105,8 +104,9 @@ export class SdkTransport implements SandboxTransport {
 
   async #instance(name: string, signal: AbortSignal): Promise<Sandbox> {
     const existing = this.#instances.get(name);
-    if (existing) return existing;
-    const sandbox = await Sandbox.get({ name, ...this.#credentials, signal });
+    const sandbox =
+      existing ?? (await Sandbox.get({ name, ...this.#credentials, resume: false, signal }));
+    if (sandbox.name !== name) fail('sandbox name mismatch');
     this.#instances.set(name, sandbox);
     return sandbox;
   }
@@ -129,7 +129,11 @@ export class SdkTransport implements SandboxTransport {
     });
     this.#instances.set(name, sandbox);
     const session = sandbox.currentSession();
-    if (sandbox.image !== plan.image || sandbox.architecture !== 'amd64' || sandbox.persistent !== false)
+    if (
+      sandbox.image !== plan.image ||
+      sandbox.architecture !== 'amd64' ||
+      sandbox.persistent !== false
+    )
       fail('creation echo mismatch');
     const observed = await this.#session(name, signal);
     if (!observed || observed.id !== session.sessionId) fail('creation observation mismatch');
@@ -234,37 +238,42 @@ export class SdkTransport implements SandboxTransport {
 
   async observe(name: string, signal: AbortSignal) {
     const observed = await this.#session(name, signal);
-    if (!observed) {
-      const history = await this.#history(name, signal);
-      return { removed: true, session: null, snapshots: [], history };
-    }
-    const sandbox = await this.#instances.get(name);
-    const snapshots = sandbox
-      ? ((await sandbox.listSnapshots({ limit: 50, signal })).snapshots ?? [])
-      : [];
-    const history = await this.#history(name, signal);
-    return {
-      removed: false,
-      session: observed as SessionObservation,
-      snapshots,
-      history,
-    };
+    // Deletion evicts the SDK handle, not necessarily the snapshots. Query
+    // both inventories independently even when the sandbox itself is absent.
+    const snapshots = await this.#inventory('snapshots', name, signal);
+    const history = await this.#inventory('sessions', name, signal);
+    return { removed: observed === null, session: observed, snapshots, history };
   }
 
-  async #history(name: string, signal: AbortSignal): Promise<unknown[]> {
+  async #inventory(
+    kind: 'sessions' | 'snapshots',
+    name: string,
+    signal: AbortSignal,
+  ): Promise<unknown[]> {
     const value = (await this.#raw(
-      `/v2/sandboxes/sessions?project=${encodeURIComponent(
+      `/v2/sandboxes/${kind}?project=${encodeURIComponent(
         this.#credentials.projectId,
       )}&name=${encodeURIComponent(name)}&limit=50`,
       signal,
-    )) as { sessions?: unknown } | null;
-    if (!value || !Array.isArray(value.sessions)) fail('session history unavailable');
-    if (value.sessions.length >= 50) fail('session history may be paginated');
-    return value.sessions;
+    )) as {
+      sessions?: unknown;
+      snapshots?: unknown;
+      pagination?: { count?: unknown; next?: unknown };
+    } | null;
+    const rows = value?.[kind];
+    if (!Array.isArray(rows)) fail(`${kind} inventory unavailable`);
+    if (
+      rows.length >= 50 ||
+      value?.pagination?.next !== null ||
+      value.pagination.count !== rows.length
+    )
+      fail(`${kind} inventory incomplete`);
+    return rows;
   }
 
   async stop(sessionId: string, name: string, signal: AbortSignal): Promise<number> {
-    const sandbox = await this.#bySession(sessionId, signal);
+    // A lost creation ACK may leave the instance cache empty.
+    const sandbox = await this.#instance(name, signal);
     const session = sandbox.currentSession();
     if (session.sessionId !== sessionId) fail('stop session mismatch');
     const stopped = await sandbox.stop({ signal });
@@ -283,6 +292,7 @@ export class SdkTransport implements SandboxTransport {
   // Commands and uploads address the session id; the SDK addresses the
   // sandbox name. Resolve the single live name from the session inventory.
   async #name(sessionId: string, signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted();
     for (const [name, sandbox] of this.#instances) {
       if (sandbox.currentSession().sessionId === sessionId) return name;
     }

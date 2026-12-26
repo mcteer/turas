@@ -27,6 +27,10 @@ const excluded = [
 /** Called only after the smoke command has established ownership of the listener. */
 export async function assertEmptyPage(inspectAsset: (body: Buffer) => void) {
   const { webkit } = await import('playwright');
+  const { assertNoUnexpectedContent, registerSmokeSelector } = await import(
+    '../../scripts/baseline/empty-page.ts'
+  );
+  await registerSmokeSelector();
   const browser = await webkit.launch({ headless: true });
   try {
     const context = await browser.newContext({ serviceWorkers: 'block' });
@@ -76,19 +80,7 @@ export async function assertEmptyPage(inspectAsset: (body: Buffer) => void) {
     assert.equal(await main.locator('*').count(), 0);
     assert.ok(!(await main.textContent())?.trim(), 'main must be empty');
     assert.ok(!(await page.locator('body').innerText()).trim(), 'unexpected page text');
-    // Playwright counts Next's clipped, one-pixel accessibility live region as visible.
-    const empty = await page.locator('body *:visible:not(main)').evaluateAll((elements) =>
-      elements.every((element) => {
-        const root = element.getRootNode();
-        return (
-          root instanceof ShadowRoot &&
-          root.host.localName === 'next-route-announcer' &&
-          element.matches('div#__next-route-announcer__[role="alert"]:empty') &&
-          getComputedStyle(element).clip === 'rect(0px, 0px, 0px, 0px)'
-        );
-      }),
-    );
-    assert.ok(empty, 'unexpected visible element');
+    await assertNoUnexpectedContent(page);
     for (const path of excluded) {
       const result = await context.request.get(origin + path, { maxRedirects: 0, timeout: 5000 });
       assert.equal(result.status(), 404, `unexpected route: ${path}`);

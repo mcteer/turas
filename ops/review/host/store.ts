@@ -8,20 +8,23 @@
  * every load revalidates shape and permissions so a substituted file fails
  * closed instead of granting authority.
  */
-import { createPrivateKey, generateKeyPairSync, type KeyObject } from 'node:crypto';
+import { createPrivateKey, generateKeyPairSync, type KeyObject, randomUUID } from 'node:crypto';
 import {
   closeSync,
   constants,
   fstatSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
+  readSync,
   realpathSync,
+  renameSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { ManagedRequest } from '../managed.ts';
 
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -51,6 +54,7 @@ function checkDirectory(path: string) {
     throw Error(`host store directory invalid: ${path}`);
 }
 function readPrivate(path: string): string {
+  checkDirectory(dirname(path));
   const st = lstatSync(path, { throwIfNoEntry: false });
   if (!st) {
     // Absent is a normal state (no grant/key/evidence yet); callers that
@@ -72,23 +76,84 @@ function readPrivate(path: string): string {
   try {
     const observed = fstatSync(fd, { bigint: true });
     if (
+      !observed.isFile() ||
       observed.nlink !== 1n ||
+      observed.dev !== BigInt(st.dev) ||
       Number(observed.uid) !== process.getuid?.() ||
       ![0o400n, 0o600n].includes(observed.mode & 0o7777n) ||
       observed.size !== BigInt(st.size) ||
       observed.ino !== BigInt(st.ino)
     )
       throw Error(`host store file changed under read: ${path}`);
-    return readFileSync(path, 'utf8');
+    const bytes = Buffer.alloc(st.size);
+    for (let offset = 0; offset < bytes.length; ) {
+      const n = readSync(fd, bytes, offset, bytes.length - offset, null);
+      if (!n) throw Error(`host store file truncated: ${path}`);
+      offset += n;
+    }
+    const end = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (end?.dev !== observed.dev || end.ino !== observed.ino || end.ctimeNs !== observed.ctimeNs)
+      throw Error(`host store file changed under read: ${path}`);
+    return new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } finally {
     closeSync(fd);
   }
 }
 function writePrivate(path: string, data: string) {
-  writeFileSync(path, data, { mode: 0o600, flush: true });
-  const st = lstatSync(path);
-  if (st.nlink !== 1 || (st.mode & 0o7777) !== 0o600)
+  const parent = dirname(path);
+  checkDirectory(parent);
+  const size = Buffer.byteLength(data);
+  const prior = lstatSync(path, { throwIfNoEntry: false });
+  if (
+    !size ||
+    size > MAX_BYTES ||
+    (prior &&
+      (!prior.isFile() ||
+        prior.nlink !== 1 ||
+        prior.uid !== process.getuid?.() ||
+        (prior.mode & 0o7777) !== 0o600))
+  )
     throw Error(`host store write invalid: ${path}`);
+
+  const temp = join(parent, `.store-${randomUUID()}`);
+  const fd = openSync(
+    temp,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600,
+  );
+  let published = false;
+  try {
+    writeFileSync(fd, data);
+    fsyncSync(fd);
+    const written = fstatSync(fd);
+    if (
+      !written.isFile() ||
+      written.nlink !== 1 ||
+      written.uid !== process.getuid?.() ||
+      (written.mode & 0o7777) !== 0o600 ||
+      written.size !== size
+    )
+      throw Error(`host store write invalid: ${path}`);
+    renameSync(temp, path);
+    published = true;
+    const end = lstatSync(path);
+    if (
+      end.dev !== written.dev ||
+      end.ino !== written.ino ||
+      end.nlink !== 1 ||
+      (end.mode & 0o7777) !== 0o600
+    )
+      throw Error(`host store write invalid: ${path}`);
+    const dir = openSync(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try {
+      fsyncSync(dir);
+    } finally {
+      closeSync(dir);
+    }
+  } finally {
+    closeSync(fd);
+    if (!published) unlinkSync(temp);
+  }
 }
 function json(value: unknown): unknown {
   const parsed = JSON.parse(value as string);

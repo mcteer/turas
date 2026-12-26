@@ -382,7 +382,11 @@ function read(path: string, limit = maxBytes) {
         st.size <= BigInt(limit),
     );
     const bytes = Buffer.alloc(Number(st.size));
-    requireValid(readSync(fd, bytes) === bytes.length);
+    for (let offset = 0; offset < bytes.length; ) {
+      const n = readSync(fd, bytes, offset, bytes.length - offset, null);
+      requireValid(n > 0);
+      offset += n;
+    }
     const end = lstatSync(path, { bigint: true });
     requireValid(st.ino === end.ino && st.dev === end.dev && st.ctimeNs === end.ctimeNs);
     return new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -426,19 +430,43 @@ function decode(bytes: string, pin: string) {
   return s;
 }
 
-/** Explicit enrollment only. A missing file never grants a new history. */
+/** Explicit enrollment only. After a crash the owner must independently verify
+ * writer exit and reconcile the staged files offline before removing the empty
+ * checkpoint.lock directory. Never remove a lock or re-pin a lone ledger here. */
 export function initializeRecords(path: string, checkpoint: string) {
   exclusive(path, checkpoint, () => {
-    requireValid(!lstatSync(checkpoint, { throwIfNoEntry: false }));
-    const bytes = JSON.stringify({
-      version: 2,
-      instance: randomUUID(),
-      proofs: [],
-      withdrawn: [],
-      effects: {},
-    });
-    stage(path, bytes);
-    stage(checkpoint, digest(bytes));
+    const pending = `${checkpoint}.enrolling`;
+    requireValid(path !== pending && !lstatSync(checkpoint, { throwIfNoEntry: false }));
+    const existing = lstatSync(path, { throwIfNoEntry: false });
+    if (!lstatSync(pending, { throwIfNoEntry: false })) {
+      requireValid(!existing);
+      const bytes = JSON.stringify({
+        version: 2,
+        instance: randomUUID(),
+        proofs: [],
+        withdrawn: [],
+        effects: {},
+      });
+      const pin = digest(bytes);
+      const temp = `${checkpoint}.${randomUUID()}`;
+      stage(`${path}.${pin}`, bytes);
+      stage(temp, pin);
+      renameSync(temp, pending);
+      flush(pending);
+    }
+    // Only the independent, durable enrollment pin can authorize completion.
+    // A missing checkpoint after ordinary use must never reset history.
+    const pin = read(pending, 64);
+    requireValid(hex(pin));
+    const staged = `${path}.${pin}`;
+    const state = decode(read(existing ? path : staged), pin);
+    requireValid(
+      !state.proofs.length && !state.withdrawn.length && !Object.keys(state.effects).length,
+    );
+    if (!existing) renameSync(staged, path);
+    flush(path);
+    renameSync(pending, checkpoint);
+    flush(checkpoint);
   });
 }
 

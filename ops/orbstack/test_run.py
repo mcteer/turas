@@ -214,3 +214,86 @@ class Supervisor(unittest.TestCase):
             link.symlink_to(file)
             with self.assertRaises(ValueError):
                 approved(link, review, [])
+
+
+class RunnerHardening(unittest.TestCase):
+    def test_launch_drops_the_lease_descriptor_before_uid_1001(self):
+        # Finding #6: LAUNCH opens the root-held lease on fd 9 (exec 9>/private/lease)
+        # and flocks it; the setpriv drop to uid 1001 must close that descriptor
+        # (9>&-) exactly as data.py/handoff.py do, so the unprivileged child cannot
+        # inherit a writable fd sharing the root-held flock.
+        from run import LAUNCH
+        self.assertIn('exec 9>/private/lease', LAUNCH)
+        drops = [line for line in LAUNCH.splitlines()
+                 if 'setpriv' in line and '--reuid=1001' in line]
+        self.assertEqual(len(drops), 1)
+        self.assertIn('9>&-', drops[0])
+
+    def test_lost_ack_target_container_is_reconciled_by_label(self):
+        # Finding #7: a target container whose `docker run` acknowledgement was lost
+        # (daemon-side creation, never recorded in `pair`) must still be retired by
+        # exact-label reconciliation in the cleanup path, never orphaned.
+        from unittest.mock import patch
+        from run import IMAGE, retire_baseline
+        value, orphan = 'c' * 32, 'd' * 64
+        label = 'turas.baseline=' + value
+        removed = []
+
+        def engine(action, *args, **kwargs):
+            if action == 'ps':
+                filt = args[args.index('--filter') + 1]
+                if filt.startswith('label='):
+                    return orphan if orphan not in removed else ''
+                return '' if orphan in removed else orphan  # id= confirmation
+            if action == 'inspect':
+                return json.dumps([dict(
+                    Id=orphan,
+                    Config=dict(Image=IMAGE, Labels={'turas.baseline': value}),
+                    HostConfig=dict(NetworkMode='none'))])
+            if action == 'rm':
+                self.assertEqual(args, ('-fv', orphan))
+                removed.append(orphan)
+                return orphan
+            self.fail('unexpected docker command: ' + action)
+
+        with TemporaryDirectory() as private, patch('run.docker', side_effect=engine):
+            failures = retire_baseline(Path(private), {}, label)
+        self.assertEqual(removed, [orphan])
+        self.assertEqual(failures, [])
+
+    def test_reconciliation_never_removes_a_foreign_container(self):
+        # Finding #7 guard: a same-label query result whose image/isolation does not
+        # match must raise (ownership uncertain) rather than be removed.
+        from unittest.mock import patch
+        from run import IMAGE, retire_baseline
+        value, stray = 'c' * 32, 'd' * 64
+        label = 'turas.baseline=' + value
+
+        def engine(action, *args, **kwargs):
+            if action == 'ps':
+                return stray if args[args.index('--filter') + 1].startswith('label=') else ''
+            if action == 'inspect':
+                # Correct label but the wrong image and network: not ours to retire.
+                return json.dumps([dict(
+                    Id=stray,
+                    Config=dict(Image='other/image', Labels={'turas.baseline': value}),
+                    HostConfig=dict(NetworkMode='bridge'))])
+            self.fail('unexpected docker command: ' + action)
+
+        with TemporaryDirectory() as private, patch('run.docker', side_effect=engine):
+            with self.assertRaises(ValueError):
+                retire_baseline(Path(private), {}, label)
+
+    def test_evidence_parent_must_be_private(self):
+        # Finding #8: out.mkdir must be guarded by the same parent standard as
+        # approved() (owner-owned, no group/other bits) so the evidence directory
+        # cannot be swapped out from under the operator.
+        from run import private_parent
+        with TemporaryDirectory() as root:
+            parent = Path(root)
+            evidence = parent / 'evidence'
+            parent.chmod(0o755)
+            with self.assertRaises(ValueError):
+                private_parent(evidence)
+            parent.chmod(0o700)
+            private_parent(evidence)

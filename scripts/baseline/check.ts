@@ -135,7 +135,7 @@ const minimum = {
   'tests/contract/worker.test.ts': 7,
   'tests/unit/ci-isolation.test.ts': 14,
   'tests/unit/ci-report.test.ts': 7,
-  'tests/unit/ci-request.test.ts': 7,
+  'tests/unit/ci-request.test.ts': 9,
   'tests/unit/ci-setup.test.ts': 6,
   'tests/unit/data-measures.test.ts': 9,
   'tests/unit/data-rubric.test.ts': 18,

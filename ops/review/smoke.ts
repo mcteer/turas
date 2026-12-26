@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { Browser, BrowserType, Page } from 'playwright';
+import {
+  assertNoUnexpectedContent,
+  registerSmokeSelector,
+} from '../../scripts/baseline/empty-page.ts';
 import { fingerprint } from '../../scripts/baseline/evidence.ts';
 import { inspectAsset } from '../../scripts/baseline/security.ts';
 
@@ -59,19 +63,7 @@ async function rendered(page: Page) {
   assert.ok(
     !(await main.textContent())?.trim() && !(await page.locator('body').innerText()).trim(),
   );
-  assert.ok(
-    await page.locator('body *:visible:not(main)').evaluateAll((elements) =>
-      elements.every((element) => {
-        const root = element.getRootNode();
-        return (
-          root instanceof ShadowRoot &&
-          root.host.localName === 'next-route-announcer' &&
-          element.matches('div#__next-route-announcer__[role="alert"]:empty') &&
-          getComputedStyle(element).clip === 'rect(0px, 0px, 0px, 0px)'
-        );
-      }),
-    ),
-  );
+  await assertNoUnexpectedContent(page);
 }
 
 // Teardown gets its own deadline even when the run itself was cancelled. A
@@ -213,6 +205,7 @@ export async function smokePreview(expected: Deployment, ports: SmokePorts) {
     }
   }
   try {
+    await registerSmokeSelector();
     browser = await ports.webkit.launch({ headless: true, env: {}, timeout: 10000 });
     assert.equal(browser.browserType().name(), 'webkit');
     assert.equal(browser.version(), '27.2');

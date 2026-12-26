@@ -199,7 +199,7 @@ for role in $roles; do
   install -o 1001 -g 1001 -m 0400 /private/credentials/"$role" /private/active/"$role"
 done
 chown 1001:1001 /private/active
-setpriv --reuid=1001 --regid=1001 --clear-groups --no-new-privs node /usr/local/bin/npm --offline --ignore-scripts --no-audit --no-fund --cache=/tmp/npm run test:storage -- --case "$1" < /private/grant
+setpriv --reuid=1001 --regid=1001 --clear-groups --no-new-privs node /usr/local/bin/npm --offline --ignore-scripts --no-audit --no-fund --cache=/tmp/npm run test:storage -- --case "$1" 9>&- < /private/grant
 '''
 
 
@@ -227,6 +227,14 @@ def approved(path, review, forbidden):
             not re.fullmatch('[a-zA-Z0-9_-]{1,64}', verdict.get('reviewer', ''))):
         raise ValueError('missing independent review or operator, image, tools or package drift')
     return verdict
+
+
+def private_parent(path):
+    # Mirror approved(): the parent of the evidence directory must be operator-owned
+    # with no group/other bits, so `out` cannot be renamed or swapped out from under us.
+    parent = path.parent.stat()
+    if parent.st_uid != os.getuid() or parent.st_mode & 0o077:
+        raise ValueError('require private evidence directory')
 
 
 def certificate(cid):
@@ -357,6 +365,52 @@ exec setpriv --reuid=1001 --regid=1001 --clear-groups --no-new-privs node tests/
     print('pair oracle passed', flush=True)
 
 
+def retire_baseline(out, pair, label):
+    # Retire only exact IDs created by this invocation. This is not a row-cleanup proof.
+    # A target whose `docker run` acknowledgement was lost is never recorded in `pair`, so
+    # also reconcile by exact label — validating label, image and isolation exactly as
+    # attest() does — so neither the container nor its anonymous volume is orphaned.
+    failures = []
+    for alias, dest in pair.items():
+        cid = dest['branch']
+        try:
+            if docker('inspect', '--format', '{{index .Config.Labels "turas.baseline"}}', cid) != label.split('=')[1]:
+                raise ValueError('ownership lost')
+            key = alias.lower()
+            pending = ((out / f'fresh-{key}.grant.json').exists() and
+                       not (out / f'cleanup-{key}.json').exists())
+            if pending or (alias == 'A' and (out / 'oracle.json').exists()):
+                # BASE05 must reuse this initialized target, never an imitation or new migration.
+                docker('exec', '-u', 'postgres', cid, 'pg_ctl', '-D', '/var/lib/postgresql/turas',
+                       '-m', 'fast', '-w', '-t', '20', 'stop')
+                docker('stop', '-t', '2', cid)
+                if docker('inspect', '--format', '{{.State.Status}}', cid) != 'exited':
+                    raise ValueError('retained A is not stopped')
+                save(out / (alias + '.stopped.json'), dict(container=cid, stopped=True, pending=pending))
+                print(alias, 'stopped: cleanup pending' if pending else 'stopped for handoff', flush=True)
+                continue
+            docker('rm', '-fv', cid)
+            if docker('ps', '-aq', '--filter', 'id=' + cid):
+                raise ValueError('retirement not confirmed')
+            save(out / (alias + '.retired.json'), dict(container=cid, retired=True))
+            print('retired', alias, flush=True)
+        except Exception:
+            failures.append(alias)
+    known = {dest['branch'] for dest in pair.values()}
+    value = label.split('=', 1)[1]
+    for cid in docker('ps', '-aq', '--no-trunc', '--filter', 'label=' + label).splitlines():
+        if cid in known:
+            continue
+        info, = json.loads(docker('inspect', cid))
+        if (info['Id'] != cid or info['Config']['Labels'].get('turas.baseline') != value or
+                info['Config']['Image'] != IMAGE or info['HostConfig']['NetworkMode'] != 'none'):
+            raise ValueError('baseline ownership uncertain')
+        docker('rm', '-fv', cid)
+        if docker('ps', '-aq', '--filter', 'id=' + cid):
+            raise ValueError('retirement not confirmed')
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path, help='clean installed copy')
@@ -372,6 +426,7 @@ def main():
     if url != 'unix://' + str(Path.home() / '.orbstack/run/docker.sock'):
         raise ValueError('unexpected Docker socket')
     check_context(url, docker('info', '--format', '{{.OperatingSystem}}'))
+    private_parent(out)
     out.mkdir(mode=0o700)
     blob = archive(args.package.resolve(), args.tools.resolve())
     bootstrap = (HERE / 'bootstrap.sh').read_bytes()
@@ -384,6 +439,9 @@ def main():
     save(out / 'review.json', verdict)
     pair = {}
     label = 'turas.baseline=' + str(uuid.uuid4())
+    # Persist the reconciliation label before any `docker run`, so a container created
+    # but never acknowledged is still attributable even if this process is killed.
+    save(out / 'baseline-intent.json', dict(label=label))
     try:
         for alias in 'ab':
             cid = docker('run', '--pull=never', '--platform=linux/arm64', '-d', '--network', 'none', '--label', label,
@@ -409,33 +467,7 @@ def main():
             print('isolated database', alias, 'ready', flush=True)
         rehearse(pair, review, out)
     finally:
-        # Retire only exact IDs created by this invocation. This is not a row-cleanup proof.
-        failures = []
-        for alias, dest in pair.items():
-            cid = dest['branch']
-            try:
-                if docker('inspect', '--format', '{{index .Config.Labels "turas.baseline"}}', cid) != label.split('=')[1]:
-                    raise ValueError('ownership lost')
-                key = alias.lower()
-                pending = ((out / f'fresh-{key}.grant.json').exists() and
-                           not (out / f'cleanup-{key}.json').exists())
-                if pending or (alias == 'A' and (out / 'oracle.json').exists()):
-                    # BASE05 must reuse this initialized target, never an imitation or new migration.
-                    docker('exec', '-u', 'postgres', cid, 'pg_ctl', '-D', '/var/lib/postgresql/turas',
-                           '-m', 'fast', '-w', '-t', '20', 'stop')
-                    docker('stop', '-t', '2', cid)
-                    if docker('inspect', '--format', '{{.State.Status}}', cid) != 'exited':
-                        raise ValueError('retained A is not stopped')
-                    save(out / (alias + '.stopped.json'), dict(container=cid, stopped=True, pending=pending))
-                    print(alias, 'stopped: cleanup pending' if pending else 'stopped for handoff', flush=True)
-                    continue
-                docker('rm', '-fv', cid)
-                if docker('ps', '-aq', '--filter', 'id=' + cid):
-                    raise ValueError('retirement not confirmed')
-                save(out / (alias + '.retired.json'), dict(container=cid, retired=True))
-                print('retired', alias, flush=True)
-            except Exception:
-                failures.append(alias)
+        failures = retire_baseline(out, pair, label)
         if failures:
             raise RuntimeError('operator retirement required: ' + ','.join(failures))
 
