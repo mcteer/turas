@@ -118,6 +118,7 @@ export function controlledReview(f = fixture(2)) {
   let offline = false;
   const ports: OperatorPorts = {
     ci: {
+      preview: f.preview,
       now: () => f.now,
       current: async () => structuredClone(f.current),
       boundary: () => f.witness(),

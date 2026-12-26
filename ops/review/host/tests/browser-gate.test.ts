@@ -38,7 +38,7 @@ async function setup(t: TestContext, withdrawOnRead = false) {
       projection,
       origin: 'https://turas-123456789-team.vercel.app',
       build: 'b'.repeat(64),
-      id: 'dpl_testing',
+      id: f.preview.deploymentId,
     },
     smoke: null,
   };
@@ -137,11 +137,12 @@ test('an early failure prevents prompt and WebKit work, even without a prompt ve
   assert.ok(!s.messages.includes('prompts') && !s.messages.includes('success'));
 });
 test('a mismatched deployment or missing code checks never permit prompt work or launch', async (t) => {
-  for (const target of ['head', 'environment', 'checks']) {
+  for (const target of ['head', 'environment', 'id', 'checks']) {
     const s = await setup(t);
     s.approval.changed = true;
     assert.ok(s.live.preview);
     if (target === 'checks') s.f.messages = () => [];
+    else if (target === 'id') s.live.preview.deployment.id = 'dpl_other';
     else if (target === 'head') s.live.preview.deployment.head = '0'.repeat(40);
     else s.live.preview.deployment.environment = 'production';
     assert.equal(await s.gate(), 'blocked');

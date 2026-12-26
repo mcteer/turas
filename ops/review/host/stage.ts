@@ -69,6 +69,8 @@ function verifiedSnapshot(source: Omit<Stage, 'root'>) {
     return time;
   }
   now();
+  // Pin the provider's virtual deployment independently of the task logs.
+  const deployment = body.browser.preview.deployment;
   const host: Collection = {
     approved,
     records,
@@ -80,6 +82,7 @@ function verifiedSnapshot(source: Omit<Stage, 'root'>) {
       },
     },
     provider: {
+      preview: { projectId: deployment.project, deploymentId: deployment.id },
       get: provider.get,
       now,
       current: async () => {

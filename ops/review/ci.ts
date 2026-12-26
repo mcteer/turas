@@ -30,6 +30,8 @@ export type CiApproval = Current & {
  * bounds response bytes before parsing, rejects redirects and honors cancellation.
  * current independently resolves the latest authorized PR and invocation. */
 export type CiPorts = {
+  /** Independently approved Git Preview identity, not inferred from the CI graph. */
+  preview: { projectId: string; deploymentId: string };
   now(): number;
   current(signal: AbortSignal): Promise<Current | null>;
   boundary(signal: AbortSignal): Promise<unknown>;
@@ -238,17 +240,70 @@ function history(value: unknown, pin: CiApproval, now: number) {
   return ordered;
 }
 
-/** Only the two enrolled command nodes are executable. The Preview dependency
- * is virtual, not a third task or a grant to accept an arbitrary deployment. */
+/** The virtual Preview dependency is materialized as a third definition. It
+ * runs no command. WebKit can have a definition before it gets a run. */
 function taskGraph(value: unknown) {
-  check(Array.isArray(value) && value.length === 2);
-  const tasks = value.map((task) => page(task, ['definition', 'run']));
-  const node = (id: string) =>
-    one(tasks.filter((task) => row(task.definition).taskDefinitionId === id));
-  return { task: node(taskDefinitionId), browser: node(webkitId) };
+  check(Array.isArray(value) && value.length === 3);
+  const tasks = value.map(row);
+  const node = (id: string) => {
+    const task = one(tasks.filter((t) => row(t.definition).taskDefinitionId === id));
+    return page(task, id === webkitId && !('run' in task) ? ['definition'] : ['definition', 'run']);
+  };
+  return { task: node(taskDefinitionId), browser: node(webkitId), deployment: node(deploymentId) };
 }
 
-function execution(value: unknown, pin: CiApproval, latest: Row, now: number) {
+function deploymentRun(
+  task: Row,
+  child: Row,
+  preview: CiPorts['preview'],
+  created: number,
+  jobStart: number,
+  jobEnd: number,
+) {
+  const { projectId, deploymentId: id } = preview;
+  check(typeof projectId === 'string' && /^prj_[\w-]{1,128}$/.test(projectId));
+  check(typeof id === 'string' && /^dpl_[\w-]{1,160}$/.test(id));
+  const identity = { ...child, taskDefinitionId: deploymentId };
+  const definition = row(task.definition);
+  const defined = timestamp(definition.createdAt);
+  check(
+    same(definition, {
+      ...identity,
+      createdAt: defined,
+      name: '//#deployment',
+      packageDirectory: '',
+      dependencyTaskDefinitionIds: [],
+      operation: { kind: 'deployment', projectId, target: 'preview' },
+    }),
+  );
+  const run = row(task.run);
+  const binding = row(run.deploymentBinding);
+  const queued = timestamp(run.createdAt);
+  const ended = timestamp(row(run.completed).completedAt);
+  const deploymentCreatedAt = timestamp(binding.deploymentCreatedAt);
+  const eventAt = timestamp(binding.eventAt);
+  check(
+    same(run, {
+      ...identity,
+      attempt: 1,
+      createdAt: queued,
+      completed: { completedAt: ended, conclusion: { result: 'succeeded' } },
+      deploymentBinding: { deploymentId: id, deploymentCreatedAt, eventAt, readyState: 'READY' },
+    }),
+  );
+  // The Git deployment can already be ready when the virtual task is queued.
+  check(created <= deploymentCreatedAt && deploymentCreatedAt <= eventAt && eventAt <= ended);
+  check(jobStart <= defined && defined <= queued && queued <= ended && ended <= jobEnd);
+  return { run, ended };
+}
+
+function execution(
+  value: unknown,
+  pin: CiApproval,
+  latest: Row,
+  now: number,
+  preview: CiPorts['preview'],
+) {
   const tree = page(value, ['invocation', 'jobs', 'repositories']);
   const inv = row(tree.invocation);
   check(same(inv, latest));
@@ -263,7 +318,7 @@ function execution(value: unknown, pin: CiApproval, latest: Row, now: number) {
   const scheduled = row(inv.jobDefinitionsCreated);
   fields(scheduled, { names: ['Turborepo'], source: 'turbo-json' });
   const job = page(one(tree.jobs), ['definition', 'run', 'tasks']);
-  const { task, browser } = taskGraph(job.tasks);
+  const { task, browser, deployment } = taskGraph(job.tasks);
   const jd = row(job.definition),
     td = row(task.definition),
     jr = row(job.run),
@@ -318,11 +373,15 @@ function execution(value: unknown, pin: CiApproval, latest: Row, now: number) {
     ended = timestamp(terminal.completedAt);
     events.push(ended);
   }
-  const run = row(browser.run);
+  const run = 'run' in browser ? row(browser.run) : null;
   const browserFailed =
     result === 'succeeded' &&
+    run !== null &&
     'completed' in run &&
     row(row(run.completed).conclusion).result === 'failed';
+  // An interrupted command is reported as failed by the job and task, but
+  // as canceled by the invocation. Never reinterpret an ordinary failure.
+  const stopped = !pending && browserFailed && 'cancellation' in inv;
   const overall = browserFailed ? 'failed' : result;
   let jobEnd = now;
   if (pending) {
@@ -331,63 +390,119 @@ function execution(value: unknown, pin: CiApproval, latest: Row, now: number) {
     const terminal = row(inv.completed);
     const jobTerminal = row(jr.completed);
     check(inv.status === 'completed' && result !== 'pending');
-    check(terminal.conclusion === overall && row(inv.runConclusion).result === overall);
+    const conclusion = stopped ? 'canceled' : overall;
+    check(terminal.conclusion === conclusion && row(inv.runConclusion).result === conclusion);
+    if (stopped) {
+      const interrupted = { result: 'failed', reason: 'canceled' };
+      check(same(jobTerminal.conclusion, interrupted));
+      check(run && same(row(run.completed).conclusion, interrupted));
+    }
     check(row(jobTerminal.conclusion).result === overall);
     jobEnd = timestamp(jobTerminal.completedAt);
     events.push(jobEnd, timestamp(terminal.completedAt));
   }
-  if (result !== 'canceled') for (const item of [inv, jr, tr]) check(!('cancellation' in item));
+  // Vercel can acknowledge cancellation before any job or task has stopped.
+  // Corroborate the graph, but neither admit a gate nor infer terminal shutdown.
+  const canceling = pending && 'cancellation' in inv;
+  if (canceling || stopped) {
+    const cancellation = row(inv.cancellation);
+    const keys = ['mode', 'requestedAt', 'requestedBy'];
+    const requested = timestamp(cancellation.requestedAt);
+    const { userId } = page(cancellation.requestedBy, ['userId']);
+    check(typeof userId === 'string' && /^[\w-]{1,160}$/.test(userId));
+    check(cancellation.mode === 'stop' || (!stopped && cancellation.mode === 'cancel'));
+    const until = stopped && run ? timestamp(row(run.completed).completedAt) : now;
+    check(created <= requested && requested <= until);
+    if ('raisedToStop' in cancellation) {
+      keys.push('raisedToStop');
+      const raised = page(cancellation.raisedToStop, ['raisedAt', 'raisedBy']);
+      const at = timestamp(raised.raisedAt);
+      const by = page(raised.raisedBy, ['userId']).userId;
+      check(cancellation.mode === 'stop' && requested <= at && at <= until);
+      check(typeof by === 'string' && /^[\w-]{1,160}$/.test(by));
+    }
+    page(cancellation, keys);
+  }
+  if (result !== 'canceled') {
+    check(canceling || stopped || !('cancellation' in inv));
+    check(!('cancellation' in jr) && !('cancellation' in tr));
+  }
   events.push(now);
   check(events.every((t, i) => !i || t >= events[i - 1]));
 
+  const jobStart = timestamp(row(jr.started).startedAt);
+  const deployed = deploymentRun(deployment, child, preview, created, jobStart, jobEnd);
   const definition = row(browser.definition);
   const deps = definition.dependencyTaskDefinitionIds;
-  check(Array.isArray(deps) && same([...deps].sort(), [taskDefinitionId, deploymentId].sort()));
+  // The first live graph recursively ran checks inside WebKit. Preserve its
+  // authenticated failure for diagnosis, never admit it or count it as a pass.
+  const legacy = same(deps, [taskDefinitionId, deploymentId]);
+  check(same(deps, [deploymentId]) || (legacy && (pending || overall === 'failed')));
   const identity = { ...child, taskDefinitionId: webkitId };
+  const defined = timestamp(definition.createdAt);
+  check(jobStart <= defined && defined <= jobEnd);
   check(
     same(definition, {
       ...identity,
-      createdAt: definition.createdAt,
+      createdAt: defined,
       name: '//#ci:webkit',
       packageDirectory: '',
       dependencyTaskDefinitionIds: deps,
       operation: { kind: 'command', command: 'turbo run //#ci:webkit' },
     }),
   );
-  fields(run, { ...identity, attempt: 1 });
-  check(!('deploymentBinding' in run) && !('cached' in run));
-  const defined = timestamp(definition.createdAt),
-    queued = timestamp(run.createdAt);
-  check(timestamp(row(jr.started).startedAt) <= defined && defined <= queued && queued <= jobEnd);
-  // The downstream run may be waiting for independent review. Its identity
-  // and dependency order are checked here, never its browser evidence.
-  let earliest = queued;
-  if ('started' in run) {
-    earliest = timestamp(row(run.started).startedAt);
-    check(result === 'succeeded' && earliest >= Math.max(queued, ended) && earliest <= jobEnd);
+  const taskRuns = [tr, deployed.run];
+  let browserStarted: number | null = null;
+  let browserEnded: number | null = null;
+  if (!run) {
+    check(pending || result === 'failed' || result === 'canceled');
+  } else {
+    taskRuns.push(run);
+    fields(run, { ...identity, attempt: 1 });
+    check(!('deploymentBinding' in run) && !('cached' in run));
+    const queued = timestamp(run.createdAt);
+    check(Math.max(defined, deployed.ended) <= queued && queued <= jobEnd);
+    if ('started' in run) {
+      browserStarted = timestamp(row(run.started).startedAt);
+      check(queued <= browserStarted && browserStarted <= jobEnd);
+      if (legacy) check(result === 'succeeded' && ended <= browserStarted);
+    }
+    if ('completed' in run) {
+      const terminal = row(run.completed);
+      browserEnded = timestamp(terminal.completedAt);
+      check((browserStarted ?? queued) <= browserEnded && browserEnded <= jobEnd);
+      const outcome = row(terminal.conclusion).result;
+      if (result === 'succeeded') check(browserStarted !== null && outcome === overall);
+      else
+        check(
+          result !== 'pending' &&
+            (outcome === 'skipped' ||
+              outcome === 'canceled' ||
+              (browserStarted !== null && outcome === 'failed')),
+        );
+    } else check(pending);
+    if (result === 'succeeded') check(!('skipped' in run) && !('cancellation' in run));
   }
-  if ('completed' in run) {
-    const terminal = row(run.completed);
-    const end = timestamp(terminal.completedAt);
-    check(earliest <= end && end <= jobEnd);
-    const outcome = row(terminal.conclusion).result;
-    if (result === 'succeeded') check('started' in run && outcome === overall);
-    else check(result !== 'pending' && (outcome === 'skipped' || outcome === 'canceled'));
-  } else check(pending);
-  if (result === 'succeeded') check(!('skipped' in run) && !('cancellation' in run));
   const browserRunning =
-    inv.status === 'jobs_on_hive_dispatched' && 'started' in run && !('completed' in run);
+    !canceling &&
+    !legacy &&
+    (inv.status === 'awaiting_jobs' || inv.status === 'jobs_on_hive_dispatched') &&
+    browserStarted !== null &&
+    browserEnded === null;
   return {
     result,
     jr,
-    taskRuns: [tr, run],
+    taskRuns,
     started,
     ended,
     browserFailed,
+    stopped,
+    canceling,
     browserRunning,
-    browserStarted: 'started' in run ? earliest : null,
-    browserEnded: 'completed' in run ? timestamp(row(run.completed).completedAt) : null,
+    browserStarted,
+    browserEnded,
     terminal: !pending,
+    legacy,
   };
 }
 
@@ -639,10 +754,12 @@ function revalidate(value: Current | null, pin: CiApproval) {
 
 function providerReader(pin: CiApproval, ports: CiPorts, signal: AbortSignal) {
   const { invocationId, attempt } = pin;
+  const preview = structuredClone(ports.preview);
   let previous = 0;
   function now() {
     signal.throwIfAborted();
     const time = timestamp(ports.now());
+    check(same(preview, ports.preview));
     check(previous <= time && pin.issued <= time && time < pin.expires);
     previous = time;
     return time;
@@ -658,7 +775,7 @@ function providerReader(pin: CiApproval, ports: CiPorts, signal: AbortSignal) {
   async function snapshot() {
     const attempts = history(await get(`${base}/attempts`), pin, now());
     const tree = await get(`${base}/tree?attempt=${attempt}`);
-    const run = execution(tree, pin, attempts[attempt - 1], now());
+    const run = execution(tree, pin, attempts[attempt - 1], now(), preview);
     const jobs = page(await get(runs), ['jobRuns']);
     const tasks = page(await get(`${runs}/1/task-runs`), ['taskRuns']);
     check(same(one(jobs.jobRuns), run.jr));
@@ -702,6 +819,8 @@ function browserRecord(
     const time = timestamp(at);
     if (!message.includes('TURAS_')) continue;
     check(time >= previous && time <= until && message.length <= 180);
+    // A request can arrive while checks run; neither admission nor the pass can.
+    if (markers.length > 0) check(time >= run.ended);
     previous = time;
     markers.push(message.replace(/^ci:webkit: /, ''));
   }
@@ -804,6 +923,16 @@ async function inspectExecution(
       ports,
       signal,
     );
+    if (run.canceling) {
+      await replay();
+      await confirm();
+      return { ...identity, state: 'blocked', reason: 'cancellation requested' } as const;
+    }
+    if (run.stopped) {
+      await replay();
+      await confirm();
+      return { ...identity, state: 'blocked', reason: 'execution canceled' } as const;
+    }
     if (run.browserFailed) {
       // A corroborated downstream failure is not a checks prerequisite outage.
       await replay();
@@ -830,6 +959,11 @@ async function inspectExecution(
       return { ...identity, state: 'blocked', reason: 'execution canceled' } as const;
     }
     if (phase === 'request') check(run.browserRunning);
+    if (run.legacy) {
+      await replay();
+      await confirm();
+      return { ...identity, state: 'pending', reason: 'execution running' } as const;
+    }
     const pending = phase === 'terminal' && !run.terminal;
     const verified = await corroborate(pending ? 'checks' : phase);
     check(verified.status === 0);

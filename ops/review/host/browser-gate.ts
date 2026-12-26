@@ -63,7 +63,9 @@ export async function admitBrowser(host: BrowserGate, signal: AbortSignal) {
       );
       const { deployment } = live.preview;
       assert.ok(
-        fingerprint(deployment.build) &&
+        deployment.project === ci.preview.projectId &&
+          deployment.id === ci.preview.deploymentId &&
+          fingerprint(deployment.build) &&
           /^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(deployment.origin),
       );
       return deployment;

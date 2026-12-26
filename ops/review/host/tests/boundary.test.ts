@@ -54,6 +54,7 @@ function setup(t: TestContext, admitted = true) {
     inspectCi(
       approved,
       terminalCiPorts(approved, deps, {
+        preview: f.preview,
         now: () => f.now,
         get: async (path) => structuredClone(f.read(path)),
         current: async () => structuredClone(f.current),
@@ -67,6 +68,7 @@ test('terminal reads fence withdrawals, cancellation and changes of PR ownership
   const { deps, f, pulls } = setup(t);
   const { signal } = new AbortController();
   const provider = {
+    preview: f.preview,
     now: () => f.now,
     get: async () => assert.fail(),
     current: async () => structuredClone(f.current),
@@ -425,9 +427,13 @@ test('BASE04 collection requires independent current records, not a completed ba
       review: Awaited<ReturnType<typeof ports.review>>;
       audit: typeof audit;
       changed: Awaited<ReturnType<typeof changed | typeof machine>> | null;
+      browser: { preview: { deployment: { project: string; id: string } } };
       pins: typeof pins;
     } = {
       purpose: 'turas-baseline-review/v1',
+      browser: {
+        preview: { deployment: { project: f.preview.projectId, id: f.preview.deploymentId } },
+      },
       attempt: attemptId(host.approved),
       issued: f.now - 1,
       expires: f.approved.expires,

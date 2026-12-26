@@ -40,6 +40,7 @@ test('read the exact terminal tree and unfiltered logs for the approved native r
     [f.logs, f.browserLogs, f.logs, f.browserLogs],
   );
   const ports: ci.CiPorts = {
+    preview: f.preview,
     now: () => f.now,
     current: async () => f.current,
     boundary: () => f.witness(),
@@ -60,7 +61,7 @@ function skipWebkit(f: Fixture) {
 
 function awaitingWebkit(f: Fixture) {
   for (const inv of [f.invocation, ...f.history.slice(-1)]) {
-    inv.status = 'jobs_on_hive_dispatched';
+    inv.status = 'awaiting_jobs';
     Reflect.deleteProperty(inv, 'completed');
     Reflect.deleteProperty(inv, 'runConclusion');
   }
@@ -80,6 +81,7 @@ function liveBrowser() {
   const logs = { lines: [line] };
   const controller = new AbortController();
   const ports: ci.CiPorts = {
+    preview: f.preview,
     now: () => f.now,
     current: async () => structuredClone(f.current),
     boundary: () => f.witness(),
@@ -105,6 +107,10 @@ function liveBrowser() {
 test('browser admission rereads the running request, checks, scope and exact rerun', async () => {
   for (const tag of ['', 'ci:webkit: ']) {
     const { read, f, path, line, challenge } = liveBrowser();
+    if (tag) {
+      f.webkit.run.started.startedAt = epoch + 4900;
+      line.timestamp = epoch + 5100;
+    }
     line.message = tag + line.message;
     assert.equal(await read(), challenge);
     for (const url of [f.logs, path, f.treePath])
@@ -119,6 +125,7 @@ test('browser admission rejects missing, mixed, foreign, premature and replayed 
     [message, message],
     [message, `TURAS_WEBKIT_GATE_V1 ${controls}`],
     [message, 'TURAS_CI_V3 {}'],
+    ['ci:checks: TURAS_CI_V3 {}', `ci:webkit: ${message}`],
     [message, 'child: TURAS_WEBKIT_OTHER'],
     [`ci:checks: ${message}`],
     [`ci:webkit: ci:webkit: ${message}`],
@@ -158,7 +165,7 @@ test('browser admission requires fresh successful checks, a running task and a l
       for (const inv of [f.invocation, f.history[1]]) inv.status = 'jobs_on_hive_completed';
     },
     ({ f }) => {
-      f.webkit.run.started.startedAt = epoch + 6999;
+      f.webkit.run.started.startedAt = epoch + 4599;
     },
     ({ f }) => {
       f.webkit.run.attempt++;
@@ -236,6 +243,9 @@ test('a terminal WebKit failure after successful checks is failed, not a checks 
   f.messages = () => [];
   f.witness = async () => null;
   assert.equal((await f.inspect()).state, 'failed');
+  // The retired graph dispatched nested checks. It may prove a failure, never a pass.
+  f.webkit.definition.dependencyTaskDefinitionIds.unshift(f.task.definition.taskDefinitionId);
+  assert.equal((await f.inspect()).state, 'failed');
   f.job.run.completed.conclusion.result = 'succeeded';
   assert.equal((await f.inspect()).state, 'blocked');
 });
@@ -243,6 +253,8 @@ test('a terminal WebKit failure after successful checks is failed, not a checks 
 test('only browser admission can use core success before terminal WebKit evidence', async () => {
   const f = fixture();
   awaitingWebkit(f);
+  Reflect.deleteProperty(f.webkit, 'run');
+  f.taskRuns.pop();
   f.job.tasks.reverse();
   f.taskRuns.reverse();
   f.webkit.definition.dependencyTaskDefinitionIds.reverse();
@@ -250,6 +262,17 @@ test('only browser admission can use core success before terminal WebKit evidenc
   assert.equal((await f.inspect()).state, 'pending');
   assert.ok(!f.requests.includes(f.browserLogs));
   const { f: live, ports } = liveBrowser();
+  live.webkit.run.started.startedAt = epoch + 4900;
+  const queued = liveBrowser();
+  Reflect.deleteProperty(queued.f.task.run, 'completed');
+  queued.f.webkit.run.started.startedAt = epoch + 4900;
+  assert.equal((await queued.f.inspect()).state, 'pending');
+  await assert.rejects(queued.read());
+  const legacy = liveBrowser();
+  legacy.f.webkit.definition.dependencyTaskDefinitionIds.unshift(
+    legacy.f.task.definition.taskDefinitionId,
+  );
+  await assert.rejects(legacy.read());
   const core = () => ci.inspectCore(live.approved, ports);
   ports.verifyBrowser = () => assert.fail('never bind terminal proof during admission');
   const observed = await core();
@@ -612,6 +635,110 @@ test('only a corroborated unavailable V3 failure distinguishes a prerequisite ou
 });
 
 test('bound job definition, scheduling and run creation in provider order without clock tolerance', async () => {
+  const concurrent = fixture();
+  concurrent.webkit.run.started.startedAt = epoch + 4900;
+  concurrent.browserLines[0].timestamp = epoch + 5100;
+  assert.equal((await concurrent.inspect()).state, 'passed');
+  concurrent.browserLines[1].timestamp = epoch + 6999;
+  assert.equal((await concurrent.inspect()).state, 'blocked');
+  const invalidPreview: ((f: Fixture) => void)[] = [
+    (f) => {
+      f.job.tasks.splice(1, 1);
+      f.taskRuns.splice(1, 1);
+    },
+    (f) => {
+      f.taskRuns.splice(1, 1);
+    },
+    (f) => {
+      f.deployment.definition.operation.projectId = 'prj_foreign';
+    },
+    (f) => {
+      f.deployment.definition.operation.target = 'production';
+    },
+    (f) => {
+      f.deployment.definition.operation.kind = 'command';
+    },
+    (f) => {
+      f.deployment.definition.name = '//#other';
+    },
+    (f) => {
+      f.deployment.definition.dependencyTaskDefinitionIds.push(f.task.definition.taskDefinitionId);
+    },
+    (f) => {
+      f.deployment.definition.invocationAttempt++;
+    },
+    (f) => {
+      f.deployment.run.invocationId = 'inv_other';
+    },
+    (f) => {
+      f.deployment.run.attempt++;
+    },
+    (f) => {
+      f.deployment.run.deploymentBinding.deploymentId = 'dpl_other';
+    },
+    (f) => {
+      f.deployment.run.deploymentBinding.readyState = 'ERROR';
+    },
+    (f) => {
+      f.deployment.run.deploymentBinding.eventAt = epoch + 4601;
+    },
+    (f) => {
+      f.deployment.run.deploymentBinding.deploymentCreatedAt = epoch - 1;
+    },
+    (f) => {
+      f.deployment.run.deploymentBinding.deploymentCreatedAt = epoch + 1701;
+    },
+    (f) => {
+      f.deployment.run.completed.completedAt = epoch + 4399;
+    },
+    (f) => {
+      f.deployment.run.completed.completedAt = epoch + 4701;
+    },
+    (f) => {
+      f.deployment.run.completed.conclusion.result = 'failed';
+    },
+    (f) => {
+      f.deployment.definition.createdAt = epoch + 2900;
+    },
+    (f) => {
+      Reflect.deleteProperty(f.deployment.run, 'deploymentBinding');
+    },
+    (f) => {
+      Object.assign(f.deployment.run, { cached: true });
+    },
+    (f) => {
+      Object.assign(f.deployment.run.deploymentBinding, { extra: true });
+    },
+    (f) => {
+      Object.assign(f.webkit.run, { deploymentBinding: f.deployment.run.deploymentBinding });
+    },
+    (f) => {
+      Reflect.deleteProperty(f.webkit, 'run');
+      f.taskRuns.pop();
+    },
+    (f) => {
+      awaitingWebkit(f);
+      Reflect.deleteProperty(f.webkit, 'run');
+    },
+    (f) => {
+      f.preview.deploymentId = f.deployment.run.deploymentBinding.deploymentId = 'other';
+    },
+    (f) => {
+      f.preview.projectId = f.deployment.definition.operation.projectId = 'other';
+    },
+    (f) => {
+      const read = f.read;
+      f.read = (p) => {
+        if (p === f.logs) f.preview.projectId = 'prj_other';
+        return read(p);
+      };
+    },
+  ];
+  for (const mutate of invalidPreview) {
+    const f = fixture();
+    mutate(f);
+    assert.equal((await f.inspect()).state, 'blocked', String(mutate));
+  }
   for (const [defined, scheduled, created, expected] of [
     [2000, 2005, 2067, 'passed'],
     [2000, 2007, 2070, 'passed'],
@@ -705,8 +832,8 @@ const invalid: Record<string, (f: Fixture) => void> = {
   'missing Preview dependency': (f) => {
     f.webkit.definition.dependencyTaskDefinitionIds.pop();
   },
-  'missing checks dependency': (f) => {
-    f.webkit.definition.dependencyTaskDefinitionIds.shift();
+  'legacy nested checks dependency cannot qualify': (f) => {
+    f.webkit.definition.dependencyTaskDefinitionIds.unshift(f.task.definition.taskDefinitionId);
   },
   'extra task dependency': (f) => {
     f.webkit.definition.dependencyTaskDefinitionIds.push('other');
@@ -717,8 +844,8 @@ const invalid: Record<string, (f: Fixture) => void> = {
   'browser run retry': (f) => {
     f.webkit.run.attempt++;
   },
-  'browser started before checks': (f) => {
-    f.webkit.run.started.startedAt = epoch + 6500;
+  'browser started before deployment': (f) => {
+    f.webkit.run.started.startedAt = epoch + 4599;
   },
   'browser completed out of order': (f) => {
     f.webkit.run.completed.completedAt = epoch + 7100;
@@ -972,6 +1099,42 @@ test('the latest terminal failure dominates unavailable corroboration and a late
 });
 
 test('distinguish cancellation, missing attempt and a genuinely running task; never expose provider output', async () => {
+  const canceling = liveBrowser();
+  const { f } = canceling;
+  const cancellation = {
+    mode: 'cancel',
+    requestedAt: epoch + 7900,
+    requestedBy: { userId: 'user_fixture' },
+  };
+  for (const inv of [f.invocation, f.history[1]]) Object.assign(inv, { cancellation });
+  const pendingCancel = await f.inspect();
+  assert.equal(pendingCancel.state, 'blocked');
+  assert.equal(pendingCancel.reason, 'cancellation requested');
+  assert.equal(f.requests.filter((path) => path.endsWith('/task-runs')).length, 2);
+  await assert.rejects(canceling.read());
+  cancellation.requestedAt = f.now + 1;
+  assert.equal((await f.inspect()).reason, 'execution unavailable or inconsistent');
+  cancellation.requestedAt = epoch + 7900;
+  f.preview.projectId = 'prj_other';
+  assert.equal((await f.inspect()).reason, 'execution unavailable or inconsistent');
+  const interrupted = fixture();
+  for (const row of [interrupted.invocation, interrupted.history[0]]) {
+    row.completed.conclusion = 'canceled';
+    row.runConclusion.result = 'canceled';
+    Object.assign(row, {
+      cancellation: {
+        ...cancellation,
+        mode: 'stop',
+        requestedAt: epoch + 7500,
+        raisedToStop: { raisedAt: epoch + 7600, raisedBy: cancellation.requestedBy },
+      },
+    });
+  }
+  for (const { run } of [interrupted.webkit, interrupted.job])
+    Object.assign(run.completed.conclusion, { result: 'failed', reason: 'canceled' });
+  assert.equal((await interrupted.inspect()).reason, 'execution canceled');
+  Object.assign(interrupted.webkit.run.completed.conclusion, { reason: 'other' });
+  assert.equal((await interrupted.inspect()).reason, 'execution unavailable or inconsistent');
   const cancelled = fixture();
   for (const row of [cancelled.invocation, ...cancelled.history]) {
     row.completed.conclusion = 'canceled';

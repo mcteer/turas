@@ -33,6 +33,7 @@ export function terminalCiPorts(
     assert.ok(refs.every((ref) => records.available(ref)));
   }
   return {
+    preview: structuredClone(provider.preview),
     now: () => provider.now(),
     verifyBrowser: (challenge, digest) =>
       verifyBrowserReceipt(records, attemptId(pin), challenge, digest),

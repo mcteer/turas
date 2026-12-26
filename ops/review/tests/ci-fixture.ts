@@ -242,17 +242,48 @@ export function nativeFixture(attempt = 1) {
   const { approved, current, requests, proof: boundary } = base;
   const webkit = structuredClone(base.task);
   const webkitId = 'tskd1_Ly8jY2k6d2Via2l0';
+  const deploymentId = 'tskd1_Ly8jZGVwbG95bWVudA';
+  const preview = { projectId: 'prj_example', deploymentId: 'dpl_fixture' };
+  // Vercel materializes the virtual dependency without a command or start event.
+  // The Preview can be READY before Turborepo schedules its task graph.
+  const deployment = {
+    definition: {
+      ...base.task.definition,
+      taskDefinitionId: deploymentId,
+      name: '//#deployment',
+      dependencyTaskDefinitionIds: [] as string[],
+      operation: { kind: 'deployment', projectId: preview.projectId, target: 'preview' },
+    },
+    run: {
+      invocationId,
+      invocationAttempt: attempt,
+      jobDefinitionId,
+      jobRunAttempt: 1,
+      taskDefinitionId: deploymentId,
+      attempt: 1,
+      createdAt: epoch + 4400,
+      completed: { completedAt: epoch + 4600, conclusion: { result: 'succeeded' } },
+      deploymentBinding: {
+        deploymentId: preview.deploymentId,
+        deploymentCreatedAt: epoch + 200,
+        eventAt: epoch + 1700,
+        readyState: 'READY',
+      },
+    },
+  };
   Object.assign(webkit.definition, {
     taskDefinitionId: webkitId,
     name: '//#ci:webkit',
     operation: { kind: 'command', command: 'turbo run //#ci:webkit' },
-    dependencyTaskDefinitionIds: [taskDefinitionId, 'tskd1_Ly8jZGVwbG95bWVudA'],
+    dependencyTaskDefinitionIds: [deploymentId],
   });
   webkit.run.taskDefinitionId = webkitId;
+  webkit.run.createdAt = epoch + 4700;
   webkit.run.started.startedAt = epoch + 7200;
   webkit.run.completed.completedAt = epoch + 7800;
-  base.job.tasks.push(webkit);
-  base.taskRuns.push(webkit.run);
+  const job = { ...base.job, tasks: [base.task, deployment, webkit] };
+  const tree = { ...base.tree, jobs: [job] };
+  const taskRuns = [base.task.run, deployment.run, webkit.run];
   const browserLogs = base.logs.replace(taskDefinitionId, webkitId);
   const browserLines = [
     `TURAS_WEBKIT_REQUEST_V1 ${'5'.repeat(64)} ${candidate.projection}`,
@@ -263,13 +294,23 @@ export function nativeFixture(attempt = 1) {
   const f = Object.assign(base, {
     browserLogs,
     browserLines,
-    read: (path: string): unknown => (path === browserLogs ? { lines: browserLines } : read(path)),
+    job,
+    tree,
+    taskRuns,
+    deployment,
+    preview,
+    read: (path: string): unknown => {
+      if (path === base.treePath) return tree;
+      if (path === `${base.logs.split('/task-definitions/')[0]}/task-runs`) return { taskRuns };
+      return path === browserLogs ? { lines: browserLines } : read(path);
+    },
     webkit,
     summary,
     boundary,
     witness: async (): Promise<typeof boundary | null> => structuredClone(boundary),
     inspect: () =>
       inspectCi(approved, {
+        preview,
         now: () => f.now,
         current: async () => structuredClone(current),
         boundary: () => f.witness(),
