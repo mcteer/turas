@@ -267,7 +267,7 @@ test('v2 handoff rejects version mixing, downgrade and local-001 as release proo
 });
 
 test('local evidence never consumes hosted verdicts even if unlinked or relabelled', () => {
-  for (const name of [...hosted, 'human-approval', 'dspy-gepa']) {
+  for (const name of [...hosted, 'human-approval', 'policy-approval', 'dspy-gepa']) {
     const b = fixture();
     b.observations.push({
       ...step(b, 'check'),

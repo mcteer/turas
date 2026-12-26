@@ -64,7 +64,9 @@ const job = { kind: 'control' as const, plan };
 const reply = (result: unknown) => ({ result, cost: 1, tokens: 2, ms: 3 });
 const signal = () => new AbortController().signal;
 const staging = () =>
-  readdirSync(dirname(pins.site)).filter((name) => name.startsWith(`evaluation-${process.pid}-`));
+  readdirSync(dirname(dirname(pins.python))).filter((name) =>
+    name.startsWith(`evaluation-${process.pid}-`),
+  );
 
 test('isolated worker calibrates both orders through a controlled private exchange', async () => {
   let calls = 0;

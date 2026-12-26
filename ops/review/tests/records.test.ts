@@ -288,6 +288,49 @@ const context = '3'.repeat(64);
 
 const attempts = { scope: 'native-ci', limit: 2, unit: 'attempts' } as const;
 
+test('a withdrawn shutdown disqualifies a managed repeat after restart without refunding it', (t) => {
+  const { open } = fixture(t);
+  const s = open();
+  const scope = `managed.${candidate.head}`;
+  const prior = '7'.repeat(64);
+  const shutdown = '5'.repeat(64);
+  s.reserveNative(id, binding, 1, { unit: 'attempts', scope, limit: 1 });
+  s.reserve(prior, 'managed', 0);
+  s.confirm(prior, 'managed', 'a'.repeat(64), 0, () => true);
+  s.settleNative(id, binding, raw, null, context, shutdown);
+  assert.equal(open().settledNative(scope, [binding], prior), true);
+  s.withdraw('6'.repeat(64));
+  assert.equal(open().settledNative(scope, [binding], prior), true);
+  s.withdraw(shutdown);
+  assert.equal(open().settledNative(scope, [binding], prior), false);
+  assert.throws(() => s.settleNative(id, binding, raw, null, context, '8'.repeat(64)));
+  assert.equal(open().remaining(scope), 0);
+});
+
+test('legacy counted managed settlement is readable but cannot disambiguate withdrawals', (t) => {
+  const { open, ledger, anchor } = fixture(t);
+  const s = open();
+  const scope = `managed.${candidate.head}`;
+  const prior = '7'.repeat(64);
+  s.reserveNative(id, binding, 1, { unit: 'attempts', scope, limit: 1 });
+  s.reserve(prior, 'managed', 0);
+  s.confirm(prior, 'managed', 'a'.repeat(64), 0, () => true);
+  s.settleNative(id, binding, raw, null, context, '5'.repeat(64));
+  // Reproduce the historic counted schema only in this synthetic temporary ledger.
+  const state = JSON.parse(readFileSync(ledger, 'utf8'));
+  delete state.effects[`${id}:native`].shutdown;
+  const bytes = JSON.stringify(state);
+  writeFileSync(ledger, bytes);
+  writeFileSync(anchor, createHash('sha256').update(bytes).digest('hex'));
+  const reopened = open();
+  const unchanged = reopened.fence();
+  assert.equal(reopened.settledNative(scope, [binding], prior), true);
+  assert.ok(unchanged());
+  reopened.withdraw('5'.repeat(64));
+  assert.equal(open().settledNative(scope, [binding], prior), false);
+  assert.equal(open().remaining(scope), 0);
+});
+
 test('count-only settlement survives restart, cannot become a price, and consumes one permanently', (t) => {
   const { open } = fixture(t);
   const shutdown = '5'.repeat(64);

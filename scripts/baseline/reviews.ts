@@ -171,6 +171,16 @@ export function reviews(
   }
 }
 
+/** Bind the two protected observations to this exact decision, not just its run. */
+export function routineReference(
+  candidate: string,
+  attempt: string,
+  policy: string,
+  evaluation: string,
+) {
+  return hash(['routine-prompt-v1', candidate, attempt, policy, evaluation]);
+}
+
 type NativeBinding = {
   version: 2;
   candidate: string;
@@ -186,6 +196,7 @@ export type ReviewBundleV2 = NativeBinding & {
   deepsec?: NativeVerdict & { issuer: 'vercel-labs-deepsec'; status: 'pass' | 'fail' };
   prompt?: NativeVerdict & {
     issuer: 'independent-review';
+    routine?: { policy: string; evaluation: string };
     status: 'pass' | 'fail' | 'not-applicable';
   };
 };
@@ -224,10 +235,15 @@ export function reviewsV2(value: unknown, authority: unknown, now: number): Exit
 
 /** A prompt failure alone must never authorize a security repair notification. */
 export function hasSecurityFailure(value: unknown, authority: unknown, now: number): boolean {
-  return evaluateV2(value, authority, now, true) === 1;
+  return securityDecision(value, authority, now) === 1;
 }
 
-function evaluateV2(value: unknown, authority: unknown, now: number, failureOnly: boolean): Exit {
+/** Stage result only. A pass here is never the complete review decision. */
+export function securityDecision(value: unknown, authority: unknown, now: number): Exit {
+  return evaluateV2(value, authority, now, true);
+}
+
+function evaluateV2(value: unknown, authority: unknown, now: number, securityOnly: boolean): Exit {
   try {
     const bundle = value as ReviewBundleV2;
     const approval = authority as ReviewApprovalV2;
@@ -271,7 +287,11 @@ function evaluateV2(value: unknown, authority: unknown, now: number, failureOnly
       const proof = bundle[kind];
       if (
         !proof ||
-        !fields(proof, [...bindingKeys, 'issued', 'expires', 'reference', 'issuer', 'status']) ||
+        !fields(
+          proof,
+          [...bindingKeys, 'issued', 'expires', 'reference', 'issuer', 'status'],
+          kind === 'prompt' ? ['routine'] : [],
+        ) ||
         !bindingKeys.every((k) => proof[k] === approval[k]) ||
         proof.issuer !== (kind === 'deepsec' ? 'vercel-labs-deepsec' : 'independent-review') ||
         !time(proof.issued) ||
@@ -282,6 +302,21 @@ function evaluateV2(value: unknown, authority: unknown, now: number, failureOnly
         approval.withdrawn.includes(proof.reference)
       )
         return 2;
+      if ('routine' in proof) {
+        const r = proof.routine;
+        if (
+          !approval.changed ||
+          !r ||
+          !fields(r, ['policy', 'evaluation']) ||
+          ![r.policy, r.evaluation].every(
+            (ref) => fingerprint(ref) && !approval.withdrawn.includes(ref),
+          ) ||
+          r.policy === r.evaluation ||
+          routineReference(approval.candidate, approval.attempt, r.policy, r.evaluation) !==
+            proof.reference
+        )
+          return 2;
+      }
       if (proof.status === 'fail') return 1;
       const expected = kind === 'prompt' && !approval.changed ? 'not-applicable' : 'pass';
       return proof.status === expected ? 0 : 2;
@@ -289,7 +324,7 @@ function evaluateV2(value: unknown, authority: unknown, now: number, failureOnly
     // Evaluate independent adverse evidence even when the other decision or
     // terminal CI observation is unavailable. Passing always requires all three.
     const scan = decision('deepsec');
-    if (failureOnly) return scan === 1 ? 1 : 2;
+    if (securityOnly) return scan;
     const prompt = decision('prompt');
     if (scan === 1 || prompt === 1) return 1;
     if (scan !== 0 || prompt !== 0 || bundle.deepsec?.reference === bundle.prompt?.reference)

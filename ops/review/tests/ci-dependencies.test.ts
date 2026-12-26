@@ -129,10 +129,9 @@ test('pin drift or substituted setup paths prevent bootstrap', (t) => {
   }
 });
 
-// Only local stubs may run. Rewrite all absolute guest destinations before
-// evaluation and never start an installer, sudo, provider or network client.
-function guest(t: TestContext) {
-  const root = mkdtempSync(join(realpathSync(tmpdir()), 'managed-'));
+// No network or package manager is invoked. Record only the clean installer argv.
+function installer(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'webkit-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = (name: string) => join(root, name);
   const source = readFileSync(
@@ -141,148 +140,83 @@ function guest(t: TestContext) {
   );
   assert.equal(spawnSync('/bin/bash', ['-n'], { input: source, env: {} }).status, 0);
   assert.ok(source.includes(lock));
-  assert.ok(source.includes('33a44002e9325102d5c6b62ded489d780fa5de598991538bc3c83187718ce48f'));
-  for (const dir of ['run', 'export', 'etc']) mkdirSync(file(dir));
-  for (const name of ['package-lock.json', 'package.json'])
-    writeFileSync(file(`export/${name}`), '{}');
-  writeFileSync(file('etc/os-release'), 'ID=ubuntu\nVERSION_ID="26.04"\n');
   writeFileSync(file('calls'), '');
-  const setup = `
-testroot=${JSON.stringify(root)}
-uname(){ echo x86_64; }
-id(){ echo 0; }
-command(){
-  [[ $* == '-v npm' ]] || return 99
-  if [[ -e "$testroot/bad-npm" ]]; then echo /tmp/npm; else echo /usr/bin/npm; fi
-}
-sha256sum(){ read -r pin path; echo "$path" >>"$testroot/calls"; [[ ! -e "$testroot/drift" ]]; }
-sed(){ echo sources >>"$testroot/calls"; }
-dpkg(){ :; }
-timeout(){
-  [[ $1 == -k && $2 == 5 && $3 =~ ^[1-9][0-9]*$ && $4 == /usr/bin/env && $5 == -i ]] || return 99
-  shift 5
-  echo "$*" >>"$testroot/calls"
-  echo private-marker >&2
-  case "$*" in
-    *' --version')
-      case "$*" in
-        *'bin/npm --version') echo 11.21.3 ;;
-        *'/node --version') echo v24.24.0 ;;
-        *'bin/turbo --version') echo 2.11.17 ;;
-        *'playwright/cli.js --version') echo 'Version 1.66.1' ;;
-        *) return 98 ;;
-      esac ;;
-    *' --admit '*) [[ ! -e "$testroot/substitution" ]] ;;
-    *'apt-get '*update) [[ ! -e "$testroot/index-error" ]] ;;
-    *'apt-get install '*) [[ ! -e "$testroot/install-error" ]] ;;
-    *'bin/npm ci '*)
-      if [[ -e "$testroot/interrupt" ]]; then kill -TERM "$$"; return 143; fi
-      mkdir node_modules; [[ ! -e "$testroot/npm-error" ]] ;;
-    *' install --with-deps webkit') [[ ! -e "$testroot/browser-error" ]] ;;
-    *' --seal '*) [[ ! -e "$testroot/seal-error" ]] ;;
-    *) return 97 ;;
-  esac
-}
-`;
   writeFileSync(
     file('setup'),
-    setup +
-      source
-        .replaceAll('/opt/turas-guest', file('guest'))
-        .replaceAll('/opt/turas', file('export'))
-        .replaceAll('/run/', file('run/'))
-        .replaceAll('/etc/', file('etc/'))
-        .replaceAll('/usr/local/bin/node', file('node')),
+    `sha256sum(){ [[ ! -e bad-lock ]]; }
+  timeout(){
+    [[ $1 == -k && $2 == 5 && $3 =~ ^[1-9][0-9]*$ && $4 == /usr/bin/env && $5 == -i ]] || return 90
+    shift 5
+    echo "$*" >>calls
+    echo private-marker >&2
+    case "$*" in
+      *' .tools/bin/node -e '*) [[ ! -e bad-tool ]] ;;
+      *' .tools/bin/node node_modules/playwright/cli.js install --with-deps webkit') [[ ! -e failed ]] ;;
+      *) return 99 ;;
+    esac
+  }
+  ${source.replace('exec timeout ', 'timeout ')}`,
   );
-  writeFileSync(
-    file('node'),
-    `#!/bin/bash
-[[ $1 == scripts/baseline/ci-setup.ts && $2 == --verify && $# == 5 && $5 == /usr/bin/npm && -z $NODE_OPTIONS ]] || exit 97
-echo verified >>${JSON.stringify(file('calls'))}
-echo TURAS_CI_V2
-exit 17`,
-    { mode: 0o700 },
-  );
-  const pins = ['a'.repeat(64), 'b'.repeat(64)];
-  function run(mode: string, args = pins, env: Record<string, string> = {}) {
-    const result = spawnSync('/bin/bash', [file('setup'), mode, ...args], {
-      cwd: file('export'),
-      env,
-      timeout: 5000,
+  function run(args: string[] = [], env: Record<string, string> = {}) {
+    const r = spawnSync('/bin/bash', ['-p', 'setup', ...args], {
+      cwd: root,
+      env: { HOME: root, PRIVATE_VALUE: 'private-marker', ...env },
       encoding: 'utf8',
+      timeout: 5000,
     });
-    assert.equal(result.error, undefined);
-    assert.equal(result.stdout, result.status === 17 ? 'TURAS_CI_V2\n' : '');
-    assert.equal(result.stderr, '');
-    return result.status;
+    assert.ifError(r.error);
+    assert.equal(r.stdout, '');
+    assert.doesNotMatch(r.stderr, /private-marker/);
+    return r.status;
   }
   return { file, run, calls: () => readFileSync(file('calls'), 'utf8') };
 }
 
-test('controlled preparation is silent and once-only; verification cannot install or repeat', (t) => {
-  const f = guest(t);
-  assert.equal(f.run('--prepare'), 0, f.calls());
-  const prepared = f.calls();
-  assert.match(
-    prepared,
-    /PATH=\/usr\/local\/bin:\/usr\/bin:\/bin:\/usr\/sbin:\/sbin HOME=\/root apt-get/,
-  );
-  assert.match(prepared, /apt-get install -y --no-install-recommends bubblewrap iproute2 tini/);
-  assert.match(prepared, /npm ci .*--include=dev .*--ignore-scripts .*--no-audit .*--no-fund/);
-  assert.match(prepared, /install --with-deps webkit/);
-  assert.doesNotMatch(prepared, /verified|next build/);
-  assert.notEqual(f.run('--prepare'), 0);
-  assert.equal(f.run('--verify'), 17, f.calls());
-  assert.notEqual(f.run('--verify'), 17);
-  const later = f.calls().slice(prepared.length);
-  assert.equal(later.match(/verified/g)?.length, 1);
-  assert.doesNotMatch(later, /npm ci|apt-get|install --with-deps/);
+test('the separate WebKit installer uses the reviewed CLI without forwarding credentials', (t) => {
+  const f = installer(t);
+  assert.equal(f.run(), 0);
+  assert.match(f.calls(), /install --with-deps webkit/);
+  assert.doesNotMatch(f.calls(), /private-marker|npm ci|bubblewrap/);
 });
-
-test('guest setup cancellation, substitution and failed installs cannot unlock verification', (t) => {
-  for (const failure of [
-    'interrupt',
-    'substitution',
-    'index-error',
-    'bad-npm',
-    'install-error',
-    'npm-error',
-    'browser-error',
-    'seal-error',
-    'drift',
-  ]) {
-    const f = guest(t);
-    writeFileSync(f.file(failure), '');
-    assert.notEqual(f.run('--prepare'), 0, failure);
-    rmSync(f.file(failure));
-    assert.notEqual(f.run('--verify'), 17, failure);
-    assert.doesNotMatch(f.calls(), /verified/);
-    if (['substitution', 'drift', 'bad-npm'].includes(failure))
-      assert.doesNotMatch(f.calls(), /apt-get|npm ci/);
+test('WebKit rejects tool substitution and unexpected invocation before installation', (t) => {
+  const f = installer(t);
+  assert.notEqual(f.run(['--prepare']), 0);
+  assert.notEqual(f.run([], { NODE_OPTIONS: 'private-marker' }), 0);
+  assert.notEqual(f.run([], { PLAYWRIGHT_BROWSERS_PATH: 'override' }), 0);
+  for (const name of ['bad-lock', 'bad-tool']) {
+    writeFileSync(f.file(name), '');
+    assert.notEqual(f.run(), 0);
+    rmSync(f.file(name));
   }
+  assert.doesNotMatch(f.calls(), /install --with-deps/);
+});
+test('WebKit installation failures do not pass', (t) => {
+  const f = installer(t);
+  writeFileSync(f.file('failed'), '');
+  assert.notEqual(f.run(), 0);
+  assert.match(f.calls(), /install --with-deps webkit/);
 });
 
-test('guest rejects ambiguous arguments, unprepared verification and existing staging', (t) => {
-  const f = guest(t);
-  for (const args of [[], ['bad', 'pins'], ['a'.repeat(64), 'b'.repeat(64), 'extra']])
-    assert.notEqual(f.run('--prepare', args), 0);
-  assert.notEqual(f.run('--supervise'), 0);
-  assert.notEqual(f.run('--prepare', undefined, { NODE_OPTIONS: 'private-marker' }), 0);
-  assert.notEqual(f.run('--verify'), 17);
-  symlinkSync(f.file('export'), f.file('guest'));
-  assert.notEqual(f.run('--prepare'), 0);
-  assert.doesNotMatch(f.calls(), /verified|apt-get|npm ci/);
-});
-
-test('only the reviewed Ubuntu checks task is selected; no review, deployment or credentials', () => {
+test('native checks and deployment precede the separate gated WebKit task', () => {
   const load = (file: string) =>
     JSON.parse(readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8'));
   const { scripts } = load('package.json');
   assert.equal(scripts['ci:checks'], '.tools/bin/node scripts/baseline/ci-request.ts');
-  for (const hook of ['preci:checks', 'postci:checks']) assert.equal(scripts[hook], undefined);
+  assert.equal(scripts['ci:webkit'], '.tools/bin/node scripts/baseline/ci-browser.ts');
+  for (const hook of ['preci:checks', 'postci:checks', 'preci:webkit', 'postci:webkit'])
+    assert.equal(scripts[hook], undefined);
   assert.deepEqual(load('turbo.json'), {
     $schema: './node_modules/turbo/schema.json',
-    tasks: { 'ci:checks': { cache: false, tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'] } },
+    tasks: {
+      deployment: {},
+      'ci:webkit': {
+        cache: false,
+        dependsOn: ['ci:checks', '//#deployment'],
+        tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:deployments'],
+        passThroughEnv: ['VERCEL_DEPLOYMENT_URLS', 'VERCEL_DEPLOYMENT_TARGETS'],
+      },
+      'ci:checks': { cache: false, tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'] },
+    },
   });
   assert.deepEqual(load('vercel.json'), {
     ci: {

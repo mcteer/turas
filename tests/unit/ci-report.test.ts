@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -29,17 +28,15 @@ test('preparation timeout stops the shell and its stdout-holding child', async (
 });
 
 const check = new URL('../../scripts/baseline/check.ts', import.meta.url).href;
-const order = ['lint', 'typecheck', 'test', 'security', 'build', 'smoke'];
+const order = ['lint', 'typecheck', 'test', 'security'];
 const marker = 'PRIVATE_CHILD_DIAGNOSTIC';
-const buildId = 'fresh-build-42';
-const build = createHash('sha256').update(buildId).digest('hex');
 const security = 'scripts/baseline/security.ts';
 const smoke = 'scripts/baseline/smoke.ts';
 const lint = 'node_modules/@biomejs/biome/bin/biome';
-const noisy = `console.log('TURAS_CI_V2 ${marker}'); console.error('${marker}');`;
+const noisy = `console.log('TURAS_CI_V3 ${marker}'); console.error('${marker}');`;
 
 // The tools are inert fixtures, but the subprocesses, Node reporter, manifest
-// checks and BUILD_ID reads are real. Never run the checkout's own tests recursively.
+// checks are real. Never run the checkout's own tests recursively.
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'ci-report-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -56,13 +53,6 @@ function fixture(t: TestContext) {
   write(lint, noisy);
   write('node_modules/typescript/bin/tsc', noisy);
   write(security, `${noisy} console.log(JSON.stringify({command:'security',status:'pass'}));`);
-  write(
-    'node_modules/next/dist/bin/next',
-    `${noisy} const fs = require('node:fs'); fs.mkdirSync('.next', {recursive:true});
-     fs.writeFileSync('.next/BUILD_ID', '${buildId}');`,
-  );
-  const passSmoke = `${noisy} console.log(JSON.stringify({command:'smoke',status:'pass'}));`;
-  write(smoke, passSmoke);
   const ids = ['contract', 'unit'].flatMap((group) =>
     readdirSync(new URL(`../${group}/`, import.meta.url))
       .filter((file) => file.endsWith('.test.ts'))
@@ -91,41 +81,34 @@ function fixture(t: TestContext) {
     const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
       cwd: root,
       encoding: 'utf8',
-      env: emptyEnvironment(),
+      env: Object.assign(emptyEnvironment(), { PRIVATE_TEST_VALUE: 'not-for-tools' }),
       timeout: 30000,
       maxBuffer: 65536,
     });
     assert.ifError(child.error);
     assert.equal(child.status, 0, child.stderr);
     assert.equal(child.stderr, '');
-    assert.doesNotMatch(child.stdout, /TURAS_CI_V2|PRIVATE_CHILD_DIAGNOSTIC/);
+    assert.doesNotMatch(child.stdout, /TURAS_CI_V3|PRIVATE_CHILD_DIAGNOSTIC/);
     return JSON.parse(child.stdout);
   }
-  return { root, write, scripts, run, suites, passSmoke };
+  return { root, write, scripts, run, suites };
 }
 
-test('hosted checks report only ordered native exits, exact suite counts and the tested build', (t) => {
+test('hosted checks report only ordered native exits, exact suite counts', (t) => {
   const { run, suites } = fixture(t);
   assert.deepEqual(run(), {
     steps: order.map((name) => ({ name, exit: 0 })),
     suites,
-    build,
-    smoke: build,
   });
 });
 
-test('hosted output mounts must start empty before the first tool runs', (t) => {
-  const { root, write, run } = fixture(t);
-  mkdirSync(join(root, '.next'));
-  write('next-env.d.ts', '');
-  assert.equal(run().smoke, build);
-  rmSync(join(root, '.next/BUILD_ID'));
-  write(lint, 'process.exit(7);');
-  write('.next/stale', 'old');
-  assert.deepEqual(run(), { step: 'build', status: 2, exit: null, leaked: false });
-  rmSync(join(root, '.next/stale'));
-  write('next-env.d.ts', 'old');
-  assert.deepEqual(run(), { step: 'build', status: 2, exit: null, leaked: false });
+test('native checks neither build nor run smoke, even with stale output', (t) => {
+  const { write, run, root, suites } = fixture(t);
+  write(smoke, 'process.exit(42)');
+  write('node_modules/next/dist/bin/next', 'process.exit(42)');
+  write('.next/BUILD_ID', 'stale');
+  assert.deepEqual(run().suites, suites);
+  assert.equal(readFileSync(join(root, '.next/BUILD_ID'), 'utf8'), 'stale');
 });
 
 test('hosted failures preserve the native exit and distinguish unavailable setup without logs', (t) => {
@@ -155,12 +138,29 @@ test('a malformed security report never reaches build or escapes through the typ
   assert.equal(existsSync(join(root, '.next/BUILD_ID')), false);
 });
 
-test('a pre-existing build and a changed WebKit build marker each block the report', (t) => {
-  const { run, write, passSmoke } = fixture(t);
-  write(
-    smoke,
-    `import fs from 'node:fs'; fs.writeFileSync('.next/BUILD_ID','other'); ${passSmoke}`,
+test('all four native tools start concurrently with no inherited settings', (t) => {
+  const { write, run, suites } = fixture(t);
+  const barrier = `const fs = require('node:fs');
+    if (process.env.PRIVATE_TEST_VALUE) process.exit(8);
+    fs.writeFileSync('node_modules/'+process.argv[1].split('/').pop()+'.started','');
+    const until=Date.now()+5000;
+    while(fs.readdirSync('node_modules').filter(n=>n.endsWith('.started')).length!==4){
+      if(Date.now()>until)process.exit(9);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+    }`;
+  write(lint, barrier);
+  write('node_modules/typescript/bin/tsc', barrier);
+  const moduleBarrier = barrier.replace(
+    "const fs = require('node:fs');",
+    "import fs from 'node:fs';",
   );
-  assert.deepEqual(run(), { step: 'smoke', status: 1, exit: 0, leaked: false });
-  assert.deepEqual(run(), { step: 'build', status: 2, exit: null, leaked: false });
+  write(
+    security,
+    `${moduleBarrier} console.log(JSON.stringify({command:'security',status:'pass'}))`,
+  );
+  write(
+    suites[0].id,
+    `${moduleBarrier} import test from 'node:test';for(let i=0;i<40;i++)test('case '+i,()=>{});`,
+  );
+  assert.deepEqual(run().suites, suites);
 });

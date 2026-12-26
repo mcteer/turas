@@ -41,6 +41,8 @@ const text = (bytes: Buffer) =>
   new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 const publicPath =
   /^(?:(?:src|agent|tests|scripts|ops\/(?:review|orbstack))\/|(?:\.gitignore|package(?:-lock)?\.json|biome\.json|tsconfig\.json|next\.config\.ts|turbo\.json|vercel\.json)$)/;
+// Only these operator manuals belong in the public tree, never in the application.
+const baselineManual = /^docs\/baseline\/(?:ci|ledger|runbook|settings|sources|toolchain)\.md$/;
 const promptName = /(^|\/)(agents?|instructions?|skills?|templates?)(\.|$)/i;
 function exact(value: object, keys: string) {
   assert.deepEqual(Object.keys(value).sort(), keys.split(' ').sort());
@@ -65,13 +67,16 @@ function safePath(path: string) {
   }
 }
 /** Shared by the private inventory and Git object reader. Only reviewed code and exact controls are publishable. */
-export function assertPublic(path: string, bytes: Buffer) {
+export function assertPublic(path: string, bytes: Buffer, mode?: File['mode']) {
   safePath(path);
-  assert((publicPath.test(path) || path === dependabotControl) && publicInput(path));
+  const manual = baselineManual.test(path);
+  if (manual) assert.equal(mode, '100644');
+  assert((publicPath.test(path) || manual || path === dependabotControl) && publicInput(path));
   assert(
     !/(^|\/)(design-references|private|specs|docs|dist|build|coverage|__pycache__|\.[^/]+)(\/|$)|\.(zip|tar|gz|tgz|xz|zst|bz2|rar|7z|jar|whl|pyc)$/i.test(
       path,
     ) ||
+      manual ||
       path === '.gitignore' ||
       path === dependabotControl,
   );
@@ -119,6 +124,7 @@ function readSnapshot(root: string, rows: File[]) {
       // filenames do not match an eve discovery convention.
       assert(!/^agent\/.*\.md$/i.test(row.path) && !/template/i.test(row.path));
     }
+    if (baselineManual.test(row.path)) assert(row.kind === 'source' && row.publish);
     if (!row.publish)
       assert(!publicPath.test(row.path) && !/^(src|agent|scripts|tests|ops)\//i.test(row.path));
     listed.set(row.path, row);
@@ -141,7 +147,7 @@ function readSnapshot(root: string, rows: File[]) {
       assert.equal(row.mode, stat.mode & 0o111 ? '100755' : '100644');
       const bytes = readFileSync(file);
       assert.equal(sha(bytes), row.digest);
-      if (row.publish) assertPublic(path, bytes);
+      if (row.publish) assertPublic(path, bytes, row.mode);
       if (row.kind === 'instruction') contents.set(path, bytes);
       listed.delete(path);
     }
@@ -360,4 +366,57 @@ export function classifyReview(
     changed: result.changed,
     uses: result.uses.filter((u) => u.control !== u.edit).map((u) => ({ ...settings(u.id), ...u })),
   };
+}
+
+/** Derive routine slots from BOTH signed inventories. Only a single, unshared
+ * runtime Markdown part per use may vary. Any other change needs review.
+ * The policy pins the scope (including ordered parts and immutable context),
+ * not a label or path proposed by the candidate. */
+export function runtimeWording(
+  candidate: Candidate,
+  base: Signed,
+  head: Signed,
+  publicKey: KeyObject,
+  now: number,
+) {
+  const pin = structuredClone(candidate);
+  const result = compareInventory(base, head, { ...pin, publicKey, now });
+  assert.equal(result.inventory, pin.inventory);
+  assert.equal(result.projection, pin.projection);
+  const before = base.coverage,
+    after = head.coverage;
+  assert.deepEqual(before.uses, after.uses);
+  assert.equal(before.files.length, after.files.length);
+  const prior = new Map(before.files.map((row) => [row.path, row]));
+  const modified = new Set<string>();
+  for (const row of after.files) {
+    const old = prior.get(row.path);
+    assert.ok(old);
+    assert.deepEqual({ ...row, digest: old.digest }, old);
+    if (row.digest === old.digest) continue;
+    assert.ok(
+      row.kind === 'instruction' && row.mode === '100644' && /^agent\/.+\.md$/i.test(row.path),
+    );
+    modified.add(row.path);
+  }
+  const slots = result.changed.map((use) => {
+    const entry = before.uses.find((u) => u.id === use);
+    assert.ok(entry);
+    const parts = entry.parts.filter((p) => modified.has(p.path));
+    assert.equal(parts.length, 1);
+    const slot = parts[0];
+    assert.deepEqual(slot, { path: slot.path });
+    assert.equal(before.uses.filter((u) => u.parts.some((p) => p.path === slot.path)).length, 1);
+    const scope = hash([
+      'runtime-wording-v1',
+      entry,
+      entry.parts.map((p) => (p === slot ? null : prior.get(p.path)?.digest)),
+    ]);
+    const rollback = prior.get(slot.path)?.digest,
+      revision = after.files.find((f) => f.path === slot.path)?.digest;
+    assert.ok(rollback && revision && rollback !== revision);
+    return { kind: 'runtime-wording' as const, use, scope, rollback, revision };
+  });
+  assert.ok(slots.length && slots.length === modified.size);
+  return slots;
 }

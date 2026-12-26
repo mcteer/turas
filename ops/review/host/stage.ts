@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict';
+import { createHash, type KeyObject, verify } from 'node:crypto';
+import type { CiPorts } from '../ci.ts';
+import { candidateId } from '../records.ts';
+import { attemptId } from '../release.ts';
+import { stageBaseline } from './assembly.ts';
+import type { ManagedPull } from './bootstrap.ts';
+import type { BrowserGate } from './browser-gate.ts';
+import { runHostedReview } from './operator.ts';
+
+type Collection = Parameters<typeof stageBaseline>[0];
+type Stage = Pick<Collection, 'approved' | 'records'> & {
+  root: string;
+  publicKey: KeyObject;
+  read(): string;
+  active(): boolean;
+  provider: Pick<CiPorts, 'now' | 'get'> & {
+    pulls(signal: AbortSignal): Promise<(ManagedPull & { draft: boolean })[]>;
+  };
+};
+
+/** The independent reader attests the current generation, review and audit together.
+ * The execution account cannot sign this snapshot. A record is not a release approval. */
+function verifiedSnapshot(source: Omit<Stage, 'root'>) {
+  const { publicKey: key, records, provider } = source;
+  assert.ok(key.type === 'public' && key.asymmetricKeyType === 'ed25519');
+  const approved = structuredClone(source.approved);
+  const raw = source.read();
+  const envelope = JSON.parse(raw);
+  const { body, signature } = envelope;
+  assert.equal(raw, JSON.stringify({ body, signature }));
+  assert.ok(typeof signature === 'string' && /^[\w-]{86}$/.test(signature));
+  const bytes = Buffer.from(JSON.stringify(body));
+  const sig = Buffer.from(signature, 'base64url');
+  assert.equal(sig.toString('base64url'), signature);
+  assert.ok(verify(null, bytes, key, sig));
+  assert.equal(body.purpose, 'turas-baseline-review/v1');
+  const attempt = attemptId(approved);
+  assert.equal(body.attempt, attempt);
+  const { issued, expires, current, review, audit, changed, pins } = body;
+  const subject = candidateId(current.candidate);
+  assert.equal(subject, review.approval.candidate);
+  assert.equal(review.approval.changed, changed !== null);
+  assert.ok(
+    Number.isSafeInteger(issued) &&
+      Number.isSafeInteger(expires) &&
+      issued >= approved.issued &&
+      expires <= approved.expires &&
+      expires - issued <= 300000,
+  );
+  const reference = createHash('sha256').update(bytes).digest('hex');
+  const refs = [
+    attempt,
+    subject,
+    reference,
+    createHash('sha256')
+      .update(key.export({ format: 'der', type: 'spki' }))
+      .digest('hex'),
+  ];
+  function now() {
+    const time = provider.now();
+    assert.ok(
+      issued <= time &&
+        time < expires &&
+        source.active() &&
+        source.read() === raw &&
+        refs.every((ref) => records.available(ref)),
+    );
+    return time;
+  }
+  now();
+  const host: Collection = {
+    approved,
+    records,
+    generation: current.candidate.generation,
+    sources: {
+      audit: async () => {
+        now();
+        return audit;
+      },
+    },
+    provider: {
+      get: provider.get,
+      now,
+      current: async () => {
+        now();
+        return current;
+      },
+      pulls: async (signal) => {
+        const pulls = await provider.pulls(signal);
+        now();
+        assert.equal(pulls.find((p) => p.number === approved.candidate.pr)?.draft, false);
+        return pulls;
+      },
+    },
+    review: async (id) => {
+      now();
+      assert.equal(id, subject);
+      return review;
+    },
+    changed: async (id) => {
+      now();
+      assert.equal(id, subject);
+      return changed;
+    },
+  };
+  return { host, pins, attestation: { reference, expires }, browser: body.browser, now };
+}
+
+/** Terminal collection and pre-terminal admission use the same issuer but never
+ * substitute a running browser task for a completed one. */
+export async function stageInstalled(source: Stage) {
+  try {
+    const { host, pins, attestation } = verifiedSnapshot(source);
+    return await stageBaseline(host, source.root, pins, attestation);
+  } catch {
+    return null;
+  }
+}
+
+type Preview = NonNullable<Awaited<ReturnType<BrowserGate['read']>>['preview']>;
+/** A separate writer role consumes a fresh signed snapshot, never the review
+ * process's authority. Changed uses need a completed independent evaluation. */
+export async function admitInstalledBrowser(
+  source: Omit<Stage, 'root'>,
+  writer: {
+    projectId: string;
+    verify(deployment: Preview['deployment']): Promise<void>;
+    status(): Promise<BrowserGate['status']>;
+  },
+  signal: AbortSignal,
+) {
+  try {
+    signal.throwIfAborted();
+    const { host, browser, now } = verifiedSnapshot(source);
+    const live: Awaited<ReturnType<BrowserGate['read']>> = browser;
+    assert.ok(live.ready === true && live.preview && live.preview.smoke === null);
+    assert.equal(live.project.id, writer.projectId);
+    const { deployment } = live.preview;
+    const read = async () => {
+      signal.throwIfAborted();
+      now();
+      await writer.verify(structuredClone(deployment));
+      now();
+      return structuredClone(live);
+    };
+    await read();
+    const pulls = await host.provider.pulls(signal);
+    assert.ok(
+      pulls.some(
+        (p) =>
+          p.number === host.approved.candidate.pr &&
+          p.head === host.approved.candidate.head &&
+          p.base === host.approved.candidate.base &&
+          `refs/heads/${p.branch}` === host.approved.ref,
+      ),
+    );
+    const status = await writer.status();
+    const result = await runHostedReview(
+      'browser',
+      {
+        ...host,
+        read,
+        status,
+        early: host.review,
+        active: () => {
+          now();
+          return !signal.aborted;
+        },
+        prompts: async () => {
+          throw Error('Independent evaluation pending');
+        },
+      },
+      signal,
+    );
+    return result.state;
+  } catch {
+    return 'blocked' as const;
+  }
+}

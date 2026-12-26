@@ -51,7 +51,16 @@ export const epoch = 1_800_000_000_000;
 export const prefix = 'TURAS_CI_V2 ';
 const root = `/v1/vercel-ci/invocations/${invocationId}`;
 
-export function fixture(attempt = 1) {
+export const nativePrefix = 'TURAS_CI_V3 ';
+const nativeTools = { node: tools.node, npm: tools.npm, turbo: tools.turbo };
+
+function providerFixture<T extends Record<string, string>>(
+  attempt: number,
+  ref: string,
+  qualification: string,
+  tools: T,
+  messages: () => string[],
+) {
   const approved = {
     candidate: structuredClone(candidate),
     teamId,
@@ -129,6 +138,153 @@ export function fixture(attempt = 1) {
     tasks: [task],
   };
   const tree = { invocation, repositories, jobs: [job] };
+  const proof = {
+    candidateId: candidateId(candidate),
+    teamId,
+    ref,
+    invocationId,
+    attempt,
+    jobDefinitionId,
+    jobRunAttempt: 1,
+    taskDefinitionId,
+    taskRunAttempt: 1,
+    controls,
+    qualification,
+    platform: 'ubuntu-24.04-x64',
+    isolation: true,
+    custody: true,
+    soleWriter: true,
+    complete: true,
+    issued: epoch + 9500,
+    expires: epoch + 20000,
+  };
+  const runs = `${root}/attempts/${attempt}/job-definitions/${jobDefinitionId}/runs`;
+  const logs = `${runs}/1/task-definitions/${taskDefinitionId}/runs/1/logs`;
+  const treePath = `${root}/tree?attempt=${attempt}`;
+  const history = Array.from({ length: attempt }, (_, i) => {
+    const entry = structuredClone(invocation);
+    const offset = (attempt - i - 1) * 10000;
+    entry.attempt = i + 1;
+    entry.createdAt -= offset;
+    entry.jobDefinitionsCreated.scheduledAt -= offset;
+    entry.completed.completedAt -= offset;
+    return entry;
+  });
+  const jobRuns = [job.run],
+    taskRuns = [task.run];
+  const requests: string[] = [];
+  const f = {
+    approved,
+    current,
+    invocation,
+    tree,
+    job,
+    task,
+    proof,
+    history,
+    jobRuns,
+    taskRuns,
+    now: epoch + 10000,
+    requests,
+    logs,
+    treePath,
+    messages,
+    read(path: string): unknown {
+      switch (path) {
+        case treePath:
+          return tree;
+        case `${root}/attempts`:
+          return { attempts: history, repositories };
+        case runs:
+          return { jobRuns };
+        case `${runs}/1/task-runs`:
+          return { taskRuns };
+        case logs:
+          return {
+            lines: f.messages().map((message, i) => ({
+              level: 'info',
+              timestamp: epoch + (i ? 6900 : 5001),
+              message,
+            })),
+          };
+        default:
+          throw new Error('unexpected provider request');
+      }
+    },
+  };
+  return f;
+}
+
+/** Native CI has no managed request, Sandbox receipt or signed handoff. */
+export function nativeFixture(attempt = 1) {
+  const summary = {
+    version: 3,
+    projection: candidate.projection,
+    controls,
+    tools: { ...nativeTools },
+    steps: ['lint', 'typecheck', 'test', 'security'].map((name) => ({ name, exit: 0 })),
+    suites: Object.entries(suites).map(([id, passed]) => ({
+      id,
+      passed,
+      failed: 0,
+      skipped: 0,
+      todo: 0,
+      cancelled: 0,
+    })),
+  };
+  const base = providerFixture(
+    attempt,
+    'refs/heads/ci/native',
+    hash('native qualification'),
+    nativeTools,
+    () => [nativePrefix + JSON.stringify(summary)],
+  );
+  const { approved, current, requests, proof: boundary } = base;
+  const webkit = structuredClone(base.task);
+  const webkitId = 'tskd1_Ly8jY2k6d2Via2l0';
+  Object.assign(webkit.definition, {
+    taskDefinitionId: webkitId,
+    name: '//#ci:webkit',
+    operation: { kind: 'command', command: 'turbo run //#ci:webkit' },
+    dependencyTaskDefinitionIds: [taskDefinitionId, 'tskd1_Ly8jZGVwbG95bWVudA'],
+  });
+  webkit.run.taskDefinitionId = webkitId;
+  webkit.run.started.startedAt = epoch + 7200;
+  webkit.run.completed.completedAt = epoch + 7800;
+  base.job.tasks.push(webkit);
+  base.taskRuns.push(webkit.run);
+  const browserLogs = base.logs.replace(taskDefinitionId, webkitId);
+  const browserLines = [
+    `TURAS_WEBKIT_REQUEST_V1 ${'5'.repeat(64)} ${candidate.projection}`,
+    `TURAS_WEBKIT_GATE_V1 ${'6'.repeat(64)}`,
+    'TURAS_WEBKIT_V1 passed',
+  ].map((message, i) => ({ level: 'info', timestamp: epoch + 7300 + i * 200, message }));
+  const read = base.read;
+  const f = Object.assign(base, {
+    browserLogs,
+    browserLines,
+    read: (path: string): unknown => (path === browserLogs ? { lines: browserLines } : read(path)),
+    webkit,
+    summary,
+    boundary,
+    witness: async (): Promise<typeof boundary | null> => structuredClone(boundary),
+    inspect: () =>
+      inspectCi(approved, {
+        now: () => f.now,
+        current: async () => structuredClone(current),
+        boundary: () => f.witness(),
+        // The authenticated port supplies team scope; no network or live credentials.
+        get: async (path: string) => {
+          requests.push(path);
+          return structuredClone(f.read(path));
+        },
+      }),
+  });
+  return f;
+}
+
+/** Historical V2 fixtures for the managed controller and receipt verifier only. */
+export function fixture(attempt = 1) {
   const summary = {
     version: 2,
     projection: candidate.projection,
@@ -216,107 +372,22 @@ export function fixture(attempt = 1) {
     canceled: false,
   });
   const publication: ManagedPublication = {
-    attemptId: attemptId(approved),
+    attemptId: attemptId({ teamId, invocationId, attempt }),
     challenge,
     digest: hash(JSON.stringify(receipt)),
     statusId: 123,
     state: 'confirmed',
   };
+  const base = providerFixture(attempt, ref, qualification, tools, () => [
+    `TURAS_CI_REQUEST_V1 ${challenge} ${candidate.projection}`,
+    `TURAS_CI_RESULT_V1 ${hash(JSON.stringify(receipt))}`,
+  ]);
   const boundary = {
+    ...base.proof,
     publication,
     plan: structuredClone(plan),
     receipt,
     provider,
-    candidateId: candidateId(candidate),
-    teamId,
-    ref,
-    invocationId,
-    attempt,
-    jobDefinitionId,
-    jobRunAttempt: 1,
-    taskDefinitionId,
-    taskRunAttempt: 1,
-    controls,
-    qualification,
-    platform: 'ubuntu-24.04-x64',
-    isolation: true,
-    custody: true,
-    soleWriter: true,
-    complete: true,
-    issued: epoch + 9500,
-    expires: epoch + 20000,
   };
-  const runs = `${root}/attempts/${attempt}/job-definitions/${jobDefinitionId}/runs`;
-  const logs = `${runs}/1/task-definitions/${taskDefinitionId}/runs/1/logs`;
-  const treePath = `${root}/tree?attempt=${attempt}`;
-  const history = Array.from({ length: attempt }, (_, i) => {
-    const entry = structuredClone(invocation);
-    const offset = (attempt - i - 1) * 10000;
-    entry.attempt = i + 1;
-    entry.createdAt -= offset;
-    entry.jobDefinitionsCreated.scheduledAt -= offset;
-    entry.completed.completedAt -= offset;
-    return entry;
-  });
-  const jobRuns = [job.run],
-    taskRuns = [task.run];
-  const requests: string[] = [];
-  const f = {
-    approved,
-    current,
-    invocation,
-    tree,
-    job,
-    task,
-    summary,
-    receipt,
-    provider,
-    boundary,
-    history,
-    jobRuns,
-    taskRuns,
-    now: epoch + 10000,
-    requests,
-    logs,
-    treePath,
-    messages: () => [
-      `TURAS_CI_REQUEST_V1 ${challenge} ${candidate.projection}`,
-      `TURAS_CI_RESULT_V1 ${hash(JSON.stringify(receipt))}`,
-    ],
-    witness: async (): Promise<typeof boundary | null> => structuredClone(boundary),
-    read(path: string): unknown {
-      switch (path) {
-        case treePath:
-          return tree;
-        case `${root}/attempts`:
-          return { attempts: history, repositories };
-        case runs:
-          return { jobRuns };
-        case `${runs}/1/task-runs`:
-          return { taskRuns };
-        case logs:
-          return {
-            lines: f.messages().map((message, i) => ({
-              level: 'info',
-              timestamp: epoch + (i ? 6900 : 5001),
-              message,
-            })),
-          };
-        default:
-          throw new Error('unexpected provider request');
-      }
-    },
-    inspect: () =>
-      inspectCi(approved, {
-        now: () => f.now,
-        current: async () => structuredClone(current),
-        boundary: () => f.witness(),
-        // The authenticated port supplies team scope; no network or live credentials.
-        get: async (path: string) => {
-          requests.push(path);
-          return structuredClone(f.read(path));
-        },
-      }),
-  };
-  return f;
+  return Object.assign(base, { summary, receipt, provider, boundary });
 }

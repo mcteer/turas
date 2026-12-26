@@ -59,6 +59,8 @@ type Effect = {
   context?: string;
   // Count-only terminal settlements record shutdown in context, never a fake price.
   counted?: true;
+  /** New managed settlements also retain the revocable shutdown reference. */
+  shutdown?: string;
   // Absence denotes an unmetered or historical effect. Null awaits settlement.
   usage?: Usage | null;
   received?: boolean;
@@ -299,6 +301,12 @@ function validate(s: History) {
       if (e.counted === true) {
         requireValid(e.binding && e.budget?.unit === 'attempts');
         fields.push('counted');
+        if (e.shutdown !== undefined) {
+          requireValid(
+            e.budget.scope.startsWith('managed.') && hex(e.shutdown) && e.shutdown !== e.receipt,
+          );
+          fields.push('shutdown');
+        }
       } else {
         requireValid(e.cost !== undefined && count(e.cost));
         if (e.binding && e.budget?.unit !== 'attempts') requireValid(e.cost <= e.reserved);
@@ -332,7 +340,11 @@ function pendingBytes(state: History) {
     if (binding) {
       // Native receipt and context have the same fixed width as the binding.
       const cost = budget?.unit === 'attempts' ? Number.MAX_SAFE_INTEGER : reserved;
-      pending += JSON.stringify({ receipt: binding, cost, context: binding }).length - 1;
+      const terminal =
+        budget?.unit === 'attempts' && budget.scope.startsWith('managed.')
+          ? { receipt: binding, counted: true, context: binding, shutdown: binding }
+          : { receipt: binding, cost, context: binding };
+      pending += JSON.stringify(terminal).length - 1;
       continue;
     }
     if (usage === null)
@@ -709,6 +721,34 @@ export function openRecords(path: string, checkpoint: string) {
     judgeResponse(id: string, name: string, authorized: JudgeAuthorization) {
       return judgeResponses(id, [name], authorized)?.[0];
     },
+    /** A spent slot alone cannot distinguish a lost acknowledgement from a
+     * settled run. Read the prior native and managed outcomes in one snapshot. */
+    settledNative(scope: string, bindings: readonly string[], attempt: string) {
+      const { state } = snapshot();
+      const active = (ref: string | undefined) =>
+        !!ref && hex(ref) && !state.withdrawn.includes(ref);
+      const managed = state.effects[key(attempt, 'managed')];
+      if (!active(attempt) || managed?.state !== 'confirmed' || !active(managed.receipt))
+        return false;
+      return Object.entries(state.effects).some(
+        ([id, e]) =>
+          id.endsWith(':native') &&
+          e.budget?.scope === scope &&
+          e.budget.unit === 'attempts' &&
+          e.budget.limit === 1 &&
+          e.state === 'confirmed' &&
+          e.reserved === 1 &&
+          !!e.binding &&
+          bindings.includes(e.binding) &&
+          active(id.slice(0, 64)) &&
+          active(e.binding) &&
+          active(e.receipt) &&
+          active(e.context) &&
+          // Older counted settlements fold shutdown into a non-invertible
+          // context. Any withdrawal makes their eligibility ambiguous.
+          (!e.counted || (e.shutdown ? active(e.shutdown) : state.withdrawn.length === 0)),
+      );
+    },
     remaining(scope: string) {
       const b = balances(snapshot().state).get(scope);
       requireValid(b);
@@ -751,6 +791,7 @@ export function openRecords(path: string, checkpoint: string) {
           requireValid(
             e.receipt === receipt &&
               e.context === context &&
+              (e.shutdown === undefined || e.shutdown === shutdown) &&
               (cost === null ? e.counted === true : !e.counted && Object.is(e.cost, cost)),
           );
           return;
@@ -759,7 +800,9 @@ export function openRecords(path: string, checkpoint: string) {
         Object.assign(
           e,
           { state: 'confirmed', receipt, context },
-          cost === null ? { counted: true } : { cost },
+          cost === null
+            ? { counted: true, ...(e.budget?.scope.startsWith('managed.') ? { shutdown } : {}) }
+            : { cost },
         );
       });
     },

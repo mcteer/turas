@@ -532,7 +532,8 @@ function coverageFixture() {
     'tests/contract/storage-proof.test.ts': 3,
     'tests/contract/verify.test.ts': 9,
     'tests/contract/worker.test.ts': 7,
-    'tests/unit/ci-isolation.test.ts': 14,
+    'tests/unit/ci-browser.test.ts': 6,
+    'tests/unit/ci-webkit.test.ts': 4,
     'tests/unit/ci-report.test.ts': 7,
     'tests/unit/ci-request.test.ts': 9,
     'tests/unit/ci-setup.test.ts': 6,
@@ -541,7 +542,7 @@ function coverageFixture() {
     'tests/unit/sources.test.ts': 1,
     'tests/unit/web-boundary.test.ts': 2,
   });
-  const counts = { tests: 280, passed: 280, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
+  const counts = { tests: 276, passed: 276, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
   return { counts, passed };
 }
 
@@ -564,7 +565,7 @@ for (const [file, floor] of Object.entries(dataFloors)) {
 test('the pinned Node summary must be complete, unique and consistent', async () => {
   const { testSummary } = await import('../../scripts/baseline/check.ts');
   const { counts, passed } = coverageFixture();
-  assert.equal(passed.length, 26);
+  assert.equal(passed.length, 27);
   const summary = JSON.stringify({ counts, passed, deliberate: false });
   assert.deepEqual(testSummary(summary), {
     tests: counts.tests,
@@ -650,17 +651,14 @@ function nativeReview() {
     node: '24.24.0',
     npm: '11.21.3',
     turbo: '2.11.17',
-    playwright: '1.66.1',
-    webkit: '27.2-r2413',
   };
   const suites = Object.fromEntries(coverageFixture().passed);
-  const build = hash('one fresh build');
   const summary = {
-    version: 2,
+    version: 3,
     projection: binding.projection,
     controls,
     tools,
-    steps: steps.map((name) => ({ name, exit: 0 })),
+    steps: ['lint', 'typecheck', 'test', 'security'].map((name) => ({ name, exit: 0 })),
     suites: Object.entries(suites).map(([id, passed]) => ({
       id,
       passed,
@@ -669,9 +667,6 @@ function nativeReview() {
       todo: 0,
       cancelled: 0,
     })),
-    build,
-    smoke: build,
-    cleanup: true,
   };
   const proof = { ...binding, issued: now - 1, expires: now + 1000 };
   const bundle = {
@@ -695,7 +690,7 @@ function nativeReview() {
   return { bundle, authority, files };
 }
 
-test('v2 requires the exact native task, reviewed controls, tools and same-build WebKit', async () => {
+test('v2 requires the exact native task, reviewed controls and tools without premature browser claims', async () => {
   const { reviewsV2 } = await import('../../scripts/baseline/reviews.ts');
   assert.equal(typeof reviewsV2, 'function', 'missing protected v2 review interface');
   const { bundle, authority, files } = nativeReview();
@@ -721,7 +716,7 @@ test('v2 requires the exact native task, reviewed controls, tools and same-build
     { cleanup: false },
     { steps: summary.steps.toReversed() },
     { steps: summary.steps.slice(0, -1) },
-    { steps: [...summary.steps, summary.steps[4]] },
+    { steps: [...summary.steps, summary.steps[3]] },
     { tools: { ...summary.tools, webkit: 'chromium' } },
     { smoke: hash('stale build') },
     { build: '', smoke: '' },

@@ -41,21 +41,17 @@ function fixture() {
     policy: candidate.policy,
   };
   const controls = hash('controls'),
-    build = hash('build'),
     suite = 'tests/unit/check.test.ts';
   const summary = {
-    version: 2 as const,
+    version: 3 as const,
     projection: candidate.projection,
     controls,
     tools,
-    steps: ['lint', 'typecheck', 'test', 'security', 'build', 'smoke'].map((name) => ({
+    steps: ['lint', 'typecheck', 'test', 'security'].map((name) => ({
       name,
       exit: 0,
     })),
     suites: [{ id: suite, passed: 3, failed: 0, skipped: 0, todo: 0, cancelled: 0 }],
-    build,
-    smoke: build,
-    cleanup: true as const,
   };
   const execution = {
     state: 'passed' as const,
@@ -134,7 +130,7 @@ test('protected aggregate binds exact provider observation and independent decis
     (f: ReturnType<typeof fixture>) => f.execution.attempt++,
     (f) => (f.execution.teamId = 'team_other'),
     (f) => (f.run.teamId = 'team_other'),
-    (f) => (f.execution.summary.build = hash('other')),
+    (f) => (f.execution.summary.controls = hash('other')),
     (f) => f.approval.withdrawn.push(f.bundle.deepsec.reference),
     (f) => (f.execution.expires = 150),
     (f) => (f.approval.changed = true),

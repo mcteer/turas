@@ -20,7 +20,7 @@ export type ReviewPorts = {
   execution(subject: string, signal: AbortSignal): Promise<Execution>;
 };
 
-/** The native graph accepts exactly one job and task, with no nested retries. */
+/** Bind the upstream checks task in the one native job, with no nested retries. */
 export function attemptId({ teamId, invocationId, attempt }: Run) {
   if (
     !/^team_[\w-]+$/.test(teamId) ||
@@ -205,6 +205,23 @@ export type Guard = {
   conclusion: null | 'failure' | 'success';
   summary: { state: State; check: string; elapsed: number; owner: string; next: string };
 };
+// Supplied only by the protected reader, never by the candidate. The subject
+// includes repository, PR, head, base, tree, projection, policy and generation.
+type GitPreview = {
+  subject: string;
+  project: string;
+  deploymentId: string | null;
+  source: 'ordinary-approved-push';
+  environment: 'preview';
+  resources: 'scoped-non-production';
+  isolated: boolean;
+  privileged: boolean;
+  qualified: boolean;
+  approved: boolean;
+  issued: number;
+  expires: number;
+  revoked: boolean;
+};
 type Live = {
   candidate: Candidate;
   openPRs: number[];
@@ -212,13 +229,29 @@ type Live = {
   attempt: string;
   input: string;
   reference: string;
-  expectedSender: number;
-  sender: number;
+  // Authenticated latest status for the exact head; only merge requires it.
+  nativeStatus?: {
+    context: string;
+    appId: number;
+    head: string;
+    invocationId: string;
+    state: string;
+  } | null;
   operatorAvailable: boolean;
-  project: { id: string; deployments: number; automaticPaths: string[]; manifest: string };
+  project: {
+    id: string;
+    deployments: number;
+    automaticPaths: string[];
+    manifest: string;
+    gitPreview?: GitPreview;
+  };
   approvedProject: string;
   protection: {
     strictBase: boolean;
+    required_status_checks: {
+      strict: boolean;
+      checks: { context: string; app_id: number | null }[];
+    } | null;
     exclusiveUpdate: boolean;
     bypass: boolean;
     autoMerge: boolean;
@@ -227,6 +260,8 @@ type Live = {
   preview: null | {
     deployment: {
       id: string;
+      head: string;
+      source: 'manual' | 'git';
       project: string;
       environment: string;
       projection: string;
@@ -267,6 +302,8 @@ type Aggregate = {
   };
 };
 export type ActionPorts = {
+  // Supplied by the private operator from its CI approval, never from the GitHub status.
+  approvedRun: Run;
   now(): number;
   read(signal: AbortSignal): Promise<Live>;
   aggregate(signal: AbortSignal): Promise<Aggregate>;
@@ -335,28 +372,130 @@ function taskEvidence(record: TaskRecord, candidate: Candidate, ports: ActionPor
   return sha(current);
 }
 
-function actionReady(
-  action: Action,
+type PreviewObservation = Pick<
+  Live,
+  'candidate' | 'openPRs' | 'project' | 'approvedProject' | 'preview'
+>;
+
+function currentProject(candidate: Candidate, live: PreviewObservation) {
+  const { project } = live;
+  return (
+    same(live.candidate, candidate) &&
+    same(live.openPRs, [candidate.pr]) &&
+    typeof project.id === 'string' &&
+    /^prj_[\w-]+$/.test(project.id) &&
+    project.id === live.approvedProject &&
+    Number.isSafeInteger(project.deployments) &&
+    project.deployments > 0 &&
+    project.manifest === candidate.projection
+  );
+}
+
+function currentDeployment(
+  candidate: Candidate,
+  live: PreviewObservation,
+  source: 'manual' | 'git',
+) {
+  const deployment = live.preview?.deployment;
+  return (
+    deployment?.source === source &&
+    deployment.head === candidate.head &&
+    deployment.project === live.project.id &&
+    deployment.environment === 'preview' &&
+    deployment.projection === candidate.projection &&
+    typeof deployment.id === 'string' &&
+    /^dpl_[\w-]+$/.test(deployment.id)
+  );
+}
+
+/** Recognize only an independently qualified automatic route, before or after
+ * Git creates the Preview. This is not a deployment grant or a release result.
+ * No CI, readiness, task, WebKit or manual-action prerequisite belongs here. */
+export function automaticPreviewQualified(
+  candidate: Candidate,
+  live: PreviewObservation,
+  now: number,
+) {
+  try {
+    const { project, preview } = live;
+    const route = project.gitPreview;
+    if (!route || !same(project.automaticPaths, ['git']) || !currentProject(candidate, live))
+      return false;
+    const { issued, expires } = route;
+    if (
+      ![issued, expires, now].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+      issued > now ||
+      now >= expires ||
+      (preview !== null && !currentDeployment(candidate, live, 'git'))
+    )
+      return false;
+    return same(route, {
+      subject: candidateId(candidate),
+      project: project.id,
+      deploymentId: preview === null ? null : preview.deployment.id,
+      source: 'ordinary-approved-push',
+      environment: 'preview',
+      resources: 'scoped-non-production',
+      isolated: true,
+      privileged: false,
+      qualified: true,
+      approved: true,
+      issued,
+      expires,
+      revoked: false,
+    });
+  } catch {
+    return false;
+  }
+}
+
+const nativeContext = 'Vercel CI';
+const vercelAppId = 8329;
+
+/** The legacy contexts list may corroborate the single required check but
+ * cannot establish its issuer. Do not accept additional or duplicate gates. */
+export function strictReleaseChecks(policy: unknown): boolean {
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) return false;
+  const { strict, checks, contexts } = policy as Record<string, unknown>;
+  return (
+    strict === true &&
+    same(checks, [{ context: nativeContext, app_id: vercelAppId }]) &&
+    (!('contexts' in policy) || same(contexts, [nativeContext]))
+  );
+}
+
+/** GitHub identifies the invocation, not its retry. The private attempt digest
+ * must therefore independently match the approved team, invocation and attempt. */
+export function nativeMergeStatus(live: Live, candidate: Candidate, approvedRun: Run) {
+  const { invocationId } = approvedRun;
+  return (
+    typeof invocationId === 'string' &&
+    /^[A-Za-z0-9_-]{1,160}$/.test(invocationId) &&
+    live.attempt === attemptId(approvedRun) &&
+    same(live.nativeStatus, {
+      context: nativeContext,
+      appId: vercelAppId,
+      head: candidate.head,
+      invocationId,
+      state: 'success',
+    })
+  );
+}
+
+/** A CI observation can feed the baseline, never authorize a deployment or merge. */
+export function actionReady(
+  action: Action | 'review',
   live: Live,
   candidate: Candidate,
   review: Aggregate,
+  approvedRun: Run,
   now: number,
 ): State {
   const { project, attempt, input, reference, protection, preview } = live;
   if (
-    !same(live.candidate, candidate) ||
-    !same(live.openPRs, [candidate.pr]) ||
+    !currentProject(candidate, live) ||
     live.ready !== true ||
     live.operatorAvailable !== true ||
-    !Number.isSafeInteger(live.sender) ||
-    live.sender < 1 ||
-    live.sender !== live.expectedSender ||
-    !/^prj_[\w-]+$/.test(project.id) ||
-    project.id !== live.approvedProject ||
-    !Number.isSafeInteger(project.deployments) ||
-    project.deployments < 1 ||
-    !same(project.automaticPaths, []) ||
-    project.manifest !== candidate.projection ||
     ![attempt, input, reference].every(fingerprint) ||
     review.revoked !== false ||
     !Number.isSafeInteger(review.expires) ||
@@ -372,25 +511,30 @@ function actionReady(
     })
   )
     return 'blocked';
-  if (action === 'preview') return preview === null ? 'passed' : 'blocked';
-  if (
-    action !== 'merge' ||
-    !preview ||
-    live.mergeTree !== candidate.tree ||
-    !same(protection, { strictBase: true, exclusiveUpdate: true, bypass: false, autoMerge: false })
-  )
-    return 'blocked';
+  const manual = same(project.automaticPaths, []) && project.gitPreview === undefined;
+  if (action === 'review' && manual && preview === null) return 'passed';
+  if (action === 'preview') return manual && preview === null ? 'passed' : 'blocked';
+  if (!preview) return 'blocked';
+  if (action === 'merge') {
+    const { required_status_checks, ...controls } = protection;
+    if (
+      live.mergeTree !== candidate.tree ||
+      !strictReleaseChecks(required_status_checks) ||
+      !nativeMergeStatus(live, candidate, approvedRun) ||
+      !same(controls, { strictBase: true, exclusiveUpdate: true, bypass: false, autoMerge: false })
+    )
+      return 'blocked';
+  } else if (action !== 'review') return 'blocked';
   const { deployment, smoke } = preview;
   const url = new URL(deployment.origin);
   if (
     !smoke ||
+    !(manual
+      ? currentDeployment(candidate, live, 'manual')
+      : automaticPreviewQualified(candidate, live, now)) ||
     url.protocol !== 'https:' ||
     url.origin !== deployment.origin ||
     url.port ||
-    !/^dpl_[\w-]+$/.test(deployment.id) ||
-    deployment.project !== project.id ||
-    deployment.environment !== 'preview' ||
-    deployment.projection !== candidate.projection ||
     !fingerprint(deployment.build) ||
     deployment.id !== smoke.deploymentId ||
     deployment.origin !== smoke.origin ||
@@ -403,12 +547,17 @@ function actionReady(
   return smoke.state === 'passed' ? 'passed' : smoke.state === 'failed' ? 'failed' : 'blocked';
 }
 
-/** The merge check remains in progress during Preview eligibility. */
-export function guardFor(action: Action, state: State, elapsed: number): Guard {
+/** Local decision summary only. Preview eligibility never constitutes merge success. */
+export function guardFor(action: Action | 'review', state: State, elapsed: number): Guard {
   if (!Number.isSafeInteger(elapsed) || elapsed < 0) throw Error('invalid elapsed time');
-  const pending = state === 'pending' || (action === 'preview' && state === 'passed');
+  const pending = state === 'pending' || (action !== 'merge' && state === 'passed');
   const next = {
-    passed: action === 'preview' ? 'Preview eligible' : 'Merge eligible',
+    passed:
+      action === 'review'
+        ? 'Collect baseline evidence'
+        : action === 'preview'
+          ? 'Preview eligible'
+          : 'Merge eligible',
     pending: 'Await checks',
     failed: 'Repair failed check',
     blocked: 'Restore evidence',
@@ -416,7 +565,13 @@ export function guardFor(action: Action, state: State, elapsed: number): Guard {
   return {
     status: pending ? 'in_progress' : 'completed',
     conclusion: pending ? null : state === 'passed' ? 'success' : 'failure',
-    summary: { state, check: 'Turas / release', elapsed, owner: 'operator', next },
+    summary: {
+      state,
+      check: action === 'review' ? 'CI review' : 'Merge eligibility',
+      elapsed,
+      owner: 'operator',
+      next,
+    },
   };
 }
 
@@ -432,7 +587,8 @@ export async function releaseDecision(action: Action, candidate: Candidate, port
   });
   try {
     const start = ports.now(),
-      subject = candidateId(candidate);
+      subject = candidateId(candidate),
+      approvedRun = structuredClone(ports.approvedRun);
     if (!Number.isSafeInteger(start) || start < 0 || !['preview', 'merge'].includes(action))
       return result('blocked');
     async function inspect() {
@@ -458,7 +614,7 @@ export async function releaseDecision(action: Action, candidate: Candidate, port
         return { state: 'blocked' as const };
       elapsed = now - start;
       return {
-        state: actionReady(action, live, candidate, review, now),
+        state: actionReady(action, live, candidate, review, approvedRun, now),
         live,
         review,
         tasks,

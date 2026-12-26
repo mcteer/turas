@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { webkit } from 'playwright';
+import { previewOrigin, testPreview } from '../../scripts/baseline/ci-webkit.ts';
+
+const host = 'turas-a1b2c3d4e-example-team.vercel.app';
+const root = (value: unknown) => JSON.stringify({ '//': value });
+const urls = root(host);
+const targets = root('preview');
+
+test('maps the sole Turbo root deployment hostname to its HTTPS origin', () => {
+  assert.equal(previewOrigin(urls, targets), `https://${host}`);
+});
+
+test('requires unambiguous root maps and the exact preview target', () => {
+  for (const value of ['', '{', 'null', '{}', '[]', root(null), root(['preview'])]) {
+    assert.throws(() => previewOrigin(value, targets));
+    assert.throws(() => previewOrigin(urls, value));
+  }
+  for (const value of ['production', 'Preview', 'preview ', 'staging']) {
+    assert.throws(() => previewOrigin(urls, root(value)));
+  }
+  for (const key of ['turas', 'web', '//']) {
+    assert.throws(() => previewOrigin(`{"${key}":"other","//":"${host}"}`, targets));
+    assert.throws(() => previewOrigin(urls, `{"${key}":"production","//":"preview"}`));
+  }
+});
+
+test('rejects aliases, malformed DNS labels and URL components before launch', async (t) => {
+  const launch = t.mock.method(webkit, 'launch', () => assert.fail('unexpected launch'));
+  for (const value of [
+    'localhost',
+    'turas.vercel.app',
+    'turas-git-abcdef123-team.vercel.app',
+    'turas-abcdef12-team.vercel.app',
+    `nested.${host}`,
+    `-${host}`,
+    `${'a'.repeat(64)}-${host}`,
+    `${host}.example.org`,
+    `https://${host}`,
+    `user@${host}`,
+    `${host}:443`,
+    `${host}/`,
+    `${host}?x`,
+    `${host}#x`,
+    `${host}\n`,
+  ]) {
+    assert.throws(() => previewOrigin(root(value), targets));
+    await assert.rejects(testPreview(`https://${value}`));
+  }
+  await assert.rejects(testPreview(`http://${host}`));
+  assert.equal(launch.mock.callCount(), 0);
+});
+
+test('uses headless WebKit and propagates failure without retrying or falling back', async (t) => {
+  const launch = t.mock.method(webkit, 'launch', () => {
+    throw Error('WebKit unavailable');
+  });
+  await assert.rejects(testPreview(previewOrigin(urls, targets)), /WebKit unavailable/);
+  assert.equal(launch.mock.callCount(), 1);
+  assert.equal(launch.mock.calls[0].arguments[0]?.headless, true);
+});

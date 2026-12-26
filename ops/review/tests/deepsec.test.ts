@@ -1,14 +1,14 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import {
   DEEPSEC_ISSUER,
-  issueDeepsec,
-  validateDeepsecConfig,
-  validateDeepsecScan,
   type DeepsecBinding,
   type DeepsecConfig,
   type DeepsecInput,
   type DeepsecScanResult,
+  issueDeepsec,
+  validateDeepsecConfig,
+  validateDeepsecScan,
 } from '../deepsec.ts';
 
 // Deterministic 64-hex digests for the v2 binding.
@@ -79,7 +79,9 @@ test('deepsec config rejects unbounded or malformed values', () => {
     { ttlMs: -5 },
     { ttlMs: Number.MAX_SAFE_INTEGER },
   ]) {
-    assert.throws(() => validateDeepsecConfig({ ...config, ...over }), undefined, JSON.stringify(over));
+    // Exercise runtime validation with deliberately invalid external values.
+    const invalid = { ...config, ...over } as DeepsecConfig;
+    assert.throws(() => validateDeepsecConfig(invalid), JSON.stringify(over));
   }
 });
 
@@ -95,7 +97,9 @@ test('scan validation rejects scope drift (missing, extra, or duplicated files)'
   // An unreviewed file present in the scan.
   assert.throws(() => validateDeepsecScan(scan({ ignored: ['README.md', 'src/extra.ts'] }), FILES));
   // The same file counted twice.
-  assert.throws(() => validateDeepsecScan(scan({ scanned: [...scan().scanned, 'src/a.ts'] }), FILES));
+  assert.throws(() =>
+    validateDeepsecScan(scan({ scanned: [...scan().scanned, 'src/a.ts'] }), FILES),
+  );
   // A file both scanned and ignored.
   assert.throws(() => validateDeepsecScan(scan({ ignored: ['README.md', 'package.json'] }), FILES));
 });
@@ -108,7 +112,9 @@ test('scan validation rejects a malformed project identifier or empty evidence',
 
 test('scan validation rejects a summary that is unbounded or carries absolute paths', () => {
   assert.throws(() => validateDeepsecScan(scan({ comment: 'x'.repeat(100_000) }), FILES));
-  assert.throws(() => validateDeepsecScan(scan({ comment: 'see /Users/runner/private/secret' }), FILES));
+  assert.throws(() =>
+    validateDeepsecScan(scan({ comment: 'see /Users/runner/private/secret' }), FILES),
+  );
   // The empty summary is allowed (no findings to report).
   assert.doesNotThrow(() => validateDeepsecScan(scan({ comment: '' }), FILES));
 });
@@ -131,7 +137,12 @@ test('a clean scan issues a passing verdict bound to the candidate', () => {
   assert.equal(verdict.expires, 1_700_000_000_000 + config.ttlMs);
   assert.match(verdict.reference, /^[a-f0-9]{64}$/);
   // The proof carries the same reference and lifetime for record registration.
-  assert.deepEqual(proof, { issuer: DEEPSEC_ISSUER, reference: verdict.reference, issued: verdict.issued, expires: verdict.expires });
+  assert.deepEqual(proof, {
+    issuer: DEEPSEC_ISSUER,
+    reference: verdict.reference,
+    issued: verdict.issued,
+    expires: verdict.expires,
+  });
   assert.equal(summary, scan().comment);
 });
 
@@ -152,7 +163,15 @@ test('issuance is deterministic: identical evidence yields an identical referenc
 
 test('the reference changes when the retained evidence changes', () => {
   const a = issueDeepsec(input(), scan());
-  const b = issueDeepsec(input(), scan({ evidence: [['project.json', hex('ff')], ['findings.jsonl', hex('07')]] }));
+  const b = issueDeepsec(
+    input(),
+    scan({
+      evidence: [
+        ['project.json', hex('ff')],
+        ['findings.jsonl', hex('07')],
+      ],
+    }),
+  );
   assert.equal(a.ok && b.ok && a.issued.verdict.reference !== b.issued.verdict.reference, true);
 });
 
@@ -171,7 +190,18 @@ test('a verdict carries exactly the v2 review-contract fields', () => {
   const v = out.issued.verdict as unknown as Record<string, unknown>;
   assert.deepEqual(
     Object.keys(v).sort(),
-    ['attempt', 'candidate', 'expires', 'issuer', 'issued', 'policy', 'projection', 'reference', 'status', 'version'].sort(),
+    [
+      'attempt',
+      'candidate',
+      'expires',
+      'issuer',
+      'issued',
+      'policy',
+      'projection',
+      'reference',
+      'status',
+      'version',
+    ].sort(),
   );
 });
 

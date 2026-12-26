@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { type TestContext, test } from 'node:test';
-import { publishGuard } from '../github.ts';
-import { type Candidate, candidateId, initializeRecords, openRecords } from '../records.ts';
-import { releaseDecision } from '../release.ts';
+import { test } from 'node:test';
+import { operator } from '../main.ts';
+import { type Candidate, candidateId } from '../records.ts';
+import {
+  type ActionPorts,
+  attemptId,
+  automaticPreviewQualified,
+  releaseDecision,
+  strictReleaseChecks,
+} from '../release.ts';
+import { controlledGitPreview, controlledReview } from './rehearsal.ts';
 
 // These are already authenticated observations supplied by the protected reader,
 // not evidence which a caller can submit to the public CI task. No release port.
@@ -30,6 +34,8 @@ const complete = frozen.replace('[ ]', '[X]');
 const app = 'prj_app';
 const deployment = {
   id: 'dpl_7',
+  source: 'manual' as 'manual' | 'git',
+  head: candidate.head,
   project: app,
   environment: 'preview',
   projection: candidate.projection,
@@ -48,7 +54,8 @@ const smoke = {
 type Action = 'preview' | 'merge';
 
 function fixture() {
-  const attempt = hash('current task run');
+  const approvedRun = { teamId: 'team_release', invocationId: 'inv_release', attempt: 2 };
+  const attempt = attemptId(approvedRun);
   const input = hash('handoff package');
   const reference = hash('protected aggregate');
   // The aggregate can finish without an action grant, task list or deployment.
@@ -73,17 +80,32 @@ function fixture() {
     attempt,
     input,
     reference,
-    expectedSender: 101,
-    sender: 101,
+    nativeStatus: {
+      context: 'Vercel CI',
+      appId: 8329,
+      head: candidate.head,
+      invocationId: approvedRun.invocationId,
+      state: 'success',
+    },
     operatorAvailable: true,
     project: {
       id: app,
       deployments: 2,
       automaticPaths: [] as string[],
+      gitPreview: undefined as Awaited<ReturnType<ActionPorts['read']>>['project']['gitPreview'],
       manifest: candidate.projection,
     },
     approvedProject: app,
-    protection: { strictBase: true, exclusiveUpdate: true, bypass: false, autoMerge: false },
+    protection: {
+      strictBase: true,
+      exclusiveUpdate: true,
+      bypass: false,
+      autoMerge: false,
+      required_status_checks: {
+        strict: true,
+        checks: [{ context: 'Vercel CI', app_id: 8329 }],
+      },
+    },
     mergeTree: candidate.tree,
     preview: null as null | { deployment: typeof deployment; smoke: typeof smoke | null },
   };
@@ -102,6 +124,7 @@ function fixture() {
   };
   const authority = { now: 150, granted: 'preview' as Action, withdrawn: '', baseline: 0 };
   const ports = {
+    approvedRun,
     now: () => authority.now,
     read: async () => structuredClone(live),
     aggregate: async () =>
@@ -136,7 +159,7 @@ function fixture() {
   return { live, review, tasks, authority, ports, decide, preview };
 }
 
-test('supported progress permits Preview without a deployment; only the final raw file is fingerprinted', async () => {
+test('manual Preview fingerprints completed tasks; isolated Git Preview can coexist with open tasks but cannot grant merge', async () => {
   const f = fixture();
   const result = await f.decide('preview');
   assert.equal(result.state, 'passed');
@@ -145,6 +168,7 @@ test('supported progress permits Preview without a deployment; only the final ra
   assert.equal(result.guard.status, 'in_progress');
   assert.equal(result.guard.conclusion, null);
   assert.equal(result.guard.summary.next, 'Preview eligible');
+  assert.equal(result.guard.summary.check, 'Merge eligibility');
   assert.deepEqual(Object.keys(result.guard.summary).sort(), [
     'check',
     'elapsed',
@@ -159,6 +183,40 @@ test('supported progress permits Preview without a deployment; only the final ra
   const merge = await f.decide('merge');
   assert.equal(merge.state, 'passed');
   assert.equal(merge.guard.conclusion, 'success');
+
+  // An independently qualified Git route is not a third release action.
+  const auto = fixture();
+  auto.tasks.current = frozen;
+  auto.live.ready = false;
+  auto.review.state = 'pending';
+  const route = controlledGitPreview(auto.live, auto.authority.now);
+  const qualified = () => automaticPreviewQualified(candidate, auto.live, auto.authority.now);
+  assert.equal(qualified(), true);
+  const existing = auto.preview();
+  existing.deployment.source = 'git';
+  route.deploymentId = existing.deployment.id;
+  assert.equal(qualified(), true);
+  assert.equal((await auto.decide('merge')).state, 'pending');
+  auto.review.state = 'passed';
+  assert.equal((await auto.decide('merge')).state, 'blocked');
+  auto.live.ready = true;
+  assert.equal((await auto.decide('merge')).state, 'blocked');
+  auto.tasks.current = complete;
+  auto.live.ready = false;
+  assert.equal((await auto.decide('merge')).state, 'blocked');
+  auto.live.ready = true;
+  auto.authority.granted = 'preview';
+  assert.equal((await auto.decide('merge')).state, 'blocked');
+  auto.authority.granted = 'merge';
+  assert.equal((await auto.decide('merge')).state, 'passed');
+  auto.authority.withdrawn = 'receipt-44';
+  assert.equal((await auto.decide('merge')).state, 'blocked');
+  auto.authority.withdrawn = '';
+  auto.ports.verifyBaseline = async () => {
+    route.revoked = true;
+    return { decision: auto.review.decision, status: 0, version: 2, args: [] };
+  };
+  assert.equal((await auto.decide('merge')).state, 'blocked');
 });
 
 test('unfinished or unsuccessful independent review never grants either action', async () => {
@@ -217,7 +275,52 @@ test('the entire active file and every independent proof are reread, including f
   }
 });
 
-test('a stale green on the same head, wrong writer, unsafe project or unavailable operator cannot authorize either action', async () => {
+test('a stale green on the same head, unsafe project or unavailable operator cannot authorize either action', async () => {
+  for (const invalid of [
+    { source: 'fork' },
+    { source: 'bot' },
+    { source: 'unapproved' },
+    { isolated: false },
+    { source: 'high-risk-control-change' },
+    { source: 'unknown' },
+    { privileged: undefined },
+    { privileged: true },
+    { resources: 'production' },
+    { environment: 'production' },
+    { approved: false },
+    { qualified: false },
+    { revoked: true },
+    { expires: 150 },
+    { issued: 151 },
+    { subject: candidateId({ ...candidate, pr: 8 }) },
+    { project: 'prj_other' },
+    { deploymentId: 'dpl_other' },
+    { unexpected: true },
+  ]) {
+    const f = fixture();
+    const route = controlledGitPreview(f.live, f.authority.now);
+    assert.equal((await f.decide('preview')).state, 'blocked');
+    const p = f.preview();
+    p.deployment.source = 'git';
+    route.deploymentId = p.deployment.id;
+    Object.assign(route, invalid);
+    assert.equal(
+      automaticPreviewQualified(candidate, f.live, f.authority.now),
+      false,
+      JSON.stringify(invalid),
+    );
+    assert.equal((await f.decide('merge')).state, 'blocked', JSON.stringify(invalid));
+  }
+  for (const paths of [[], ['git', 'git'], ['git', 'hook'], ['other']]) {
+    const f = fixture();
+    const route = controlledGitPreview(f.live, f.authority.now);
+    f.live.project.automaticPaths = paths;
+    const p = f.preview();
+    p.deployment.source = 'git';
+    route.deploymentId = p.deployment.id;
+    assert.equal(automaticPreviewQualified(candidate, f.live, f.authority.now), false);
+    assert.equal((await f.decide('merge')).state, 'blocked');
+  }
   for (const change of [
     (f) => f.live.candidate.pr++,
     (f) => f.live.candidate.generation++,
@@ -234,7 +337,6 @@ test('a stale green on the same head, wrong writer, unsafe project or unavailabl
     (f) => (f.live.attempt = hash('newer task run')),
     (f) => (f.authority.now = f.review.expires),
     (f) => (f.review.revoked = true),
-    (f) => f.live.sender++,
     (f) => (f.live.operatorAvailable = false),
     (f) => (f.live.project.id = 'prj_other'),
     (f) => (f.live.project.deployments = 0),
@@ -349,12 +451,37 @@ test('merge requires actual immutable Preview WebKit, the tested prospective tre
       assert.ok(p.smoke);
       p.smoke.build = hash('different');
     },
+    (_f, p) => (p.deployment.head = 'e'.repeat(40)),
+    (_f, p) => (p.deployment.source = p.deployment.source === 'git' ? 'manual' : 'git'),
     (_f, p) => (p.deployment.id = 'dpl_other'),
     (_f, p) => (p.deployment.project = 'prj_other'),
     (_f, p) => (p.deployment.environment = 'production'),
     (_f, p) => (p.deployment.projection = hash('other')),
     (f) => (f.live.mergeTree = 'd'.repeat(40)),
     (f) => (f.live.protection.strictBase = false),
+    (f) => Reflect.deleteProperty(f.live.protection, 'required_status_checks'),
+    (f) => (f.live.protection.required_status_checks.strict = false),
+    (f) => f.live.protection.required_status_checks.checks.pop(),
+    (f) => (f.live.protection.required_status_checks.checks[0].app_id = -1),
+    (f) => (f.live.protection.required_status_checks.checks[0].context = 'vercel ci'),
+    (f) =>
+      f.live.protection.required_status_checks.checks.push({ context: 'Vercel CI', app_id: 8329 }),
+    (f) =>
+      f.live.protection.required_status_checks.checks.push({
+        context: 'Turas / release',
+        app_id: 101,
+      }),
+    (f) => Reflect.deleteProperty(f.live, 'nativeStatus'),
+    (f) => (f.live.nativeStatus.head = candidate.base),
+    (f) => (f.live.nativeStatus.appId = 101),
+    (f) => (f.live.nativeStatus.invocationId = 'inv_another_same_head'),
+    (f) => f.ports.approvedRun.attempt++,
+    (f) => {
+      f.live.attempt = f.review.decision.attempt = attemptId({
+        ...f.ports.approvedRun,
+        attempt: 1,
+      });
+    },
     (f) => (f.live.protection.exclusiveUpdate = false),
     (f) => (f.live.protection.bypass = true),
     (f) => (f.live.protection.autoMerge = true),
@@ -366,6 +493,12 @@ test('merge requires actual immutable Preview WebKit, the tested prospective tre
     const p = f.preview();
     change(f, p);
     assert.notEqual((await f.decide('merge')).state, 'passed', String(change));
+    const auto = fixture();
+    const git = auto.preview();
+    git.deployment.source = 'git';
+    controlledGitPreview(auto.live, auto.authority.now);
+    change(auto, git);
+    assert.notEqual((await auto.decide('merge')).state, 'passed', String(change));
   }
   const f = fixture();
   const p = f.preview();
@@ -413,132 +546,108 @@ test('no alias credentials, noncanonical URL or alternate origin can stand in fo
   }
 });
 
-// The App can update only a previously identified check. Reopening the ledger
-// simulates a new process: no in-memory acknowledgement survives between calls.
-const target = {
-  repository: candidate.repository,
-  pr: candidate.pr,
-  head: candidate.head,
-  generation: candidate.generation,
-  checkId: 751,
-  sender: 101,
-  name: 'Turas / release',
-};
-type Guard = Awaited<ReturnType<typeof releaseDecision>>['guard'];
-type Check = typeof target & Guard;
-function publisher(t: TestContext) {
-  const root = mkdtempSync(join(realpathSync(tmpdir()), 'release-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ledger = join(root, 'effects');
-  const pin = join(root, 'checkpoint');
-  initializeRecords(ledger, pin);
-  const f = fixture();
-  const writes: Check[] = [];
-  const provider = {
-    current: { ...target, sequence: 1, available: true },
-    observed: null as Check | null,
-    loseAck: false,
-    offline: false,
+test('strict protection requires exactly one Vercel CI check pinned to App 8329', () => {
+  const native = { context: 'Vercel CI', app_id: 8329 };
+  const obsolete = { context: 'Turas / release', app_id: 101 };
+  const policy = { strict: true, checks: [native] };
+  assert.equal(strictReleaseChecks(policy), true);
+  assert.equal(strictReleaseChecks({ ...policy, contexts: ['Vercel CI'] }), true);
+  for (const invalid of [
+    null,
+    {},
+    { strict: true, contexts: ['Vercel CI'] },
+    { ...policy, strict: false },
+    { ...policy, contexts: ['Vercel CI', 'Turas / release'] },
+    { ...policy, contexts: ['Vercel CI', 'Vercel CI'] },
+    ...[
+      [],
+      [obsolete],
+      [native, obsolete],
+      [native, native],
+      [native, { context: 'other', app_id: 1 }],
+      [{ ...native, context: 'vercel ci' }],
+      [{ ...native, app_id: null }],
+      [{ ...native, app_id: -1 }],
+      [{ ...native, app_id: 101 }],
+      [{ ...native, app_id: '8329' }],
+      [{ context: native.context }],
+      [null],
+    ].map((checks) => ({ strict: true, checks })),
+  ])
+    assert.equal(strictReleaseChecks(invalid), false, JSON.stringify(invalid));
+});
+
+test('only merge requires the exact current native success; Preview has no status prerequisite', async () => {
+  // The real operator must use its approved run, not an ID supplied by the status reader.
+  const c = controlledReview();
+  const live = await c.ports.read(new AbortController().signal);
+  const current = {
+    ...deployment,
+    project: live.project.id,
+    head: c.candidate.head,
+    projection: c.candidate.projection,
   };
-  const ports = () => ({
-    records: openRecords(ledger, pin),
-    target: { ...target },
-    sequence: provider.current.sequence,
-    current: async () => structuredClone(provider.current),
-    decision: () => f.decide(f.authority.granted),
-    readback: async () => {
-      if (provider.offline) throw Error('private transport detail');
-      return structuredClone(provider.observed);
-    },
-    write: async (check: Check) => {
-      writes.push(structuredClone(check));
-      provider.observed = structuredClone(check);
-      if (provider.loseAck) {
-        provider.offline = true;
-        throw Error('lost acknowledgement');
-      }
-      return structuredClone(check);
-    },
+  live.preview = { deployment: current, smoke };
+  c.ports.read = async () => structuredClone(live);
+  c.ports.grant = (action, subject) => action === 'merge' && subject === c.id;
+  const service = operator(c.f.approved, c.ports, c.candidate.generation);
+  assert.ok(live.nativeStatus);
+  assert.equal((await service.decide('merge')).state, 'passed');
+  live.nativeStatus.invocationId = 'inv_another_same_head';
+  Object.assign(c.ports, {
+    approvedRun: { ...c.f.approved, invocationId: live.nativeStatus.invocationId },
   });
-  const publish = () => publishGuard(candidate, ports());
-  return { f, writes, provider, ports, publish };
-}
+  assert.equal((await service.decide('merge')).state, 'blocked');
+  Reflect.deleteProperty(live.nativeStatus, 'invocationId');
+  assert.equal((await service.decide('merge')).state, 'blocked');
 
-test('serialized App publication sends only the fixed check and safe fields, then invalidates stale green', async (t) => {
-  const { f, writes, provider, publish } = publisher(t);
-  const preview = await f.decide('preview');
-  const concurrent = await Promise.all([publish(), publish()]);
-  assert.ok(concurrent.includes('confirmed'));
-  assert.deepEqual(writes, [{ ...target, ...preview.guard }]);
-  assert.deepEqual(
-    Object.keys(writes[0]).sort(),
-    [...Object.keys(target), 'status', 'conclusion', 'summary'].sort(),
-  );
-  assert.doesNotMatch(JSON.stringify(writes), /receipt-|tasks\.md|private|example\.invalid/i);
-  f.preview();
-  provider.current.sequence++;
-  assert.equal(await publish(), 'confirmed');
-  assert.equal(writes[1].conclusion, 'success');
-  f.review.revoked = true;
-  provider.current.sequence++;
-  assert.equal(await publish(), 'confirmed');
-  assert.equal(writes[2].conclusion, 'failure');
-  assert.equal(writes.length, 3);
+  const { nativeStatus } = fixture().live;
+  for (const status of [
+    undefined,
+    null,
+    {},
+    { ...nativeStatus, context: 'Turas / release' },
+    { ...nativeStatus, context: 'vercel ci' },
+    { ...nativeStatus, appId: 101 },
+    { ...nativeStatus, appId: '8329' },
+    { ...nativeStatus, head: candidate.base },
+    { ...nativeStatus, unexpected: true },
+    { ...nativeStatus, invocationId: 'inv_other' },
+    { ...nativeStatus, invocationId: null },
+    { ...nativeStatus, invocationId: '' },
+    { context: 'Vercel CI', appId: 8329, head: candidate.head, state: 'success' },
+    ...['pending', 'failure', 'error', 'succeeded'].map((state) => ({ ...nativeStatus, state })),
+  ]) {
+    const f = fixture();
+    if (status === undefined) Reflect.deleteProperty(f.live, 'nativeStatus');
+    else Object.assign(f.live, { nativeStatus: status });
+    assert.equal((await f.decide('preview')).state, 'passed', JSON.stringify(status));
+    f.preview();
+    assert.equal((await f.decide('merge')).state, 'blocked', JSON.stringify(status));
+  }
 });
 
-test('an uncertain App write requires exact authenticated readback after restart, never a second write', async (t) => {
-  const { writes, provider, publish } = publisher(t);
-  provider.loseAck = true;
-  assert.equal(await publish(), 'blocked');
-  assert.equal(writes.length, 1);
-  assert.equal(await publish(), 'blocked');
-  provider.offline = false;
-  provider.loseAck = false;
-  for (const mismatch of [
-    { repository: 'other/repo' },
-    { pr: 8 },
-    { head: 'e'.repeat(40) },
-    { generation: 4 },
-    { checkId: 752 },
-    { sender: 102 },
-    { name: 'unrelated' },
-    { conclusion: 'success' as const },
-  ]) {
-    provider.observed = { ...writes[0], ...mismatch };
-    assert.equal(await publish(), 'blocked', JSON.stringify(mismatch));
+test('merge rereads native success and pinned protection after the private baseline', async () => {
+  for (const issue of ['status', 'invocation', 'pin', 'withdrawn', 'unchanged']) {
+    const f = fixture();
+    f.preview();
+    const verify = f.ports.verifyBaseline;
+    let checked = false;
+    f.ports.verifyBaseline = async (subject) => {
+      checked = true;
+      if (issue === 'status') f.live.nativeStatus.state = 'failure';
+      if (issue === 'invocation') f.live.nativeStatus.invocationId = 'inv_superseding';
+      if (issue === 'pin') f.live.protection.required_status_checks.checks[0].app_id = 101;
+      if (issue === 'withdrawn') f.authority.withdrawn = 'receipt-44';
+      return verify(subject);
+    };
+    const result = await f.decide('merge');
+    assert.ok(checked);
+    assert.equal(result.state, issue === 'unchanged' ? 'passed' : 'blocked', issue);
+    assert.equal(result.guard.summary.check, 'Merge eligibility');
+    assert.doesNotMatch(
+      JSON.stringify(result.guard),
+      /receipt-|tasks\.md|private|example\.invalid/i,
+    );
   }
-  provider.observed = null;
-  assert.equal(await publish(), 'blocked');
-  provider.observed = structuredClone(writes[0]);
-  assert.equal(await publish(), 'confirmed');
-  assert.equal(writes.length, 1);
-});
-
-test('outdated delivery, conflicting identity and operator outage stop publication before a write', async (t) => {
-  const { ports, provider, writes, f } = publisher(t);
-  f.preview();
-  for (const mismatch of [
-    { sequence: 2 },
-    { available: false },
-    { sender: 102 },
-    { generation: 4 },
-    { pr: 8 },
-    { head: 'e'.repeat(40) },
-    { checkId: 752 },
-    { repository: 'other/repo' },
-  ]) {
-    const event = ports();
-    const before = structuredClone(provider.current);
-    Object.assign(provider.current, mismatch);
-    assert.notEqual(await publishGuard(candidate, event), 'confirmed');
-    provider.current = before;
-  }
-  const event = ports();
-  event.decision = async () => {
-    const decision = await f.decide('merge');
-    provider.current.available = false;
-    return decision;
-  };
-  assert.equal(await publishGuard(candidate, event), 'blocked');
-  assert.deepEqual(writes, []);
 });

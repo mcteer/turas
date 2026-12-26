@@ -1,20 +1,10 @@
-/**
- * Shared fixtures for the protected host tests (feature 003).
- *
- * Everything here is offline: stores live in private temporary directories,
- * transports record and fail closed, and provider responses are constructed
- * locally. The request builder mirrors the canonical CiApproval shape the
- * managed contracts validate (see tests/ci-fixture.ts in the repository).
- */
-import { generateKeyPairSync } from 'node:crypto';
+/** Offline private stores, historical requests and synthetic provider responses. */
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
-import type { StatusPorts } from '../../managed-status.ts';
 import type { ManagedRequest } from '../../managed.ts';
 import { ensureStore, type HostStore } from '../store.ts';
-import type { SandboxTransport } from '../transport.ts';
 
 export const FIXED_NOW = 1_800_000_000_000;
 
@@ -74,48 +64,6 @@ export function buildRequest(overrides: RequestOverrides = {}): ManagedRequest {
   };
 }
 
-/** A transport that fails closed on every call and records attempts. */
-export function throwingTransport(): SandboxTransport & { calls: string[] } {
-  const calls: string[] = [];
-  const unexpected = (method: string) => async () => {
-    calls.push(method);
-    throw Error(`unexpected transport call: ${method}`);
-  };
-  return {
-    calls,
-    user: unexpected('user'),
-    create: unexpected('create'),
-    upload: unexpected('upload'),
-    command: unexpected('command'),
-    listCommands: unexpected('listCommands'),
-    deny: unexpected('deny'),
-    observe: unexpected('observe'),
-    stop: unexpected('stop'),
-    remove: unexpected('remove'),
-  } as SandboxTransport & { calls: string[] };
-}
-
-/** Offline status ports satisfying checkScope for one candidate head. */
-export function fakeStatus(head: string): StatusPorts {
-  return {
-    key: generateKeyPairSync('ed25519').privateKey,
-    scope: async (_ref: string, _signal: AbortSignal) => ({
-      repositoryId: 1504831682,
-      ref: _ref,
-      head,
-      writer: 14141920,
-      exclusive: true,
-    }),
-    authorize: async () => {
-      throw Error('unexpected authorize');
-    },
-    read: async () => [],
-    post: async () => {
-      throw Error('unexpected post');
-    },
-  };
-}
-
 /** Minimal fetch Response shape for the authenticated provider port. */
 export function response(status: number, body: unknown): Response {
   const bytes = Buffer.from(JSON.stringify(body));
@@ -127,5 +75,3 @@ export function response(status: number, body: unknown): Response {
     })(),
   } as unknown as Response;
 }
-
-export const notFoundFetch = (async () => response(404, {})) as unknown as typeof fetch;

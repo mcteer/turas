@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { tools } from '../../../scripts/baseline/ci-summary.ts';
 import { reviewsV2 } from '../../../scripts/baseline/reviews.ts';
-import { promptDecision } from '../decision.ts';
+import { promptDecision, routineEvidence } from '../decision.ts';
+import { type Coverage, compareInventory, runtimeWording } from '../inventory.ts';
 import { candidateId } from '../records.ts';
 import { aggregateReview, attemptId } from '../release.ts';
 
@@ -113,18 +117,15 @@ test('one human approval per changed use, including restored absence and removal
       expires: 190,
     },
     summary: {
-      version: 2 as const,
+      version: 3 as const,
       projection: candidate.projection,
       controls,
       tools,
-      steps: ['lint', 'typecheck', 'test', 'security', 'build', 'smoke'].map((name) => ({
+      steps: ['lint', 'typecheck', 'test', 'security'].map((name) => ({
         name,
         exit: 0,
       })),
       suites: [{ id: suite, passed: 3, failed: 0, skipped: 0, todo: 0, cancelled: 0 }],
-      build: sha('build'),
-      smoke: sha('build'),
-      cleanup: true as const,
     },
   };
   const approval = {
@@ -308,3 +309,120 @@ for (const [field, value] of Object.entries({
     assert.throws(f.decide);
   });
 }
+
+test('protected wording-only class permits evaluated edits without a human, never a control or missing proof', (t) => {
+  const { authority: a, decisions } = fixture();
+  const [item] = a.assessments;
+  const snapshots = (revision: string, text: string) => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), 'wording-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const path = 'agent/instructions.md';
+    mkdirSync(join(root, 'agent'));
+    writeFileSync(join(root, path), text);
+    const coverage: Coverage = {
+      version: 2,
+      repository: candidate.repository,
+      revision,
+      policy: candidate.policy,
+      expires: 180,
+      files: [{ path, kind: 'instruction', mode: '100644', publish: true, digest: sha(text) }],
+      uses: [
+        {
+          id: item.use,
+          purpose: 'summary',
+          applicability: 'display',
+          binding: 'example',
+          parts: [{ path }],
+        },
+      ],
+    };
+    return {
+      root,
+      coverage,
+      signature: sign(null, Buffer.from(JSON.stringify(coverage)), privateKey),
+    };
+  };
+  const base = snapshots(candidate.base, 'prior:edited'),
+    head = snapshots(candidate.head, 'submitted:edited');
+  const { inventory, projection } = compareInventory(base, head, {
+    ...candidate,
+    publicKey,
+    now: a.now,
+  });
+  const current = { ...candidate, inventory, projection };
+  const [{ use, scope, kind }] = runtimeWording(current, base, head, publicKey, a.now);
+  const rule = { use, scope, kind };
+  const routine = {
+    policy: candidate.policy,
+    expires: 170,
+    rules: [rule],
+    inventory,
+    changes: [
+      {
+        ...rule,
+        revision: item.revision,
+        rollback: item.rollback as string,
+        comparison: item.comparison,
+        generator: 'openai/generator',
+        judge: 'anthropic/judge',
+      },
+    ],
+  };
+  const authority = {
+    ...a,
+    candidate: candidateId(current),
+    snapshots: { base, head, publicKey },
+    changed: [item.use],
+    assessments: [item],
+    routine,
+  };
+  const decide = () => promptDecision(current, attempt, authority, []);
+  assert.throws(() => promptDecision(current, attempt, { ...authority, snapshots: undefined }, []));
+  assert.throws(() =>
+    promptDecision(
+      current,
+      attempt,
+      { ...authority, snapshots: { base, head, publicKey: other.publicKey } },
+      [],
+    ),
+  );
+  const decision = decide();
+  assert.equal(decision.status, 'pass');
+  assert.equal(decision.expires, 170);
+  const proof = routineEvidence(current, attempt, authority);
+  assert.equal(proof.prompt, decision.reference);
+  assert.notEqual(proof.policy, proof.evaluation);
+  assert.throws(() => promptDecision(current, attempt, authority, [decisions[0]]));
+  for (const change of [
+    { scope: sha('scope') },
+    { kind: 'operator' },
+    { revision: sha('different') },
+    { rollback: sha('different') },
+    { judge: 'openai/generator' },
+    { judge: 'unknown' },
+    { comparison: sha('unrelated') },
+  ]) {
+    const other = structuredClone(routine);
+    Object.assign(other.changes[0], change);
+    assert.throws(() => promptDecision(current, attempt, { ...authority, routine: other }, []));
+  }
+  for (const change of [
+    { expires: a.now },
+    { rules: [] },
+    { changes: [] },
+    { policy: sha('policy-change') },
+    { inventory: sha('stale') },
+    { rules: [rule, rule] },
+  ])
+    assert.throws(() =>
+      promptDecision(current, attempt, { ...authority, routine: { ...routine, ...change } }, []),
+    );
+  for (const ref of [proof.policy, proof.evaluation, proof.prompt, rule.scope])
+    assert.throws(() => promptDecision(current, attempt, { ...authority, withdrawn: [ref] }, []));
+  item.eligible = false;
+  assert.equal(decide().status, 'fail');
+  assert.throws(() => routineEvidence(current, attempt, authority));
+  item.eligible = true;
+  item.rollback = item.restored = null;
+  assert.throws(decide);
+});

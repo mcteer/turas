@@ -1,11 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import { hasSecurityFailure } from '../../scripts/baseline/reviews.ts';
 import { type Bundle, type Detached, verifyBaseline } from './baseline.ts';
-import { activeManagedRequest, type CiApproval, type CiPorts, inspectCi } from './ci.ts';
-import { type GuardPorts, publishGuard } from './github.ts';
+import { type CiApproval, type CiPorts, inspectCi } from './ci.ts';
 import { type Delivery, deliverIssue, type IssuePorts } from './issues.ts';
-import { type ManagedPorts, type ManagedRequest, runManaged } from './managed.ts';
-import { checkScope, publishReceipt, type StatusPorts } from './managed-status.ts';
+import { managedAttemptBudget, priorManagedSettled } from './managed.ts';
 import { type ReadinessPorts, reconcileReadiness } from './readiness.ts';
 import {
   type OwnerAction,
@@ -14,13 +12,15 @@ import {
   type ReviewSources,
   reviewRecommendations,
 } from './recommendations.ts';
-import { type Budget, candidateId, preflightId } from './records.ts';
+import { type Budget, candidateId, type openRecords, preflightId } from './records.ts';
 import {
   type ActionPorts,
+  actionReady,
   aggregateReview,
   attemptId,
   dispatchBinding,
   guardFor,
+  nativeMergeStatus,
   type Preflight,
   type ReviewPorts,
   releaseDecision,
@@ -29,7 +29,7 @@ import {
 } from './release.ts';
 import { coordinateRepair, type RepairAuthority } from './repairs.ts';
 
-// Like managed execution, repair requests have their own authority and cannot release.
+// Repair requests have their own authority and cannot release.
 export type { RepairAuthority, RepairProposal } from './repairs.ts';
 export async function runRepair(
   pin: RepairAuthority,
@@ -61,69 +61,12 @@ export async function runRepair(
   );
 }
 
-/** Separate from the short review commands: this host entry serves an already
- * reserved native attempt. It cannot dispatch a run or authorize a release. */
-export async function runManagedTask(
-  input: ManagedRequest,
-  host: Omit<ManagedPorts, 'publish'> & Pick<CiPorts, 'get'> & { status: StatusPorts },
-  cancel?: AbortSignal,
-) {
-  const request = structuredClone(input);
-  const { approved, challenge, requestedAt } = request;
-  async function live(current: AbortSignal) {
-    if (
-      approved.candidate.repository !== 'mcteer/turas' ||
-      !isDeepStrictEqual(await host.admission(current), request)
-    )
-      throw Error('No active grant');
-    await checkScope({ ref: approved.ref, head: approved.candidate.head }, host.status, current);
-    const observed = await activeManagedRequest(approved, host, current);
-    if (
-      !isDeepStrictEqual(observed, { challenge, requestedAt }) ||
-      !isDeepStrictEqual(await host.admission(current), request)
-    )
-      throw Error('Task changed');
-    current.throwIfAborted();
-  }
-  try {
-    // The driver budgets setup and cleanup. Standalone callers get the approved
-    // duration plus two minutes; runManaged enforces the plan deadline itself.
-    const signal = cancel ?? AbortSignal.timeout(request.plan.timeout + 120_000);
-    await live(signal);
-    return await runManaged(
-      request,
-      {
-        ...host,
-        async publish(pin, digest, status, current) {
-          const unchanged = host.records.fence();
-          await live(current);
-          await publishReceipt(pin, digest, status, current, {
-            ...host.status,
-            post(head, body, signal) {
-              signal.throwIfAborted();
-              const at = host.now();
-              if (
-                !unchanged() ||
-                !Number.isSafeInteger(at) ||
-                at < pin.resultAt ||
-                at >= approved.expires
-              )
-                throw Error('Publication withdrawn');
-              return host.status.post(head, body, signal);
-            },
-          });
-        },
-      },
-      signal,
-    );
-  } catch {
-    return { state: 'blocked' } as const;
-  }
-}
-
 // Only the protected installation supplies adapters. In particular, neither a
 // candidate path nor a provider event selects a module or a verification scope.
-export type OperatorPorts = Omit<ActionPorts, 'aggregate' | 'verifyBaseline' | 'now'> & {
+export type OperatorPorts = Omit<
+  ActionPorts,
+  'approvedRun' | 'aggregate' | 'verifyBaseline' | 'now'
+> & {
   ci: CiPorts;
   review: ReviewPorts['review'];
   baseline(subject: string, signal: AbortSignal): Promise<{ bundle: Bundle; detached: Detached }>;
@@ -140,8 +83,8 @@ type WakePorts = Omit<ReadinessPorts, 'now'> & {
   }>;
 };
 
-/** Review can finish independently of an action. Publishing and recovering a
- * check use the same current-decision path, never a saved passing result. */
+/** Review can finish independently of an action. Eligibility is a fresh local
+ * decision, never a saved result or authority to deploy or merge. */
 export function operator(
   approved: CiApproval,
   ports: OperatorPorts,
@@ -161,6 +104,7 @@ export function operator(
   const decide = (action: 'preview' | 'merge') =>
     releaseDecision(action, candidate, {
       ...ports,
+      approvedRun: { teamId: pin.teamId, invocationId: pin.invocationId, attempt: pin.attempt },
       now,
       aggregate: review,
       async verifyBaseline(subject, signal) {
@@ -173,7 +117,7 @@ export function operator(
     decide,
     async readiness(
       reason: 'tick' | 'operator' | 'check',
-      records: GuardPorts['records'],
+      records: ReturnType<typeof openRecords>,
       p: WakePorts,
       external?: AbortSignal,
     ) {
@@ -228,32 +172,6 @@ export function operator(
       } catch {
         return stopped('blocked');
       }
-    },
-    publish(
-      action: 'preview' | 'merge',
-      writer: Omit<GuardPorts, 'decision'>,
-      adverse?: 'failed' | 'blocked',
-    ) {
-      const signal = AbortSignal.timeout(120000);
-      return publishGuard(candidate, {
-        ...writer,
-        async current() {
-          const live = await ports.read(signal);
-          const target = await writer.current();
-          signal.throwIfAborted();
-          if (
-            !isDeepStrictEqual(live.candidate, candidate) ||
-            live.attempt !== attemptId(pin) ||
-            target.sender !== live.expectedSender ||
-            live.sender !== live.expectedSender ||
-            live.operatorAvailable !== true
-          )
-            throw Error('unavailable check writer');
-          return target;
-        },
-        decision: async () =>
-          adverse ? { state: adverse, guard: guardFor(action, adverse, 0) } : decide(action),
-      });
     },
   };
 }
@@ -409,6 +327,7 @@ export async function catchUp(reason: Trigger, p: AdvisoryPorts, action?: OwnerA
 }
 
 type Permit = {
+  priorPreflightBase?: string;
   teamId: string;
   execution: string;
   subject: string;
@@ -423,8 +342,7 @@ export type HostPorts = {
   generation: number;
   ports: OperatorPorts;
   permit: Permit;
-  records: GuardPorts['records'];
-  writer: Omit<GuardPorts, 'decision' | 'records'>;
+  records: ReturnType<typeof openRecords>;
   // Independent authenticated reads. The publisher alone can start CI and
   // must consume the approved operation exactly once before dispatch.
   authority(signal: AbortSignal): Promise<Permit & { active: boolean; scheduled?: boolean }>;
@@ -469,7 +387,7 @@ export async function runOperator(
   h: HostPorts | BeforePush,
   external?: AbortSignal,
 ) {
-  const action = command === 'guard' ? 'merge' : 'preview';
+  const action = command === 'guard' ? 'merge' : command === 'review' ? 'review' : 'preview';
   const start = performance.now();
   const report = (state: Parameters<typeof guardFor>[1]) =>
     guardFor(action, state, Math.floor(performance.now() - start)).summary;
@@ -482,6 +400,7 @@ export async function runOperator(
     const slot = 'native';
     const before = 'preflight' in h;
     const pin = structuredClone(before ? h.preflight : h.approved);
+    const generation = before ? undefined : h.generation;
     const clock = () => (before ? h.now() : h.ports.ci.now());
     if (
       typeof operation !== 'string' ||
@@ -538,6 +457,7 @@ export async function runOperator(
         active !== true ||
         !isDeepStrictEqual(live, permit) ||
         !isDeepStrictEqual(h.permit, permit) ||
+        (!before && (h.generation !== generation || !isDeepStrictEqual(h.approved, pin))) ||
         !records.available(operation) ||
         !Number.isSafeInteger(now) ||
         now < 0 ||
@@ -551,6 +471,15 @@ export async function runOperator(
     if (command === 'reserve') {
       const now = clock();
       if (!Number.isSafeInteger(now) || now < pin.issued || now >= pin.expires)
+        return report('blocked');
+      if (
+        ((budget.scope.startsWith('managed.') && pin.attempt > 1) ||
+          permit.priorPreflightBase !== undefined) &&
+        (!hasInvocation(pin) ||
+          maximum !== 1 ||
+          !isDeepStrictEqual(budget, managedAttemptBudget(pin)) ||
+          !priorManagedSettled(pin, records, permit.priorPreflightBase))
+      )
         return report('blocked');
       records.reserveNative(operation, direct, maximum, budget);
       return report('pending');
@@ -698,7 +627,6 @@ export async function runOperator(
       };
       const reference = await finding().catch(() => null);
       if (reference && (await finding().catch(() => null)) === reference) {
-        const service = operator(pin, h.ports, h.generation);
         const slot = `repair.${attempt}.${reference}`;
         const job = Object.freeze({ subject, attempt, reference });
         const stillCurrent = async () => {
@@ -724,22 +652,6 @@ export async function runOperator(
         } catch {
           // No new dispatch after an uncertain send. Read back on the next event.
         }
-        await service.publish(
-          action,
-          {
-            ...h.writer,
-            records,
-            async current() {
-              const target = await h.writer.current();
-              await stillCurrent();
-              return target;
-            },
-            // publishGuard rechecks current immediately before reservation.
-            // Dispatch synchronously into the host’s serialized writer.
-            write: (check, sequence) => h.writer.write(check, sequence),
-          },
-          'failed',
-        );
         await settle().catch(() => null);
         await stillCurrent();
         return report('failed');
@@ -756,27 +668,48 @@ export async function runOperator(
           : undefined;
     if (command !== 'review' && command !== 'guard') return report(adverse ?? 'pending');
     if (before || !hasInvocation(pin)) return report('blocked');
-    const service = operator(pin, h.ports, h.generation);
-    const writer = h.writer;
-    const published = await service.publish(
-      action,
-      {
-        ...writer,
-        records,
-        async current() {
-          const target = await writer.current();
-          await current();
-          return target;
-        },
-        write: (check, sequence) => writer.write(check, sequence),
-      },
-      adverse,
-    );
-    if (adverse) return report(adverse);
-    if (published !== 'confirmed') return report('blocked');
-    const result = await service.decide(action);
+    // A verdict describes only this attempt. Revalidate after the asynchronous
+    // decision, including when a terminal failure bypasses aggregate review.
+    const unchanged = records.fence();
+    // CI produces evidence used by the baseline. Only guard consumes that
+    // baseline, complete task proofs and the merge grant, never review itself.
+    const service = operator(pin, h.ports, generation);
+    const review = !adverse && command === 'review' ? await service.review() : null;
+    const state = adverse ?? review?.state ?? (await service.decide('merge')).state;
+    const live = structuredClone(await h.ports.read(signal));
+    if (
+      review?.state === 'passed' &&
+      (!isDeepStrictEqual(review, await service.review()) ||
+        !isDeepStrictEqual(live, await h.ports.read(signal)))
+    )
+      return report('blocked');
     await current();
-    return report(result.state);
+    if (
+      signal.aborted ||
+      !unchanged() ||
+      records.effect(operation, 'cancel') ||
+      !isDeepStrictEqual(live.candidate, { ...pin.candidate, generation }) ||
+      live.attempt !== attemptId(pin) ||
+      (action === 'merge' && state === 'passed' && !nativeMergeStatus(live, pin.candidate, pin)) ||
+      live.operatorAvailable !== true
+    )
+      return report('blocked');
+    if (review?.state === 'passed') {
+      const now = clock();
+      if (!Number.isSafeInteger(now) || now < pin.issued || now >= pin.expires)
+        return report('blocked');
+      return report(
+        actionReady(
+          'review',
+          live,
+          { ...pin.candidate, generation: h.generation },
+          review,
+          pin,
+          now,
+        ),
+      );
+    }
+    return report(state);
   } catch {
     return report('blocked');
   }

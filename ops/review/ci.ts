@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual as same } from 'node:util';
 import {
-  type NativeSummary,
+  type ManagedSummary,
   verifyFailure,
+  verifyManagedFailure,
+  verifyManagedSummary,
   verifySummary,
 } from '../../scripts/baseline/ci-summary.ts';
 import { fingerprint } from '../../scripts/baseline/evidence.ts';
-import { type Candidate, candidateId, preflightId } from './records.ts';
+import { type Candidate, candidateId } from './records.ts';
 
 type Current = {
   candidate: Candidate;
@@ -31,13 +33,15 @@ export type CiPorts = {
   now(): number;
   current(signal: AbortSignal): Promise<Current | null>;
   boundary(signal: AbortSignal): Promise<unknown>;
+  /** Host binding to the confirmed gate publication. Throw on mismatch or revocation. */
+  verifyBrowser?(challenge: string, digest: string): void;
   get(path: string, signal: AbortSignal): Promise<unknown>;
 };
 
-export type ManagedApproval =
-  CiApproval | (Omit<CiApproval, 'candidate'> & { candidate: Omit<Candidate, 'pr'> });
 const jobDefinitionId = 'jobd1_Turborepo';
 const taskDefinitionId = 'tskd1_Ly8jY2k6Y2hlY2tz';
+const webkitId = 'tskd1_Ly8jY2k6d2Via2l0';
+const deploymentId = 'tskd1_Ly8jZGVwbG95bWVudA';
 const origins = new Set([
   'archive.ubuntu.com',
   'security.ubuntu.com',
@@ -81,10 +85,10 @@ type Command = {
   output: string;
 };
 type GuestFailure = Pick<
-  NativeSummary,
+  ManagedSummary,
   'version' | 'projection' | 'controls' | 'tools' | 'cleanup'
 > & {
-  failure: ReturnType<typeof verifyFailure>;
+  failure: ReturnType<typeof verifyManagedFailure>;
 };
 /** Immutable evidence available before the task emits the result. No PR or post-run clock dependency. */
 export type ManagedReceipt = Omit<ManagedPin, 'tools' | 'suites' | 'requestedAt' | 'resultAt'> & {
@@ -109,7 +113,7 @@ export type ManagedReceipt = Omit<ManagedPin, 'tools' | 'suites' | 'requestedAt'
   };
   commands: [Command, Command];
   retirement: { sessionId: string; stoppedAt: number; removedAt: number };
-  summary: NativeSummary | GuestFailure;
+  summary: ManagedSummary | GuestFailure;
 };
 /** Independent, complete provider readback preserved before removal. The adapter
  * rejects pagination, unknown policy fields and any missing observations. */
@@ -183,7 +187,7 @@ function page(value: unknown, keys: string[]) {
   check(same(Object.keys(body).sort(), keys.sort()));
   return body;
 }
-function scope(inv: Row, repositories: unknown, pin: ManagedApproval) {
+function scope(inv: Row, repositories: unknown, pin: CiApproval) {
   const key = inv.repositoryKey;
   check(typeof key === 'string' && /^[!-~]{1,512}$/.test(key));
   const map = row(repositories);
@@ -203,7 +207,7 @@ function scope(inv: Row, repositories: unknown, pin: ManagedApproval) {
 
 // The attempt endpoint may return newest first. Require a gap-free, unique
 // history, not the first successful row or the last completion delivered.
-function history(value: unknown, pin: ManagedApproval, now: number) {
+function history(value: unknown, pin: CiApproval, now: number) {
   const { attempts, repositories } = page(value, ['attempts', 'repositories']);
   check(Array.isArray(attempts) && attempts.length === pin.attempt);
   const ordered = attempts.map(row).sort((a, b) => timestamp(a.attempt) - timestamp(b.attempt));
@@ -234,7 +238,17 @@ function history(value: unknown, pin: ManagedApproval, now: number) {
   return ordered;
 }
 
-function execution(value: unknown, pin: ManagedApproval, latest: Row, now: number) {
+/** Only the two enrolled command nodes are executable. The Preview dependency
+ * is virtual, not a third task or a grant to accept an arbitrary deployment. */
+function taskGraph(value: unknown) {
+  check(Array.isArray(value) && value.length === 2);
+  const tasks = value.map((task) => page(task, ['definition', 'run']));
+  const node = (id: string) =>
+    one(tasks.filter((task) => row(task.definition).taskDefinitionId === id));
+  return { task: node(taskDefinitionId), browser: node(webkitId) };
+}
+
+function execution(value: unknown, pin: CiApproval, latest: Row, now: number) {
   const tree = page(value, ['invocation', 'jobs', 'repositories']);
   const inv = row(tree.invocation);
   check(same(inv, latest));
@@ -248,8 +262,8 @@ function execution(value: unknown, pin: ManagedApproval, latest: Row, now: numbe
   check(row(inv.setupConclusion).result === 'succeeded');
   const scheduled = row(inv.jobDefinitionsCreated);
   fields(scheduled, { names: ['Turborepo'], source: 'turbo-json' });
-  const job = page(one(tree.jobs), ['definition', 'run', 'tasks']),
-    task = page(one(job.tasks), ['definition', 'run']);
+  const job = page(one(tree.jobs), ['definition', 'run', 'tasks']);
+  const { task, browser } = taskGraph(job.tasks);
   const jd = row(job.definition),
     td = row(task.definition),
     jr = row(job.run),
@@ -295,38 +309,89 @@ function execution(value: unknown, pin: ManagedApproval, latest: Row, now: numbe
     started,
   ].map(timestamp);
   let result: 'pending' | 'failed' | 'canceled' | 'succeeded' = 'pending';
-  let ended = 0,
-    completed = 0;
-  if (pending) {
-    check(
-      !('completed' in inv) &&
-        !('runConclusion' in inv) &&
-        !('completed' in jr) &&
-        !('completed' in tr),
-    );
-  } else {
-    const terminal = row(inv.completed),
-      jobEnd = row(jr.completed),
-      taskEnd = row(tr.completed);
-    const conclusion = terminal.conclusion;
-    check(
-      inv.status === 'completed' &&
-        (conclusion === 'succeeded' || conclusion === 'failed' || conclusion === 'canceled'),
-    );
+  let ended = 0;
+  if ('completed' in tr) {
+    const terminal = row(tr.completed);
+    const conclusion = row(terminal.conclusion).result;
+    check(conclusion === 'succeeded' || conclusion === 'failed' || conclusion === 'canceled');
     result = conclusion;
-    for (const status of [inv.runConclusion, jobEnd.conclusion, taskEnd.conclusion])
-      check(row(status).result === result);
-    ended = timestamp(taskEnd.completedAt);
-    completed = timestamp(terminal.completedAt);
-    events.push(ended, timestamp(jobEnd.completedAt), completed);
+    ended = timestamp(terminal.completedAt);
+    events.push(ended);
+  }
+  const run = row(browser.run);
+  const browserFailed =
+    result === 'succeeded' &&
+    'completed' in run &&
+    row(row(run.completed).conclusion).result === 'failed';
+  const overall = browserFailed ? 'failed' : result;
+  let jobEnd = now;
+  if (pending) {
+    check(!('completed' in inv) && !('runConclusion' in inv) && !('completed' in jr));
+  } else {
+    const terminal = row(inv.completed);
+    const jobTerminal = row(jr.completed);
+    check(inv.status === 'completed' && result !== 'pending');
+    check(terminal.conclusion === overall && row(inv.runConclusion).result === overall);
+    check(row(jobTerminal.conclusion).result === overall);
+    jobEnd = timestamp(jobTerminal.completedAt);
+    events.push(jobEnd, timestamp(terminal.completedAt));
   }
   if (result !== 'canceled') for (const item of [inv, jr, tr]) check(!('cancellation' in item));
   events.push(now);
   check(events.every((t, i) => !i || t >= events[i - 1]));
-  return { result, jr, tr, started, ended, completed };
+
+  const definition = row(browser.definition);
+  const deps = definition.dependencyTaskDefinitionIds;
+  check(Array.isArray(deps) && same([...deps].sort(), [taskDefinitionId, deploymentId].sort()));
+  const identity = { ...child, taskDefinitionId: webkitId };
+  check(
+    same(definition, {
+      ...identity,
+      createdAt: definition.createdAt,
+      name: '//#ci:webkit',
+      packageDirectory: '',
+      dependencyTaskDefinitionIds: deps,
+      operation: { kind: 'command', command: 'turbo run //#ci:webkit' },
+    }),
+  );
+  fields(run, { ...identity, attempt: 1 });
+  check(!('deploymentBinding' in run) && !('cached' in run));
+  const defined = timestamp(definition.createdAt),
+    queued = timestamp(run.createdAt);
+  check(timestamp(row(jr.started).startedAt) <= defined && defined <= queued && queued <= jobEnd);
+  // The downstream run may be waiting for independent review. Its identity
+  // and dependency order are checked here, never its browser evidence.
+  let earliest = queued;
+  if ('started' in run) {
+    earliest = timestamp(row(run.started).startedAt);
+    check(result === 'succeeded' && earliest >= Math.max(queued, ended) && earliest <= jobEnd);
+  }
+  if ('completed' in run) {
+    const terminal = row(run.completed);
+    const end = timestamp(terminal.completedAt);
+    check(earliest <= end && end <= jobEnd);
+    const outcome = row(terminal.conclusion).result;
+    if (result === 'succeeded') check('started' in run && outcome === overall);
+    else check(result !== 'pending' && (outcome === 'skipped' || outcome === 'canceled'));
+  } else check(pending);
+  if (result === 'succeeded') check(!('skipped' in run) && !('cancellation' in run));
+  const browserRunning =
+    inv.status === 'jobs_on_hive_dispatched' && 'started' in run && !('completed' in run);
+  return {
+    result,
+    jr,
+    taskRuns: [tr, run],
+    started,
+    ended,
+    browserFailed,
+    browserRunning,
+    browserStarted: 'started' in run ? earliest : null,
+    browserEnded: 'completed' in run ? timestamp(row(run.completed).completedAt) : null,
+    terminal: !pending,
+  };
 }
 
-/** Reject unpinned images, arbitrary egress and unbounded sessions before reservation. */
+/** Validate the image, egress and timeout in a historical managed plan. */
 export function checkManagedPlan(plan: ManagedPlan): void {
   const { reference, projectId, image, allow, timeout, writer } = plan;
   check(same(plan, { reference, projectId, image, allow, timeout, writer }));
@@ -345,7 +410,7 @@ export function checkManagedPlan(plan: ManagedPlan): void {
   );
 }
 
-/** Shared by the protected pre-sign controller and the independent terminal verifier.
+/** Historical V2 evidence replay only. Never used by live CI review.
  * The receipt alone is never authority: compare the separately observed provider
  * inventory, approved plan, exact command bytes and native request time window. */
 export function verifyManaged(value: unknown, pin: ManagedPin) {
@@ -445,8 +510,8 @@ export function verifyManaged(value: unknown, pin: ManagedPin) {
     }),
   );
   const pins = { projection, controls, tools: pin.tools, suites: pin.suites };
-  const status: 0 | 1 | 2 = 'failure' in summary ? verifyFailure(summary, pins).status : 0;
-  const checked = status === 0 ? verifySummary(summary, pins) : summary;
+  const status: 0 | 1 | 2 = 'failure' in summary ? verifyManagedFailure(summary, pins).status : 0;
+  const checked = status === 0 ? verifyManagedSummary(summary, pins) : summary;
   const line = `TURAS_CI_V2 ${JSON.stringify(summary)}\n`;
   check(
     Buffer.byteLength(line) <= 65536 &&
@@ -490,33 +555,7 @@ export function verifyManaged(value: unknown, pin: ManagedPin) {
   return { digest: managedReceiptDigest(receipt), summary: checked, status };
 }
 
-function launcherRecord(value: unknown, run: ReturnType<typeof execution>, until = run.ended) {
-  const { lines } = page(value, ['lines']);
-  check(Array.isArray(lines) && lines.length <= 10000);
-  let request: { challenge: string; projection: string; requestedAt: number } | undefined;
-  let result: { digest: string; resultAt: number } | undefined;
-  for (const item of lines) {
-    const { level, timestamp: at, message } = page(item, ['level', 'timestamp', 'message']);
-    check(typeof level === 'string' && typeof message === 'string');
-    const time = timestamp(at);
-    if (!message.includes('TURAS_CI_')) continue;
-    check(time >= run.started && time <= until && message.length <= 180);
-    const line = message.replace(/^ci:checks: /, '');
-    const start = /^TURAS_CI_REQUEST_V1 ([a-f0-9]{64}) ([a-f0-9]{64})$/.exec(line);
-    if (start) {
-      check(!request && !result);
-      request = { challenge: start[1], projection: start[2], requestedAt: time };
-    } else {
-      const end = /^TURAS_CI_RESULT_V1 ([a-f0-9]{64})$/.exec(line);
-      check(end && request && !result && time >= request.requestedAt);
-      result = { digest: end[1], resultAt: time };
-    }
-  }
-  check(request);
-  return { request, result };
-}
-
-/** Terminal-only join of protected ledger confirmation and signed status readback. */
+/** Historical join of protected ledger confirmation and signed status readback. */
 export type ManagedPublication = {
   attemptId: string;
   challenge: string;
@@ -525,40 +564,39 @@ export type ManagedPublication = {
   state: 'confirmed';
 };
 
-function witness(
-  value: unknown,
-  pin: CiApproval,
-  completed: number,
-  now: number,
-  record: Pick<ManagedPin, 'challenge' | 'projection' | 'requestedAt' | 'resultAt'> & {
-    digest: string;
-  },
-) {
-  const { plan, receipt, provider, ...proof } = row(value);
+/** One compact native summary, attributed only to the approved task. Complete
+ * log replay below also catches edits outside the recognized summary line. */
+function nativeRecord(value: unknown, run: ReturnType<typeof execution>, pin: CiApproval) {
+  const { lines } = page(value, ['lines']);
+  check(Array.isArray(lines) && lines.length <= 10000);
+  const prefix = 'TURAS_CI_V3 ';
+  let record: Row | undefined;
+  for (const item of lines) {
+    const { level, timestamp: at, message } = page(item, ['level', 'timestamp', 'message']);
+    check(typeof level === 'string' && typeof message === 'string');
+    const time = timestamp(at);
+    if (!message.includes('TURAS_CI_')) continue;
+    check(!record && time >= run.started && time <= run.ended);
+    const line = message.replace(/^ci:checks: /, '');
+    check(line.startsWith(prefix) && Buffer.byteLength(line) < 65536);
+    const raw = line.slice(prefix.length);
+    record = row(JSON.parse(raw));
+    check(JSON.stringify(record) === raw);
+  }
+  check(record);
+  const pins = { ...pin, projection: pin.candidate.projection };
+  if (run.result === 'failed') return { status: verifyFailure(record, pins).status };
+  return { status: 0 as const, summary: verifySummary(record, pins) };
+}
+
+/** Independent authorization and provider guarantees, not claims from task logs. */
+function witness(value: unknown, pin: CiApproval, completed: number, now: number) {
+  const proof = row(value);
   const issued = timestamp(proof.issued),
     expires = timestamp(proof.expires);
   check(completed <= issued && issued <= now && now < expires);
-  const verified = verifyManaged(
-    { plan, receipt, provider },
-    { ...pin, ...record, head: pin.candidate.head },
-  );
-  check(verified.digest === record.digest);
-  const { teamId, invocationId, attempt } = pin;
-  const { statusId } = row(proof.publication);
-  check(typeof statusId === 'number' && Number.isSafeInteger(statusId) && statusId > 0);
-  // Match release.attemptId without importing the release layer back into CI.
-  const publication: ManagedPublication = {
-    attemptId: hash(
-      JSON.stringify([2, teamId, invocationId, attempt, 'Turborepo', 1, '//#ci:checks', 1]),
-    ),
-    challenge: record.challenge,
-    digest: verified.digest,
-    statusId,
-    state: 'confirmed',
-  };
   check(
     same(proof, {
-      publication,
       candidateId: candidateId(pin.candidate),
       teamId: pin.teamId,
       ref: pin.ref,
@@ -579,7 +617,7 @@ function witness(
       expires,
     }),
   );
-  return { expires: Math.min(expires, pin.expires), verified };
+  return Math.min(expires, pin.expires);
 }
 
 // Only readiness can advance generation without a new execution. The witness
@@ -599,8 +637,7 @@ function revalidate(value: Current | null, pin: CiApproval) {
   return candidateId(value.candidate);
 }
 
-type ProviderReads = Pick<CiPorts, 'get' | 'now'>;
-function providerReader(pin: ManagedApproval, ports: ProviderReads, signal: AbortSignal) {
+function providerReader(pin: CiApproval, ports: CiPorts, signal: AbortSignal) {
   const { invocationId, attempt } = pin;
   let previous = 0;
   function now() {
@@ -624,100 +661,154 @@ function providerReader(pin: ManagedApproval, ports: ProviderReads, signal: Abor
     const run = execution(tree, pin, attempts[attempt - 1], now());
     const jobs = page(await get(runs), ['jobRuns']);
     const tasks = page(await get(`${runs}/1/task-runs`), ['taskRuns']);
-    check(same(one(jobs.jobRuns), run.jr) && same(one(tasks.taskRuns), run.tr));
+    check(same(one(jobs.jobRuns), run.jr));
+    const runsRead = tasks.taskRuns;
+    check(Array.isArray(runsRead) && runsRead.length === run.taskRuns.length);
+    for (const expected of run.taskRuns) {
+      const found = one(
+        runsRead.filter((r) => row(r).taskDefinitionId === expected.taskDefinitionId),
+      );
+      check(same(found, expected));
+    }
     return { attempts, tree, run };
   }
   return {
     now,
     snapshot,
-    logs: () => get(`${runs}/1/task-definitions/${taskDefinitionId}/runs/1/logs`),
+    logs: (task = taskDefinitionId) => get(`${runs}/1/task-definitions/${task}/runs/1/logs`),
   };
 }
 
-/** Read the one live challenge for an independently authorized native attempt.
- * The host must revalidate authority around this read; a challenge is not a grant. */
-export async function activeManagedRequest(
-  approved: ManagedApproval,
-  ports: ProviderReads,
-  signal: AbortSignal,
+/** The waiting task must have emitted only its request. The terminal task must
+ * also have consumed its gate and reported a pass, in that order. */
+function browserRecord(
+  value: unknown,
+  run: ReturnType<typeof execution>,
+  pin: CiApproval,
+  now: number,
+  phase: 'request' | 'terminal',
 ) {
+  const { lines } = page(value, ['lines']);
+  const until = phase === 'request' ? now : run.browserEnded;
+  check(phase === 'request' ? run.browserRunning : run.terminal);
+  check(
+    run.browserStarted !== null && until !== null && Array.isArray(lines) && lines.length <= 10000,
+  );
+  const markers: string[] = [];
+  let previous = run.browserStarted;
+  for (const item of lines) {
+    const { level, timestamp: at, message } = page(item, ['level', 'timestamp', 'message']);
+    check(typeof level === 'string' && typeof message === 'string');
+    const time = timestamp(at);
+    if (!message.includes('TURAS_')) continue;
+    check(time >= previous && time <= until && message.length <= 180);
+    previous = time;
+    markers.push(message.replace(/^ci:webkit: /, ''));
+  }
+  check(markers.length === (phase === 'request' ? 1 : 3));
+  const request = /^TURAS_WEBKIT_REQUEST_V1 ([a-f0-9]{64}) ([a-f0-9]{64})$/.exec(markers[0]);
+  check(request && request[2] === pin.candidate.projection);
+  const challenge = request[1];
+  if (phase === 'request') return { challenge };
+  const gate = /^TURAS_WEBKIT_GATE_V1 ([a-f0-9]{64})$/.exec(markers[1]);
+  check(gate && markers[2] === 'TURAS_WEBKIT_V1 passed');
+  return { challenge, digest: gate[1] };
+}
+
+async function approvedRead(approved: CiApproval, ports: CiPorts, signal: AbortSignal) {
+  const pin = structuredClone(approved);
+  const { invocationId, attempt, teamId } = pin;
+  candidateId(pin.candidate);
+  check(typeof invocationId === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(invocationId));
+  checkDispatch(pin);
+  const { now, snapshot, logs } = providerReader(pin, ports, signal);
+  now();
+  const id = revalidate(await ports.current(signal), pin);
+  const first = await snapshot();
+  const { run } = first;
+  const identity = { candidateId: id, teamId, invocationId, attempt };
+  async function confirm() {
+    check(id === revalidate(await ports.current(signal), pin));
+    check(same(approved, pin));
+    return now();
+  }
+  async function corroborate(phase: 'checks' | 'request' | 'terminal' = 'checks') {
+    const log = await logs();
+    const verified = nativeRecord(log, run, pin);
+    const proof = structuredClone(await ports.boundary(signal));
+    const expires = witness(proof, pin, run.ended, now());
+    const browserLog = phase !== 'checks' ? await logs(webkitId) : undefined;
+    const browser =
+      phase !== 'checks' ? browserRecord(browserLog, run, pin, now(), phase) : undefined;
+    // A retry, replacement, partial log or revocation invalidates this observation.
+    check(same(log, await logs()));
+    if (browser) check(same(browserLog, await logs(webkitId)));
+    check(same(first, await snapshot()));
+    check(same(proof, await ports.boundary(signal)));
+    check(now() < expires);
+    if (browser?.digest) await ports.verifyBrowser?.(browser.challenge, browser.digest);
+    return { ...verified, expires, browser };
+  }
+  return {
+    identity,
+    run,
+    confirm,
+    corroborate,
+    replay: async () => check(same(first, await snapshot())),
+  };
+}
+
+/** Observe a request only while the exact WebKit task is awaiting its gate.
+ * The challenge identifies the request; it does not authorize browser launch. */
+export async function browserChallenge(
+  pin: CiApproval,
+  ports: CiPorts,
+  signal: AbortSignal,
+): Promise<string> {
   try {
-    const pin = structuredClone(approved);
-    if ('pr' in pin.candidate) candidateId(pin.candidate);
-    else {
-      preflightId(pin.candidate);
-      check(pin.attempt === 1);
-    }
-    checkDispatch(pin);
-    check(/^refs\/heads\/ci\/managed\/[0-9a-f]{64}$/.test(pin.ref));
-    check(typeof pin.invocationId === 'string' && /^[\w-]{1,160}$/.test(pin.invocationId));
-    const { now, snapshot, logs } = providerReader(
+    const { run, confirm, corroborate } = await approvedRead(
       pin,
       ports,
       AbortSignal.any([signal, AbortSignal.timeout(30000)]),
     );
-    const first = await snapshot();
-    check(first.run.result === 'pending');
-    async function request() {
-      const { request, result } = launcherRecord(await logs(), first.run, now());
-      check(!result && request.projection === pin.candidate.projection);
-      return { challenge: request.challenge, requestedAt: request.requestedAt };
-    }
-    const observed = await request();
-    check(same(observed, await request()) && same(first, await snapshot()));
-    check(same(pin, approved));
-    now();
-    return observed;
+    check(run.result === 'succeeded' && run.browserRunning);
+    const { status, expires, browser } = await corroborate('request');
+    check(status === 0 && browser && (await confirm()) < expires);
+    return browser.challenge;
   } catch {
-    throw new Error('Inconclusive CI evidence');
+    throw Error('Inconclusive CI evidence');
   }
 }
 
 /** Inspect one independently approved execution. No provider diagnostics or
  * untrusted log content leave this boundary. This observation grants no action. */
 export async function inspectCi(approved: CiApproval, ports: CiPorts) {
+  return inspectExecution(approved, ports, 'terminal');
+}
+
+/** Only the browser admission gate may consume this pre-terminal observation.
+ * It is never sufficient for a release or a terminal review. */
+export async function inspectCore(approved: CiApproval, ports: CiPorts) {
+  return inspectExecution(approved, ports, 'request');
+}
+
+async function inspectExecution(
+  approved: CiApproval,
+  ports: CiPorts,
+  phase: 'request' | 'terminal',
+) {
   const signal = AbortSignal.timeout(30000);
   try {
-    const pin = structuredClone(approved);
-    const { invocationId, attempt, teamId } = pin;
-    candidateId(pin.candidate);
-    check(typeof invocationId === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(invocationId));
-    checkDispatch(pin);
-    const { now, snapshot, logs } = providerReader(pin, ports, signal);
-    now();
-    const id = revalidate(await ports.current(signal), pin);
-    const first = await snapshot();
-    const { run } = first;
-    const identity = { candidateId: id, teamId, invocationId, attempt };
-    async function readRecord() {
-      const { request, result } = launcherRecord(await logs(), run);
-      check(result);
-      return { ...request, ...result };
-    }
-    async function confirm() {
-      check(id === revalidate(await ports.current(signal), pin));
-      check(same(approved, pin));
-      return now();
-    }
-    async function corroborate() {
-      const record = await readRecord();
-      check(record.projection === pin.candidate.projection);
-      const proof = structuredClone(await ports.boundary(signal));
-      const { expires, verified } = witness(proof, pin, run.completed, now(), record);
-      // Re-read both channels, including unfiltered logs and revocation-sensitive
-      // provider evidence. A late retry or replacement invalidates the observation.
-      check(same(first, await snapshot()));
-      check(same(record, await readRecord()));
-      const latest = await ports.boundary(signal);
-      check(same(proof, latest));
-      // Object equality ignores insertion order, but these are byte-level commitments.
-      const { receipt, plan } = row(latest) as ManagedEvidence;
-      check(
-        managedReceiptDigest(receipt) === record.digest &&
-          managedReceiptDigest(plan) === pin.qualification,
-      );
-      check(now() < expires);
-      return { ...verified, expires };
+    const { identity, run, confirm, corroborate, replay } = await approvedRead(
+      approved,
+      ports,
+      signal,
+    );
+    if (run.browserFailed) {
+      // A corroborated downstream failure is not a checks prerequisite outage.
+      await replay();
+      await confirm();
+      return { ...identity, state: 'failed', reason: 'execution failed' } as const;
     }
     if (run.result === 'failed') {
       let until = 0;
@@ -738,14 +829,22 @@ export async function inspectCi(approved: CiApproval, ports: CiPorts) {
         return { ...identity, state: 'pending', reason: 'execution running' } as const;
       return { ...identity, state: 'blocked', reason: 'execution canceled' } as const;
     }
-    const { summary: record, expires, status } = await corroborate();
-    check(status === 0 && !('failure' in record));
+    if (phase === 'request') check(run.browserRunning);
+    const pending = phase === 'terminal' && !run.terminal;
+    const verified = await corroborate(pending ? 'checks' : phase);
+    check(verified.status === 0);
+    const { summary: record, expires, browser } = verified;
     check((await confirm()) < expires);
+    if (pending) return { ...identity, state: 'pending', reason: 'execution running' } as const;
+    if (phase === 'terminal') check(browser?.digest);
     return {
       ...identity,
       state: 'passed',
       reason: 'execution verified',
       summary: record,
+      ...(browser?.digest
+        ? { browser: { challenge: browser.challenge, digest: browser.digest } }
+        : {}),
       expires,
     } as const;
   } catch {

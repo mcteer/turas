@@ -16,16 +16,16 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { tools } from '../../../scripts/baseline/ci-summary.ts';
 import { hasSecurityFailure, reviewsV2 } from '../../../scripts/baseline/reviews.ts';
-import { candidateId } from '../records.ts';
-import { attemptId } from '../release.ts';
 import {
   DEEPSEC_ISSUER,
-  issueDeepsec,
   type DeepsecBinding,
   type DeepsecConfig,
   type DeepsecInput,
   type DeepsecScanResult,
+  issueDeepsec,
 } from '../deepsec.ts';
+import { candidateId } from '../records.ts';
+import { attemptId } from '../release.ts';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -133,18 +133,15 @@ test('a clean DeepSec scan issues a passing verdict the gate accepts (exit 0)', 
     deepsec: out.issued.verdict,
     prompt,
     summary: {
-      version: 2 as const,
+      version: 3 as const,
       projection: f.cand.projection,
       controls: f.controls,
       tools,
-      steps: ['lint', 'typecheck', 'test', 'security', 'build', 'smoke'].map((name) => ({
+      steps: ['lint', 'typecheck', 'test', 'security'].map((name) => ({
         name,
         exit: 0,
       })),
       suites: [{ id: f.suite, passed: 3, failed: 0, skipped: 0, todo: 0, cancelled: 0 }],
-      build: sha('build'),
-      smoke: sha('build'),
-      cleanup: true as const,
     },
   };
   const auth = approval(f, bundle);

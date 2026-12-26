@@ -4,19 +4,57 @@ import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { verifySummary } from '../../../scripts/baseline/ci-summary.ts';
-import type { GuardPorts } from '../github.ts';
 import type { OperatorPorts, operator } from '../main.ts';
 import { candidateId, initializeRecords, openRecords } from '../records.ts';
-import { attemptId, type ReviewSnapshot } from '../release.ts';
+import {
+  type ActionPorts,
+  attemptId,
+  automaticPreviewQualified,
+  type ReviewSnapshot,
+} from '../release.ts';
 import { baselineFixture } from './baseline-fixture.ts';
-import { fixture } from './ci-fixture.ts';
+import { nativeFixture as fixture } from './ci-fixture.ts';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
-/** Fixed, non-routable example. No file paths, providers, or check IDs are
+export function controlledProtection() {
+  return {
+    strictBase: true,
+    exclusiveUpdate: true,
+    bypass: false,
+    autoMerge: false,
+    required_status_checks: {
+      strict: true,
+      checks: [{ context: 'Vercel CI', app_id: 8329 }],
+    },
+  };
+}
+
+/** Synthetic provider observations only. No project setting or deployment is changed. */
+export function controlledGitPreview(live: Awaited<ReturnType<ActionPorts['read']>>, now: number) {
+  live.project.automaticPaths = ['git'];
+  const route: NonNullable<typeof live.project.gitPreview> = {
+    subject: candidateId(live.candidate),
+    project: live.project.id,
+    deploymentId: live.preview?.deployment.id ?? null,
+    source: 'ordinary-approved-push',
+    environment: 'preview',
+    resources: 'scoped-non-production',
+    isolated: true,
+    privileged: false,
+    qualified: true,
+    approved: true,
+    issued: now - 1,
+    expires: now + 60_000,
+    revoked: false,
+  };
+  live.project.gitPreview = route;
+  return route;
+}
+
+/** Fixed, non-routable example. No file paths or providers are
  * accepted from the invoking user. Never load production grants in this mode. */
-export function controlledReview() {
-  const f = fixture(2);
+export function controlledReview(f = fixture(2)) {
   const { teamId, invocationId, attempt, controls, suites, tools, expires } = f.approved;
   const candidate = f.current.candidate;
   candidate.generation++;
@@ -77,15 +115,6 @@ export function controlledReview() {
     current: frozen.replace('[ ]', '[X]'),
     proofs: [{ task: 'T001', definition: sha(definition), reference: 'controlled' }],
   };
-  const target = {
-    repository: candidate.repository,
-    pr: candidate.pr,
-    head: candidate.head,
-    generation: candidate.generation,
-    checkId: 1,
-    sender: 101,
-    name: 'Turas / release',
-  };
   let offline = false;
   const ports: OperatorPorts = {
     ci: {
@@ -105,8 +134,13 @@ export function controlledReview() {
       attempt: binding.attempt,
       input,
       reference: approval.approvedDigest,
-      expectedSender: 101,
-      sender: 101,
+      nativeStatus: {
+        context: 'Vercel CI',
+        appId: 8329,
+        head: candidate.head,
+        invocationId,
+        state: 'success',
+      },
       operatorAvailable: true,
       project: {
         id: 'prj_example',
@@ -115,7 +149,7 @@ export function controlledReview() {
         manifest: candidate.projection,
       },
       approvedProject: 'prj_example',
-      protection: { strictBase: true, exclusiveUpdate: true, bypass: false, autoMerge: false },
+      protection: controlledProtection(),
       mergeTree: candidate.tree,
       preview: null,
     }),
@@ -141,7 +175,6 @@ export function controlledReview() {
     candidate,
     id,
     ports,
-    target,
     tasks,
     approval,
     bundle,
@@ -153,7 +186,7 @@ export function controlledReview() {
 }
 
 export async function rehearse(create: typeof operator) {
-  const { f, candidate, id, ports, target, tasks, approval, bundle, expires, disconnect } =
+  const { f, candidate, id, ports, tasks, approval, bundle, expires, disconnect } =
     controlledReview();
   const { frozen } = tasks;
   assert.equal((await create(f.approved, ports).review()).state, 'blocked');
@@ -166,8 +199,6 @@ export async function rehearse(create: typeof operator) {
   assert.equal(result.guard.conclusion, null);
   assert.equal((await service.decide('merge')).state, 'blocked');
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'controlled-review-'));
-  let writes = 0;
-  let publication: string;
   try {
     const ledger = join(root, 'effects'),
       pin = join(root, 'pin');
@@ -251,36 +282,17 @@ export async function rehearse(create: typeof operator) {
     wake.lastChecked = f.now;
     for (const reason of ['operator', 'check'] as const)
       assert.deepEqual(await reconcile(reason), zero);
-    let observed: Awaited<ReturnType<GuardPorts['readback']>> = null;
-    const writer = (): Omit<GuardPorts, 'decision'> => ({
-      records: openRecords(ledger, pin),
-      target,
-      sequence: 1,
-      current: async () => ({ ...target, sequence: 1, available: true }),
-      readback: async () => structuredClone(observed),
-      write: async (check) => {
-        writes++;
-        observed = structuredClone(check);
-        throw Error('lost acknowledgement');
-      },
-    });
-    const wrong = writer();
-    wrong.target = { ...target, sender: 102 };
-    wrong.current = async () => ({ ...wrong.target, sequence: 1, available: true });
-    assert.equal(await service.publish('preview', wrong), 'blocked');
-    assert.equal(writes, 0);
-    assert.equal(await service.publish('preview', writer()), 'blocked');
-    publication = await create(f.approved, ports, candidate.generation).publish(
-      'preview',
-      writer(),
-    );
-    assert.equal(publication, 'confirmed');
-    assert.equal(writes, 1);
+    assert.equal(result.guard.summary.check, 'Merge eligibility');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
   assert.ok(!existsSync(root));
   tasks.current = frozen;
+  const draft = await ports.read(new AbortController().signal);
+  draft.ready = false;
+  controlledGitPreview(draft, f.now);
+  assert.equal(automaticPreviewQualified(candidate, draft, f.now), true);
+  assert.equal((await service.review()).state, 'passed');
   const { state: reopened } = await service.decide('preview');
   assert.equal(reopened, 'blocked');
   tasks.current = frozen.replace('[ ]', '[X]');
@@ -300,8 +312,7 @@ export async function rehearse(create: typeof operator) {
     scope: 'controlled',
     review,
     preview: result.guard.status,
-    publication,
-    writes,
+    eligibility: result.guard.summary.check,
     adverse,
     outage,
     withdrawn,

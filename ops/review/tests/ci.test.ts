@@ -1,128 +1,24 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { activeManagedRequest, checkManagedPlan, verifyManaged } from '../ci.ts';
+import * as ci from '../ci.ts';
+import { checkManagedPlan, verifyManaged } from '../ci.ts';
 import { candidateId } from '../records.ts';
 import {
   candidate,
   controls,
   epoch,
-  fixture,
+  nativeFixture as fixture,
   invocationId,
-  prefix,
+  fixture as managedFixture,
+  nativePrefix as prefix,
   qualification,
   teamId,
 } from './ci-fixture.ts';
 
 type Fixture = ReturnType<typeof fixture>;
 
-function activeFixture(status = 'jobs_on_hive_dispatched') {
-  const f = fixture();
-  const messages = f.messages();
-  f.messages = () => [messages[0]];
-  for (const row of [f.invocation, ...f.history]) {
-    row.status = status;
-    Reflect.deleteProperty(row, 'completed');
-    Reflect.deleteProperty(row, 'runConclusion');
-  }
-  for (const run of [f.job.run, f.task.run]) Reflect.deleteProperty(run, 'completed');
-  const ports = { now: () => f.now, get: async (path: string) => structuredClone(f.read(path)) };
-  const { pr: _, ...candidate } = f.approved.candidate;
-  const controller = new AbortController();
-  return {
-    f,
-    messages,
-    controller,
-    read: (pre = false) =>
-      activeManagedRequest(
-        pre ? { ...f.approved, candidate } : f.approved,
-        ports,
-        controller.signal,
-      ),
-  };
-}
-
-test('live request accepts only one running approved task, before or after PR creation', async () => {
-  for (const state of ['awaiting_jobs', 'jobs_on_hive_dispatched', 'jobs_on_hive_completed']) {
-    const { f, read } = activeFixture(state);
-    for (const pre of [true, false])
-      assert.deepEqual(await read(pre), {
-        challenge: f.receipt.challenge,
-        requestedAt: epoch + 5001,
-      });
-  }
-});
-
-test('live admission rejects completion, cancellation, retries, result injection and drift', async () => {
-  const invalid: ((a: ReturnType<typeof activeFixture>) => void)[] = [
-    ({ controller }) => controller.abort(),
-    ({ f }) => {
-      f.approved.expires = f.now;
-    },
-    ({ f }) => {
-      f.approved.ref = 'refs/heads/main';
-    },
-    ({ f }) => {
-      f.now = epoch + 5000;
-    },
-    ({ f }) => {
-      f.history.push({ ...f.invocation, attempt: 2 });
-    },
-    ({ f }) => {
-      f.taskRuns.push(f.task.run);
-    },
-    ({ f }) => {
-      Object.assign(f.job.run, { cancellation: {} });
-    },
-    ({ f }) => {
-      Object.assign(f.task.run, { completed: {} });
-    },
-    ({ f }) => {
-      for (const inv of [f.invocation, ...f.history]) Object.assign(inv, { cached: true });
-    },
-    ({ f, messages }) => {
-      f.messages = () => messages;
-    },
-    ({ f, messages }) => {
-      f.messages = () => [messages[0], messages[0]];
-    },
-    ({ f, messages }) => {
-      f.messages = () => [messages[0].replace(candidate.projection, controls)];
-    },
-    ({ f, messages }) => {
-      f.messages = () => {
-        f.messages = () => messages;
-        return [messages[0]];
-      };
-    },
-    ({ f, messages }) => {
-      f.messages = () => {
-        f.history.push({ ...f.invocation, attempt: 2 });
-        return [messages[0]];
-      };
-    },
-  ];
-  for (const mutate of invalid) {
-    const live = activeFixture();
-    mutate(live);
-    await assert.rejects(live.read());
-  }
-  const finished = fixture();
-  await assert.rejects(
-    activeManagedRequest(
-      finished.approved,
-      { now: () => finished.now, get: async (path) => finished.read(path) },
-      new AbortController().signal,
-    ),
-  );
-});
-
-test('admission never relays raw transport errors', async () => {
-  const { f, read } = activeFixture();
-  f.read = () => {
-    throw Error('private provider diagnostic');
-  };
-  await assert.rejects(read(), /Inconclusive CI evidence/);
+test('historical evidence replay does not expose live managed admission', () => {
+  assert.equal('activeManagedRequest' in ci, false);
 });
 
 test('read the exact terminal tree and unfiltered logs for the approved native rerun', async () => {
@@ -130,6 +26,8 @@ test('read the exact terminal tree and unfiltered logs for the approved native r
   const result = await f.inspect();
   assert.equal(result.state, 'passed');
   assert.deepEqual(result.summary, f.summary);
+  const expected = { challenge: '5'.repeat(64), digest: '6'.repeat(64) };
+  assert.deepEqual(result.browser, expected);
   assert.equal(result.expires, f.boundary.expires);
   assert.equal(result.candidateId, candidateId(candidate));
   assert.equal(result.invocationId, invocationId);
@@ -139,127 +37,387 @@ test('read the exact terminal tree and unfiltered logs for the approved native r
   assert.ok(f.requests.includes(f.logs));
   assert.deepEqual(
     f.requests.filter((p) => p.endsWith('/logs')),
-    [f.logs, f.logs],
+    [f.logs, f.browserLogs, f.logs, f.browserLogs],
   );
-});
-
-test('a valid task and receipt cannot replace independent publication confirmation', async () => {
-  const f = fixture();
-  Reflect.deleteProperty(f.boundary, 'publication');
-  assert.equal((await f.inspect()).state, 'blocked');
-});
-
-for (const [reason, replacement] of Object.entries({
-  'other attempt': { attemptId: fixture(2).boundary.publication.attemptId },
-  'other challenge': { challenge: controls },
-  'other receipt': { digest: controls },
-  'pending status': { state: 'pending' },
-  'extra field': { extra: true },
-  'zero status ID': { statusId: 0 },
-  'negative status ID': { statusId: -1 },
-  'fractional status ID': { statusId: 1.5 },
-  'unsafe status ID': { statusId: Number.MAX_SAFE_INTEGER + 1 },
-  'string status ID': { statusId: '1' },
-}))
-  test(`block publication with ${reason}`, async () => {
-    const f = fixture();
-    Object.assign(f.boundary.publication, replacement);
-    assert.equal((await f.inspect()).state, 'blocked');
-  });
-
-test('a task cannot supply its own publication confirmation', async () => {
-  const f = fixture();
-  const messages = [...f.messages(), JSON.stringify(f.boundary.publication)];
-  f.messages = () => messages;
-  Reflect.deleteProperty(f.boundary, 'publication');
-  assert.equal((await f.inspect()).state, 'blocked');
-});
-
-test('block status replacement between authenticated reads', async () => {
-  const f = fixture();
-  const witness = f.witness;
-  f.witness = async () => {
-    const value = await witness();
-    f.boundary.publication.statusId++;
-    return value;
+  const ports: ci.CiPorts = {
+    now: () => f.now,
+    current: async () => f.current,
+    boundary: () => f.witness(),
+    get: async (path) => f.read(path),
+    verifyBrowser(challenge, digest) {
+      assert.deepEqual({ challenge, digest }, expected);
+    },
   };
-  assert.equal((await f.inspect()).state, 'blocked');
+  assert.equal((await ci.inspectCi(f.approved, ports)).state, 'passed');
+  f.browserLines[1].message = `TURAS_WEBKIT_GATE_V1 ${controls}`;
+  assert.equal((await ci.inspectCi(f.approved, ports)).state, 'blocked');
 });
 
-test('never accept the historical native-only summary as managed execution', async () => {
+function skipWebkit(f: Fixture) {
+  Reflect.deleteProperty(f.webkit.run, 'started');
+  f.webkit.run.completed.conclusion.result = 'skipped';
+}
+
+function awaitingWebkit(f: Fixture) {
+  for (const inv of [f.invocation, ...f.history.slice(-1)]) {
+    inv.status = 'jobs_on_hive_dispatched';
+    Reflect.deleteProperty(inv, 'completed');
+    Reflect.deleteProperty(inv, 'runConclusion');
+  }
+  Reflect.deleteProperty(f.job.run, 'completed');
+  Reflect.deleteProperty(f.webkit.run, 'started');
+  Reflect.deleteProperty(f.webkit.run, 'completed');
+}
+
+function liveBrowser() {
+  const f = fixture(2);
+  awaitingWebkit(f);
+  f.webkit.run.started = { startedAt: epoch + 7200 };
+  const path = f.logs.replace('tskd1_Ly8jY2k6Y2hlY2tz', 'tskd1_Ly8jY2k6d2Via2l0');
+  const challenge = '5'.repeat(64);
+  const message = `TURAS_WEBKIT_REQUEST_V1 ${challenge} ${candidate.projection}`;
+  const line = { timestamp: epoch + 7600, level: 'info', message };
+  const logs = { lines: [line] };
+  const controller = new AbortController();
+  const ports: ci.CiPorts = {
+    now: () => f.now,
+    current: async () => structuredClone(f.current),
+    boundary: () => f.witness(),
+    get: async (url, signal) => {
+      signal.throwIfAborted();
+      f.requests.push(url);
+      return structuredClone(url === path ? logs : f.read(url));
+    },
+  };
+  return {
+    f,
+    path,
+    challenge,
+    message,
+    line,
+    logs,
+    ports,
+    controller,
+    read: () => ci.browserChallenge(f.approved, ports, controller.signal),
+  };
+}
+
+test('browser admission rereads the running request, checks, scope and exact rerun', async () => {
+  for (const tag of ['', 'ci:webkit: ']) {
+    const { read, f, path, line, challenge } = liveBrowser();
+    line.message = tag + line.message;
+    assert.equal(await read(), challenge);
+    for (const url of [f.logs, path, f.treePath])
+      assert.equal(f.requests.filter((request) => request === url).length, 2);
+  }
+});
+
+test('browser admission rejects missing, mixed, foreign, premature and replayed markers', async () => {
+  const { message } = liveBrowser();
+  for (const lines of [
+    [],
+    [message, message],
+    [message, `TURAS_WEBKIT_GATE_V1 ${controls}`],
+    [message, 'TURAS_CI_V3 {}'],
+    [message, 'child: TURAS_WEBKIT_OTHER'],
+    [`ci:checks: ${message}`],
+    [`ci:webkit: ci:webkit: ${message}`],
+    [`${message}\n`],
+    [message.replace(candidate.projection, controls)],
+    [message.replace('5', 'Z')],
+  ]) {
+    const x = liveBrowser();
+    x.logs.lines = lines.map((message) => ({ ...x.line, message }));
+    await assert.rejects(x.read(), /Inconclusive CI evidence/);
+  }
+});
+
+test('browser admission requires fresh successful checks, a running task and a live grant', async () => {
+  const invalid: ((x: ReturnType<typeof liveBrowser>) => void)[] = [
+    ({ f }) => {
+      f.messages = () => [];
+    },
+    ({ f }) => {
+      f.summary.steps[0].exit = 1;
+    },
+    ({ f }) => {
+      f.task.run.completed.conclusion.result = 'failed';
+    },
+    ({ f }) => {
+      Reflect.deleteProperty(f.webkit.run, 'started');
+    },
+    ({ f }) => {
+      Object.assign(f.webkit.run, { cancellation: {} });
+    },
+    ({ f }) => {
+      Object.assign(f.webkit.run, {
+        completed: { completedAt: epoch + 8000, conclusion: { result: 'succeeded' } },
+      });
+    },
+    ({ f }) => {
+      for (const inv of [f.invocation, f.history[1]]) inv.status = 'jobs_on_hive_completed';
+    },
+    ({ f }) => {
+      f.webkit.run.started.startedAt = epoch + 6999;
+    },
+    ({ f }) => {
+      f.webkit.run.attempt++;
+    },
+    ({ f }) => {
+      f.boundary.custody = false;
+    },
+    ({ f }) => {
+      f.current.attempt++;
+    },
+    ({ line }) => {
+      line.timestamp = epoch + 7199;
+    },
+    ({ line, f }) => {
+      line.timestamp = f.now + 1;
+    },
+    ({ logs }) => {
+      Object.assign(logs, { pagination: { next: 'more' } });
+    },
+    ({ controller }) => controller.abort(),
+    ({ ports }) => {
+      ports.get = async () => {
+        throw Error('private provider diagnostic');
+      };
+    },
+  ];
+  for (const mutate of invalid) {
+    const x = liveBrowser();
+    mutate(x);
+    await assert.rejects(x.read(), { message: 'Inconclusive CI evidence' });
+  }
+});
+
+test('browser admission blocks expiry, revocation and changed observations during replay', async () => {
+  for (const fault of [
+    'abort',
+    'logs',
+    'time',
+    'grant',
+    'current',
+    'expiry',
+    'attempt',
+    'complete',
+  ]) {
+    const x = liveBrowser();
+    const { f, ports, line, path } = x;
+    const get = ports.get;
+    ports.get = async (url, signal) => {
+      const result = await get(url, signal);
+      if (url === path) {
+        if (fault === 'abort') x.controller.abort();
+        if (fault === 'logs') line.message = line.message.replace(x.challenge, controls);
+        if (fault === 'time') line.timestamp++;
+        if (fault === 'grant') f.witness = async () => null;
+        if (fault === 'current') f.current.candidate.base = '9'.repeat(40);
+        if (fault === 'expiry') f.now = f.boundary.expires;
+        if (fault === 'attempt') f.history.push({ ...f.invocation, attempt: 3 });
+        if (fault === 'complete')
+          Object.assign(f.webkit.run, {
+            completed: { completedAt: epoch + 8000, conclusion: { result: 'succeeded' } },
+          });
+      }
+      return result;
+    };
+    await assert.rejects(x.read(), /Inconclusive CI evidence/, fault);
+  }
+});
+
+test('a terminal WebKit failure after successful checks is failed, not a checks pass or outage', async () => {
   const f = fixture();
-  f.messages = () => [prefix + JSON.stringify(f.summary)];
+  for (const inv of [f.invocation, ...f.history])
+    inv.completed.conclusion = inv.runConclusion.result = 'failed';
+  for (const run of [f.job.run, f.webkit.run]) run.completed.conclusion.result = 'failed';
+  assert.equal((await f.inspect()).state, 'failed');
+  f.messages = () => [];
+  f.witness = async () => null;
+  assert.equal((await f.inspect()).state, 'failed');
+  f.job.run.completed.conclusion.result = 'succeeded';
   assert.equal((await f.inspect()).state, 'blocked');
 });
 
-for (const [reason, change] of Object.entries({
-  'substituted provider session': (f: Fixture) => {
-    f.provider.sessions[0].id = 'sbx_replacement';
-  },
-  'canceled managed execution': (f: Fixture) => {
-    f.provider.canceled = true;
-  },
-  'preparation policy drift': (f: Fixture) => {
-    f.provider.preparation.allowedDomains.push('other.example');
-  },
-  'duplicate session': (f: Fixture) => {
-    f.provider.sessions.push(f.provider.sessions[0]);
-  },
-}))
-  test(`block ${reason}`, async () => {
-    const f = fixture();
-    change(f);
+test('only browser admission can use core success before terminal WebKit evidence', async () => {
+  const f = fixture();
+  awaitingWebkit(f);
+  f.job.tasks.reverse();
+  f.taskRuns.reverse();
+  f.webkit.definition.dependencyTaskDefinitionIds.reverse();
+  f.boundary.issued = epoch + 7000;
+  assert.equal((await f.inspect()).state, 'pending');
+  assert.ok(!f.requests.includes(f.browserLogs));
+  const { f: live, ports } = liveBrowser();
+  const core = () => ci.inspectCore(live.approved, ports);
+  ports.verifyBrowser = () => assert.fail('never bind terminal proof during admission');
+  const observed = await core();
+  assert.equal(observed.state, 'passed');
+  assert.ok(!('browser' in observed));
+  assert.equal((await ci.inspectCi(live.approved, ports)).state, 'pending');
+  live.boundary.issued = epoch + 6999;
+  assert.equal((await core()).state, 'blocked');
+  live.boundary.issued = epoch + 7000;
+  live.webkit.run.completed = { completedAt: epoch + 7800, conclusion: { result: 'succeeded' } };
+  assert.equal((await ci.inspectCi(live.approved, ports)).state, 'pending');
+  assert.notEqual((await core()).state, 'passed');
+});
+
+test('native checks require a complete independent boundary, not a task claim or a managed receipt', async () => {
+  const f = fixture();
+  const old = managedFixture();
+  assert.ok(!('receipt' in f));
+  assert.ok(!('build' in f.summary) && !('smoke' in f.summary));
+  assert.deepEqual(Object.keys(f.summary.tools), ['node', 'npm', 'turbo']);
+  assert.equal((await f.inspect()).state, 'passed');
+  for (const field of ['plan', 'receipt', 'publication', 'provider'] as const) {
+    const other = fixture();
+    Object.assign(other.boundary, { [field]: old.boundary[field] });
+    assert.equal((await other.inspect()).state, 'blocked');
+  }
+  const [line] = f.messages();
+  f.messages = () => [line, JSON.stringify(f.boundary)];
+  f.witness = async () => null;
+  assert.equal((await f.inspect()).state, 'blocked');
+});
+
+test('historical managed markers and V2 reports cannot satisfy a native check', async () => {
+  const f = fixture();
+  const old = managedFixture();
+  for (const lines of [
+    old.messages(),
+    [`TURAS_CI_V2 ${JSON.stringify(old.summary)}`],
+    [prefix + JSON.stringify(old.summary)],
+    [...f.messages(), ...old.messages()],
+  ]) {
+    f.messages = () => lines;
     assert.equal((await f.inspect()).state, 'blocked');
-  });
+  }
+});
 
 test('accept a bare record or exactly one provider tag on the approved task', async () => {
   for (const tag of ['', 'ci:checks: ']) {
     const f = fixture();
     const messages = f.messages();
     f.messages = () => messages.map((message) => tag + message);
+    for (const line of f.browserLines) line.message = (tag ? 'ci:webkit: ' : '') + line.message;
     assert.equal((await f.inspect()).state, 'passed');
   }
 });
 
 test('reject foreign, nested, decorated, noncanonical or mixed task markers', async () => {
-  const f = fixture();
-  const [request, result] = f.messages();
-  for (const record of [request, result]) {
-    const tagged = `ci:checks: ${record}`;
-    for (const invalid of [
-      `ci:probe: ${record}`,
-      `ci:checks:${record}`,
-      `ci:checks:  ${record}`,
-      `ci:checks: ${tagged}`,
-      `child: ${tagged}`,
-      `\x1b[32m${tagged}`,
-      `${tagged} `,
-      `${record}\n`,
-      record.replace(' ', '  '),
-      record.toUpperCase(),
-      record.slice(0, -1),
-    ]) {
-      f.messages = () => [request, result].map((line) => (line === record ? invalid : line));
-      assert.equal((await f.inspect()).state, 'blocked');
-    }
+  type BrowserLines = Fixture['browserLines'];
+  const faults: ((lines: BrowserLines) => void)[] = [
+    (lines) => {
+      lines.length = 0;
+    },
+    (lines) => {
+      lines.shift();
+    },
+    (lines) => {
+      lines.splice(1, 1);
+    },
+    (lines) => {
+      lines.pop();
+    },
+    (lines) => {
+      lines.reverse();
+    },
+    (lines) => {
+      lines.push(lines[2]);
+    },
+    (lines) => {
+      lines[0].message = lines[0].message.replace(candidate.projection, controls);
+    },
+    (lines) => {
+      lines[1].message = `TURAS_WEBKIT_GATE_V1 ${'A'.repeat(64)}`;
+    },
+    (lines) => {
+      lines[1].message = lines[1].message.slice(0, -1);
+    },
+    (lines) => {
+      lines[2].message = 'ci:checks: TURAS_WEBKIT_V1 passed';
+    },
+    (lines) => {
+      lines[2].message += '\n';
+    },
+    (lines) => {
+      lines.push({ ...lines[2], message: 'TURAS_CI_V3 {}' });
+    },
+    (lines) => {
+      lines[0].timestamp = epoch + 7199;
+    },
+    (lines) => {
+      lines[1].timestamp = lines[0].timestamp - 1;
+    },
+    (lines) => {
+      lines[2].timestamp = epoch + 7801;
+    },
+  ];
+  for (const mutate of faults) {
+    const other = fixture();
+    mutate(other.browserLines);
+    assert.equal((await other.inspect()).state, 'blocked', String(mutate));
   }
-  for (const messages of [
-    [request],
-    [result],
-    [result, request],
-    [request, request, result],
-    [request, result, result],
-    [request, result, prefix + JSON.stringify(f.summary)],
-    [request.replace(candidate.projection, controls), result],
-    [request, `TURAS_CI_RESULT_V1 ${controls}`],
+  const f = fixture();
+  const [record] = f.messages();
+  const tagged = `ci:checks: ${record}`;
+  for (const invalid of [
+    `ci:probe: ${record}`,
+    `ci:checks:${record}`,
+    `ci:checks:  ${record}`,
+    `ci:checks: ${tagged}`,
+    `child: ${tagged}`,
+    `\x1b[32m${tagged}`,
+    `${tagged} `,
+    `${record}\n`,
+    record.replace(' ', '  '),
+    record.toUpperCase(),
+    record.slice(0, -1),
+    record.replace('{', '{"version":3,'),
   ]) {
-    f.messages = () => messages;
+    f.messages = () => [invalid];
     assert.equal((await f.inspect()).state, 'blocked');
   }
 });
 
-test('before signing, verify the same private evidence as the terminal reader', async () => {
-  const f = fixture();
+function verifyHistorical(f: ReturnType<typeof managedFixture>) {
+  return verifyManaged(
+    { plan: f.boundary.plan, receipt: f.receipt, provider: f.provider },
+    {
+      ...f.approved,
+      head: candidate.head,
+      projection: candidate.projection,
+      challenge: '5'.repeat(64),
+      requestedAt: epoch + 5001,
+      resultAt: epoch + 6900,
+    },
+  );
+}
+
+for (const [reason, change] of Object.entries({
+  'substituted provider session': (f: ReturnType<typeof managedFixture>) => {
+    f.provider.sessions[0].id = 'sbx_replacement';
+  },
+  'canceled managed execution': (f: ReturnType<typeof managedFixture>) => {
+    f.provider.canceled = true;
+  },
+  'preparation policy drift': (f: ReturnType<typeof managedFixture>) => {
+    f.provider.preparation.allowedDomains.push('other.example');
+  },
+  'duplicate session': (f: ReturnType<typeof managedFixture>) => {
+    f.provider.sessions.push(f.provider.sessions[0]);
+  },
+}))
+  test(`historical verifier rejects ${reason}`, () => {
+    const f = managedFixture();
+    change(f);
+    assert.throws(() => verifyHistorical(f));
+  });
+
+test('historical managed evidence retains the original signature and timing contract', () => {
+  const f = managedFixture();
   const { plan, receipt, provider } = f.boundary;
   const pin = {
     ...f.approved,
@@ -279,7 +437,6 @@ test('before signing, verify the same private evidence as the terminal reader', 
   assert.throws(() =>
     verifyManaged({ plan, receipt, provider }, { ...pin, resultAt: epoch + 6700 }),
   );
-  assert.doesNotMatch(JSON.stringify(await f.inspect()), /sbx_|cmd_|writer_fixture|turas-fixture/);
   for (const patch of [
     { image: 'latest' },
     { allow: [] },
@@ -295,9 +452,9 @@ test('before signing, verify the same private evidence as the terminal reader', 
     assert.throws(() => checkManagedPlan({ ...plan, ...patch }));
 });
 
-// Recompute the receipt and match the provider projection even in negative tests:
+// Match the provider projection even in negative tests:
 // a consistent but unauthorized command or policy must not pass on a valid hash.
-const invalidManaged: Record<string, (f: Fixture) => void> = {
+const invalidManaged: Record<string, (f: ReturnType<typeof managedFixture>) => void> = {
   'challenge replacement': (f) => {
     f.receipt.challenge = controls;
   },
@@ -393,58 +550,64 @@ const invalidManaged: Record<string, (f: Fixture) => void> = {
   },
 };
 for (const [reason, change] of Object.entries(invalidManaged))
-  test(`reject consistent but unauthorized receipt: ${reason}`, async () => {
-    const f = fixture();
+  test(`reject consistent but unauthorized receipt: ${reason}`, () => {
+    const f = managedFixture();
     change(f);
     f.provider.sessions = structuredClone([f.receipt.session]);
     f.provider.commands = structuredClone(f.receipt.commands);
     f.provider.retirement = structuredClone(f.receipt.retirement);
-    f.boundary.publication.digest = createHash('sha256')
-      .update(JSON.stringify(f.receipt))
-      .digest('hex');
-    assert.equal((await f.inspect()).state, 'blocked');
+    assert.throws(() => verifyHistorical(f));
   });
 
-test('block changes to either evidence channel during readback', async () => {
-  for (const channel of ['logs', 'witness']) {
+test('block changes to any authenticated evidence channel during readback', async () => {
+  const changed = fixture();
+  const read = changed.read;
+  let reads = 0;
+  changed.read = (path) => {
+    if (path === changed.browserLogs && ++reads === 2) {
+      changed.browserLines[1].message = `TURAS_WEBKIT_GATE_V1 ${controls}`;
+    }
+    return read(path);
+  };
+  assert.equal((await changed.inspect()).state, 'blocked');
+  assert.equal(reads, 2);
+  for (const channel of ['logs', 'tag', 'timestamp', 'witness', 'snapshot', 'withdrawn']) {
     const f = fixture();
     const messages = f.messages();
     const witness = f.witness;
     f.witness = async () => {
       const first = await witness();
-      if (channel === 'logs') f.messages = () => [...messages, messages[1]];
-      else f.provider.canceled = true;
+      if (channel === 'logs') f.messages = () => ['unrelated change', ...messages];
+      if (channel === 'tag') f.messages = () => [`ci:checks: ${messages[0]}`];
+      if (channel === 'timestamp') {
+        const read = f.read;
+        f.read = (path) =>
+          path === f.logs
+            ? { lines: [{ level: 'info', timestamp: epoch + 6001, message: messages[0] }] }
+            : read(path);
+      }
+      if (channel === 'witness') f.boundary.expires++;
+      if (channel === 'snapshot') f.history.push({ ...f.invocation, attempt: 2 });
+      if (channel === 'withdrawn') f.witness = async () => null;
       return first;
     };
-    assert.equal((await f.inspect()).state, 'blocked');
+    assert.equal((await f.inspect()).state, 'blocked', channel);
   }
 });
 
-test('only an attributed status 2 failure with matching exit and retirement is unavailable', async () => {
+test('only a corroborated unavailable V3 failure distinguishes a prerequisite outage', async () => {
   const f = fixture();
   for (const inv of [f.invocation, ...f.history])
     inv.completed.conclusion = inv.runConclusion.result = 'failed';
   for (const run of [f.job.run, f.task.run]) run.completed.conclusion.result = 'failed';
-  const { version, projection, controls, tools, cleanup } = f.summary;
-  const summary = {
-    version,
-    projection,
-    controls,
-    tools,
-    failure: { step: 'smoke', status: 2, exit: 2 },
-    cleanup,
-  };
-  Object.assign(f.receipt, { summary });
-  const output = createHash('sha256')
-    .update(`${prefix}${JSON.stringify(summary)}\n`)
-    .digest('hex');
-  for (const cmd of [f.receipt.commands[1], f.provider.commands[1]])
-    Object.assign(cmd, { output, exitCode: 2 });
-  f.boundary.publication.digest = createHash('sha256')
-    .update(JSON.stringify(f.receipt))
-    .digest('hex');
+  skipWebkit(f);
+  const { version, projection, controls, tools } = f.summary;
+  const failure = { step: 'input', status: 2, exit: null };
+  f.messages = () => [prefix + JSON.stringify({ version, projection, controls, tools, failure })];
   assert.equal((await f.inspect()).reason, 'check unavailable');
-  f.provider.commands[1].exitCode = 1;
+  Object.assign(failure, { step: 'test', exit: 1 });
+  assert.equal((await f.inspect()).state, 'failed');
+  f.messages = () => [];
   assert.equal((await f.inspect()).state, 'failed');
 });
 
@@ -532,6 +695,36 @@ const invalid: Record<string, (f: Fixture) => void> = {
   },
   'duplicate task': (f) => {
     f.job.tasks.push(f.task);
+  },
+  'missing browser definition': (f) => {
+    f.job.tasks.pop();
+  },
+  'foreign downstream command': (f) => {
+    f.webkit.definition.operation.command = 'other';
+  },
+  'missing Preview dependency': (f) => {
+    f.webkit.definition.dependencyTaskDefinitionIds.pop();
+  },
+  'missing checks dependency': (f) => {
+    f.webkit.definition.dependencyTaskDefinitionIds.shift();
+  },
+  'extra task dependency': (f) => {
+    f.webkit.definition.dependencyTaskDefinitionIds.push('other');
+  },
+  'missing browser task-run readback': (f) => {
+    f.taskRuns.pop();
+  },
+  'browser run retry': (f) => {
+    f.webkit.run.attempt++;
+  },
+  'browser started before checks': (f) => {
+    f.webkit.run.started.startedAt = epoch + 6500;
+  },
+  'browser completed out of order': (f) => {
+    f.webkit.run.completed.completedAt = epoch + 7100;
+  },
+  'browser substituted for exact checks': (f) => {
+    f.taskRuns[0] = f.webkit.run;
   },
   'missing task': (f) => {
     f.job.tasks.length = 0;
@@ -678,7 +871,7 @@ const invalid: Record<string, (f: Fixture) => void> = {
     f.summary.steps.reverse();
   },
   'incomplete summary': (f) => {
-    Reflect.deleteProperty(f.summary, 'cleanup');
+    Reflect.deleteProperty(f.summary, 'suites');
   },
   'attempt marker repeated within a single log message': (f) => {
     f.messages = () => [
@@ -738,11 +931,17 @@ const invalid: Record<string, (f: Fixture) => void> = {
   'cancelled assertion': (f) => {
     f.summary.suites[0].cancelled++;
   },
-  'smoke on different build': (f) => {
-    f.summary.smoke = controls;
+  'unexpected build or smoke fields': (f) => {
+    Object.assign(f.summary, { build: controls, smoke: controls });
   },
-  'no cleanup': (f) => {
-    f.summary.cleanup = false;
+  'unexpected browser tool': (f) => {
+    Object.assign(f.summary.tools, { playwright: '1.66.1' });
+  },
+  'unexpected build step': (f) => {
+    f.summary.steps.push({ name: 'build', exit: 0 });
+  },
+  'unexpected guest cleanup': (f) => {
+    Object.assign(f.summary, { cleanup: true });
   },
 };
 for (const [reason, change] of Object.entries(invalid)) {
@@ -759,6 +958,7 @@ test('the latest terminal failure dominates unavailable corroboration and a late
   f.invocation.runConclusion.result = 'failed';
   for (const { run } of [f.job, f.task])
     Object.assign(run.completed.conclusion, { result: 'failed', reason: 'exit' });
+  skipWebkit(f);
   f.history[1] = f.invocation;
   f.history.reverse();
   f.witness = async () => null;
@@ -780,6 +980,7 @@ test('distinguish cancellation, missing attempt and a genuinely running task; ne
   }
   for (const { run } of [cancelled.task, cancelled.job])
     run.completed.conclusion.result = 'canceled';
+  skipWebkit(cancelled);
   const stopped = await cancelled.inspect();
   assert.equal(stopped.state, 'blocked');
   assert.match(stopped.reason, /cancel/i);
@@ -797,19 +998,22 @@ test('distinguish cancellation, missing attempt and a genuinely running task; ne
     Reflect.deleteProperty(row, 'completed');
     Reflect.deleteProperty(row, 'runConclusion');
   }
-  for (const { run } of [running.task, running.job]) Reflect.deleteProperty(run, 'completed');
+  awaitingWebkit(running);
+  Reflect.deleteProperty(running.task.run, 'completed');
   assert.equal((await running.inspect()).state, 'pending');
   assert.ok(!running.requests.includes(running.logs));
 });
 
 test('an unfiltered task log with hidden pagination is not complete even when it contains a valid marker', async () => {
-  const f = fixture();
-  const read = f.read;
-  f.read = (path) =>
-    path === f.logs
-      ? Object.assign({}, read(path), { pagination: { next: 'unread' } })
-      : read(path);
-  assert.equal((await f.inspect()).state, 'blocked');
+  for (const field of ['logs', 'browserLogs'] as const) {
+    const f = fixture();
+    const read = f.read;
+    f.read = (path) =>
+      path === f[field]
+        ? Object.assign({}, read(path), { pagination: { next: 'unread' } })
+        : read(path);
+    assert.equal((await f.inspect()).state, 'blocked');
+  }
 });
 
 test('readiness alone revalidates the same execution into a new candidate identity, not the old decision', async () => {

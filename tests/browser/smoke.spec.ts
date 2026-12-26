@@ -7,7 +7,7 @@ import test from 'node:test';
 
 const host = '127.0.0.1';
 const port = 3000;
-const origin = `http://${host}:${port}`;
+const localOrigin = `http://${host}:${port}`;
 const excluded = [
   '/design-references/visual-mocks/home.html',
   '/AGENTS.md',
@@ -24,8 +24,8 @@ const excluded = [
   '/api/storage',
 ];
 
-/** Called only after the smoke command has established ownership of the listener. */
-export async function assertEmptyPage(inspectAsset: (body: Buffer) => void) {
+/** Caller proves local listener ownership or admits the exact CI Preview first. */
+export async function assertEmptyPage(inspectAsset: (body: Buffer) => void, origin = localOrigin) {
   const { webkit } = await import('playwright');
   const { assertNoUnexpectedContent, registerSmokeSelector } = await import(
     '../../scripts/baseline/empty-page.ts'
@@ -33,7 +33,7 @@ export async function assertEmptyPage(inspectAsset: (body: Buffer) => void) {
   await registerSmokeSelector();
   const browser = await webkit.launch({ headless: true });
   try {
-    const context = await browser.newContext({ serviceWorkers: 'block' });
+    const context = await browser.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: false });
     context.setDefaultTimeout(10_000);
     let violations = 0;
     await context.routeWebSocket('**/*', async (socket) => {
