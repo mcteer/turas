@@ -1,0 +1,17 @@
+{
+  "name": "turas-evaluation-gateway",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.24.0",
+    "npm": "11.21.3"
+  },
+  "packageManager": "npm@11.21.3",
+  "dependencies": {
+    "@ai-sdk/gateway": "4.0.179",
+    "@vercel/sandbox": "5.4.1",
+    "ai": "7.1.18",
+    "zod": "4.6.7"
+  }
+}

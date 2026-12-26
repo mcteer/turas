@@ -76,6 +76,8 @@ test('check needs all six independent outcomes and a non-empty, unskipped test r
   const { aggregate } = await import('../../scripts/baseline/check.ts');
   const results = passing();
   assert.equal(aggregate(results), 0);
+  assert.equal(aggregate(results.map((s) => (s.name === 'typecheck' ? { ...s, code: 2 } : s))), 1);
+  assert.equal(aggregate(results.map((s) => (s.name === 'smoke' ? { ...s, code: 2 } : s))), 2);
   for (const name of steps) {
     assert.notEqual(aggregate(results.filter((s) => s.name !== name)), 0);
     for (const code of [1, 2, null]) {
@@ -346,6 +348,68 @@ test('DATA clean projection admits only the two reviewed SQL paths and no privat
     assert.equal(buildInput(path), false, path);
 });
 
+test('only the exact Dependabot file is a required public .github control', async () => {
+  const { buildInput, publicInput, setupInputs } = await import(
+    '../../scripts/baseline/prepare.ts'
+  );
+  const control = '.github/dependabot.yml';
+  for (const path of [
+    '.github',
+    '.github/CODEOWNERS',
+    '.github/workflows/ci.yml',
+    '.github/actions/setup/action.yml',
+    '.github/dependabot.yaml',
+    '.github/dependabot.yml.bak',
+    '.github/Dependabot.yml',
+    '.GitHub/dependabot.yml',
+    '.github//dependabot.yml',
+    '.github/./dependabot.yml',
+    '.github/private/../dependabot.yml',
+    '.github\\dependabot.yml',
+    `${control}/extra.ts`,
+    `${control}.`,
+    `${control}\n`,
+    `/${control}`,
+    `src/${control}`,
+    `ops/review/${control}`,
+    `design-references/${control}`,
+  ]) {
+    assert.equal(publicInput(path), false, path);
+    assert.equal(buildInput(path), false, path);
+  }
+  assert.equal(publicInput(control), true);
+  assert.deepEqual(
+    setupInputs.filter((path) => path.startsWith('.github/')),
+    [control],
+  );
+  assert.equal(buildInput(control), false);
+});
+
+test('Dependabot control bytes never enter the clean or installed application package', async (t) => {
+  const { inputs, sourceEntries } = await import('../../scripts/baseline/prepare.ts');
+  const root = mkdtempSync(join(tmpdir(), 'dependabot-package-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const name of [
+    'package.json',
+    'package-lock.json',
+    'tsconfig.json',
+    'biome.json',
+    'next.config.ts',
+  ])
+    writeFileSync(join(root, name), '{}');
+  const original = inputs(root);
+  const github = join(root, '.github');
+  mkdirSync(github);
+  const control = join(github, 'dependabot.yml');
+  writeFileSync(control, 'version: 2\n');
+  for (const installed of [false, true]) assert.throws(() => sourceEntries(root, installed));
+  rmSync(control);
+  symlinkSync('../package.json', control);
+  for (const installed of [false, true]) assert.throws(() => sourceEntries(root, installed));
+  rmSync(github, { recursive: true });
+  assert.equal(inputs(root), original);
+});
+
 test('the active package includes both migrations and the DATA rehearsal boundary', async () => {
   const { sourceEntries } = await import('../../scripts/baseline/prepare.ts');
   const paths = sourceEntries(process.cwd(), true).map(([path]) => path);
@@ -450,29 +514,35 @@ const dataFloors = {
   'tests/unit/data-measures.test.ts': 9,
   'tests/unit/data-rubric.test.ts': 18,
 };
+// Independent per-file Node summaries for the reviewed application projection,
+// not a copy imported from the code that decides coverage.
 function coverageFixture() {
-  const suites = [
-    ...[
-      'commands',
-      'denials',
-      'gate',
-      'handoff',
-      'handoff-storage',
-      'inventory',
-      'postgres',
-      'recovery',
-      'references',
-      'scope',
-      'storage-proof',
-      'verify',
-      'worker',
-    ].map((n) => `tests/contract/${n}.test.ts`),
-    ...['evidence', 'settings', 'sources', 'web-boundary'].map((n) => `tests/unit/${n}.test.ts`),
-  ];
-  const passed: [string, number][] = suites.map((file) => [file, 20]);
-  passed.push(...Object.entries(dataFloors));
-  const counts = { tests: 447, passed: 447, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
-  return { counts, passed, suites };
+  const passed = Object.entries({
+    ...dataFloors,
+    'tests/contract/commands.test.ts': 1,
+    'tests/contract/denials.test.ts': 12,
+    'tests/contract/gate.test.ts': 37,
+    'tests/contract/handoff-storage.test.ts': 7,
+    'tests/contract/handoff.test.ts': 7,
+    'tests/contract/inventory.test.ts': 1,
+    'tests/contract/postgres.test.ts': 13,
+    'tests/contract/recovery.test.ts': 13,
+    'tests/contract/references.test.ts': 7,
+    'tests/contract/scope.test.ts': 11,
+    'tests/contract/storage-proof.test.ts': 3,
+    'tests/contract/verify.test.ts': 9,
+    'tests/contract/worker.test.ts': 7,
+    'tests/unit/ci-isolation.test.ts': 14,
+    'tests/unit/ci-report.test.ts': 7,
+    'tests/unit/ci-request.test.ts': 9,
+    'tests/unit/ci-setup.test.ts': 6,
+    'tests/unit/evidence.test.ts': 4,
+    'tests/unit/settings.test.ts': 2,
+    'tests/unit/sources.test.ts': 1,
+    'tests/unit/web-boundary.test.ts': 2,
+  });
+  const counts = { tests: 280, passed: 280, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
+  return { counts, passed };
 }
 
 for (const [file, floor] of Object.entries(dataFloors)) {
@@ -493,10 +563,11 @@ for (const [file, floor] of Object.entries(dataFloors)) {
 
 test('the pinned Node summary must be complete, unique and consistent', async () => {
   const { testSummary } = await import('../../scripts/baseline/check.ts');
-  const { suites, counts, passed } = coverageFixture();
+  const { counts, passed } = coverageFixture();
+  assert.equal(passed.length, 26);
   const summary = JSON.stringify({ counts, passed, deliberate: false });
   assert.deepEqual(testSummary(summary), {
-    tests: 447,
+    tests: counts.tests,
     failures: 0,
     skipped: 0,
     deliberate: false,
@@ -504,36 +575,280 @@ test('the pinned Node summary must be complete, unique and consistent', async ()
   for (const bad of [
     '',
     summary + summary,
-    summary.replace('"passed":447', '"passed":0'),
+    summary.replace(`"passed":${counts.passed}`, '"passed":0'),
     summary.replace('"todo":0', '"other":0'),
+    JSON.stringify({ counts, passed: [...passed, [passed[0][0], 0]], deliberate: false }),
   ])
     assert.throws(() => testSummary(bad));
-  // An added test elsewhere must not conceal a one-case shortfall in a protected suite.
-  for (const [name, count] of Object.entries({
-    denials: 12,
-    handoff: 5,
-    'handoff-storage': 7,
-    postgres: 13,
-    recovery: 13,
-    references: 7,
-  })) {
-    const short = passed.map((row) =>
-      row[0] === `tests/contract/${name}.test.ts` ? [row[0], count - 1] : row,
-    );
-    short.push(['tests/unit/another.test.ts', 21 - count]);
-    assert.throws(() => testSummary(JSON.stringify({ counts, passed: short, deliberate: false })));
-  }
-  for (const file of suites) {
+});
+
+test('every reviewed suite rejects omission, substitution and a compensated one-case shortfall', async () => {
+  const { testSummary } = await import('../../scripts/baseline/check.ts');
+  const { counts, passed } = coverageFixture();
+  for (const [i, [file, floor]] of passed.entries()) {
+    const others = passed.filter(([path]) => path !== file);
+    const [[other, count], ...rest] = others;
     for (const rows of [
-      passed.filter(([path]) => path !== file),
-      passed.map((row) => (row[0] === file ? [file, 0] : row)),
+      [[other, count + floor], ...rest],
+      passed.with(i, ['tests/unit/another.test.ts', floor]),
+      [...others, [file, 0], ['tests/unit/another.test.ts', floor]],
+      [...others, [file, floor - 1], ['tests/unit/another.test.ts', 1]],
+      [[other, count + 1], ...rest, [file, floor - 1]],
     ]) {
-      const missing = [...rows, ['tests/unit/another.test.ts', 20]];
-      assert.throws(() =>
-        testSummary(JSON.stringify({ counts, passed: missing, deliberate: false })),
+      assert.throws(
+        () => testSummary(JSON.stringify({ counts, passed: rows, deliberate: false })),
+        /missing mandatory test coverage/,
+        file,
       );
     }
   }
+});
+
+test('even above all floors a skipped, cancelled or todo case prevents a clean check', async () => {
+  const { aggregate, testSummary } = await import('../../scripts/baseline/check.ts');
+  const { counts, passed } = coverageFixture();
+  for (const field of ['skipped', 'cancelled', 'todo']) {
+    const summary = testSummary(
+      JSON.stringify({
+        counts: { ...counts, tests: counts.tests + 1, [field]: 1 },
+        passed,
+        deliberate: false,
+      }),
+    );
+    assert.equal(summary.skipped, 1, field);
+    assert.equal(
+      aggregate(passing().map((s) => (s.name === 'test' ? { ...s, ...summary } : s))),
+      1,
+      field,
+    );
+  }
+});
+
+// Synthetic, already authenticated operator inputs. The launcher cannot supply
+// either the detached expectations or its own independent verdicts.
+function nativeReview() {
+  const binding = {
+    version: 2,
+    candidate: hash('reviewed candidate'),
+    attempt: hash('terminal task run'),
+    projection: hash('approved public tree'),
+    policy: hash('execution policy'),
+  };
+  const input = hash('clean application package');
+  const files = {
+    '.github/dependabot.yml': hash('weekly dependency proposals'),
+    'package.json': hash('scripts'),
+    'package-lock.json': hash('locked dependencies'),
+    'turbo.json': hash('task graph'),
+    'vercel.json': hash('bootstrap'),
+    'scripts/baseline/ci-setup.ts': hash('launcher'),
+    'scripts/baseline/check.ts': hash('reporter'),
+    'tests/contract/gate.test.ts': hash('mandatory test'),
+  };
+  const controls = digest(files);
+  const tools = {
+    node: '24.24.0',
+    npm: '11.21.3',
+    turbo: '2.11.17',
+    playwright: '1.66.1',
+    webkit: '27.2-r2413',
+  };
+  const suites = Object.fromEntries(coverageFixture().passed);
+  const build = hash('one fresh build');
+  const summary = {
+    version: 2,
+    projection: binding.projection,
+    controls,
+    tools,
+    steps: steps.map((name) => ({ name, exit: 0 })),
+    suites: Object.entries(suites).map(([id, passed]) => ({
+      id,
+      passed,
+      failed: 0,
+      skipped: 0,
+      todo: 0,
+      cancelled: 0,
+    })),
+    build,
+    smoke: build,
+    cleanup: true,
+  };
+  const proof = { ...binding, issued: now - 1, expires: now + 1000 };
+  const bundle = {
+    ...binding,
+    input,
+    task: 'ci:checks',
+    summary,
+    deepsec: { ...proof, issuer: 'vercel-labs-deepsec', status: 'pass', reference: hash('scan') },
+    prompt: {
+      ...proof,
+      issuer: 'independent-review',
+      status: 'not-applicable',
+      reference: hash('approved no-change classification'),
+    },
+  };
+  // Keep pins independent when a test alters a report and re-approves its bytes.
+  const pins = structuredClone({ ...binding, input, controls, tools, suites, changed: false });
+  function authority(value: unknown) {
+    return { ...pins, approvedDigest: digest(value), validUntil: now + 1000, withdrawn: [] };
+  }
+  return { bundle, authority, files };
+}
+
+test('v2 requires the exact native task, reviewed controls, tools and same-build WebKit', async () => {
+  const { reviewsV2 } = await import('../../scripts/baseline/reviews.ts');
+  assert.equal(typeof reviewsV2, 'function', 'missing protected v2 review interface');
+  const { bundle, authority, files } = nativeReview();
+  const { summary } = bundle;
+  assert.equal(reviewsV2(bundle, authority(bundle), now), 0);
+  for (const task of ['ci:gate', 'check', 'build', '#deployment']) {
+    const changed = { ...bundle, task };
+    assert.equal(reviewsV2(changed, authority(changed), now), 2, task);
+  }
+  for (const path of Object.keys(files)) {
+    const controls = digest({ ...files, [path]: hash('edit') });
+    const changed = { ...bundle, summary: { ...summary, controls } };
+    assert.equal(reviewsV2(changed, authority(changed), now), 2, path);
+  }
+  for (const key of Object.keys(summary.tools)) {
+    const tools = { ...summary.tools, [key]: '1.0.0' };
+    const changed = { ...bundle, summary: { ...summary, tools } };
+    assert.equal(reviewsV2(changed, authority(changed), now), 2, key);
+  }
+  for (const change of [
+    { projection: hash('other export') },
+    { version: 1 },
+    { cleanup: false },
+    { steps: summary.steps.toReversed() },
+    { steps: summary.steps.slice(0, -1) },
+    { steps: [...summary.steps, summary.steps[4]] },
+    { tools: { ...summary.tools, webkit: 'chromium' } },
+    { smoke: hash('stale build') },
+    { build: '', smoke: '' },
+  ]) {
+    const changed = { ...bundle, summary: { ...summary, ...change } };
+    assert.notEqual(reviewsV2(changed, authority(changed), now), 0);
+  }
+});
+
+test('v2 rejects omitted, substituted or incomplete mandatory suites despite equal totals', async () => {
+  const { reviewsV2 } = await import('../../scripts/baseline/reviews.ts');
+  assert.equal(typeof reviewsV2, 'function', 'missing protected v2 review interface');
+  const { bundle, authority } = nativeReview();
+  const { suites } = bundle.summary;
+  for (const [i, suite] of suites.entries()) {
+    const others = suites.filter((row) => row.id !== suite.id);
+    const [first, ...rest] = others;
+    for (const rows of [
+      [{ ...first, passed: first.passed + suite.passed }, ...rest],
+      suites.with(i, { ...suite, id: 'tests/unit/substitute.test.ts' }),
+      suites.with(i, { ...suite, id: first.id }),
+      ...['failed', 'skipped', 'todo', 'cancelled'].map((field) =>
+        suites.with(i, { ...suite, passed: suite.passed - 1, [field]: 1 }),
+      ),
+    ]) {
+      const changed = { ...bundle, summary: { ...bundle.summary, suites: rows } };
+      assert.notEqual(reviewsV2(changed, authority(changed), now), 0, suite.id);
+    }
+  }
+});
+
+test('v2 distinguishes adverse, unavailable and untrusted decisions without a deployment', async () => {
+  const { reviewsV2 } = await import('../../scripts/baseline/reviews.ts');
+  assert.equal(typeof reviewsV2, 'function', 'missing protected v2 review interface');
+  const { bundle, authority } = nativeReview();
+  const approval = authority(bundle);
+  assert.equal(reviewsV2(bundle, undefined, now), 2);
+  assert.equal(reviewsV2(bundle, { ...approval, approvedDigest: hash('other') }, now), 2);
+  assert.equal(reviewsV2(bundle, approval, approval.validUntil), 2);
+  for (const key of ['deepsec', 'prompt'] as const) {
+    const other = key === 'deepsec' ? 'prompt' : 'deepsec';
+    const proof = bundle[key];
+    const adverse = { ...bundle, [key]: { ...proof, status: 'fail' } };
+    assert.equal(reviewsV2(adverse, authority(adverse), now), 1);
+    const partial = { ...adverse, [other]: undefined };
+    assert.equal(reviewsV2(partial, authority(partial), now), 1);
+    assert.equal(reviewsV2(adverse, approval, now), 2);
+    const missing = { ...bundle, [key]: undefined };
+    assert.equal(reviewsV2(missing, authority(missing), now), 2);
+    const revoked = { ...approval, withdrawn: [proof.reference] };
+    assert.equal(reviewsV2(bundle, revoked, now), 2);
+    for (const delta of [
+      { version: 1 },
+      { issuer: 'candidate', status: 'fail' },
+      { status: 'pending' },
+      { status: 'unavailable' },
+      { issued: now + 1 },
+      { expires: now },
+      { candidate: hash('other PR') },
+      { attempt: hash('earlier run') },
+      { projection: hash('old tree') },
+      { policy: hash('old policy') },
+    ]) {
+      const changed = { ...bundle, [key]: { ...proof, ...delta } };
+      assert.equal(reviewsV2(changed, authority(changed), now), 2, key);
+    }
+  }
+  const history = review([], [], false);
+  assert.equal(reviewsV2(history, trust(history), now), 2);
+});
+
+test('v2 prompt applicability comes only from the independent approval', async () => {
+  const { reviewsV2 } = await import('../../scripts/baseline/reviews.ts');
+  const { bundle, authority } = nativeReview();
+  const evaluated = { ...bundle, prompt: { ...bundle.prompt, status: 'pass' } };
+  assert.equal(reviewsV2(evaluated, { ...authority(evaluated), changed: true }, now), 0);
+  assert.equal(reviewsV2(bundle, { ...authority(bundle), changed: true }, now), 2);
+  for (const value of [bundle, evaluated]) {
+    const { changed: _omitted, ...missing } = authority(value);
+    assert.equal(reviewsV2(value, missing, now), 2);
+    for (const changed of [0, 1, 'false', 'true', null, undefined])
+      assert.equal(reviewsV2(value, { ...missing, changed }, now), 2);
+  }
+  assert.equal(reviewsV2(evaluated, { ...authority(evaluated), changed: false }, now), 2);
+  assert.equal(reviewsV2(bundle, { ...authority(bundle), changed: false }, now), 0);
+});
+
+test('v2 binds exact envelopes and references; authenticated failure outranks unavailable evidence', async () => {
+  const { reviewsV2, reviews } = await import('../../scripts/baseline/reviews.ts');
+  const { bundle, authority } = nativeReview();
+  const approval = authority(bundle);
+  for (const patch of [
+    { changed: false },
+    { baseKind: 'git' },
+    { version: 1 },
+    { input: hash('other') },
+    { attempt: 'bad' },
+    { task: 'ci:gate' },
+    { prompt: { ...bundle.prompt, reference: bundle.deepsec.reference } },
+    { deepsec: { ...bundle.deepsec, reference: 'non-digest' } },
+    { prompt: { ...bundle.prompt, base: 'legacy' } },
+  ]) {
+    const mixed = { ...bundle, ...patch };
+    assert.equal(reviewsV2(mixed, authority(mixed), now), 2);
+  }
+  for (const patch of [
+    { revision: 'legacy' },
+    { version: 1 },
+    { attempt: hash('other') },
+    { withdrawn: Array(1) },
+    { withdrawn: [hash('duplicate'), hash('duplicate')] },
+    { withdrawn: 'no' },
+  ])
+    assert.equal(reviewsV2(bundle, { ...approval, ...patch }, now), 2);
+  const adverse = { ...bundle, deepsec: { ...bundle.deepsec, status: 'fail' }, summary: undefined };
+  assert.equal(reviewsV2(adverse, authority(adverse), now), 1);
+  assert.equal(
+    reviewsV2(adverse, { ...authority(adverse), withdrawn: [bundle.deepsec.reference] }, now),
+    2,
+  );
+  const history = review([], [], false);
+  for (const mixed of [
+    { ...history, summary: bundle.summary },
+    { ...history, prompt: { ...history.prompt, version: 2 } },
+  ])
+    assert.equal(reviews(mixed, trust(mixed), now), 2);
+  assert.equal(reviews(history, { ...trust(history), changed: false }, now), 2);
 });
 
 test('ci:gate fails closed in both directions, without relying on its own future hosted status', async () => {
@@ -543,4 +858,72 @@ test('ci:gate fails closed in both directions, without relying on its own future
     assert.equal(ciDecision(0, code), code);
     assert.equal(ciDecision(code, 0), code);
   }
+});
+
+test('eve runtime files and both original migrations enter the exact reviewed package', async (t) => {
+  const { buildInput, publicInput, sourceEntries } = await import(
+    '../../scripts/baseline/prepare.ts'
+  );
+  const { reviews } = await import('../../scripts/baseline/reviews.ts');
+  const root = mkdtempSync(join(tmpdir(), 'eve-fixture-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const paths = [
+    'agent/instructions.md',
+    'agent/shared/context.md',
+    'agent/skills/example/SKILL.md',
+    'agent/tools/example.ts',
+    'biome.json',
+    'next.config.ts',
+    'package-lock.json',
+    'package.json',
+    'tests/integration/migrations/001-baseline.sql',
+    'tests/integration/migrations/002-customer.sql',
+    'tsconfig.json',
+  ];
+  for (const path of paths) {
+    assert.ok(buildInput(path) && publicInput(path), path);
+    mkdirSync(join(root, path, '..'), { recursive: true });
+    writeFileSync(join(root, path), path);
+  }
+  const expected = paths.map((path): [string, string] => [path, hash(path)]);
+  assert.deepEqual(sourceEntries(root), expected);
+  const bundle = review(
+    [],
+    expected.map(([path, sha]) => [path, sha, 'source']),
+    true,
+  );
+  assert.equal(reviews(bundle, trust(bundle), now, expected), 0);
+  for (const drop of paths.filter((p) => p.startsWith('agent/')))
+    assert.equal(
+      reviews(
+        bundle,
+        trust(bundle),
+        now,
+        expected.filter(([path]) => path !== drop),
+      ),
+      2,
+    );
+  for (const path of [
+    'src/agent/a.ts',
+    'src/Agent/a.ts',
+    'agent/.eve/cache.ts',
+    'agent/design-references/x.md',
+    'agent/node_modules/example.ts',
+    'agent/secret.ts',
+    'agent/private/x.md',
+    'agent/package.json',
+    'agent/../other.ts',
+    'agent/foo.sql',
+    'agent/keys.pem/tool.ts',
+    'agent/keys.key/tool.ts',
+    'agent/skills/example/notes.zip',
+  ]) {
+    assert.equal(buildInput(path), false, path);
+    assert.equal(publicInput(path), false, path);
+  }
+});
+test('shared eve Markdown cannot be reclassified as ordinary source', async () => {
+  const { reviews } = await import('../../scripts/baseline/reviews.ts');
+  const exempt = review([], [['agent/shared/context.md', hash('instruction'), 'source']], false);
+  assert.equal(reviews(exempt, trust(exempt), now), 2);
 });

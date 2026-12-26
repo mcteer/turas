@@ -1,5 +1,6 @@
 """Operator-only, one-shot BASE05 rehearsal on retained A. No database provisioning."""
 import argparse
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 import re
 import time
 import uuid
+from request import private_directory, read_record
 from run import HERE, IMAGE, approved, archive, attest, certificate, check_context, digest, docker, save, target
 
 
@@ -187,6 +189,21 @@ rm -f /private/helper-log /private/reader-log
 '''
 
 
+@contextmanager
+def cleanup_after(action):
+    # A secondary cleanup failure must not replace the initiating failure.
+    try:
+        yield
+    except BaseException as primary:
+        try:
+            action()
+        except BaseException as secondary:
+            raise primary from secondary
+        raise
+    else:
+        action()
+
+
 def exercise(pair, review, out, pin, package_id, expires):
     cid = pair['A']['branch']
     run = package_id
@@ -226,7 +243,7 @@ def exercise(pair, review, out, pin, package_id, expires):
         print(name, 'passed', flush=True)
         return proof
 
-    try:
+    with cleanup_after(lambda: operator('cleanup-handoff-a')):
         setup = operator('handoff-a')
         file = setup['file']
         require(re.fullmatch('[a-f0-9-]{36}', file['fileId']) and
@@ -250,18 +267,19 @@ def exercise(pair, review, out, pin, package_id, expires):
         save(out / 'denials.json', dict(direct=True, delayed=True, revocation=digest(revoke['grant'])))
         print('read-a, direct denial, cross-scope denial and delayed revocation passed', flush=True)
         return result
-    finally:
-        operator('cleanup-handoff-a')
 
 
 def load(root, name):
-    return json.loads((root / (name + '.json')).read_bytes())
+    # The aggregate pair proof contains five individual storage proofs.
+    return json.loads(read_record(root / (name + '.json'), limit=64 * 1024))
 
 
 def lifecycle(info, cid, label):
     # A restart or a different backing volume requires a fresh external review.
     host, config, state = info['HostConfig'], info['Config'], info['State']
-    require(info['Id'] == cid and info['Image'] == IMAGE.split('@')[1] and config['Image'] == IMAGE
+    # config['Image'] is the digest-pinned creation reference; docker's top-level .Image
+    # is the image ID (≠ the registry manifest digest), so the reference is the image check.
+    require(info['Id'] == cid and config['Image'] == IMAGE
             and 'turas.baseline=' + config['Labels']['turas.baseline'] == label
             and info['Path'] == 'sleep' and info['Args'] == ['infinity'] and not config.get('Healthcheck')
             and state['Status'] == 'exited' and not host['Privileged'] and not host.get('CapAdd')
@@ -282,6 +300,13 @@ def consume(prior, verdict):
     return expires
 
 
+def private_output_dir(out):
+    private_directory(out.parent)
+    out.mkdir(mode=0o700)
+    private_directory(out)
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ['package', 'tools', 'prior', 'out']:
@@ -292,10 +317,11 @@ def main():
     url = docker('context', 'inspect', 'orbstack', '--format', '{{.Endpoints.docker.Host}}')
     require(url == 'unix://' + str(Path.home() / '.orbstack/run/docker.sock'), 'unexpected socket')
     check_context(url, docker('info', '--format', '{{.OperatingSystem}}'))
-    prior, out = args.prior.resolve(), args.out.resolve()
+    prior, out = args.prior.absolute(), args.out.absolute()
+    require(prior == prior.resolve() and out == out.resolve(), 'canonical paths required')
     excluded = [HERE.parents[1], args.package, args.tools, prior]
     require(not any(out.is_relative_to(p.resolve()) for p in excluded), 'private output required')
-    out.mkdir(mode=0o700)
+    private_output_dir(out)
     blob = archive(args.package.resolve(), args.tools.resolve())
     review = attest(blob, (HERE / 'bootstrap.sh').read_bytes())
     review['handoff'] = hashlib.sha256(Path(__file__).read_bytes() + (HERE / 'request.py').read_bytes()).hexdigest()
@@ -314,7 +340,6 @@ def main():
     label = records[0]['label']
     pin = load(prior, 'a.tls')['fingerprint']
     review.update(label=label, certificate=pin, registry=digest(str(prior)))
-    fmt = '{{.State.Status}} {{.HostConfig.NetworkMode}} {{.Config.Image}} {{index .Config.Labels "turas.baseline"}}'
     review['lifecycle'] = lifecycle(json.loads(docker('inspect', cid))[0], cid, label)
     save(out / 'preflight.json', review)
     if not args.review:
@@ -323,22 +348,44 @@ def main():
     verdict = approved(args.review, review, [*excluded, out])
     save(out / 'review.json', verdict)
     expires = consume(prior, verdict)
-    save(out / 'ready', min(time.time()+300, expires))
-    print('Waiting for the second contributor request', flush=True)
-    deadline = time.monotonic() + 300
-    while not (out / 'request').is_file():
-        require(time.monotonic() < deadline, 'request expired')
-        time.sleep(0.2)
-    (out / 'ready').unlink()
-    request_id = (out / 'request').read_text()
-    require(re.fullmatch('[a-f0-9]{32}', request_id) and time.monotonic() < deadline and time.time() < expires,
-            'invalid or expired request')
+    deliver(out, expires, pair, review, label, pin, blob)
+
+
+def deliver(out, expires, pair, review, label, pin, blob):
+    try:
+        ready_until = min(time.time() + 300, expires)
+        deadline = time.monotonic() + 300
+        save(out / 'ready', ready_until)
+        print('Waiting for the second contributor request', flush=True)
+        request = out / 'request'
+        # link() briefly leaves two names until the publisher removes its temp file.
+        while not os.path.lexists(request) or request.lstat().st_nlink == 2:
+            require(time.monotonic() < deadline and time.time() < ready_until, 'request expired')
+            time.sleep(0.2)
+        request_id = read_record(request, limit=32).decode('ascii')
+        require(re.fullmatch('[a-f0-9]{32}', request_id) and time.monotonic() < deadline
+                and time.time() < ready_until, 'invalid or expired request')
+        (out / 'ready').rename(out / ('accepted-' + request_id))
+        result = run_retained(out, expires, pair, review, label, pin, blob, request_id)
+        require(time.time() < expires, 'approval expired before delivery')
+        save(out / 'delivery.tmp', dict(request=request_id, result=result))
+        (out / 'delivery.tmp').rename(out / 'delivered.json')
+    except BaseException:
+        with suppress(OSError):
+            (out / 'failed').touch(mode=0o600, exist_ok=False)
+        with suppress(OSError):
+            (out / 'ready').unlink()
+        raise
+
+
+def run_retained(out, expires, pair, review, label, pin, blob, request_id):
+    cid = pair['A']['branch']
     # Work only with the stopped, exact retained instance. Preserve it for reconciliation.
     require(lifecycle(json.loads(docker('inspect', cid))[0], cid, label) == review['lifecycle'],
             'target changed')
     require(time.time() < expires, 'approval expired before start')
     started = False
-    try:
+    with cleanup_after(lambda: stop_retained(cid, label, started, out)):
         docker('start', cid)
         require(certificate(cid) == pin, 'replaced certificate')
         # Stage the reviewed app in a separate directory. Never overwrite the original package.
@@ -354,26 +401,37 @@ def main():
                '-l', '/var/lib/postgresql/turas/postgres.log', '-w', '-t', '30', 'start')
         started = True
         require(time.time() < expires, 'approval expired')
-        result = exercise(pair, review, out, pin, package_id, expires)
-    except BaseException:
-        (out / 'failed').touch(mode=0o600)
-        raise
-    finally:
+        return exercise(pair, review, out, pin, package_id, expires)
+
+
+def stop_retained(cid, label, started, out):
+    # Once start has been attempted, even a lost ACK or inspection error must
+    # not skip the exact-id stop. Verify shutdown independently of other errors.
+    fmt = '{{.State.Status}} {{.HostConfig.NetworkMode}} {{.Config.Image}} {{index .Config.Labels "turas.baseline"}}'
+    errors = []
+
+    def attempt(action):
         try:
-            if started:
-                docker('exec', '-u', 'postgres', cid, 'pg_ctl', '-D', '/var/lib/postgresql/turas',
-                       '-m', 'fast', '-w', '-t', '20', 'stop')
-        finally:
-            state = docker('inspect', '--format', fmt, cid)
-            require(state in [status + ' none ' + IMAGE + ' ' + label.split('=')[1]
-                              for status in ('running', 'exited')], 'unexpected target state')
-            if state.startswith('running '):
-                docker('stop', '-t', '2', cid)
-            require(docker('inspect', '--format', '{{.State.Status}}', cid) == 'exited', 'stop failed')
-            save(out / 'stopped.json', dict(container=cid, stopped=True))
-    require(time.time() < expires, 'approval expired before delivery')
-    save(out / 'delivery.tmp', dict(request=request_id, result=result))
-    (out / 'delivery.tmp').rename(out / 'delivered.json')
+            return action()
+        except BaseException as error:
+            errors.append(error)
+
+    if started:
+        attempt(lambda: docker('exec', '-u', 'postgres', cid, 'pg_ctl', '-D', '/var/lib/postgresql/turas',
+                               '-m', 'fast', '-w', '-t', '20', 'stop'))
+    state = attempt(lambda: docker('inspect', '--format', fmt, cid))
+    expected = ' none ' + IMAGE + ' ' + label.split('=', 1)[-1]
+    if state not in ('running' + expected, 'exited' + expected):
+        errors.append(ValueError('unexpected target state'))
+    if state != 'exited' + expected:
+        attempt(lambda: docker('stop', '-t', '2', cid))
+    status = attempt(lambda: docker('inspect', '--format', '{{.State.Status}}', cid))
+    if status == 'exited':
+        attempt(lambda: save(out / 'stopped.json', dict(container=cid, stopped=True)))
+    else:
+        errors.append(ValueError('stop failed'))
+    if errors:
+        raise errors[0]
 
 
 if __name__ == '__main__':
