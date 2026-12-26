@@ -64,12 +64,12 @@ export function localEvidence(root: string, pins: Pins) {
   return rows;
 }
 
-/** Only the independent signed follow-up can select an already staged bundle. */
+/** Only the independent ledger approval can select an already staged bundle. */
 export async function stageBaseline(
   host: Parameters<typeof collectHostedEvidence>[0],
   root: string,
   expected: Pins,
-  attestation: { reference: string; expires: number },
+  attestation: { reference: string; expires: number; request: string; issued: number },
   receipt?: {
     purpose: 'turas-baseline-verification/v1';
     stagedDigest: string;
@@ -79,7 +79,8 @@ export async function stageBaseline(
   signal = AbortSignal.timeout(30000),
 ) {
   try {
-    const { reference, expires } = attestation;
+    const { reference, expires, request, issued } = attestation;
+    assert.ok(fingerprint(request) && Number.isSafeInteger(issued) && issued < expires);
     assert.ok(fingerprint(reference) && Number.isSafeInteger(expires));
     const pins = structuredClone(expected);
     const local = localEvidence(root, pins);
@@ -116,6 +117,9 @@ export async function stageBaseline(
       // IDs and timing vary on recollection; every result and reference must match.
       const staged = JSON.parse(saved);
       assert.equal(staged.attestation, prior);
+      assert.equal(staged.request, request);
+      assert.ok(Number.isSafeInteger(staged.issued) && approved.issued <= staged.issued);
+      assert.ok(receipt === undefined ? staged.issued === issued : staged.issued < issued);
       assert.deepEqual(staged.aggregate.decision, decision);
       assert.ok(Number.isSafeInteger(staged.aggregate.expires));
       expiresAt = Math.min(expiresAt, staged.aggregate.expires);
@@ -193,7 +197,8 @@ export async function stageBaseline(
         stagedDigest: receipt.stagedDigest,
       };
     }
-    const bytes = saved ?? JSON.stringify({ attestation: reference, aggregate, bundle });
+    const bytes =
+      saved ?? JSON.stringify({ attestation: reference, request, issued, aggregate, bundle });
     if (saved === undefined) publishPrivate(path, bytes);
     assert.ok(readPrivate(path) === bytes);
     const stagedDigest = createHash('sha256').update(bytes).digest('hex');

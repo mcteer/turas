@@ -141,11 +141,6 @@ export function publishPrivate(path: string, data: string) {
   writePrivate(path, data, true);
 }
 
-/** Replace a rotating private delivery, never a retained evidence record. */
-export function replacePrivate(path: string, data: string) {
-  writePrivate(path, data);
-}
-
 function writePrivate(path: string, data: string, exclusive = false) {
   const parent = dirname(path);
   checkDirectory(parent);

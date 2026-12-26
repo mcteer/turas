@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, type KeyObject, verify } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import type { CiPorts } from '../ci.ts';
 import { candidateId } from '../records.ts';
 import { attemptId } from '../release.ts';
@@ -11,7 +11,8 @@ import { runHostedReview } from './operator.ts';
 type Collection = Parameters<typeof stageBaseline>[0];
 type Stage = Pick<Collection, 'approved' | 'records'> & {
   root: string;
-  publicKey: KeyObject;
+  request: string;
+  /** Authenticated protected ledger reader, never a CLI input. */
   read(): string;
   active(): boolean;
   provider: Pick<CiPorts, 'now' | 'get'> & {
@@ -19,21 +20,14 @@ type Stage = Pick<Collection, 'approved' | 'records'> & {
   };
 };
 
-/** The independent reader attests the current generation, review and audit together.
- * The execution account cannot sign this snapshot. A record is not a release approval. */
+/** Resolve independent facts from the protected ledger. The provider ports
+ * still authenticate the exact CI graph, task logs and PR on every decision. */
 function verifiedSnapshot(source: Omit<Stage, 'root'>) {
-  const { publicKey: key, records, provider } = source;
-  assert.ok(key.type === 'public' && key.asymmetricKeyType === 'ed25519');
+  const { records, provider } = source;
   const approved = structuredClone(source.approved);
   const raw = source.read();
-  const envelope = JSON.parse(raw);
-  const { body, signature } = envelope;
-  assert.equal(raw, JSON.stringify({ body, signature }));
-  assert.ok(typeof signature === 'string' && /^[\w-]{86}$/.test(signature));
-  const bytes = Buffer.from(JSON.stringify(body));
-  const sig = Buffer.from(signature, 'base64url');
-  assert.equal(sig.toString('base64url'), signature);
-  assert.ok(verify(null, bytes, key, sig));
+  const body = JSON.parse(raw);
+  assert.equal(raw, JSON.stringify(body));
   assert.equal(body.purpose, 'turas-baseline-review/v1');
   const attempt = attemptId(approved);
   assert.equal(body.attempt, attempt);
@@ -48,15 +42,8 @@ function verifiedSnapshot(source: Omit<Stage, 'root'>) {
       expires <= approved.expires &&
       expires - issued <= 300000,
   );
-  const reference = createHash('sha256').update(bytes).digest('hex');
-  const refs = [
-    attempt,
-    subject,
-    reference,
-    createHash('sha256')
-      .update(key.export({ format: 'der', type: 'spki' }))
-      .digest('hex'),
-  ];
+  const reference = createHash('sha256').update(raw).digest('hex');
+  const refs = [attempt, subject, reference, source.request];
   function now() {
     const time = provider.now();
     assert.ok(
@@ -110,14 +97,14 @@ function verifiedSnapshot(source: Omit<Stage, 'root'>) {
   return {
     host,
     pins,
-    attestation: { reference, expires },
+    attestation: { reference, expires, request: source.request, issued },
     browser: body.browser,
     now,
     receipt: body.baseline,
   };
 }
 
-/** Terminal collection and pre-terminal admission use the same issuer but never
+/** Terminal collection and pre-terminal admission use the same protected source but never
  * substitute a running browser task for a completed one. */
 export async function stageInstalled(source: Stage, signal = AbortSignal.timeout(30000)) {
   try {
@@ -130,7 +117,7 @@ export async function stageInstalled(source: Stage, signal = AbortSignal.timeout
 }
 
 type Preview = NonNullable<Awaited<ReturnType<BrowserGate['read']>>['preview']>;
-/** A separate writer role consumes a fresh signed snapshot, never the review
+/** A separate writer role consumes a fresh ledger decision, never the review
  * process's authority. Changed uses need a completed independent evaluation. */
 export async function admitInstalledBrowser(
   source: Omit<Stage, 'root'>,

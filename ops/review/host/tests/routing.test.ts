@@ -57,7 +57,15 @@ test('review can identify the pinned writer from public material alone', () => {
 });
 
 test('retired execution commands fail closed before any credential, store or remote access', async () => {
-  for (const command of ['run', 'inspect', 'deliver-custody'])
+  for (const command of [
+    'run',
+    'inspect',
+    'deliver-custody',
+    'deliver-browser',
+    'deliver-terminal',
+    'deliver-review',
+    'stage',
+  ])
     await assert.rejects(installedCommand([command]), /Protected host unavailable/);
   for (const argv of [['run'], ['bootstrap', '--push']]) {
     assert.equal(await hostCommand(argv), 2);

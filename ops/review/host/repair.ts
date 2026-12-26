@@ -10,10 +10,12 @@ import { candidateId, openRecords } from '../records.ts';
 import { attemptId } from '../release.ts';
 import type { RepairAuthority, RepairStep, RoutineRepair } from '../repairs.ts';
 import { requireNativeGrant } from './admission.ts';
+import { readDecision } from './capture.ts';
 import { ensureStore, publishPrivate, readPrivate } from './store.ts';
 
 type Assignment = NonNullable<Awaited<ReturnType<RoutineRepair['current']>>>;
-type Installation = { root: string; now(): number };
+type Installation = { root: string; now(): number; readDecision?: typeof readDecision };
+type Decision = NonNullable<ReturnType<typeof readDecision>>;
 const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const opaque = (s: string) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
 
@@ -39,12 +41,14 @@ export async function runHostedRepair(
 ) {
   try {
     assert.ok(opaque(workflow));
-    const { root, now } = installation;
+    const { root, now, readDecision: readVerdict = readDecision } = installation;
     const signal = AbortSignal.any([AbortSignal.timeout(120000), ...(cancel ? [cancel] : [])]);
     signal.throwIfAborted();
     const read = (name: string) => readPrivate(join(root, name));
     const config = read('installation.json');
-    const { store: storeRoot, repairInbox } = JSON.parse(config);
+    const { store: storeRoot, repairInbox, decisionRoot, reviewerUid } = JSON.parse(config);
+    assert.ok(typeof decisionRoot === 'string' && decisionRoot.startsWith('/'));
+    assert.ok(Number.isSafeInteger(reviewerUid) && reviewerUid > 0);
     assert.ok(typeof storeRoot === 'string' && storeRoot.startsWith('/'));
     const lock = join(root, 'repair.lock');
     mkdirSync(lock, { mode: 0o700 });
@@ -92,9 +96,7 @@ export async function runHostedRepair(
         refs.add(sha(key.export({ format: 'der', type: 'spki' })));
         return key;
       }
-      const custody = enrolled('reviewer.pem'),
-        review = enrolled('baseline-reviewer.pem');
-      assert.ok(!custody.equals(review));
+      const custody = enrolled('reviewer.pem');
       const access = signed(pinFile(`repair-${workflow}.json`), custody);
       const { generation, issued, expires, pin, assignment } = access.body as {
         generation: number;
@@ -158,6 +160,43 @@ export async function runHostedRepair(
         assert.equal(workflow, sha(jobBytes));
         assert.deepEqual(pin.privateHandoff, job);
       }
+      // Retries can consume more than one independent verdict. Pin each one
+      // through the final read; a missing or changed source revokes its use.
+      const decisions = new Map<string, Decision>();
+      const decisionSlot = 'independent.repair';
+      const decisionFile = (operation: string) => `repair-decision-${operation}.json`;
+      const decisionBytes = (operation: string, raw: string) =>
+        JSON.stringify({ request: requestId, operation, raw });
+      function pinDecision(operation: string, decision: Decision) {
+        decisions.set(operation, structuredClone(decision));
+        const name = decisionFile(operation);
+        const bytes = decisionBytes(operation, decision.raw);
+        const prior = records.effect(operation, decisionSlot);
+        // Publish before confirming. A restart may finish an interrupted pin,
+        // but must never recreate a missing confirmed file or replace its bytes.
+        if (!prior) {
+          if (!lstatSync(join(root, name), { throwIfNoEntry: false }))
+            publishPrivate(join(root, name), bytes);
+          assert.equal(read(name), bytes);
+          records.reserve(operation, decisionSlot, 0);
+        }
+        if (prior?.state !== 'confirmed')
+          records.confirm(operation, decisionSlot, sha(bytes), 0, () => read(name) === bytes);
+      }
+      const lookup = (operation: string, time: number) =>
+        readVerdict(decisionRoot, reviewerUid, 'repair', operation, requestId, time);
+      function verification(operation: string) {
+        const decision = lookup(operation, now());
+        if (decision === null) return null;
+        const { raw, reference, issued, expires } = decision;
+        assert.ok(typeof raw === 'string' && Buffer.byteLength(raw) <= 32768);
+        assert.equal(reference, sha(raw));
+        const body = JSON.parse(raw);
+        assert.equal(raw, JSON.stringify(body));
+        assert.equal(body.issued, issued);
+        assert.equal(body.expires, expires);
+        return { body, ref: reference, decision };
+      }
       let deadline = expires;
       function active() {
         signal.throwIfAborted();
@@ -168,6 +207,17 @@ export async function runHostedRepair(
           assert.equal(readPrivate(join(repairInbox, `failure-${workflow}.json`)), jobBytes);
         assert.deepEqual(store.loadGrant()?.request, request);
         for (const [name, raw] of files) assert.equal(read(name), raw);
+        for (const [operation, pinned] of decisions) {
+          assert.deepEqual(lookup(operation, time), pinned);
+          const bytes = decisionBytes(operation, pinned.raw);
+          assert.equal(read(decisionFile(operation)), bytes);
+          const pin = records.effect(operation, decisionSlot);
+          assert.ok(
+            pin?.state === 'confirmed' &&
+              pin.receipt === sha(bytes) &&
+              records.available(pin.receipt),
+          );
+        }
         for (const ref of refs) assert.ok(opaque(ref) && records.available(ref));
       }
       active();
@@ -223,7 +273,8 @@ export async function runHostedRepair(
         },
         async dispatch(step, abort) {
           const { name, raw, receipt } = packet(step);
-          assert.ok(!lstatSync(join(root, receipt), { throwIfNoEntry: false }));
+          if (step.stage === 'verify') assert.equal(lookup(step.operation, now()), null);
+          else assert.ok(!lstatSync(join(root, receipt), { throwIfNoEntry: false }));
           abort.throwIfAborted();
           publishPrivate(join(root, name), raw);
           assert.equal(read(name), raw);
@@ -231,8 +282,15 @@ export async function runHostedRepair(
         async readback(step, abort) {
           const { name, raw, receipt } = packet(step);
           assert.equal(pinFile(name), raw);
-          if (!lstatSync(join(root, receipt), { throwIfNoEntry: false })) return null;
-          const evidence = signed(pinFile(receipt), step.stage === 'verify' ? review : custody);
+          // Custody can attest to routing and correction only. In particular,
+          // never consult a local spool receipt when a verification is absent.
+          const evidence: (ReturnType<typeof signed> & { decision?: Decision }) | null =
+            step.stage === 'verify'
+              ? verification(step.operation)
+              : lstatSync(join(root, receipt), { throwIfNoEntry: false })
+                ? signed(pinFile(receipt), custody)
+                : null;
+          if (!evidence) return null;
           const { issued: at, expires: until, result } = evidence.body;
           assert.deepEqual(evidence.body, {
             purpose: 'turas-repair-receipt/v1',
@@ -252,6 +310,10 @@ export async function runHostedRepair(
           deadline = Math.min(deadline, until);
           refs.add(evidence.ref);
           active();
+          if (evidence.decision) {
+            pinDecision(step.operation, evidence.decision);
+            active();
+          }
           abort.throwIfAborted();
           return result;
         },

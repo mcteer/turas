@@ -1,137 +1,192 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { createHash, type KeyObject, verify } from 'node:crypto';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import {
+  accessSync,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+} from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
 import type { NativeRequest } from '../managed.ts';
+import type { openRecords } from '../records.ts';
 import { attemptId } from '../release.ts';
 import { requireNativeGrant } from './admission.ts';
 import { publishPrivate, readPrivate } from './store.ts';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-type Capture = {
-  root: string;
-  reader: string;
-  role: 'review';
-  grant: NativeRequest;
-  publicKey: KeyObject;
-  signal: AbortSignal;
-  now(): number;
-  available(ref: string): boolean;
-};
+const maxBytes = 8 * 1024 * 1024;
+type Kind = 'review' | 'repair';
 
-/** One pinned, independently enrolled adapter, never a checkout command. The
- * reader retrieves current signed records from the operator's existing broker.
- * No access token, private key, approval or caller-provided URL crosses argv. */
-function invoke(
-  root: string,
-  moduleBytes: string,
-  args: string[],
-  signal: AbortSignal,
-): Promise<string> {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      process.execPath,
-      ['--input-type=module', '-', ...args],
-      {
-        cwd: root,
-        env: {},
-        signal,
-        timeout: 10000,
-        killSignal: 'SIGKILL',
-        maxBuffer: 8 * 1024 * 1024,
-        encoding: 'buffer',
-      },
-      (error, stdout, stderr) => {
-        if (error || stderr.length) return reject(Error('Enrolled evidence reader unavailable'));
-        try {
-          resolve(new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(stdout));
-        } catch {
-          reject(Error('Invalid evidence encoding'));
-        }
-      },
-    );
-    // Execute only the verified bytes. The child never inherits the broker's stdin.
-    child.stdin?.on('error', () => reject(Error('Evidence reader input unavailable')));
-    child.stdin?.end(moduleBytes);
-  });
+function readOnly(path: string) {
+  try {
+    accessSync(path, constants.W_OK);
+  } catch (error) {
+    if (['EACCES', 'EROFS'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
+    throw error;
+  }
+  throw Error('Decision source is writable');
 }
 
-/** Capture is not an approval. Re-authenticate on every invocation, even after
- * restart; an identical answer may reuse its immutable archive, never vice versa.
- * The consuming staging path still verifies all underlying facts. */
-export async function captureEvidence(source: Capture) {
-  const { root, reader, role, publicKey, signal } = source;
-  const grant = structuredClone(source.grant);
-  const adapter = join(root, 'evidence-reader.mjs');
-  const request = sha(JSON.stringify(grant));
-  assert.equal(role, 'review');
-  requireNativeGrant(grant, source.now());
-  const attempt = attemptId(grant.approved);
-  assert.ok(publicKey.type === 'public' && publicKey.asymmetricKeyType === 'ed25519');
-  const refs = [
-    reader,
-    attempt,
-    grant.challenge,
-    grant.operation,
-    grant.plan.reference,
-    grant.approved.qualification,
-    createHash('sha256')
-      .update(publicKey.export({ format: 'der', type: 'spki' }))
-      .digest('hex'),
-  ];
-  let issued = grant.requestedAt,
-    expires = grant.approved.expires;
-  function current() {
-    const now = source.now();
-    assert.ok(
-      Number.isSafeInteger(now) &&
-        grant.approved.issued <= grant.requestedAt &&
-        grant.requestedAt <= now &&
-        issued <= now &&
-        now < expires,
-    );
-    const moduleBytes = readPrivate(adapter);
-    assert.equal(sha(moduleBytes), reader);
-    assert.ok(refs.every((ref) => source.available(ref) === true));
-    return moduleBytes;
-  }
-  const raw = await invoke(root, current(), [role, attempt, request], signal);
-  signal.throwIfAborted();
-  const answer = JSON.parse(raw);
-  const { body, signature } = answer;
-  assert.equal(raw, JSON.stringify({ body, signature }));
-  assert.ok(typeof signature === 'string' && /^[\w-]{86}$/.test(signature));
-  const sig = Buffer.from(signature, 'base64url');
-  assert.equal(sig.toString('base64url'), signature);
-  const bytes = JSON.stringify(body);
-  assert.ok(verify(null, Buffer.from(bytes), publicKey, sig));
-  const ref = sha(bytes);
-  refs.push(ref);
-  assert.equal(body.purpose, 'turas-baseline-review/v1');
-  assert.equal(body.attempt, attempt);
-  issued = body.issued;
-  expires = body.expires;
+/** Only the independently owned ledger is authoritative. Never take its path,
+ * owner or contents from the checkout, a task, stdin, or a retained capture. */
+export function readDecision(
+  root: string,
+  reviewerUid: number,
+  kind: Kind,
+  id: string,
+  request: string,
+  now: number,
+) {
   assert.ok(
-    Number.isSafeInteger(issued) &&
-      Number.isSafeInteger(expires) &&
-      grant.approved.issued <= issued &&
-      expires <= grant.approved.expires &&
-      expires - issued <= 300000,
+    Number.isSafeInteger(reviewerUid) &&
+      reviewerUid > 0 &&
+      reviewerUid !== process.getuid?.() &&
+      reviewerUid !== process.geteuid?.(),
   );
-  current();
-  const path = join(root, `capture-${role}-${ref}.json`);
-  function read() {
-    current();
-    const value = readPrivate(path);
-    assert.equal(value, raw);
-    return value;
+  assert.ok(isAbsolute(root) && realpathSync(root) === root && root !== '/');
+  assert.ok(kind === 'repair' || kind === 'review');
+  for (const ref of [id, request]) assert.match(ref, /^[a-f0-9]{64}$/);
+  // Reject substitutable parent directories, including writable ACLs.
+  for (let dir = root; ; dir = dirname(dir)) {
+    const stat = lstatSync(dir);
+    assert.ok(stat.isDirectory() && (stat.uid === reviewerUid || (dir !== root && stat.uid === 0)));
+    assert.equal(stat.mode & (dir === root ? 0o027 : 0o022), 0);
+    readOnly(dir);
+    if (dir === '/') break;
   }
+  const path = join(root, `${kind}-${id}.json`);
+  const prior = lstatSync(path, { throwIfNoEntry: false });
+  if (!prior) return null;
+  assert.ok(prior.isFile() && prior.uid === reviewerUid && prior.nlink === 1);
+  readOnly(path);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const file = fstatSync(fd);
+    assert.ok(
+      file.isFile() &&
+        file.uid === reviewerUid &&
+        file.ino === prior.ino &&
+        file.dev === prior.dev &&
+        file.nlink === 1,
+    );
+    assert.ok((file.mode & 0o7777) === 0o440 && file.size > 0 && file.size <= maxBytes);
+    const bytes = Buffer.alloc(file.size);
+    for (let pos = 0; pos < bytes.length; ) {
+      const n = readSync(fd, bytes, pos, bytes.length - pos, null);
+      assert.ok(n > 0);
+      pos += n;
+    }
+    const after = lstatSync(path);
+    assert.ok(
+      after.dev === file.dev &&
+        after.ino === file.ino &&
+        after.ctimeMs === file.ctimeMs &&
+        after.size === file.size,
+    );
+    return decodeDecision(
+      new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(bytes),
+      kind,
+      id,
+      request,
+      now,
+    );
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Decode only after authenticating custody. A transport digest is not approval. */
+export function decodeDecision(text: string, kind: Kind, id: string, request: string, now: number) {
+  assert.ok(Buffer.byteLength(text) <= maxBytes);
+  const { body } = JSON.parse(text);
+  assert.equal(text, JSON.stringify({ version: 1, kind, id, request, body }));
+  const { issued, expires, purpose } = body;
+  assert.ok([issued, expires, now].every(Number.isSafeInteger) && issued <= now && now < expires);
+  if (kind === 'review') {
+    assert.equal(purpose, 'turas-baseline-review/v1');
+    assert.ok(body.attempt === id && expires - issued <= 300000);
+  } else assert.equal(purpose, 'turas-repair-receipt/v1');
+  const raw = JSON.stringify(body);
+  return { raw, reference: sha(raw), issued: issued as number, expires: expires as number };
+}
+
+type Capture = {
+  root: string;
+  decisionRoot: string;
+  reviewerUid: number;
+  grant: NativeRequest;
+  records: ReturnType<typeof openRecords>;
+  signal: AbortSignal;
+  now(): number;
+  readDecision?: typeof readDecision;
+};
+
+/** Record the latest independently read decision, never using the archive as
+ * fallback. Every use rechecks the live source, withdrawal and grant window. */
+export function captureEvidence(source: Capture) {
+  const { root, decisionRoot, reviewerUid, records, signal } = source;
+  const grant = structuredClone(source.grant);
+  const request = sha(JSON.stringify(grant));
+  const attempt = attemptId(grant.approved);
+  const issuer = sha(JSON.stringify([decisionRoot, reviewerUid, request]));
+  const slot = 'independent.review';
+  function current() {
+    signal.throwIfAborted();
+    const now = source.now();
+    requireNativeGrant(grant, now);
+    const result = (source.readDecision ?? readDecision)(
+      decisionRoot,
+      reviewerUid,
+      'review',
+      attempt,
+      request,
+      now,
+    );
+    assert.ok(
+      result && result.issued >= grant.requestedAt && result.expires <= grant.approved.expires,
+    );
+    assert.ok(
+      [
+        issuer,
+        request,
+        attempt,
+        grant.challenge,
+        grant.operation,
+        grant.plan.reference,
+        grant.approved.qualification,
+        result.reference,
+      ].every((ref) => records.available(ref)),
+    );
+    return result;
+  }
+  const { raw, reference, issued, expires } = current();
+  const proof = { issuer, reference, issued, expires };
+  const latest = () =>
+    records.current(
+      attempt,
+      slot,
+      source.now(),
+      (p) =>
+        p.issuer === issuer &&
+        p.reference === reference &&
+        p.issued === issued &&
+        p.expires === expires,
+    );
+  if (!latest()) records.record(attempt, slot, proof);
+  const path = join(root, `capture-review-${reference}.json`);
   try {
     publishPrivate(path, raw);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
   }
+  function read() {
+    assert.ok(current().raw === raw && latest() && readPrivate(path) === raw);
+    return raw;
+  }
   read();
-  return { read, path };
+  return { read, path, request };
 }

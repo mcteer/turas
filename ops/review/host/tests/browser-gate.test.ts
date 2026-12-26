@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import { candidateId, initializeRecords, openRecords } from '../../records.ts';
 import { epoch, nativeFixture } from '../../tests/ci-fixture.ts';
@@ -168,9 +168,8 @@ test('a security withdrawal during Preview lookup prevents even starting changed
   assert.ok(!s.messages.includes('prompts') && !s.messages.includes('success'));
 });
 
-test('signed delivery admits only an independently verified ready Preview and reconciles once', async (t) => {
+test('direct review admits only an independently verified ready Preview and reconciles once', async (t) => {
   const { host, f, live, messages, approval } = await setup(t);
-  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const signal = AbortSignal.timeout(10000);
   const body = {
     purpose: 'turas-baseline-review/v1',
@@ -183,13 +182,7 @@ test('signed delivery admits only an independently verified ready Preview and re
     changed: null,
     browser: live,
   };
-  function signed() {
-    return JSON.stringify({
-      body,
-      signature: sign(null, Buffer.from(JSON.stringify(body)), privateKey).toString('base64url'),
-    });
-  }
-  let raw = signed(),
+  let raw = JSON.stringify(body),
     active = true,
     draft = false,
     valid = true;
@@ -197,9 +190,9 @@ test('signed delivery admits only an independently verified ready Preview and re
     admitInstalledBrowser(
       {
         approved: host.approved,
-        publicKey,
         records: host.records,
         read: () => raw,
+        request: '4'.repeat(64),
         active: () => active,
         provider: {
           ...host.provider,
@@ -218,7 +211,7 @@ test('signed delivery admits only an independently verified ready Preview and re
     );
   raw = raw.replace('turas-baseline-review', 'another-review');
   assert.equal(await invoke(), 'blocked');
-  raw = signed();
+  raw = JSON.stringify(body);
   draft = true;
   assert.equal(await invoke(), 'blocked');
   draft = false;
@@ -233,6 +226,6 @@ test('signed delivery admits only an independently verified ready Preview and re
   assert.equal(await invoke(), 'passed');
   assert.deepEqual(messages, ['success']);
   body.expires = f.now;
-  raw = signed();
+  raw = JSON.stringify(body);
   assert.equal(await invoke(), 'blocked');
 });

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, type KeyObject, sign } from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { candidateId, initializeRecords, openRecords } from '../../records.ts';
 import { attemptId } from '../../release.ts';
 import { saveGrant } from '../admission.ts';
+import { decodeDecision, type readDecision } from '../capture.ts';
 import { repairCommand, runHostedRepair } from '../repair.ts';
 import { publishPrivate, readPrivate } from '../store.ts';
 import { buildRequest, FIXED_NOW, makeStore } from './host-fixture.ts';
@@ -28,14 +29,17 @@ function setup(t: TestContext, generation = 1, inboxLane = false) {
   const now = () => clock.now;
   initializeRecords(store.ledgerPath, store.checkpointPath);
   saveGrant(store, request, now);
-  publishPrivate(join(root, 'installation.json'), JSON.stringify({ store: store.root }));
-  const custody = generateKeyPairSync('ed25519'),
-    review = generateKeyPairSync('ed25519');
-  for (const [file, key] of [
-    ['reviewer.pem', custody.publicKey],
-    ['baseline-reviewer.pem', review.publicKey],
-  ] as const)
-    publishPrivate(join(root, file), String(key.export({ format: 'pem', type: 'spki' })));
+  const config = {
+    store: store.root,
+    decisionRoot: join(store.root, 'decisions'),
+    reviewerUid: 4199,
+  };
+  publishPrivate(join(root, 'installation.json'), JSON.stringify(config));
+  const custody = generateKeyPairSync('ed25519');
+  publishPrivate(
+    join(root, 'reviewer.pem'),
+    String(custody.publicKey.export({ format: 'pem', type: 'spki' })),
+  );
   const inbox = (actor: number) => join(root, `repair-inbox-${actor}`);
   for (const actor of [21, 31]) mkdirSync(inbox(actor), { mode: 0o700 });
   const pin = {
@@ -92,7 +96,15 @@ function setup(t: TestContext, generation = 1, inboxLane = false) {
   const enroll = (delta: object = {}, key = custody.privateKey) =>
     writeFileSync(access, envelope({ ...body, ...delta }, key), { mode: 0o600 });
   enroll();
-  const run = () => runHostedRepair(workflow, { root, now });
+  type Decision = NonNullable<ReturnType<typeof readDecision>>;
+  const decisions = new Map<string, Decision>();
+  const lookups: Parameters<typeof readDecision>[] = [];
+  const lookup: typeof readDecision = (...args) => {
+    lookups.push(args);
+    return decisions.get(args[3]) ?? null;
+  };
+  const run = (reader: typeof readDecision = lookup) =>
+    runHostedRepair(workflow, { root, now, readDecision: reader });
   const deliveries = () =>
     [21, 31].flatMap((actor) =>
       readdirSync(inbox(actor)).map((name) => {
@@ -127,11 +139,7 @@ function setup(t: TestContext, generation = 1, inboxLane = false) {
     generation: generation + 1,
   };
   const regression = hash('regression');
-  const settle = (
-    stage: string,
-    delta: object = {},
-    key = stage === 'verify' ? review.privateKey : custody.privateKey,
-  ) => {
+  const settle = (stage: string, delta: object = {}, key?: KeyObject) => {
     const delivery = deliveries().find((d) => d.item.stage === stage);
     assert.ok(delivery);
     const { operation, actor } = delivery.item;
@@ -168,7 +176,16 @@ function setup(t: TestContext, generation = 1, inboxLane = false) {
       ...delta,
     };
     const path = join(root, `repair-receipt-${operation}.json`);
-    publishPrivate(path, envelope(evidence, key));
+    if (stage === 'verify' && !key) {
+      const text = JSON.stringify({
+        version: 1,
+        kind: 'repair',
+        id: operation,
+        request: body.request,
+        body: evidence,
+      });
+      decisions.set(operation, decodeDecision(text, 'repair', operation, body.request, now()));
+    } else publishPrivate(path, envelope(evidence, key ?? custody.privateKey));
     return path;
   };
   return {
@@ -181,7 +198,9 @@ function setup(t: TestContext, generation = 1, inboxLane = false) {
     settle,
     enroll,
     custody,
-    review,
+    config,
+    decisions,
+    lookups,
     access,
     inbox,
     request,
@@ -201,6 +220,17 @@ test('real private inbox and ledger: interruption, independent receipt and repla
   assert.equal(await f.run(), 'rechecked');
   assert.equal(await f.run(), 'rechecked');
   assert.equal(f.deliveries().length, 3);
+  const verify = f.deliveries().find((d) => d.item.stage === 'verify');
+  assert.ok(verify && f.lookups.length);
+  for (const args of f.lookups)
+    assert.deepEqual(args, [
+      f.config.decisionRoot,
+      f.config.reviewerUid,
+      'repair',
+      verify.item.operation,
+      f.body.request,
+      FIXED_NOW,
+    ]);
   const { subject, attempt, reference } = f.body.assignment;
   const records = openRecords(f.store.ledgerPath, f.store.checkpointPath);
   assert.equal(records.effect(subject, `repair.${attempt}.${reference}`)?.state, 'confirmed');
@@ -214,7 +244,7 @@ test('real private inbox and ledger: interruption, independent receipt and repla
 
 test('untrusted key, substituted workflow or grant, expired or ambiguous assignment cannot enqueue', async (t) => {
   const f = setup(t);
-  f.enroll({}, f.review.privateKey);
+  f.enroll({}, generateKeyPairSync('ed25519').privateKey);
   assert.equal(await f.run(), 'blocked');
   for (const delta of [
     { workflow: hash('other') },
@@ -244,7 +274,9 @@ test('even a signed repair assignment cannot activate a retired or withdrawn pla
   assert.equal(await f.run(), 'blocked');
   assert.deepEqual(f.deliveries(), []);
   const other = setup(t);
-  openRecords(other.store.ledgerPath, other.store.checkpointPath).withdraw(other.request.plan.reference);
+  openRecords(other.store.ledgerPath, other.store.checkpointPath).withdraw(
+    other.request.plan.reference,
+  );
   assert.equal(await other.run(), 'blocked');
   assert.deepEqual(other.deliveries(), []);
 });
@@ -270,7 +302,62 @@ test('execution-side acknowledgement cannot serve as the independent verificatio
     assert.equal(await f.run(), 'uncertain');
     f.settle(stage, {}, f.custody.privateKey);
   }
+  // The old custody-signed verify file is not a fallback, even on reader error.
+  assert.equal(await f.run(), 'uncertain');
+  assert.notEqual(
+    await f.run(() => {
+      throw Error('untrusted decision');
+    }),
+    'rechecked',
+  );
+  f.settle('verify');
+  const [[operation, decision]] = f.decisions;
+  for (const invalid of [
+    { ...decision, reference: hash('different') },
+    { ...decision, raw: `${decision.raw} `, reference: hash(`${decision.raw} `) },
+    { ...decision, expires: FIXED_NOW },
+    { ...decision, issued: FIXED_NOW + 1 },
+  ])
+    assert.notEqual(await f.run(() => invalid), 'rechecked');
+  f.settle('verify', { delivery: hash('different job') });
   assert.notEqual(await f.run(), 'rechecked');
+  // A different well-formed, still-current decision is not a replay of the
+  // one originally observed, even if it carries the same successful result.
+  f.settle('verify', { expires: decision.expires - 1 });
+  const replacement = f.decisions.get(operation);
+  assert.ok(replacement && replacement.reference !== decision.reference);
+  f.decisions.set(operation, decision);
+  for (const changed of [null, replacement]) {
+    let reads = 0;
+    assert.equal(await f.run(() => (++reads <= 2 ? decision : changed)), 'blocked');
+  }
+  assert.equal(await f.run(), 'rechecked');
+  // Every run reopens the same private store. Neither a refreshed validity
+  // window nor an identical result authorizes replacing the confirmed receipt.
+  for (const change of [{ expires: decision.expires - 1 }, { issued: FIXED_NOW }]) {
+    f.settle('verify', change);
+    assert.equal(await f.run(), 'blocked');
+  }
+  const path = join(f.root, `repair-decision-${operation}.json`);
+  const bytes = JSON.stringify({ request: f.body.request, operation, raw: decision.raw });
+  assert.equal(readPrivate(path), bytes);
+  // Removing or replacing the local pin cannot reset the confirmed identity,
+  // even if the replacement agrees with the newly supplied live decision.
+  renameSync(path, `${path}.saved`);
+  assert.equal(await f.run(), 'blocked');
+  publishPrivate(
+    path,
+    JSON.stringify({ request: f.body.request, operation, raw: f.decisions.get(operation)?.raw }),
+  );
+  assert.equal(await f.run(), 'blocked');
+  renameSync(`${path}.saved`, path);
+  f.decisions.set(operation, decision);
+  assert.equal(await f.run(), 'rechecked');
+  f.decisions.delete(operation);
+  assert.notEqual(await f.run(), 'rechecked');
+  f.decisions.set(operation, decision);
+  openRecords(f.store.ledgerPath, f.store.checkpointPath).withdraw(decision.reference);
+  assert.equal(await f.run(), 'blocked');
   assert.equal(f.deliveries().length, 3);
 });
 
@@ -296,7 +383,13 @@ test('withdrawal, expired admission, busy lock and unsafe inbox fail closed acro
 });
 
 test('CLI refuses arbitrary paths, extra switches or malformed IDs without opening the installation', async () => {
-  for (const args of [[], ['../candidate'], ['A'.repeat(64)], [workflow, '--root', '/tmp']])
+  for (const args of [
+    [],
+    ['../candidate'],
+    ['A'.repeat(64)],
+    [workflow, '--root', '/tmp'],
+    [workflow, '--readDecision', 'custom'],
+  ])
     assert.equal(await repairCommand(args), 2);
 });
 
@@ -362,7 +455,7 @@ test('configured operator inbox requires current exact job bytes and a confirmed
   const path = join(f.root, `failure-${hash(raw)}.json`);
   writeFileSync(
     join(f.root, 'installation.json'),
-    JSON.stringify({ store: f.store.root, repairInbox: f.root }),
+    JSON.stringify({ ...f.config, repairInbox: f.root }),
   );
   f.enroll({ pin: { ...f.body.pin, privateHandoff: job } });
   const records = openRecords(f.store.ledgerPath, f.store.checkpointPath);

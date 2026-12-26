@@ -1,248 +1,163 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import {
-  chmodSync,
-  linkSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  symlinkSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, linkSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
 import test, { type TestContext } from 'node:test';
+import { initializeRecords, openRecords } from '../../records.ts';
 import { attemptId } from '../../release.ts';
-import { deliverEvidence } from '../broker-delivery.ts';
-import { captureEvidence } from '../capture.ts';
+import { captureEvidence, decodeDecision, readDecision } from '../capture.ts';
 import { readPrivate } from '../store.ts';
 import { FIXED_NOW as epoch, makeStore } from './host-fixture.ts';
 import { nativeRequest } from './native-fixture.ts';
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 function setup(t: TestContext) {
-  const { root } = makeStore(t);
+  const { root, ledgerPath, checkpointPath } = makeStore(t);
+  initializeRecords(ledgerPath, checkpointPath);
   const grant = nativeRequest({ requestedAt: epoch });
-  const attempt = attemptId(grant.approved);
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-  const signed = <T extends object>(body: T) => ({
-    body,
-    signature: sign(null, Buffer.from(JSON.stringify(body)), privateKey).toString('base64url'),
-  });
-  const request = hash(JSON.stringify(grant));
-  const wrongRole = signed({ purpose: 'retired', attempt });
-  const review = signed({
+  const id = attemptId(grant.approved),
+    request = hash(JSON.stringify(grant));
+  const body = {
     purpose: 'turas-baseline-review/v1',
-    attempt,
+    attempt: id,
     issued: epoch,
     expires: epoch + 5000,
-  });
-  const path = join(root, 'evidence-reader.mjs');
-  function install(answers: unknown = { review }) {
-    const script = `import assert from 'node:assert/strict';
-      const [role,attempt,digest]=process.argv.slice(2);
-      assert.deepEqual(process.argv.slice(3),${JSON.stringify([attempt, request])});
-      assert.equal(process.env.HOME,undefined);
-      assert.equal(process.argv[1],'-');
-      process.stdout.write(JSON.stringify((${JSON.stringify(answers)})[role]));`;
-    writeFileSync(path, script, { mode: 0o600 });
-    return hash(script);
-  }
-  const pin = install();
-  const state = { now: epoch + 1, withdrawn: '' };
-  const pull = (role: 'review', reader = pin, signal = AbortSignal.timeout(5000)) =>
+  };
+  const entry = { version: 1, kind: 'review', id, request, body };
+  const state = { now: epoch + 1, text: JSON.stringify(entry) };
+  const records = openRecords(ledgerPath, checkpointPath);
+  const pull = (signal = AbortSignal.timeout(5000)) =>
     captureEvidence({
       root,
       grant,
-      role,
-      publicKey,
-      reader,
+      records: openRecords(ledgerPath, checkpointPath),
       signal,
+      decisionRoot: '/protected',
+      reviewerUid: 991,
       now: () => state.now,
-      available: (ref) => ref !== state.withdrawn,
+      readDecision: (dir, uid, kind, key, binding, now) => {
+        assert.deepEqual(
+          [dir, uid, kind, key, binding],
+          ['/protected', 991, 'review', id, request],
+        );
+        return state.text ? decodeDecision(state.text, kind, key, binding, now) : null;
+      },
     });
-  return {
-    pull,
-    root,
-    wrongRole,
-    attempt,
-    review,
-    path,
-    install,
-    grant,
-    state,
-    request,
-    signed,
-    publicKey,
-  };
+  return { root, grant, records, state, entry, pull };
 }
 
-function broker(t: TestContext) {
-  const s = setup(t);
-  const reader = readFileSync(new URL('../evidence-reader.ts', import.meta.url), 'utf8');
-  writeFileSync(s.path, reader);
-  writeFileSync(
-    join(s.root, 'baseline-reviewer.pem'),
-    s.publicKey.export({ type: 'spki', format: 'pem' }),
-    {
-      mode: 0o400,
-    },
-  );
-  const delivery = (role: 'review') => ({
-    version: 1,
-    role,
-    attempt: s.attempt,
-    request: s.request,
-    evidence: s[role],
-  });
-  function deliver(role: 'review', data: unknown = delivery(role)) {
-    const file = join(s.root, `broker-${role}.json`);
-    writeFileSync(`${file}.next`, JSON.stringify(data), { mode: 0o600 });
-    renameSync(`${file}.next`, file);
-    return file;
-  }
-  const pull = (role: 'review') => s.pull(role, hash(reader));
-  const denied = (...args: string[]) => {
-    const result = spawnSync(process.execPath, ['--input-type=module', '-', ...args], {
-      input: reader,
-      cwd: s.root,
-      env: {},
-      timeout: 5000,
-      encoding: 'utf8',
-    });
-    assert.equal(result.status, 2);
-    assert.equal(result.stdout, '');
-    assert.equal(result.stderr, '');
-  };
-  return { ...s, pull, delivery, deliver, denied };
-}
-
-test('shipped subprocess consumes rotating broker deliveries; no per-attempt files or archived fallback', async (t) => {
-  const { pull, wrongRole, review, signed, grant, root } = broker(t);
-  const deliver = (evidence: unknown) =>
-    deliverEvidence(root, grant, 'review', JSON.stringify(evidence), epoch + 1);
-  const file = deliver(review);
-  const first = await pull('review');
-  assert.deepEqual(JSON.parse(first.read()), review);
-  unlinkSync(file);
-  await assert.rejects(pull('review'));
-  deliver(review);
-  assert.equal((await pull('review')).path, first.path);
-  const fresh = signed({ ...review.body, issued: epoch + 1, expires: epoch + 6000 });
-  deliver(fresh);
-  deliver(fresh);
-  assert.throws(() => deliver(review));
-  assert.throws(() => deliver(signed({ ...fresh.body, expires: epoch + 7000 })));
-  assert.throws(() => deliver({ ...fresh, signature: 'A'.repeat(86) }));
-  assert.throws(() => deliver(wrongRole));
-  assert.throws(() =>
-    deliverEvidence(root, grant, 'custody' as 'review', JSON.stringify(review), epoch),
-  );
-  assert.throws(() => deliver(signed({ ...review.body, attempt: '9'.repeat(64) })));
-  assert.deepEqual(JSON.parse((await pull('review')).read()), fresh);
+test('read-only authority rejects operator ownership, aliases, relative roots and unexpected writers', (t) => {
+  const { entry, root } = setup(t);
+  const path = join(root, `review-${entry.id}.json`);
+  writeFileSync(path, JSON.stringify(entry), { mode: 0o440 });
+  const uid = process.getuid?.() ?? 0;
+  for (const [dir, owner] of [
+    [root, uid],
+    [root, 0],
+    [root, uid + 1],
+    ['.', uid + 1],
+    [`${root}/.`, uid + 1],
+  ] as const)
+    assert.throws(() => readDecision(dir, owner, 'review', entry.id, entry.request, epoch));
 });
 
-test('shipped reader rejects crossed bindings, unsafe files and malformed delivery without leaking data', async (t) => {
-  const { denied, deliver, delivery, attempt, request, root, wrongRole, pull } = broker(t);
-  const good = delivery('review');
-  const args = ['review', attempt, request];
-  for (const bad of [
-    { role: 'custody' },
-    { attempt: '0'.repeat(64) },
-    { request: '0'.repeat(64) },
+test('decode rejects duplicate members, crossed grants, kinds, stale attempts, invalid windows and envelopes', (t) => {
+  const { entry, state, pull } = setup(t);
+  for (const patch of [
     { version: 2 },
-    { extra: 'private' },
-    { evidence: wrongRole },
+    { id: hash('other') },
+    { request: hash('other') },
+    { kind: 'repair' },
+    { signature: 'legacy' },
   ]) {
-    deliver('review', { ...good, ...bad });
-    denied(...args);
+    state.text = JSON.stringify({ ...entry, ...patch });
+    assert.throws(() => pull());
   }
-  const file = deliver('review');
-  denied('../review', attempt, request);
-  denied(...args, 'unexpected');
-  chmodSync(file, 0o644);
-  denied(...args);
-  chmodSync(file, 0o400);
-  const other = join(root, 'copy');
-  linkSync(file, other);
-  denied(...args);
-  unlinkSync(file);
-  symlinkSync(other, file);
-  denied(...args);
-  deliver('review', { ...good, evidence: { ...good.evidence, signature: 'A'.repeat(86) } });
-  await assert.rejects(pull('review'));
-  writeFileSync(file, '{');
-  denied(...args);
+  for (const patch of [
+    { attempt: hash('other') },
+    { purpose: 'other' },
+    { issued: epoch - 1 },
+    { issued: epoch + 2 },
+    { expires: epoch },
+    { expires: epoch + 300001 },
+  ]) {
+    state.text = JSON.stringify({ ...entry, body: { ...entry.body, ...patch } });
+    assert.throws(() => pull());
+  }
+  for (const raw of [
+    '',
+    '{',
+    JSON.stringify(entry).replace('{', '{"version":1,'),
+    ' '.repeat(8 * 1024 * 1024 + 1),
+  ]) {
+    state.text = raw;
+    assert.throws(() => pull());
+  }
 });
 
-test('enrolled reader captures the signed review once across restart without manual attempt files', async (t) => {
-  const { pull, root, review } = setup(t);
-  const answer = await pull('review');
-  assert.deepEqual(JSON.parse(answer.read()), review);
-  assert.equal(readPrivate(answer.path), answer.read());
-  assert.equal((await pull('review')).path, answer.path);
-  unlinkSync(answer.path);
-  assert.throws(() => answer.read());
-  assert.equal(readdirSync(root).filter((p) => p.startsWith('capture-')).length, 0);
-});
-
-test('review expiry and proof withdrawal invalidate even an already authenticated capture', async (t) => {
-  const { pull, state, review } = setup(t);
-  const staged = await pull('review');
-  state.withdrawn = hash(JSON.stringify(review.body));
-  assert.throws(() => staged.read());
-  state.withdrawn = '';
-  state.now = epoch + 5000;
-  assert.throws(() => staged.read());
-});
-
-test('no fallback on interruption, missing enrollment, reader drift, wrong role, invalid signature or retired role', async (t) => {
-  const { pull, root, review, wrongRole, install, attempt, path } = setup(t);
-  const retained = await pull('review');
-  writeFileSync(join(root, `${attempt}.review.json`), JSON.stringify(review), {
-    mode: 0o600,
-  });
-  const before = readdirSync(root);
-  await assert.rejects(pull('review', undefined, AbortSignal.abort()));
-  await assert.rejects(pull('review', ''));
-  await assert.rejects(pull('review', install({ review: wrongRole })));
-  await assert.rejects(
-    pull('review', install({ review: { ...review, signature: 'A'.repeat(86) } })),
+test('restart requires live review, identical capture is idempotent and cancellation has no effect', (t) => {
+  const { pull, state, entry, root } = setup(t);
+  assert.throws(() => pull(AbortSignal.abort()));
+  assert.deepEqual(
+    readdirSync(root).filter((x) => x.startsWith('capture-')),
+    [],
   );
-  await assert.rejects(pull('custody' as 'review', install({ custody: review })));
-  await assert.rejects(pull('review'));
-  assert.throws(() => retained.read());
-  assert.deepEqual(readdirSync(root), before);
-  unlinkSync(path);
-  await assert.rejects(pull('review'));
+  const first = pull();
+  assert.equal(first.read(), JSON.stringify(entry.body));
+  assert.equal(pull().path, first.path);
+  assert.equal(readPrivate(first.path), first.read());
+  state.text = '';
+  assert.throws(first.read);
+  assert.throws(() => pull());
 });
 
-test('broker pipe only accepts one bounded current signed answer, even across split UTF-8', async (t) => {
-  const { receiveDelivery } = await import('../broker-delivery.ts');
-  const f = broker(t);
-  const review = f.signed({ ...f.review.body, label: 'résumé' });
-  const raw = Buffer.from(JSON.stringify(review));
-  const send = (chunks: Buffer[], active = () => true, signal = AbortSignal.timeout(5000)) =>
-    receiveDelivery(Readable.from(chunks), signal, {
-      root: f.root,
-      role: 'review',
-      grant: f.grant,
-      active,
-      now: () => epoch + 1,
-    });
-  const mid = raw.indexOf(195) + 1;
-  const delivered = await send([raw.subarray(0, mid), raw.subarray(mid)]);
-  assert.equal(delivered.read(), raw.toString());
-  const file = join(f.root, 'broker-review.json');
-  const before = readPrivate(file);
-  assert.deepEqual(JSON.parse((await f.pull('review')).read()), review);
-  for (const chunks of [[], [raw, raw], [Buffer.from([255])], [Buffer.alloc(8 * 1024 * 1024 + 1)]])
-    await assert.rejects(send(chunks));
-  await assert.rejects(send([raw], () => false));
-  await assert.rejects(send([raw], () => true, AbortSignal.abort()));
-  assert.equal(readPrivate(file), before);
-  await send([Buffer.from(JSON.stringify(f.signed({ ...f.review.body, issued: epoch + 1 })))]);
-  assert.throws(() => delivered.read());
+test('fresh decision supersedes prior capture, rejects same-time changes and prevents rollback', (t) => {
+  const { pull, state, entry } = setup(t);
+  const older = state.text;
+  const first = pull();
+  state.text = JSON.stringify({ ...entry, body: { ...entry.body, expires: epoch + 6000 } });
+  assert.throws(() => pull());
+  state.text = JSON.stringify({ ...entry, body: { ...entry.body, issued: epoch + 1 } });
+  const second = pull();
+  assert.notEqual(second.path, first.path);
+  assert.throws(first.read);
+  state.text = older;
+  assert.throws(() => pull());
+  assert.throws(first.read);
+  assert.throws(second.read);
+});
+
+test('withdrawn source or expired grant invalidates captured and fresh reads', (t) => {
+  for (const what of ['expires', 'decision', 'grant', 'qualification']) {
+    const { pull, state, records, grant } = setup(t);
+    const first = pull();
+    if (what === 'expires') state.now = epoch + 5000;
+    else
+      records.withdraw(
+        what === 'decision'
+          ? hash(first.read())
+          : what === 'grant'
+            ? hash(JSON.stringify(grant))
+            : grant.approved.qualification,
+      );
+    assert.throws(first.read);
+    assert.throws(() => pull());
+  }
+});
+
+test('a changed, linked or unsafe retained copy cannot replace live bytes', (t) => {
+  for (const what of ['write', 'link', 'symlink', 'permissions']) {
+    const { root, pull } = setup(t);
+    const first = pull();
+    const file = first.path;
+    if (what === 'write') writeFileSync(file, '{}');
+    if (what === 'permissions') chmodSync(file, 0o644);
+    if (what === 'link') linkSync(file, join(root, 'other'));
+    if (what === 'symlink') {
+      unlinkSync(file);
+      symlinkSync(join(root, 'other'), file);
+    }
+    assert.throws(first.read);
+    assert.throws(() => pull());
+  }
 });
