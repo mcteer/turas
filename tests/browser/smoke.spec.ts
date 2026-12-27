@@ -40,10 +40,11 @@ export async function assertEmptyPage(
   try {
     // Ask Vercel not to inject its toolbar. Keep rejecting all third-party traffic.
     report?.('context');
+    const headers = origin === localOrigin ? undefined : { 'x-vercel-skip-toolbar': '1' };
     const context = await browser.newContext({
       serviceWorkers: 'block',
       ignoreHTTPSErrors: false,
-      ...(origin === localOrigin ? {} : { extraHTTPHeaders: { 'x-vercel-skip-toolbar': '1' } }),
+      extraHTTPHeaders: headers,
     });
     context.setDefaultTimeout(10_000);
     // Expose fixed categories only, never page messages, paths or response content.
@@ -65,25 +66,27 @@ export async function assertEmptyPage(
           : url.pathname.startsWith('/_next/static/') &&
             ['script', 'stylesheet', 'font'].includes(request.resourceType());
       if (!allowed || url.origin !== origin || request.method() !== 'GET') {
-        violation(
-          url.origin !== origin
-            ? 'foreign origin'
-            : request.method() !== 'GET'
-              ? 'method'
-              : url.pathname === '/favicon.ico'
-                ? 'favicon'
-                : url.pathname.startsWith('/_next/')
-                  ? 'next resource'
-                  : url.pathname.startsWith('/_vercel/')
-                    ? 'vercel resource'
-                    : 'other route',
-        );
+        if (url.origin !== origin) {
+          if (url.origin === 'https://vercel.live') violation('toolbar origin');
+          else if (url.hostname.endsWith('.vercel.app')) violation('other deployment');
+          else if (url.protocol !== 'https:') violation('non https');
+          else violation('foreign origin');
+        } else if (request.method() !== 'GET') violation('method');
+        else if (url.pathname === '/favicon.ico') violation('favicon');
+        else if (url.pathname.startsWith('/_next/')) violation('next resource');
+        else if (url.pathname.startsWith('/_vercel/')) violation('vercel resource');
+        else violation('other route');
         return route.abort();
       }
       // Inspect the bytes actually served. Never follow redirects around the origin check.
       let reason = 'fetch';
       try {
-        const response = await route.fetch({ maxRedirects: 0, timeout: 10_000 });
+        const response = await route.fetch({
+          maxRedirects: 0,
+          timeout: 10_000,
+          // The route API replays intercepted headers; pin the automation header at egress too.
+          headers: headers && { ...request.headers(), ...headers },
+        });
         reason = 'asset status';
         assert.equal(response.status(), 200);
         reason = 'asset inspection';
