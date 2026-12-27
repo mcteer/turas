@@ -856,6 +856,8 @@ function accountFixture(patch: Partial<AccountAccess> = {}) {
   let payloads = 0;
   let clock = 150;
   let locked = false;
+  let row = internal;
+  let revokeOnSecondLoad = false;
   const service = accountService({
     async locked(identity, query, work) {
       assert.equal(identity.workspace, workspace);
@@ -866,13 +868,14 @@ function accountFixture(patch: Partial<AccountAccess> = {}) {
           now: () => clock,
           async load(_ids, fields) {
             payloads++;
+            if (revokeOnSecondLoad && payloads === 2) authority.active = false;
             assert.deepEqual(
               fields,
               query.audience === 'internal'
                 ? ['id', 'name', 'delivery', 'internal']
                 : ['id', 'name', 'delivery'],
             );
-            return [internal];
+            return [row];
           },
         });
       } finally {
@@ -899,8 +902,40 @@ function accountFixture(patch: Partial<AccountAccess> = {}) {
     setTime(value: number) {
       clock = value;
     },
+    setRow(value: typeof internal) {
+      row = value;
+    },
+    revokeDuringSecondLoad() {
+      revokeOnSecondLoad = true;
+    },
   };
 }
+
+test('delayed account handoff discards content changed after the first load', async () => {
+  for (const changed of [
+    { ...internal, name: 'Changed' },
+    { ...internal, delivery: 'Changed delivery' },
+    { ...internal, internal: 'Changed private note' },
+  ]) {
+    const f = accountFixture({ role: 'User', audience: 'internal' });
+    const result = await f.service.read(
+      f.session,
+      { ...request, audience: 'internal' },
+      async () => {
+        assert.equal(f.payloads(), 1);
+        f.setRow(changed);
+      },
+    );
+    assert.deepEqual(result, unavailable);
+  }
+});
+
+test('delayed account handoff rechecks authority after the final load', async () => {
+  const f = accountFixture();
+  f.revokeDuringSecondLoad();
+  assert.deepEqual(await f.service.read(f.session, request), unavailable);
+  assert.equal(f.payloads(), 2);
+});
 
 test('account projections apply the server role and requested audience, never raw rows', async () => {
   for (const role of ['Admin', 'User', 'Partner'] as const) {
@@ -911,14 +946,14 @@ test('account projections apply the server role and requested audience, never ra
       result,
       role === 'Partner' ? unavailable : { status: 'complete', items: [internal] },
     );
-    assert.equal(f.payloads(), role === 'Partner' ? 0 : 1);
+    assert.equal(f.payloads(), role === 'Partner' ? 0 : 2);
   }
   const f = accountFixture();
   assert.deepEqual(await f.service.read(f.session, request), {
     status: 'complete',
     items: [delivery],
   });
-  assert.equal(f.payloads(), 1);
+  assert.equal(f.payloads(), 2);
 });
 
 test('customer UUID selection accepts canonical case without widening scope', async () => {
@@ -928,7 +963,7 @@ test('customer UUID selection accepts canonical case without widening scope', as
     status: 'complete',
     items: [delivery],
   });
-  assert.equal(f.payloads(), 1);
+  assert.equal(f.payloads(), 2);
 });
 
 test('adapter bindings cannot expand the trusted audience or customer list', async () => {
@@ -1055,7 +1090,7 @@ test('authorized delivery sends exactly once while the final authorization lock 
   );
   assert.equal(f.locked(), false);
   assert.deepEqual(events, ['fetched', 'sent']);
-  assert.equal(f.payloads(), 1);
+  assert.equal(f.payloads(), 2);
 });
 
 test('delayed handoff rechecks the original grant and discards a previously authorized buffer', async () => {

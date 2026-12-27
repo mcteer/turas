@@ -521,9 +521,9 @@ BEGIN
         WHERE (workspace_id,customer_id,id,head_revision_id)=(w,c,target,changed) RETURNING stream_position INTO STRICT seq;
     INSERT INTO receipt(workspace_id,created_by,operation_id,customer_id,effect_id,result_kind,result_revision_id)
         VALUES(w,who,op.id,c,target,'assignment',changed) RETURNING id INTO rid;
-    -- An injected invalid decision exercises a real audit constraint and rollback.
+    -- Only the isolated fixture login may inject an invalid audit decision.
     INSERT INTO audit_event(workspace_id,created_by,actor_id,opaque_subject,action,policy_revision,decision,reason_code,correlation_id,operation_id)
-        VALUES(w,who,who,target,op.action,1,CASE WHEN current_setting('turas.fail_audit',true)='on' THEN 'fault' ELSE 'success' END,
+        VALUES(w,who,who,target,op.action,1,CASE WHEN session_user='turas_fixture' AND current_setting('turas.fail_audit',true)='on' THEN 'fault' ELSE 'success' END,
             'accepted',trace,op.id);
     INSERT INTO outbox(workspace_id,created_by,operation_id,ordinal,customer_id,subject_kind,aggregate_id,aggregate_revision,position,event_type)
         VALUES(w,who,op.id,1,c,'assignment',target,rev.number,seq,'access.changed') RETURNING id INTO eid;
@@ -1506,7 +1506,7 @@ BEGIN
     INSERT INTO receipt(workspace_id,created_by,operation_id,customer_id,effect_id,result_kind,result_revision_id)
         VALUES(w,who,op.id,c,op.target_id,op.target_kind,revision) RETURNING id INTO rid;
     INSERT INTO audit_event(workspace_id,created_by,actor_id,opaque_subject,action,policy_revision,decision,reason_code,correlation_id,operation_id)
-        VALUES(w,who,who,op.target_id,op.action,op.policy_revision,CASE WHEN current_setting('turas.fail_audit',true)='on' THEN 'fault' ELSE 'success' END,
+        VALUES(w,who,who,op.target_id,op.action,op.policy_revision,CASE WHEN session_user='turas_fixture' AND current_setting('turas.fail_audit',true)='on' THEN 'fault' ELSE 'success' END,
           'accepted',op.correlation_id,op.id);
     INSERT INTO outbox(workspace_id,created_by,operation_id,ordinal,customer_id,subject_kind,aggregate_id,aggregate_revision,position,event_type)
         VALUES(w,who,op.id,1,c,op.target_kind,op.target_id,gen,seq,notification) RETURNING id INTO eid;
@@ -3203,7 +3203,7 @@ BEGIN
         THEN RAISE EXCEPTION 'review required' USING ERRCODE='P1004'; END IF;
     RETURN jsonb_build_object('target',target,'basis',basis,'snapshot',snapshot);
 END $$;
-GRANT EXECUTE ON FUNCTION customer_data.lock_review TO turas_service;
+GRANT EXECUTE ON FUNCTION customer_data.lock_review TO turas_service, turas_fixture;
 
 -- Copy immutable children by value. Only surrogate IDs change; prior review attribution is not reissued.
 CREATE FUNCTION customer_data.copy_finding(w uuid,c uuid,old_id uuid,new_id uuid) RETURNS void
@@ -3301,7 +3301,7 @@ BEGIN
         CASE WHEN accept_change THEN 'requirement.accepted' ELSE 'requirement.disputed' END,NULL,dispatch_until);
     RETURN review_result(w,c,op.id);
 END $$;
-GRANT EXECUTE ON FUNCTION customer_data.commit_review TO turas_service;
+GRANT EXECUTE ON FUNCTION customer_data.commit_review TO turas_service, turas_fixture;
 
 -- Resolve targets and recheck dependency versions without exposing grant rows.
 CREATE FUNCTION customer_data.caller_state(c uuid) RETURNS TABLE(grants text, expiry double precision)
