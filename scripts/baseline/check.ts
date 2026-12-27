@@ -139,6 +139,8 @@ const minimum = {
   'tests/contract/verify.test.ts': 9,
   'tests/contract/worker.test.ts': 7,
   'tests/unit/ci-browser.test.ts': 6,
+  'tests/unit/ci-deepsec.test.ts': 12,
+  'tests/unit/ci-prompt.test.ts': 6,
   'tests/unit/ci-webkit.test.ts': 4,
   'tests/unit/ci-report.test.ts': 7,
   'tests/unit/ci-request.test.ts': 9,

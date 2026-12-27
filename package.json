@@ -25,6 +25,8 @@
     "test:gate": "node scripts/baseline/gate.ts",
     "ci:checks": ".tools/bin/node scripts/baseline/ci-request.ts",
     "ci:gate": "node scripts/baseline/ci-gate.ts",
+    "ci:deepsec": "node scripts/baseline/ci-deepsec.ts",
+    "ci:prompt": "node scripts/baseline/ci-prompt.ts",
     "ci:webkit": ".tools/bin/node scripts/baseline/ci-browser.ts"
   },
   "dependencies": {
@@ -39,6 +41,7 @@
     "@types/pg": "8.23.1",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "deepsec": "2.3.16",
     "pg": "8.23.1",
     "playwright": "1.66.1",
     "turbo": "2.11.17",
