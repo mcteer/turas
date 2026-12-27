@@ -88,6 +88,51 @@ type Collection = Pick<
   changed?(subject: string, signal: AbortSignal): Promise<ChangedProof>;
 };
 
+/** Use the same prompt evidence before WebKit and during terminal collection. */
+export function promptSteps(
+  { approval, bundle }: ReviewSnapshot,
+  extra: ChangedProof | undefined,
+  records: Collection['records'],
+) {
+  const steps: [string, string][] = [];
+  if (approval.changed) {
+    assert.ok(
+      bundle.prompt &&
+        extra &&
+        extra.candidate === approval.candidate &&
+        extra.attempt === approval.attempt &&
+        extra.prompt === bundle.prompt.reference,
+    );
+    steps.push(['dspy-gepa', extra.evaluation]);
+    if (bundle.prompt.routine) {
+      assert.ok('policy' in extra && !('human' in extra));
+      assert.deepEqual(bundle.prompt.routine, {
+        policy: extra.policy,
+        evaluation: extra.evaluation,
+      });
+      steps.push(['policy-approval', extra.policy]);
+    } else {
+      assert.ok('human' in extra && !('policy' in extra));
+      steps.push(['human-approval', extra.human]);
+    }
+  }
+  const refs = new Set([
+    approval.approvedDigest,
+    bundle.deepsec?.reference,
+    bundle.prompt?.reference,
+  ]);
+  for (const [, ref] of steps) {
+    assert.ok(
+      fingerprint(ref) &&
+        !refs.has(ref) &&
+        records.available(ref) &&
+        !approval.withdrawn.includes(ref),
+    );
+    refs.add(ref);
+  }
+  return steps;
+}
+
 /** Collect BASE04 before baseline assembly. No Preview or task
  * approval is needed to observe a CI decision. Never persist a partial set. */
 export async function collectHostedEvidence(host: Collection) {
@@ -147,26 +192,7 @@ export async function collectHostedEvidence(host: Collection) {
       ['prompt-diff', bundle.prompt.reference],
       ['hosted', hosted],
     ];
-    if (approval.changed) {
-      assert.ok(
-        extra &&
-          extra.candidate === decision.candidate &&
-          extra.attempt === decision.attempt &&
-          extra.prompt === bundle.prompt.reference,
-      );
-      steps.push(['dspy-gepa', extra.evaluation]);
-      if (bundle.prompt.routine) {
-        assert.ok('policy' in extra && !('human' in extra));
-        assert.deepEqual(bundle.prompt.routine, {
-          policy: extra.policy,
-          evaluation: extra.evaluation,
-        });
-        steps.push(['policy-approval', extra.policy]);
-      } else {
-        assert.ok('human' in extra && !('policy' in extra));
-        steps.push(['human-approval', extra.human]);
-      }
-    }
+    steps.push(...promptSteps(snapshots[0].review, extra, records));
     assert.equal(new Set(steps.map(([, ref]) => ref)).size, steps.length);
     const now = ci.now();
     assert.ok(Number.isSafeInteger(now) && now < aggregate.expires);

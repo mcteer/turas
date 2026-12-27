@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { initializeRecords, openRecords } from '../../records.ts';
 import { attemptId } from '../../release.ts';
-import { captureEvidence, decodeDecision, readDecision } from '../capture.ts';
+import { captureEvidence, readDecision } from '../capture.ts';
 import { readPrivate } from '../store.ts';
 import { FIXED_NOW as epoch, makeStore } from './host-fixture.ts';
 import { nativeRequest } from './native-fixture.ts';
@@ -18,13 +18,23 @@ function setup(t: TestContext) {
   const id = attemptId(grant.approved),
     request = hash(JSON.stringify(grant));
   const body = {
-    purpose: 'turas-baseline-review/v1',
+    purpose: 'turas-ci-checks/v1',
     attempt: id,
     issued: epoch,
     expires: epoch + 5000,
   };
-  const entry = { version: 1, kind: 'review', id, request, body };
-  const state = { now: epoch + 1, text: JSON.stringify(entry) };
+  const entry = { request, body };
+  const file = join(root, `checks-${id}.json`);
+  const state = {
+    now: epoch + 1,
+    get text() {
+      return readPrivate(file);
+    },
+    set text(text: string) {
+      writeFileSync(file, text, { mode: 0o600 });
+    },
+  };
+  state.text = JSON.stringify(entry);
   const records = openRecords(ledgerPath, checkpointPath);
   const pull = (signal = AbortSignal.timeout(5000)) =>
     captureEvidence({
@@ -32,33 +42,27 @@ function setup(t: TestContext) {
       grant,
       records: openRecords(ledgerPath, checkpointPath),
       signal,
-      decisionRoot: '/protected',
-      reviewerUid: 991,
       now: () => state.now,
-      readDecision: (dir, uid, kind, key, binding, now) => {
-        assert.deepEqual(
-          [dir, uid, kind, key, binding],
-          ['/protected', 991, 'review', id, request],
-        );
-        return state.text ? decodeDecision(state.text, kind, key, binding, now) : null;
-      },
     });
   return { root, grant, records, state, entry, pull };
 }
 
-test('read-only authority rejects operator ownership, aliases, relative roots and unexpected writers', (t) => {
+test('repair results require the exact operation, protected bytes and a current grant', (t) => {
   const { entry, root } = setup(t);
-  const path = join(root, `review-${entry.id}.json`);
-  writeFileSync(path, JSON.stringify(entry), { mode: 0o440 });
-  const uid = process.getuid?.() ?? 0;
-  for (const [dir, owner] of [
-    [root, uid],
-    [root, 0],
-    [root, uid + 1],
-    ['.', uid + 1],
-    [`${root}/.`, uid + 1],
-  ] as const)
-    assert.throws(() => readDecision(dir, owner, 'review', entry.id, entry.request, epoch));
+  const id = entry.body.attempt;
+  const path = join(root, `repair-${id}.json`);
+  const { request } = entry;
+  const body = { ...entry.body, purpose: 'turas-repair-receipt/v1' };
+  assert.equal(readDecision(root, id, request, epoch), null);
+  writeFileSync(path, JSON.stringify({ version: 1, kind: 'repair', id, request, body }), {
+    mode: 0o600,
+  });
+  assert.equal(readDecision(root, id, request, epoch)?.raw, JSON.stringify(body));
+  assert.throws(() => readDecision(root, id, hash('wrong'), epoch));
+  assert.throws(() => readDecision(root, id, request, body.expires));
+  assert.throws(() => readDecision(root, '../invalid', request, epoch));
+  linkSync(path, join(root, 'other'));
+  assert.throws(() => readDecision(root, id, request, epoch));
 });
 
 test('decode rejects duplicate members, crossed grants, kinds, stale attempts, invalid windows and envelopes', (t) => {
@@ -87,7 +91,7 @@ test('decode rejects duplicate members, crossed grants, kinds, stale attempts, i
   for (const raw of [
     '',
     '{',
-    JSON.stringify(entry).replace('{', '{"version":1,'),
+    JSON.stringify(entry).replace('{', '{"request":1,'),
     ' '.repeat(8 * 1024 * 1024 + 1),
   ]) {
     state.text = raw;
@@ -95,7 +99,7 @@ test('decode rejects duplicate members, crossed grants, kinds, stale attempts, i
   }
 });
 
-test('restart requires live review, identical capture is idempotent and cancellation has no effect', (t) => {
+test('restart requires live checks, identical capture is idempotent and cancellation has no effect', (t) => {
   const { pull, state, entry, root } = setup(t);
   assert.throws(() => pull(AbortSignal.abort()));
   assert.deepEqual(

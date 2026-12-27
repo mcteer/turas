@@ -24,10 +24,9 @@ export async function installedCommand(argv: string[]) {
   const root = join(userInfo().homedir, '.local/share/turas/managed-host');
   const config = readPrivate(join(root, 'installation.json'));
   const installation = JSON.parse(config);
-  const { baseline, store: storeRoot, cwd, role, decisionRoot, reviewerUid } = installation;
+  const { baseline, store: storeRoot, cwd, role } = installation;
   check(role === (writer ? 'browser-writer' : 'review') && !('evidenceReader' in installation));
-  for (const path of [storeRoot, cwd, decisionRoot])
-    check(typeof path === 'string' && isAbsolute(path));
+  for (const path of [storeRoot, cwd]) check(typeof path === 'string' && isAbsolute(path));
   readPrivate(join(storeRoot, 'grant.json'));
   const store = ensureStore(storeRoot);
   const request = await admissionFor(store, Date.now)(signal);
@@ -44,9 +43,7 @@ export async function installedCommand(argv: string[]) {
     same(readProjectScope(cwd), scope);
   check(active());
   const captured = captureEvidence({
-    root,
-    decisionRoot,
-    reviewerUid,
+    root: storeRoot,
     records,
     grant: request,
     signal,
@@ -75,11 +72,9 @@ export async function installedCommand(argv: string[]) {
   check(typeof baseline === 'string' && isAbsolute(baseline));
   const result = await stageInstalled({ ...source, root: baseline }, signal);
   check(result);
-  const { digest, attestation, stagedDigest, verified } = result;
-  console.log(
-    JSON.stringify({ state: verified ? 'verified' : 'staged', digest, attestation, stagedDigest }),
-  );
-  return verified ? 0 : 2;
+  const { digest, attestation, stagedDigest } = result;
+  console.log(JSON.stringify({ state: 'verified', digest, attestation, stagedDigest }));
+  return 0;
 }
 if (import.meta.main)
   installedCommand(process.argv.slice(2)).then(

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { routineReference } from '../../../../scripts/baseline/reviews.ts';
@@ -16,12 +16,12 @@ import { terminalCiPorts } from '../boundary.ts';
 import { captureEvidence } from '../capture.ts';
 import { collectHostedEvidence, type HostedReview, runHostedReview } from '../operator.ts';
 import { stageInstalled } from '../stage.ts';
-import { readPrivate } from '../store.ts';
+import { publishPrivate, readPrivate } from '../store.ts';
 import { makeStore } from './host-fixture.ts';
 import { nativeRequest } from './native-fixture.ts';
 
-function setup(t: TestContext, admitted = true) {
-  const f = nativeFixture(1, nativeRequest().approved.ref);
+function setup(t: TestContext, admitted = true, epoch?: number) {
+  const f = nativeFixture(1, nativeRequest().approved.ref, epoch);
   const { approved, boundary: audit } = f;
   const { candidate, ref } = approved;
   candidate.repository = 'mcteer/turas';
@@ -274,7 +274,8 @@ for (const failed of [false, true, 'revoked'] as const)
   );
 
 test('BASE04 collection requires independent current records, not a completed baseline or App', async (t) => {
-  const { deps, f, pulls, audit } = setup(t);
+  // The isolated verifier uses the real clock; leave time for all fixture variants.
+  const { deps, f, pulls, audit } = setup(t, true, Date.now() + 60000);
   const { ports, candidate, bundle, approval } = controlledReview(f);
   const host = {
     approved: f.approved,
@@ -420,18 +421,20 @@ test('BASE04 collection requires independent current records, not a completed ba
       reviewer: ledger.reviewer,
     };
     const body: {
-      purpose: 'turas-baseline-review/v1';
+      purpose: string;
       attempt: string;
       issued: number;
       expires: number;
       current: typeof f.current;
-      review: Awaited<ReturnType<typeof ports.review>>;
+      bundle: typeof bundle;
+      input: string;
+      withdrawn: string[];
       audit: typeof audit;
       changed: Awaited<ReturnType<typeof changed | typeof machine>> | null;
       browser: { preview: { deployment: { project: string; id: string } } };
       pins: typeof pins;
     } = {
-      purpose: 'turas-baseline-review/v1',
+      purpose: 'turas-ci-checks/v1',
       browser: {
         preview: { deployment: { project: f.preview.projectId, id: f.preview.deploymentId } },
       },
@@ -439,7 +442,9 @@ test('BASE04 collection requires independent current records, not a completed ba
       issued: f.now - 1,
       expires: f.approved.expires,
       current: f.current,
-      review: await ports.review(candidateId(candidate), AbortSignal.timeout(5000)),
+      bundle,
+      input: pins.input,
+      withdrawn: [] as string[],
       audit,
       changed: sample === automated ? await machine() : approval.changed ? await changed() : null,
       pins,
@@ -501,20 +506,15 @@ test('BASE04 collection requires independent current records, not a completed ba
     initializeRecords(capturedStore.ledgerPath, capturedStore.checkpointPath);
     const captureRecords = openRecords(capturedStore.ledgerPath, capturedStore.checkpointPath);
     const deliver = async () => {
+      const file = join(capturedStore.root, `checks-${body.attempt}.json`);
+      const contents = JSON.stringify({ request, body });
+      if (!existsSync(file)) publishPrivate(file, contents);
       const captured = captureEvidence({
         root: capturedStore.root,
-        decisionRoot: '/protected',
-        reviewerUid: 991,
         grant,
         now: () => f.now,
         records: captureRecords,
         signal: AbortSignal.timeout(10000),
-        readDecision: () => ({
-          raw,
-          issued: body.issued,
-          expires: body.expires,
-          reference: createHash('sha256').update(raw).digest('hex'),
-        }),
       });
       assert.equal(captured.read(), raw);
       return stage();
@@ -558,47 +558,22 @@ test('BASE04 collection requires independent current records, not a completed ba
       );
     }
     assert.equal((await verifyBaseline(assembled, detached, AbortSignal.timeout(10000))).status, 0);
-    assert.equal(staged.verified, false);
+    assert.equal(staged.verified, true);
     assert.deepEqual(await deliver(), staged);
-    body.issued = f.now;
-    // Only an independent follow-up may authorize the exact bytes staged above.
-    const receipt = {
-      purpose: 'turas-baseline-verification/v1',
-      stagedDigest: createHash('sha256').update(bytes).digest('hex'),
-      attestation: JSON.parse(bytes).attestation,
-      detached: { ...detached, validUntil: Math.max(Date.now(), f.now) + 60000 },
-    };
-    assert.equal(staged.stagedDigest, receipt.stagedDigest);
-    assert.equal(staged.attestation, receipt.attestation);
-    Object.assign(body, { baseline: receipt });
-    raw = JSON.stringify(body);
     assert.equal(await stage('a'.repeat(64)), null, 'same execution with a different grant');
-    raw = JSON.stringify({ ...body, issued: f.now - 1 });
-    assert.equal(await stage(), null, 'same-time follow-up cannot approve an earlier stage');
-    raw = JSON.stringify(body);
-    const verified = await deliver();
-    assert.equal(verified?.digest, staged.digest);
-    assert.equal(verified?.path, staged.path);
-    assert.equal(verified?.verified, true);
-    assert.equal((await deliver())?.verified, true);
-    body.expires = f.now + 2000;
-    raw = JSON.stringify(body);
-    f.now += 1000;
-    assert.equal(await stage(), null, 'a fresh record cannot extend the original stage');
-    f.now -= 1000;
-    for (const wrong of [
-      { ...receipt, purpose: 'review' },
-      { ...receipt, stagedDigest: '0'.repeat(64) },
-      { ...receipt, attestation: '../not-a-reference' },
-      { ...receipt, detached: { ...receipt.detached, approvedDigest: '1'.repeat(64) } },
-      { ...receipt, detached: { ...receipt.detached, validUntil: f.now } },
+    for (const patch of [
+      { deepsec: undefined },
+      { deepsec: { ...bundle.deepsec, status: 'fail' } },
+      { prompt: undefined },
+      { input: 'a'.repeat(64) },
     ]) {
-      Object.assign(body, { baseline: wrong });
-      raw = JSON.stringify(body);
+      raw = JSON.stringify({ ...body, bundle: { ...bundle, ...patch } });
       assert.equal(await stage(), null);
     }
+    raw = JSON.stringify({ ...body, withdrawn: [bundle.deepsec?.reference] });
+    assert.equal(await stage(), null);
     assert.equal(readPrivate(staged.path), bytes);
-    Reflect.deleteProperty(body, 'baseline');
+    body.issued = f.now;
     body.expires = f.now + 2000;
     raw = JSON.stringify(body);
     const renewed = await stage();

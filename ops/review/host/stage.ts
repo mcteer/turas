@@ -2,17 +2,17 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { CiPorts } from '../ci.ts';
 import { candidateId } from '../records.ts';
-import { attemptId } from '../release.ts';
+import { attemptId, type ReviewSnapshot } from '../release.ts';
 import { stageBaseline } from './assembly.ts';
 import type { ManagedPull } from './bootstrap.ts';
 import type { BrowserGate } from './browser-gate.ts';
-import { runHostedReview } from './operator.ts';
+import { promptSteps, runHostedReview } from './operator.ts';
 
 type Collection = Parameters<typeof stageBaseline>[0];
 type Stage = Pick<Collection, 'approved' | 'records'> & {
   root: string;
   request: string;
-  /** Authenticated protected ledger reader, never a CLI input. */
+  /** Protected check output reader, never a CLI input. */
   read(): string;
   active(): boolean;
   provider: Pick<CiPorts, 'now' | 'get'> & {
@@ -20,7 +20,7 @@ type Stage = Pick<Collection, 'approved' | 'records'> & {
   };
 };
 
-/** Resolve independent facts from the protected ledger. The provider ports
+/** Resolve automated results from the protected store. The provider ports
  * still authenticate the exact CI graph, task logs and PR on every decision. */
 function verifiedSnapshot(source: Omit<Stage, 'root'>) {
   const { records, provider } = source;
@@ -28,13 +28,34 @@ function verifiedSnapshot(source: Omit<Stage, 'root'>) {
   const raw = source.read();
   const body = JSON.parse(raw);
   assert.equal(raw, JSON.stringify(body));
-  assert.equal(body.purpose, 'turas-baseline-review/v1');
+  assert.equal(body.purpose, 'turas-ci-checks/v1');
   const attempt = attemptId(approved);
   assert.equal(body.attempt, attempt);
-  const { issued, expires, current, review, audit, changed, pins } = body;
+  const { issued, expires, current, bundle, input, withdrawn, audit, changed, pins } = body;
   const subject = candidateId(current.candidate);
-  assert.equal(subject, review.approval.candidate);
-  assert.equal(review.approval.changed, changed !== null);
+  const { teamId, invocationId, controls, tools, suites } = approved;
+  assert.ok(!('baseline' in body) && !('review' in body));
+  assert.ok(changed === null || (changed && typeof changed === 'object'));
+  // Bind the check outputs to the active grant, never to caller-supplied authority.
+  const review: ReviewSnapshot = {
+    bundle,
+    run: { teamId, invocationId, attempt: approved.attempt },
+    approval: {
+      version: 2,
+      candidate: subject,
+      attempt,
+      projection: approved.candidate.projection,
+      policy: approved.candidate.policy,
+      input,
+      controls,
+      tools,
+      suites,
+      withdrawn,
+      validUntil: expires,
+      changed: changed !== null,
+      approvedDigest: createHash('sha256').update(JSON.stringify(bundle)).digest('hex'),
+    },
+  };
   assert.ok(
     Number.isSafeInteger(issued) &&
       Number.isSafeInteger(expires) &&
@@ -44,6 +65,9 @@ function verifiedSnapshot(source: Omit<Stage, 'root'>) {
   );
   const reference = createHash('sha256').update(raw).digest('hex');
   const refs = [attempt, subject, reference, source.request];
+  if (bundle.deepsec?.status === 'pass' && bundle.prompt?.status === 'pass') {
+    for (const [, ref] of promptSteps(review, changed, records)) refs.push(ref);
+  }
   function now() {
     const time = provider.now();
     assert.ok(
@@ -100,7 +124,6 @@ function verifiedSnapshot(source: Omit<Stage, 'root'>) {
     attestation: { reference, expires, request: source.request, issued },
     browser: body.browser,
     now,
-    receipt: body.baseline,
   };
 }
 
@@ -109,15 +132,15 @@ function verifiedSnapshot(source: Omit<Stage, 'root'>) {
 export async function stageInstalled(source: Stage, signal = AbortSignal.timeout(30000)) {
   try {
     signal.throwIfAborted();
-    const { host, pins, attestation, receipt } = verifiedSnapshot(source);
-    return await stageBaseline(host, source.root, pins, attestation, receipt, signal);
+    const { host, pins, attestation } = verifiedSnapshot(source);
+    return await stageBaseline(host, source.root, pins, attestation, signal);
   } catch {
     return null;
   }
 }
 
 type Preview = NonNullable<Awaited<ReturnType<BrowserGate['read']>>['preview']>;
-/** A separate writer role consumes a fresh ledger decision, never the review
+/** A separate writer role consumes current automated results, never the review
  * process's authority. Changed uses need a completed independent evaluation. */
 export async function admitInstalledBrowser(
   source: Omit<Stage, 'root'>,

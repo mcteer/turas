@@ -47,7 +47,8 @@ const ref = `refs/heads/ci/managed/${'7'.repeat(64)}`;
 export const controls = '1'.repeat(64);
 export const qualification = hash(JSON.stringify(plan));
 const build = '3'.repeat(64);
-export const epoch = 1_800_000_000_000;
+const fixedEpoch = 1_800_000_000_000;
+export const epoch = fixedEpoch;
 export const prefix = 'TURAS_CI_V2 ';
 const root = `/v1/vercel-ci/invocations/${invocationId}`;
 
@@ -60,6 +61,7 @@ function providerFixture<T extends Record<string, string>>(
   qualification: string,
   tools: T,
   messages: () => string[],
+  epoch = fixedEpoch,
 ) {
   const approved = {
     candidate: structuredClone(candidate),
@@ -216,7 +218,7 @@ function providerFixture<T extends Record<string, string>>(
 }
 
 /** Native CI has no managed request, Sandbox receipt or signed handoff. */
-export function nativeFixture(attempt = 1, branch = 'refs/heads/ci/native') {
+export function nativeFixture(attempt = 1, branch = 'refs/heads/ci/native', epoch = fixedEpoch) {
   const summary = {
     version: 3,
     projection: candidate.projection,
@@ -232,9 +234,14 @@ export function nativeFixture(attempt = 1, branch = 'refs/heads/ci/native') {
       cancelled: 0,
     })),
   };
-  const base = providerFixture(attempt, branch, hash('native qualification'), nativeTools, () => [
-    nativePrefix + JSON.stringify(summary),
-  ]);
+  const base = providerFixture(
+    attempt,
+    branch,
+    hash('native qualification'),
+    nativeTools,
+    () => [nativePrefix + JSON.stringify(summary)],
+    epoch,
+  );
   const { approved, current, requests, proof: boundary } = base;
   const webkit = structuredClone(base.task);
   const webkitId = 'tskd1_Ly8jY2k6d2Via2l0';

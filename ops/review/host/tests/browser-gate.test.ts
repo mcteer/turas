@@ -168,64 +168,104 @@ test('a security withdrawal during Preview lookup prevents even starting changed
   assert.ok(!s.messages.includes('prompts') && !s.messages.includes('success'));
 });
 
-test('direct review admits only an independently verified ready Preview and reconciles once', async (t) => {
-  const { host, f, live, messages, approval } = await setup(t);
-  const signal = AbortSignal.timeout(10000);
-  const body = {
-    purpose: 'turas-baseline-review/v1',
-    attempt: approval.attempt,
-    issued: f.now - 1,
-    expires: f.now + 10000,
-    current: f.current,
-    review: await host.review(approval.candidate, signal),
-    audit: await f.witness(),
-    changed: null,
-    browser: live,
-  };
-  let raw = JSON.stringify(body),
-    active = true,
-    draft = false,
+for (const changedUse of [false, true])
+  test(`automated checks admit a ready Preview once (changed use: ${changedUse})`, async (t) => {
+    const { host, f, live, messages, approval } = await setup(t);
+    const signal = AbortSignal.timeout(10000);
+    const body = {
+      purpose: 'turas-ci-checks/v1',
+      attempt: approval.attempt,
+      issued: f.now - 1,
+      expires: f.now + 10000,
+      current: f.current,
+      bundle: (await host.review(approval.candidate, signal)).bundle,
+      input: approval.input,
+      withdrawn: [],
+      audit: await f.witness(),
+      changed: null,
+      browser: live,
+    };
+    let raw = JSON.stringify(body),
+      active = true,
+      draft = false,
+      valid = true;
+    const invoke = () =>
+      admitInstalledBrowser(
+        {
+          approved: host.approved,
+          records: host.records,
+          read: () => raw,
+          request: '4'.repeat(64),
+          active: () => active,
+          provider: {
+            ...host.provider,
+            pulls: async (s) => (await host.provider.pulls(s)).map((p) => ({ ...p, draft })),
+          },
+        },
+        {
+          projectId: live.project.id,
+          status: async () => host.status,
+          verify: async (deployment) => {
+            assert.equal(valid, true);
+            assert.deepEqual(deployment, live.preview?.deployment);
+          },
+        },
+        signal,
+      );
+    raw = raw.replace('turas-ci-checks', 'another-review');
+    assert.equal(await invoke(), 'blocked');
+    raw = JSON.stringify(body);
+    draft = true;
+    assert.equal(await invoke(), 'blocked');
+    draft = false;
+    valid = false;
+    assert.equal(await invoke(), 'blocked');
     valid = true;
-  const invoke = () =>
-    admitInstalledBrowser(
-      {
-        approved: host.approved,
-        records: host.records,
-        read: () => raw,
-        request: '4'.repeat(64),
-        active: () => active,
-        provider: {
-          ...host.provider,
-          pulls: async (s) => (await host.provider.pulls(s)).map((p) => ({ ...p, draft })),
-        },
-      },
-      {
-        projectId: live.project.id,
-        status: async () => host.status,
-        verify: async (deployment) => {
-          assert.equal(valid, true);
-          assert.deepEqual(deployment, live.preview?.deployment);
-        },
-      },
-      signal,
-    );
-  raw = raw.replace('turas-baseline-review', 'another-review');
-  assert.equal(await invoke(), 'blocked');
-  raw = JSON.stringify(body);
-  draft = true;
-  assert.equal(await invoke(), 'blocked');
-  draft = false;
-  valid = false;
-  assert.equal(await invoke(), 'blocked');
-  valid = true;
-  active = false;
-  assert.equal(await invoke(), 'blocked');
-  active = true;
-  assert.deepEqual(messages, []);
-  assert.equal(await invoke(), 'passed');
-  assert.equal(await invoke(), 'passed');
-  assert.deepEqual(messages, ['success']);
-  body.expires = f.now;
-  raw = JSON.stringify(body);
-  assert.equal(await invoke(), 'blocked');
-});
+    active = false;
+    assert.equal(await invoke(), 'blocked');
+    active = true;
+    const prompt = body.bundle.prompt;
+    assert.ok(prompt);
+    const proof = {
+      candidate: approval.candidate,
+      attempt: approval.attempt,
+      prompt: prompt.reference,
+      evaluation: createHash('sha256').update('prompt evaluation').digest('hex'),
+      human: createHash('sha256').update('prompt review').digest('hex'),
+    };
+    const evaluated = {
+      ...body,
+      bundle: { ...body.bundle, prompt: { ...prompt, status: 'pass' } },
+      changed: proof,
+    };
+    for (const changed of [
+      {},
+      { ...proof, attempt: '3'.repeat(64) },
+      { ...proof, human: undefined },
+      { ...proof, evaluation: proof.prompt },
+    ]) {
+      raw = JSON.stringify({ ...evaluated, changed });
+      assert.equal(await invoke(), 'blocked');
+    }
+    raw = JSON.stringify({ ...evaluated, withdrawn: [proof.human] });
+    assert.equal(await invoke(), 'blocked');
+    host.records.withdraw(proof.evaluation);
+    raw = JSON.stringify(evaluated);
+    assert.equal(await invoke(), 'blocked');
+    const validChecks = changedUse
+      ? {
+          ...evaluated,
+          changed: {
+            ...proof,
+            evaluation: createHash('sha256').update('current evaluation').digest('hex'),
+          },
+        }
+      : body;
+    raw = JSON.stringify(validChecks);
+    assert.deepEqual(messages, []);
+    assert.equal(await invoke(), 'passed');
+    assert.equal(await invoke(), 'passed');
+    assert.deepEqual(messages, ['success']);
+    raw = JSON.stringify({ ...validChecks, expires: f.now });
+    assert.equal(await invoke(), 'blocked');
+  });

@@ -31,8 +31,6 @@ function setup(t: TestContext, generation = 1, inboxLane = false) {
   saveGrant(store, request, now);
   const config = {
     store: store.root,
-    decisionRoot: join(store.root, 'decisions'),
-    reviewerUid: 4199,
   };
   publishPrivate(join(root, 'installation.json'), JSON.stringify(config));
   const custody = generateKeyPairSync('ed25519');
@@ -101,7 +99,7 @@ function setup(t: TestContext, generation = 1, inboxLane = false) {
   const lookups: Parameters<typeof readDecision>[] = [];
   const lookup: typeof readDecision = (...args) => {
     lookups.push(args);
-    return decisions.get(args[3]) ?? null;
+    return decisions.get(args[1]) ?? null;
   };
   const run = (reader: typeof readDecision = lookup) =>
     runHostedRepair(workflow, { root, now, readDecision: reader });
@@ -207,6 +205,31 @@ function setup(t: TestContext, generation = 1, inboxLane = false) {
   };
 }
 
+test('corrected run uses its automated result from the protected store on first read and restart', async (t) => {
+  const f = setup(t);
+  const run = () => runHostedRepair(f.body.workflow, { root: f.root, now: () => FIXED_NOW });
+  for (const stage of ['route', 'correct', 'verify']) {
+    assert.equal(await run(), 'uncertain');
+    f.settle(stage);
+  }
+  const [[id, decision]] = f.decisions;
+  const path = join(f.store.root, `repair-${id}.json`);
+  publishPrivate(
+    path,
+    JSON.stringify({
+      version: 1,
+      kind: 'repair',
+      id,
+      request: f.body.request,
+      body: JSON.parse(decision.raw),
+    }),
+  );
+  assert.equal(await run(), 'rechecked');
+  assert.equal(await run(), 'rechecked');
+  chmodSync(path, 0o644);
+  assert.notEqual(await run(), 'rechecked');
+});
+
 test('real private inbox and ledger: interruption, independent receipt and replay dispatch each step once', async (t) => {
   const f = setup(t);
   for (const stage of ['route', 'correct', 'verify']) {
@@ -223,14 +246,7 @@ test('real private inbox and ledger: interruption, independent receipt and repla
   const verify = f.deliveries().find((d) => d.item.stage === 'verify');
   assert.ok(verify && f.lookups.length);
   for (const args of f.lookups)
-    assert.deepEqual(args, [
-      f.config.decisionRoot,
-      f.config.reviewerUid,
-      'repair',
-      verify.item.operation,
-      f.body.request,
-      FIXED_NOW,
-    ]);
+    assert.deepEqual(args, [f.store.root, verify.item.operation, f.body.request, FIXED_NOW]);
   const { subject, attempt, reference } = f.body.assignment;
   const records = openRecords(f.store.ledgerPath, f.store.checkpointPath);
   assert.equal(records.effect(subject, `repair.${attempt}.${reference}`)?.state, 'confirmed');

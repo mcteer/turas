@@ -46,9 +46,7 @@ export async function runHostedRepair(
     signal.throwIfAborted();
     const read = (name: string) => readPrivate(join(root, name));
     const config = read('installation.json');
-    const { store: storeRoot, repairInbox, decisionRoot, reviewerUid } = JSON.parse(config);
-    assert.ok(typeof decisionRoot === 'string' && decisionRoot.startsWith('/'));
-    assert.ok(Number.isSafeInteger(reviewerUid) && reviewerUid > 0);
+    const { store: storeRoot, repairInbox } = JSON.parse(config);
     assert.ok(typeof storeRoot === 'string' && storeRoot.startsWith('/'));
     const lock = join(root, 'repair.lock');
     mkdirSync(lock, { mode: 0o700 });
@@ -184,7 +182,7 @@ export async function runHostedRepair(
           records.confirm(operation, decisionSlot, sha(bytes), 0, () => read(name) === bytes);
       }
       const lookup = (operation: string, time: number) =>
-        readVerdict(decisionRoot, reviewerUid, 'repair', operation, requestId, time);
+        readVerdict(storeRoot, operation, requestId, time);
       function verification(operation: string) {
         const decision = lookup(operation, now());
         if (decision === null) return null;
