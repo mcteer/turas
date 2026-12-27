@@ -12,7 +12,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkInstall, inventoryForCi, stageApplication } from '../../scripts/baseline/ci-setup.ts';
+import {
+  checkInstall,
+  inventoryForCi,
+  npmTreeDigest,
+  stageApplication,
+  stageVerifiedNpm,
+} from '../../scripts/baseline/ci-setup.ts';
 import { inputs } from '../../scripts/baseline/prepare.ts';
 
 function checkout(root: string, extra: string[]) {
@@ -43,6 +49,22 @@ function checkout(root: string, extra: string[]) {
     writeFileSync(file, path);
   }
 }
+
+test('generated npm is copied and checked before it can run', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'npm-tool-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, '.tools/bin');
+  const npm = join(root, '.tools/lib/node_modules/npm');
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(npm, 'bin'), { recursive: true });
+  const entry = join(npm, 'bin/npm-cli.js');
+  writeFileSync(entry, 'synthetic unreviewed tool');
+  symlinkSync('../lib/node_modules/npm/bin/npm-cli.js', join(bin, 'npm'));
+  assert.throws(() => stageVerifiedNpm(root, join(root, 'isolated')));
+  assert.match(npmTreeDigest(npm), /^[a-f0-9]{64}$/);
+  symlinkSync(entry, join(npm, 'alias.js'));
+  assert.throws(() => npmTreeDigest(npm));
+});
 
 test('native staging separates public controls, generated bootstrap state and immutable app', (t) => {
   const base = mkdtempSync(join(tmpdir(), 'native-'));

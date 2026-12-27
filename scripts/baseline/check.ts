@@ -144,7 +144,7 @@ const minimum = {
   'tests/unit/ci-webkit.test.ts': 4,
   'tests/unit/ci-report.test.ts': 7,
   'tests/unit/ci-request.test.ts': 9,
-  'tests/unit/ci-setup.test.ts': 6,
+  'tests/unit/ci-setup.test.ts': 7,
   'tests/unit/data-measures.test.ts': 9,
   'tests/unit/data-rubric.test.ts': 18,
   'tests/unit/evidence.test.ts': 4,

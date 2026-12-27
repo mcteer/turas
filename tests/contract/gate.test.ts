@@ -538,7 +538,7 @@ function coverageFixture() {
     'tests/unit/ci-webkit.test.ts': 4,
     'tests/unit/ci-report.test.ts': 7,
     'tests/unit/ci-request.test.ts': 9,
-    'tests/unit/ci-setup.test.ts': 6,
+    'tests/unit/ci-setup.test.ts': 7,
     'tests/unit/evidence.test.ts': 4,
     'tests/unit/settings.test.ts': 2,
     'tests/unit/sources.test.ts': 1,
