@@ -17,6 +17,7 @@ test('child failure classification never relays private diagnostics', () => {
     ['secret abc model unavailable', 'model'],
     ['secret abc ETIMEDOUT', 'timeout'],
     ['secret abc fetch failed', 'network'],
+    ['secret abc Errored batches: 2', 'batch-errors'],
     ['secret abc unexpected failure', 'unknown'],
   ]) {
     const category = cliFailureCategory(sample);
