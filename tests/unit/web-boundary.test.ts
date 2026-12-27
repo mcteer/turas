@@ -73,6 +73,9 @@ test('eve has one root outside Next, with no runtime or type edge into the web g
   mkdirSync(join(root, 'src/agent'));
   assert.throws(() => verifyWeb(root));
   rmSync(join(root, 'src/agent'), { recursive: true });
+  writeFileSync(join(root, 'agent/skills/example/package.json'), '{}');
+  assert.throws(() => verifyWeb(root));
+  rmSync(join(root, 'agent/skills/example/package.json'));
   writeFileSync(join(root, 'agent/package.json'), '{}');
   assert.throws(() => verifyWeb(root));
 });

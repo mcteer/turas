@@ -13,7 +13,17 @@ export function verifyWeb(root: string) {
   // resolution independently of the inspected Next entry points.
   if (readdirSync(root).includes('agent')) {
     const agent = join(root, 'agent');
-    if (!lstatSync(agent).isDirectory() || readdirSync(agent).includes('package.json')) fail();
+    if (!lstatSync(agent).isDirectory()) fail();
+    function inspectAgent(directory: string) {
+      for (const name of readdirSync(directory)) {
+        if (name === 'package.json') fail();
+        const entry = join(directory, name);
+        const kind = lstatSync(entry);
+        if (kind.isDirectory()) inspectAgent(entry);
+        else if (!kind.isFile()) fail();
+      }
+    }
+    inspectAgent(agent);
   }
   // Next also discovers Pages Router, proxy and instrumentation files outside app/.
   if (

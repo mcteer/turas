@@ -21,6 +21,16 @@ test('offline operation ignores protected settings; missing and malformed settin
   }
   assert.equal(settings('idle', 'private-marker').operation, 'idle');
   assert.throws(() => settings('storage', { run: '-option', expires: Date.now() + 60_000 }));
+  const inherited = Object.create({ run: 'synthetic-run', expires: Date.now() + 60_000 });
+  assert.throws(() => settings('storage', inherited));
+  const accessor = Object.defineProperties(
+    {},
+    {
+      run: { get: () => 'synthetic-run', enumerable: true },
+      expires: { value: Date.now() + 60_000, enumerable: true },
+    },
+  );
+  assert.throws(() => settings('storage', accessor));
 });
 test('only reviewed clean trees under pinned isolation are admitted once', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'clean-'));
