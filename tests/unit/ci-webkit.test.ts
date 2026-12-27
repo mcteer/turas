@@ -78,6 +78,5 @@ test('uses headless WebKit and propagates failure without retrying or falling ba
   assert.deepEqual(options, {
     serviceWorkers: 'block',
     ignoreHTTPSErrors: false,
-    extraHTTPHeaders: { 'x-vercel-skip-toolbar': '1' },
   });
 });

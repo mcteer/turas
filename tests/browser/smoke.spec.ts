@@ -38,14 +38,9 @@ export async function assertEmptyPage(
   report?.('launch');
   const browser = await webkit.launch({ headless: true });
   try {
-    // Ask Vercel not to inject its toolbar. Keep rejecting all third-party traffic.
+    // Preview toolbar injection is disabled at project level. Reject all foreign requests.
     report?.('context');
-    const headers = origin === localOrigin ? undefined : { 'x-vercel-skip-toolbar': '1' };
-    const context = await browser.newContext({
-      serviceWorkers: 'block',
-      ignoreHTTPSErrors: false,
-      extraHTTPHeaders: headers,
-    });
+    const context = await browser.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: false });
     context.setDefaultTimeout(10_000);
     // Expose fixed categories only, never page messages, paths or response content.
     const violations = new Set<string>();
@@ -81,12 +76,7 @@ export async function assertEmptyPage(
       // Inspect the bytes actually served. Never follow redirects around the origin check.
       let reason = 'fetch';
       try {
-        const response = await route.fetch({
-          maxRedirects: 0,
-          timeout: 10_000,
-          // The route API replays intercepted headers; pin the automation header at egress too.
-          headers: headers && { ...request.headers(), ...headers },
-        });
+        const response = await route.fetch({ maxRedirects: 0, timeout: 10_000 });
         reason = 'asset status';
         assert.equal(response.status(), 200);
         reason = 'asset inspection';
