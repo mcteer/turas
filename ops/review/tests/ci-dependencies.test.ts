@@ -151,7 +151,9 @@ function installer(t: TestContext) {
     echo private-marker >&2
     case "$*" in
       *' .tools/bin/node -e '*) [[ ! -e bad-tool ]] ;;
-      *' .tools/bin/node node_modules/playwright/cli.js install --with-deps webkit') [[ ! -e failed ]] ;;
+      *' .tools/bin/node node_modules/playwright/cli.js install-deps --dry-run webkit') [[ -e ready ]] ;;
+      *' .tools/bin/node node_modules/playwright/cli.js install-deps webkit') [[ ! -e missing ]] ;;
+      *' .tools/bin/node node_modules/playwright/cli.js install webkit') [[ ! -e failed ]] ;;
       *) return 99 ;;
     esac
   }
@@ -175,7 +177,10 @@ function installer(t: TestContext) {
 test('the separate WebKit installer uses the reviewed CLI without forwarding credentials', (t) => {
   const f = installer(t);
   assert.equal(f.run(), 0);
-  assert.match(f.calls(), /install --with-deps webkit/);
+  assert.match(
+    f.calls(),
+    /install-deps --dry-run webkit[\s\S]*install-deps webkit[\s\S]*install webkit/,
+  );
   assert.doesNotMatch(f.calls(), /private-marker|npm ci|bubblewrap/);
 });
 test('WebKit rejects tool substitution and unexpected invocation before installation', (t) => {
@@ -188,13 +193,29 @@ test('WebKit rejects tool substitution and unexpected invocation before installa
     assert.notEqual(f.run(), 0);
     rmSync(f.file(name));
   }
-  assert.doesNotMatch(f.calls(), /install --with-deps/);
+  assert.doesNotMatch(f.calls(), /cli.js install/);
+});
+test('preinstalled system packages skip apt but not the pinned browser', (t) => {
+  const f = installer(t);
+  writeFileSync(f.file('ready'), '');
+  assert.equal(f.run(), 0);
+  assert.doesNotMatch(f.calls(), /install-deps webkit/);
+  assert.match(f.calls(), /install webkit/);
+});
+test('missing system dependencies stop before browser download', (t) => {
+  const f = installer(t);
+  writeFileSync(f.file('missing'), '');
+  assert.equal(f.run(), 31);
+  assert.doesNotMatch(f.calls(), /install webkit/);
 });
 test('WebKit installation failures do not pass', (t) => {
   const f = installer(t);
   writeFileSync(f.file('failed'), '');
   assert.notEqual(f.run(), 0);
-  assert.match(f.calls(), /install --with-deps webkit/);
+  assert.match(
+    f.calls(),
+    /install-deps --dry-run webkit[\s\S]*install-deps webkit[\s\S]*install webkit/,
+  );
 });
 
 test('native WebKit depends on both isolated checks and the automatic Preview', () => {

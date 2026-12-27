@@ -35,9 +35,20 @@ if (import.meta.main) {
         stage = 'prerequisites';
         const setup = spawnSync('/bin/bash', ['-p', 'scripts/baseline/ci-dependencies.sh'], {
           stdio: 'ignore',
-          timeout: 240000,
+          timeout: 600000,
           killSignal: 'SIGKILL',
         });
+        const failures: Record<number, string> = {
+          31: 'system packages',
+          32: 'browser download',
+          34: 'certificate',
+          35: 'network timeout',
+          36: 'package unavailable',
+          37: 'network denied',
+          41: 'system package timeout',
+          42: 'browser download timeout',
+        };
+        if (setup.status !== 0) stage = failures[setup.status ?? -1] ?? stage;
         assert.equal(setup.status, 0);
       },
       async launch(origin) {

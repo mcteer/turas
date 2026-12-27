@@ -25,4 +25,25 @@ timeout -k 5 10 "${clean[@]}" .tools/bin/node -e '
   assert.equal(webkit.revision, "2413");
   assert.equal(browsers.find(b => b.name === "ffmpeg").revision, "1013");
 '
-exec timeout -k 5 215 "${clean[@]}" .tools/bin/node node_modules/playwright/cli.js install --with-deps webkit
+# Skip apt only when Playwright confirms that all required packages are installed.
+# Keep raw installer output private. Return only bounded diagnostic categories.
+cli=("${clean[@]}" .tools/bin/node node_modules/playwright/cli.js)
+install_step() {
+  local seconds=$1 failure=$2
+  shift 2
+  local codes
+  timeout -k 5 "$seconds" "${cli[@]}" "$@" 2>&1 | /usr/bin/awk '
+    /[Cc]ertificate|UNABLE_TO_VERIFY/ { code=34 }
+    /[Tt]imed out|[Tt]imeout|Could not connect|Temporary failure resolving/ { code=35 }
+    /Unable to locate package|no installation candidate/ { code=36 }
+    /403 Forbidden|407 Proxy/ { code=37 }
+    END { exit code+0 }' && return 0
+  codes=("${PIPESTATUS[@]}")
+  if [[ ${codes[0]} == 124 ]]; then exit $((failure + 10)); fi
+  if (( codes[1] >= 34 && codes[1] <= 37 )); then exit "${codes[1]}"; fi
+  exit "$failure"
+}
+if ! timeout -k 5 20 "${cli[@]}" install-deps --dry-run webkit; then
+  install_step 360 31 install-deps webkit
+fi
+install_step 180 32 install webkit
