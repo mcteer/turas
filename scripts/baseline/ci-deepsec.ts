@@ -22,7 +22,11 @@ const gateway = 'https://ai-gateway.vercel.sh/v1';
 const keyVariable = 'AI_GATEWAY_API_KEY';
 const maxCommentBytes = 65_536;
 const processTimeoutMs = 600_000;
-const revalidateTimeoutMs = 220_000;
+// Reserve time for revalidation and reporting inside Vercel CI's task window.
+const processDeadlineMs = 610_000;
+const maxRecoveryMs = 180_000;
+const taskDeadlineMs = 850_000;
+const maxRevalidationMs = 400_000;
 // Control characters and absolute local paths must never reach the repair
 // notification, even though DeepSec's own summary is already redacted.
 function hasControlChars(text: string) {
@@ -43,6 +47,7 @@ const exitLabel = (status: number | null) =>
 /** Classify private child diagnostics without relaying any of their text. */
 export function cliFailureCategory(output: unknown) {
   if (typeof output !== 'string') return 'unknown';
+  if (/quota_for_entity_exceeded|quota limit exceeded for/i.test(output)) return 'budget';
   if (/429|rate.?limit/i.test(output)) return 'rate-limit';
   if (/quota|credits|billing/i.test(output)) return 'quota';
   if (/401|403|unauthorized|forbidden|invalid.{0,20}key/i.test(output)) return 'credential';
@@ -52,6 +57,64 @@ export function cliFailureCategory(output: unknown) {
   if (/ECONN|ENOTFOUND|fetch failed|network/i.test(output)) return 'network';
   if (/errored batches:|batch\(es\) errored/i.test(output)) return 'batch-errors';
   return 'unknown';
+}
+
+/** Retry only an incomplete, plausibly transient scan in the same isolated data root. */
+export function scannerRecoveryMs(
+  status: number | null,
+  reportPresent: boolean,
+  category: string,
+  elapsedMs: number,
+) {
+  if (
+    status !== 1 ||
+    reportPresent ||
+    !['rate-limit', 'network', 'batch-errors'].includes(category) ||
+    !Number.isFinite(elapsedMs) ||
+    elapsedMs < 0
+  )
+    return 0;
+  const remaining = Math.min(maxRecoveryMs, processDeadlineMs - elapsedMs);
+  return remaining >= 45_000 ? remaining : 0;
+}
+
+/** Use available task time for slow GLM revalidation without crossing the CI limit. */
+export function revalidationBudgetMs(elapsedMs: number) {
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return 0;
+  const remaining = Math.min(maxRevalidationMs, taskDeadlineMs - elapsedMs);
+  return remaining >= 45_000 ? remaining : 0;
+}
+
+/** A resumed process reports only new findings, so inspect the entire
+ * isolated project before treating its zero exit as clean. */
+export function scanReportHasFindings(report: unknown, paths: string[]): boolean | null {
+  if (
+    !report ||
+    typeof report !== 'object' ||
+    !('projectId' in report) ||
+    report.projectId !== deepsecProject ||
+    !('files' in report) ||
+    !Array.isArray(report.files) ||
+    report.files.length !== paths.length
+  )
+    return null;
+  const allowed = new Set(paths);
+  const seen = new Set<string>();
+  let hasFindings = false;
+  for (const file of report.files) {
+    if (
+      !file ||
+      typeof file !== 'object' ||
+      typeof file.filePath !== 'string' ||
+      !allowed.has(file.filePath) ||
+      seen.has(file.filePath) ||
+      !Array.isArray(file.findings)
+    )
+      return null;
+    seen.add(file.filePath);
+    if (file.findings.length > 0) hasFindings = true;
+  }
+  return hasFindings;
 }
 
 export type DeepsecNative = {
@@ -158,7 +221,10 @@ export function nativeDeepsecLine(scan: DeepsecNative) {
   return line;
 }
 
-function launchCli(paths: string[]): DeepsecLaunch {
+export function launchCli(
+  paths: string[],
+  cli = 'node_modules/deepsec/dist/cli.mjs',
+): DeepsecLaunch {
   // The scanner reads the key itself; the task never sees or relays its value.
   const key = process.env[keyVariable];
   assert.ok(typeof key === 'string' && key.length > 0);
@@ -171,7 +237,6 @@ function launchCli(paths: string[]): DeepsecLaunch {
   writeFileSync(manifest, JSON.stringify(paths), { mode: 0o600 });
   try {
     const env = { ...process.env, DEEPSEC_DATA_ROOT: data };
-    const cli = 'node_modules/deepsec/dist/cli.mjs';
     const modelOptions = [
       '--project-id',
       deepsecProject,
@@ -186,44 +251,72 @@ function launchCli(paths: string[]): DeepsecLaunch {
       '--ai-api-key-env',
       keyVariable,
     ];
-    const result = spawnSync(
-      process.execPath,
-      [
-        cli,
-        'process',
-        ...modelOptions,
-        '--thinking-level',
-        'medium',
-        '--concurrency',
-        '8',
-        // The scanner runs the same 102-file partition in parallel batches.
-        // Leave time for revalidation inside Vercel's 900-second task window.
-        '--no-ignore',
-        '--files-from',
-        list,
-        '--comment-out',
-        comment,
-      ],
-      {
+    const processArgs = (concurrency: number, recovery: boolean) => [
+      cli,
+      'process',
+      ...modelOptions,
+      '--thinking-level',
+      'medium',
+      '--concurrency',
+      String(concurrency),
+      // The scanner runs the same 102-file partition in parallel batches.
+      // Leave time for revalidation inside Vercel's 900-second task window.
+      ...(recovery
+        ? ['--manifest', manifest]
+        : ['--no-ignore', '--files-from', list, '--comment-out', comment]),
+    ];
+    const runProcess = (timeout: number, concurrency: number, recovery: boolean) =>
+      spawnSync(process.execPath, processArgs(concurrency, recovery), {
         cwd: process.cwd(),
         encoding: 'utf8',
         env,
-        timeout: processTimeoutMs,
+        timeout,
         killSignal: 'SIGKILL',
         stdio: ['ignore', 'pipe', 'pipe'],
         maxBuffer: 1_048_576,
-      },
+      });
+    const started = Date.now();
+    let result = runProcess(processTimeoutMs, 8, false);
+    const firstCategory = cliFailureCategory(`${result.stdout}\n${result.stderr}`);
+    const recoveryMs = scannerRecoveryMs(
+      result.status,
+      existsSync(comment),
+      firstCategory,
+      Date.now() - started,
     );
-    // The scanner writes a summary only when it has findings.
-    if (result.status === 0) return { code: 0, comment: 'no findings' };
-    // An errored batch exits 1 before writing comment-out; never reclassify it.
-    if (result.status !== 1 || !existsSync(comment))
+    if (recoveryMs > 0) {
+      // DeepSec keeps completed file checkpoints and retries errored/pending
+      // files. Lower parallelism reduces another burst against the gateway.
+      console.error(`DeepSec recovering incomplete scan (${firstCategory})`);
+      result = runProcess(recoveryMs, 2, true);
+    }
+    // Direct mode writes a summary for findings. Recovery mode does not, and
+    // its zero exit describes only work done on that invocation.
+    if (result.status !== 0 && (result.status !== 1 || !existsSync(comment)))
       return {
         code: null,
         comment: timedOut(result.error)
           ? 'scanner timed out'
           : `scanner unavailable (exit ${exitLabel(result.status)}, report ${existsSync(comment) ? 'yes' : 'no'}, cause ${cliFailureCategory(`${result.stdout}\n${result.stderr}`)})`,
       };
+    const reported = spawnSync(process.execPath, [cli, 'report', '--project-id', deepsecProject], {
+      cwd: process.cwd(),
+      env,
+      encoding: 'utf8',
+      timeout: 15_000,
+      killSignal: 'SIGKILL',
+      stdio: ['ignore', 'ignore', 'ignore'],
+    });
+    const path = join(data, deepsecProject, 'reports', 'report.json');
+    if (reported.status !== 0 || !existsSync(path))
+      return { code: null, comment: 'scanner report unavailable' };
+    const report = JSON.parse(readFileSync(path, 'utf8'));
+    const hasFindings = scanReportHasFindings(report, paths);
+    if (hasFindings === null || (result.status === 1 && !hasFindings))
+      return { code: null, comment: 'scanner report incomplete' };
+    if (!hasFindings) return { code: 0, comment: 'no findings' };
+    const revalidateTimeoutMs = revalidationBudgetMs(Date.now() - started);
+    if (revalidateTimeoutMs === 0) return { code: null, comment: 'revalidation time unavailable' };
     const revalidated = spawnSync(
       process.execPath,
       [
@@ -255,18 +348,24 @@ function launchCli(paths: string[]): DeepsecLaunch {
           ? 'revalidation timed out'
           : `revalidation unavailable (exit ${exitLabel(revalidated.status)}, cause ${cliFailureCategory(`${revalidated.stdout}\n${revalidated.stderr}`)})`,
       };
-    const reported = spawnSync(process.execPath, [cli, 'report', '--project-id', deepsecProject], {
-      cwd: process.cwd(),
-      env,
-      encoding: 'utf8',
-      timeout: 15_000,
-      killSignal: 'SIGKILL',
-      stdio: ['ignore', 'ignore', 'ignore'],
-    });
-    const path = join(data, deepsecProject, 'reports', 'report.json');
-    if (reported.status !== 0 || !existsSync(path))
+    const finalReport = spawnSync(
+      process.execPath,
+      [cli, 'report', '--project-id', deepsecProject],
+      {
+        cwd: process.cwd(),
+        env,
+        encoding: 'utf8',
+        timeout: 15_000,
+        killSignal: 'SIGKILL',
+        stdio: ['ignore', 'ignore', 'ignore'],
+      },
+    );
+    if (finalReport.status !== 0 || !existsSync(path))
       return { code: null, comment: 'revalidation unavailable' };
-    return revalidatedSummary(JSON.parse(readFileSync(path, 'utf8')), paths);
+    const final = JSON.parse(readFileSync(path, 'utf8'));
+    if (scanReportHasFindings(final, paths) !== true)
+      return { code: null, comment: 'revalidation report incomplete' };
+    return revalidatedSummary(final, paths);
   } catch {
     return { code: null, comment: 'scanner unavailable' };
   } finally {
