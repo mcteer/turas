@@ -2909,8 +2909,15 @@ BEGIN
     FOREACH rel IN ARRAY ARRAY['workspace','principal','membership','customer','customer_assignment','customer_assignment_revision','operation','receipt','audit_event','outbox','delivery','dispatch_binding','consumer_cursor','refresh_marker','consumer_receipt','sink_receipt','relationship','relationship_revision','customer_profile_revision','business_function','business_unit','team','team_revision','workload','workload_revision','capability_scope','capability_scope_revision','scope_member','customer_observation','customer_observation_revision','handoff','handoff_revision','product','workload_product','workload_product_revision','measure','measure_revision','measure_point','readiness_answer','readiness_answer_revision','evidence','evidence_revision','source_conflict','record_effect','evidence_state','evidence_tombstone','evidence_link','relationship_link','customer_profile_link','team_link','workload_link','capability_scope_link','handoff_link','customer_observation_link','workload_product_link','measure_link','readiness_answer_link','draft_dependency','intake_successor','conflict_candidate','rubric','requirement','requirement_edge','review_grant','assessment','assessment_revision','finding','finding_evidence','assessment_dependency','dependency_member','dimension_score','dimension_evidence','finding_component','proposal','proposal_revision','review_decision'] LOOP
         EXECUTE format('ALTER TABLE customer_data.%I ENABLE ROW LEVEL SECURITY',rel);
         EXECUTE format('ALTER TABLE customer_data.%I FORCE ROW LEVEL SECURITY',rel);
-        EXECUTE format('CREATE POLICY owned ON customer_data.%I TO turas_migrator,turas_fixture,turas_cleanup
+        EXECUTE format('CREATE POLICY owned ON customer_data.%I TO turas_migrator
             USING (run_id=customer_data.current_run()) WITH CHECK (run_id=customer_data.current_run())',rel);
+        -- The fixture and cleanup roles can set custom GUCs, so a matching
+        -- run_id alone must not grant them writes to the retained control run.
+        EXECUTE format('CREATE POLICY exercise ON customer_data.%I TO turas_fixture,turas_cleanup
+            USING (run_id=customer_data.current_run() AND EXISTS
+                (SELECT FROM customer_data.probe p WHERE p.run_id=customer_data.current_run() AND p.kind=''exercise''))
+            WITH CHECK (run_id=customer_data.current_run() AND EXISTS
+                (SELECT FROM customer_data.probe p WHERE p.run_id=customer_data.current_run() AND p.kind=''exercise''))',rel);
         EXECUTE format('CREATE POLICY inspect ON customer_data.%I FOR SELECT TO turas_verifier USING (true)',rel);
         EXECUTE format('GRANT SELECT ON customer_data.%I TO turas_verifier,turas_cleanup,turas_fixture',rel);
         EXECUTE format('GRANT DELETE ON customer_data.%I TO turas_cleanup',rel);

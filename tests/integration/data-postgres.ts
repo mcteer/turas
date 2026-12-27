@@ -629,7 +629,7 @@ async function exerciseAccounts(run: DataRun) {
         expiry,
         afterCommit,
         afterRollback,
-        queries: service.payloads() - authorized.queries - 1,
+        queries: service.payloads() - authorized.queries - 2,
         releases: releases - authorized.releases - 1,
       };
       ensure(boundary === service.payloads());
@@ -773,6 +773,28 @@ async function exercise(run: DataRun) {
         run.run,
       ]);
       ensure(result.rowCount === 1);
+      // A fixture session must not switch its writable scope to the retained
+      // control run by changing the caller-settable transaction GUC.
+      await client.query('SAVEPOINT control_run_denial');
+      try {
+        await client.query("SELECT set_config('turas.run',$1,true)", [
+          '00000000-0000-0000-0000-000000000000',
+        ]);
+        await client
+          .query(
+            "INSERT INTO customer_data.workspace(id,name,state) VALUES($1,'Control escape','active')",
+            [randomUUID()],
+          )
+          .then(
+            () => {
+              throw Error('fixture could write into control run');
+            },
+            (error) => ensure(error.code === '42501'),
+          );
+      } finally {
+        await client.query('ROLLBACK TO SAVEPOINT control_run_denial');
+        await client.query('RELEASE SAVEPOINT control_run_denial');
+      }
       await seedAccounts(client);
     }),
   );

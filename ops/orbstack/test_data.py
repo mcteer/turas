@@ -39,7 +39,7 @@ class Engine:
                 'overlap': {'sessions': 2, 'committed': 1, 'rejected': 1},
                 'future': {'sessions': 2, 'committed': 1, 'rejected': 1},
                 'adjacent': {'sessions': 2, 'committed': 2, 'rejected': 0},
-                'authorized': {'queries': 1, 'releases': 1},
+                'authorized': {'queries': 2, 'releases': 1},
                 'denied': {'mixed': 1, 'crossWorkspace': 1, 'future': 1, 'expiry': 1,
                            'afterCommit': 1, 'afterRollback': 1, 'queries': 0, 'releases': 0},
                 'revoked': {'sessions': 2, 'beforeQueries': 1, 'afterQueries': 0, 'delivery': 1,

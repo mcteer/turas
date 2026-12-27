@@ -10,7 +10,7 @@ const access = {
   overlap: { sessions: 2, committed: 1, rejected: 1 },
   future: { sessions: 2, committed: 1, rejected: 1 },
   adjacent: { sessions: 2, committed: 2, rejected: 0 },
-  authorized: { queries: 1, releases: 1 },
+  authorized: { queries: 2, releases: 1 },
   denied: {
     mixed: 1,
     crossWorkspace: 1,
