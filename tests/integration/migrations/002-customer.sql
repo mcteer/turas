@@ -578,14 +578,16 @@ CREATE FUNCTION customer_data.lease_due(dest text,deadline timestamptz,batch int
 RETURNS TABLE(event jsonb,recipient text,lease uuid,until double precision)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
 BEGIN
-    IF batch IS NULL OR batch NOT BETWEEN 1 AND 10 OR deadline IS NULL OR deadline<=clock_timestamp()
+    IF dest IS NULL OR dest NOT IN ('posture-refresh','draft-refresh') OR batch IS NULL
+        OR batch NOT BETWEEN 1 AND 10 OR deadline IS NULL OR deadline<=clock_timestamp()
         OR deadline>clock_timestamp()+interval '30 seconds' THEN RAISE EXCEPTION 'invalid lease'; END IF;
-    WITH expired AS (SELECT x.workspace_id,x.id FROM delivery x WHERE x.recipient=dest AND x.attempt>=3
+    WITH expired AS (SELECT x.workspace_id,x.id FROM delivery x WHERE x.run_id=current_run() AND x.recipient=dest AND x.attempt>=3
         AND x.state='leased' AND x.lease_until<=clock_timestamp() ORDER BY x.due_at,x.id LIMIT batch FOR UPDATE SKIP LOCKED)
     UPDATE delivery d SET state='blocked',lease_id=NULL,lease_until=NULL,last_reason='exhausted'
         FROM expired WHERE (d.workspace_id,d.id)=(expired.workspace_id,expired.id);
     RETURN QUERY WITH due AS (
-        SELECT x.workspace_id,x.id FROM delivery x WHERE x.recipient=dest AND x.attempt<3 AND (x.destination_key IS NULL OR x.last_reason IN ('confirmed','revoked'))
+        SELECT x.workspace_id,x.id FROM delivery x WHERE x.run_id=current_run() AND x.recipient=dest
+            AND x.attempt<3 AND (x.destination_key IS NULL OR x.last_reason IN ('confirmed','revoked'))
             AND ((x.state='ready' AND x.due_at<=clock_timestamp()) OR (x.state='leased' AND x.lease_until<=clock_timestamp()))
         ORDER BY x.due_at,x.id LIMIT batch FOR UPDATE SKIP LOCKED
     ), leased AS (

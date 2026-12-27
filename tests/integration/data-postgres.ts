@@ -1887,6 +1887,19 @@ async function exerciseRecords(run: DataRun) {
   };
 }
 async function settleRecords(run: DataRun) {
+  let refused = false;
+  try {
+    await consumerCall(run, (write) =>
+      write((client) =>
+        client.query(
+          "SELECT * FROM customer_data.lease_due('unrecognized',now()+interval '10 seconds',1)",
+        ),
+      ),
+    );
+  } catch (error) {
+    refused = error instanceof Error && error.message.includes('invalid lease');
+  }
+  ensure(refused);
   for (const recipient of ['posture-refresh', 'draft-refresh'] as const)
     await connect(run, 'consumer', async (client) => {
       const consume: Writer = (work, guard) =>
