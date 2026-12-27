@@ -21,8 +21,8 @@ export const deepsecModel = 'zai/glm-5.2';
 const gateway = 'https://ai-gateway.vercel.sh/v1';
 const keyVariable = 'AI_GATEWAY_API_KEY';
 const maxCommentBytes = 65_536;
-const processTimeoutMs = 600_000;
-const revalidateTimeoutMs = 240_000;
+const processTimeoutMs = 660_000;
+const revalidateTimeoutMs = 150_000;
 // Control characters and absolute local paths must never reach the repair
 // notification, even though DeepSec's own summary is already redacted.
 function hasControlChars(text: string) {
@@ -34,6 +34,8 @@ function hasControlChars(text: string) {
 }
 // Match a path shape rather than guessing which root a CI provider mounts.
 const absolute = /(^|[\s`"'(:=])\/(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+/;
+const timedOut = (error: Error | undefined) =>
+  error && 'code' in error && error.code === 'ETIMEDOUT';
 
 export type DeepsecNative = {
   code: number | null;
@@ -169,7 +171,7 @@ function launchCli(paths: string[]): DeepsecLaunch {
       '--thinking-level',
       'medium',
       '--concurrency',
-      '4',
+      '8',
     ];
     const result = spawnSync(
       process.execPath,
@@ -177,8 +179,8 @@ function launchCli(paths: string[]): DeepsecLaunch {
         cli,
         'process',
         ...modelOptions,
-        // The first 102-file hosted scan used 886 seconds of a 900-second task.
-        // Parallel batches retain the same file partition and review depth.
+        // The scanner runs the same 102-file partition in parallel batches.
+        // Leave time for revalidation inside Vercel's 900-second task window.
         '--no-ignore',
         '--files-from',
         list,
@@ -198,7 +200,10 @@ function launchCli(paths: string[]): DeepsecLaunch {
     if (result.status === 0) return { code: 0, comment: 'no findings' };
     // An errored batch exits 1 before writing comment-out; never reclassify it.
     if (result.status !== 1 || !existsSync(comment))
-      return { code: null, comment: 'scanner unavailable' };
+      return {
+        code: null,
+        comment: timedOut(result.error) ? 'scanner timed out' : 'scanner unavailable',
+      };
     const revalidated = spawnSync(
       process.execPath,
       [cli, 'revalidate', ...modelOptions, '--manifest', manifest],
@@ -211,7 +216,13 @@ function launchCli(paths: string[]): DeepsecLaunch {
         stdio: ['ignore', 'ignore', 'ignore'],
       },
     );
-    if (revalidated.status !== 0) return { code: null, comment: 'revalidation unavailable' };
+    if (revalidated.status !== 0)
+      return {
+        code: null,
+        comment: timedOut(revalidated.error)
+          ? 'revalidation timed out'
+          : 'revalidation unavailable',
+      };
     const reported = spawnSync(process.execPath, [cli, 'report', '--project-id', deepsecProject], {
       cwd: process.cwd(),
       env,
@@ -237,7 +248,11 @@ if (import.meta.main) {
     assert.equal(process.argv.length, 2);
     const { application } = inventoryForCi(process.cwd());
     stage = 'DeepSec';
-    const scan = deepsecScan(application, launchCli);
+    const scan = deepsecScan(application, (paths) => {
+      const result = launchCli(paths);
+      if (result.code === null) console.error(`DeepSec unavailable: ${result.comment}`);
+      return result;
+    });
     console.log(nativeDeepsecLine(scan));
     // A finding fails the gate; a clean projection passes it.
     process.exitCode = scan.code === 1 ? 1 : 0;
