@@ -39,6 +39,7 @@ function setup(t: TestContext) {
   const pull = (signal = AbortSignal.timeout(5000)) =>
     captureEvidence({
       root,
+      results: () => state.text,
       grant,
       records: openRecords(ledgerPath, checkpointPath),
       signal,

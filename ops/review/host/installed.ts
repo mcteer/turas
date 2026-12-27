@@ -4,7 +4,8 @@ import { isDeepStrictEqual as same } from 'node:util';
 import { openRecords } from '../records.ts';
 import { admissionFor } from './admission.ts';
 import { githubCliBrowserStatusPorts } from './browser-status.ts';
-import { captureEvidence } from './capture.ts';
+import { CheckFailed } from './operator.ts';
+import { joinChecks } from './results.ts';
 import { readManagedPulls } from './routing.ts';
 import { admitInstalledBrowser, stageInstalled } from './stage.ts';
 import { ensureStore, readPrivate } from './store.ts';
@@ -20,7 +21,7 @@ function check(ok: unknown): asserts ok {
 export async function installedCommand(argv: string[]) {
   check(argv.length === 1 && ['browser', 'terminal'].includes(argv[0]));
   const writer = argv[0] === 'browser';
-  const signal = AbortSignal.timeout(writer ? 240000 : 30000);
+  const signal = AbortSignal.timeout(writer ? 240000 : 90000);
   const root = join(userInfo().homedir, '.local/share/turas/managed-host');
   const config = readPrivate(join(root, 'installation.json'));
   const installation = JSON.parse(config);
@@ -42,21 +43,18 @@ export async function installedCommand(argv: string[]) {
     store.findRef(approved.ref)?.head === approved.candidate.head &&
     same(readProjectScope(cwd), scope);
   check(active());
-  const captured = captureEvidence({
-    root: storeRoot,
-    records,
-    grant: request,
-    signal,
-    now: Date.now,
-  });
-  const source = {
-    approved,
-    records,
-    active,
-    read: captured.read,
-    request: captured.request,
-    provider: { now: Date.now, get: vercelGet(approved), pulls: readManagedPulls },
-  };
+  const source = await joinChecks(
+    {
+      root: storeRoot,
+      records,
+      grant: request,
+      signal,
+      now: Date.now,
+      active,
+      provider: { now: Date.now, get: vercelGet(approved), pulls: readManagedPulls },
+    },
+    writer ? 'browser' : 'terminal',
+  );
   if (writer) {
     const state = await admitInstalledBrowser(
       source,
@@ -81,7 +79,12 @@ if (import.meta.main)
     (code) => {
       process.exitCode = code;
     },
-    () => {
+    (error: unknown) => {
+      if (error instanceof CheckFailed) {
+        console.error('CI check failed');
+        process.exitCode = 1;
+        return;
+      }
       console.error('Protected managed host unavailable');
       process.exitCode = 2;
     },

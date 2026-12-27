@@ -18,7 +18,7 @@ Keep the canonical 0700 file root, journal and credential directories mutually d
 
 ## Installed check results
 
-Keep `checks-<attempt>.json` in the protected operator `store`, outside the checkout and inaccessible to candidate writers. Both [installed roles](runbook.md#protected-operator-and-recovery) use these existing automated results for the exact attempt. Neither role needs a separate reviewer account, approval ledger or signing service. The `review` role names the terminal operation, not another approver. Only the `browser-writer` receives the one-use WebKit status credential on fd 3; never place it in check results, project settings or the environment. Keep [corrected-run verification](runbook.md#repair-ownership-and-provider-requests) separate for repairs only.
+Keep the per-attempt observer, security and prompt outputs in the protected operator `store`, outside the checkout and inaccessible to candidate writers. Both [installed roles](runbook.md#protected-operator-and-recovery) use these existing automated results for the exact attempt. Neither role needs a separate reviewer account, approval ledger or signing service. The `review` role names the terminal operation, not another approver. Only the `browser-writer` receives the one-use WebKit status credential on fd 3; never place it in check results, project settings or the environment. Keep [corrected-run verification](runbook.md#repair-ownership-and-provider-requests) separate for repairs only.
 
 ## Native Preview and browser access
 

@@ -72,6 +72,10 @@ export async function runHostedReview(
   }
 }
 
+export class CheckFailed extends Error {
+  override name = 'CheckFailed';
+}
+
 type ChangedProof = {
   candidate: string;
   attempt: string;
@@ -145,6 +149,7 @@ export async function collectHostedEvidence(host: Collection) {
     const start = performance.now();
     const snapshots: { review: ReviewSnapshot; extra?: ChangedProof }[] = [];
     let hosted: string | undefined;
+    let providerFailed = false;
     const aggregate = await aggregateReview(candidate, {
       now: ci.now,
       async review(subject, signal) {
@@ -157,6 +162,7 @@ export async function collectHostedEvidence(host: Collection) {
       },
       async execution() {
         const verified = await inspectCi(approved, ci);
+        providerFailed = verified.state === 'failed';
         // Commit only the exact summary authenticated by both provider reads,
         // scoped to this execution even when readiness advances the generation.
         if (verified.state === 'passed') {
@@ -176,6 +182,7 @@ export async function collectHostedEvidence(host: Collection) {
         return verified;
       },
     });
+    if (providerFailed && aggregate.state === 'failed') throw new CheckFailed();
     if (aggregate.state !== 'passed') return null;
     const { decision } = aggregate;
     assert.equal(snapshots.length, 2);
@@ -216,7 +223,8 @@ export async function collectHostedEvidence(host: Collection) {
     });
     assert.ok(unchanged());
     return { aggregate, observations };
-  } catch {
+  } catch (error) {
+    if (error instanceof CheckFailed) throw error;
     return null;
   }
 }

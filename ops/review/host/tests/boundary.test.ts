@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { routineReference } from '../../../../scripts/baseline/reviews.ts';
@@ -13,12 +13,25 @@ import { nativeFixture } from '../../tests/ci-fixture.ts';
 import { controlledReview } from '../../tests/rehearsal.ts';
 import { localEvidence, stageBaseline } from '../assembly.ts';
 import { terminalCiPorts } from '../boundary.ts';
-import { captureEvidence } from '../capture.ts';
 import { collectHostedEvidence, type HostedReview, runHostedReview } from '../operator.ts';
+import { issuedVerdict, joinChecks } from '../results.ts';
 import { stageInstalled } from '../stage.ts';
 import { publishPrivate, readPrivate } from '../store.ts';
 import { makeStore } from './host-fixture.ts';
-import { nativeRequest } from './native-fixture.ts';
+import { nativeRequest, retainedResult } from './native-fixture.ts';
+
+function confirmBrowser(
+  records: ReturnType<typeof openRecords>,
+  approved: ReturnType<typeof nativeFixture>['approved'],
+) {
+  const challenge = '5'.repeat(64);
+  const binding = createHash('sha256')
+    .update(JSON.stringify(['webkit-v1', attemptId(approved), challenge, '6'.repeat(64), 0]))
+    .digest('hex');
+  records.reserve(challenge, 'browser.status', 0);
+  const receipt = `${binding}.${'7'.repeat(64)}`;
+  records.confirm(challenge, 'browser.status', receipt, 0, (value) => value === receipt);
+}
 
 function setup(t: TestContext, admitted = true, epoch?: number) {
   const f = nativeFixture(1, nativeRequest().approved.ref, epoch);
@@ -34,15 +47,7 @@ function setup(t: TestContext, admitted = true, epoch?: number) {
   const operation = createHash('sha256').update('one native dispatch').digest('hex');
   const budget = { unit: 'attempts' as const, limit: 1, scope: `native.${candidate.head}` };
   records.reserveNative(operation, dispatchBinding(approved, candidateId(candidate)), 1, budget);
-  if (admitted) {
-    const challenge = '5'.repeat(64);
-    const binding = createHash('sha256')
-      .update(JSON.stringify(['webkit-v1', attemptId(approved), challenge, '6'.repeat(64), 0]))
-      .digest('hex');
-    records.reserve(challenge, 'browser.status', 0);
-    const receipt = `${binding}.${'7'.repeat(64)}`;
-    records.confirm(challenge, 'browser.status', receipt, 0, (value) => value === receipt);
-  }
+  if (admitted) confirmBrowser(records, approved);
   const deps = { records, audit: async () => f.witness() };
   const pulls = [
     {
@@ -273,10 +278,83 @@ for (const failed of [false, true, 'revoked'] as const)
     },
   );
 
+test('terminal joins issued check outputs with the real provider adapter; stale, mismatched and withdrawn inputs fail', async (t) => {
+  const { deps, f, pulls, audit } = setup(t);
+  const { ports, bundle, approval } = controlledReview(f);
+  const grant = { ...nativeRequest({ requestedAt: f.now - 2 }), approved: f.approved };
+  grant.plan.projectId = f.preview.projectId;
+  const { root } = makeStore(t);
+  const { deepsec, prompt } = bundle;
+  assert.ok(deepsec && prompt);
+  const report = retainedResult(deepsec);
+  bundle.deepsec = report.outcome.issued.verdict;
+  const { candidate, attempt, projection, policy, reference, expires } = bundle.deepsec;
+  const request = createHash('sha256').update(JSON.stringify(grant)).digest('hex');
+  const observation = {
+    request,
+    current: f.current,
+    audit,
+    input: bundle.input,
+    withdrawn: [],
+    browser: {
+      preview: { deployment: { id: f.preview.deploymentId, project: f.preview.projectId } },
+    },
+    issued: f.now - 1,
+    expires: f.now + 5000,
+  };
+  const path = (name: string) => join(root, `${name}-${attempt}.json`);
+  const put = (name: string, data: unknown) =>
+    writeFileSync(path(name), JSON.stringify(data), { mode: 0o600 });
+  const joinResults = () =>
+    joinChecks(
+      {
+        grant,
+        root,
+        records: deps.records,
+        signal: AbortSignal.timeout(10000),
+        now: () => f.now,
+        active: () => true,
+        provider: { ...ports.ci, pulls: async () => pulls.map((p) => ({ ...p, draft: false })) },
+      },
+      'terminal',
+    );
+  put('observation', observation);
+  put('deepsec', report);
+  await assert.rejects(joinResults);
+  put('prompt', { decision: prompt, changed: null });
+  const result = await joinResults();
+  const body = JSON.parse(result.read());
+  assert.deepEqual(body.bundle, bundle);
+  assert.equal(body.input, approval.input);
+  assert.equal((await joinResults()).read(), result.read());
+  put('deepsec', { ...report, scan: { ...report.scan, comment: 'substituted' } });
+  await assert.rejects(joinResults);
+  put('deepsec', { ...report, scan: { code: 1 } });
+  assert.throws(result.read);
+  await assert.rejects(joinResults);
+  put('deepsec', report);
+  put('observation', { ...observation, request: 'a'.repeat(64) });
+  await assert.rejects(joinResults);
+  put('observation', { ...observation, withdrawn: [reference] });
+  await assert.rejects(joinResults);
+  put('observation', observation);
+  put('prompt', { decision: { ...prompt, attempt: 'b'.repeat(64) }, changed: null });
+  await assert.rejects(joinResults);
+  for (const inv of [f.invocation, ...f.history])
+    inv.completed.conclusion = inv.runConclusion.result = 'failed';
+  for (const run of [f.job.run, f.webkit.run]) run.completed.conclusion.result = 'failed';
+  await assert.rejects(joinResults, { name: 'CheckFailed' });
+  assert.throws(() => issuedVerdict(report, { candidate, attempt, projection, policy }, expires));
+});
+
 test('BASE04 collection requires independent current records, not a completed baseline or App', async (t) => {
   // The isolated verifier uses the real clock; leave time for all fixture variants.
   const { deps, f, pulls, audit } = setup(t, true, Date.now() + 60000);
   const { ports, candidate, bundle, approval } = controlledReview(f);
+  assert.ok(bundle.deepsec);
+  const report = retainedResult(bundle.deepsec);
+  bundle.deepsec = report.outcome.issued.verdict;
+  approval.approvedDigest = createHash('sha256').update(JSON.stringify(bundle)).digest('hex');
   const host = {
     approved: f.approved,
     generation: candidate.generation,
@@ -453,6 +531,7 @@ test('BASE04 collection requires independent current records, not a completed ba
       draft = false;
     let active = true;
     const grant = { ...nativeRequest({ requestedAt: f.now - 2 }), approved: host.approved };
+    grant.plan.projectId = f.preview.projectId;
     const request = createHash('sha256').update(JSON.stringify(grant)).digest('hex');
     const stage = (binding = request): ReturnType<typeof stageInstalled> =>
       stageInstalled({
@@ -505,19 +584,47 @@ test('BASE04 collection requires independent current records, not a completed ba
     const capturedStore = makeStore(t);
     initializeRecords(capturedStore.ledgerPath, capturedStore.checkpointPath);
     const captureRecords = openRecords(capturedStore.ledgerPath, capturedStore.checkpointPath);
-    const deliver = async () => {
-      const file = join(capturedStore.root, `checks-${body.attempt}.json`);
-      const contents = JSON.stringify({ request, body });
-      if (!existsSync(file)) publishPrivate(file, contents);
-      const captured = captureEvidence({
-        root: capturedStore.root,
-        grant,
-        now: () => f.now,
-        records: captureRecords,
-        signal: AbortSignal.timeout(10000),
-      });
-      assert.equal(captured.read(), raw);
-      return stage();
+    confirmBrowser(captureRecords, f.approved);
+    const write = (kind: string, value: unknown) =>
+      publishPrivate(
+        join(capturedStore.root, `${kind}-${body.attempt}.json`),
+        JSON.stringify(value),
+      );
+    const { deepsec, prompt } = bundle;
+    assert.ok(deepsec && prompt);
+    write('deepsec', report);
+    write('prompt', { decision: prompt, changed: body.changed });
+    write('observation', {
+      request,
+      current: body.current,
+      audit,
+      input: body.input,
+      withdrawn: [],
+      browser: body.browser,
+      issued: body.issued,
+      expires: body.expires,
+      pins,
+    });
+    const deliver = async (failAfterJoin = false) => {
+      const joined = await joinChecks(
+        {
+          root: capturedStore.root,
+          grant,
+          records: captureRecords,
+          now: () => f.now,
+          signal: AbortSignal.timeout(10000),
+          active: () => active,
+          provider: { ...host.provider, pulls: async () => pulls.map((p) => ({ ...p, draft })) },
+        },
+        'terminal',
+      );
+      if (failAfterJoin) {
+        for (const inv of [f.invocation, ...f.history])
+          inv.completed.conclusion = inv.runConclusion.result = 'failed';
+        for (const run of [f.job.run, f.webkit.run]) run.completed.conclusion.result = 'failed';
+      }
+      raw = joined.read();
+      return stageInstalled({ ...joined, root });
     };
     const staged = await deliver();
     assert.ok(staged);
@@ -581,6 +688,12 @@ test('BASE04 collection requires independent current records, not a completed ba
     assert.notEqual(renewed.path, staged.path);
     assert.equal(JSON.parse(readPrivate(renewed.path)).aggregate.expires, body.expires);
     assert.equal(readPrivate(staged.path), bytes);
+    if (sample === result) {
+      await assert.rejects(deliver(true), { name: 'CheckFailed' });
+      for (const inv of [f.invocation, ...f.history])
+        inv.completed.conclusion = inv.runConclusion.result = 'succeeded';
+      for (const run of [f.job.run, f.webkit.run]) run.completed.conclusion.result = 'succeeded';
+    }
     if (sample === first) {
       bundle.prompt.status = 'pass';
       approval.changed = true;

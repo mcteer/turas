@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
+import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { candidateId, initializeRecords, openRecords } from '../../records.ts';
 import { epoch, nativeFixture } from '../../tests/ci-fixture.ts';
 import { controlledGitPreview, controlledReview } from '../../tests/rehearsal.ts';
 import type { BrowserGate } from '../browser-gate.ts';
 import { runHostedReview } from '../operator.ts';
+import { joinChecks } from '../results.ts';
 import { admitInstalledBrowser } from '../stage.ts';
+import { publishPrivate } from '../store.ts';
 import { makeStore } from './host-fixture.ts';
+import { nativeRequest, retainedResult } from './native-fixture.ts';
 
 async function setup(t: TestContext, withdrawOnRead = false) {
   const f = nativeFixture();
@@ -268,4 +272,60 @@ for (const changedUse of [false, true])
     assert.deepEqual(messages, ['success']);
     raw = JSON.stringify({ ...validChecks, expires: f.now });
     assert.equal(await invoke(), 'blocked');
+  });
+
+for (const status of ['pass', 'fail'] as const)
+  test(`installed WebKit consumes individual outputs once: ${status}`, async (t) => {
+    const { host, f, live, bundle, messages } = await setup(t);
+    const { root } = makeStore(t);
+    const grant = { ...nativeRequest({ requestedAt: f.now - 2 }), approved: f.approved };
+    grant.plan.projectId = f.preview.projectId;
+    const request = createHash('sha256').update(JSON.stringify(grant)).digest('hex');
+    assert.ok(bundle.deepsec);
+    const { attempt, issued, expires } = bundle.deepsec;
+    const put = (kind: string, value: unknown) =>
+      publishPrivate(join(root, `${kind}-${attempt}.json`), `${JSON.stringify(value, null, 2)}\n`);
+    put('observation', {
+      request,
+      current: f.current,
+      audit: f.boundary,
+      input: bundle.input,
+      withdrawn: [],
+      browser: live,
+      issued,
+      expires,
+    });
+    put('deepsec', retainedResult({ ...bundle.deepsec, status }));
+    if (status === 'pass') put('prompt', { decision: bundle.prompt, changed: null });
+    const run = async () => {
+      const signal = AbortSignal.timeout(10000);
+      const source = await joinChecks(
+        {
+          grant,
+          root,
+          records: host.records,
+          signal,
+          now: () => f.now,
+          active: () => true,
+          provider: {
+            ...host.provider,
+            pulls: async (s) => (await host.provider.pulls(s)).map((p) => ({ ...p, draft: false })),
+          },
+        },
+        'browser',
+      );
+      return admitInstalledBrowser(
+        source,
+        {
+          projectId: live.project.id,
+          status: async () => host.status,
+          verify: async (d) => assert.deepEqual(d, live.preview?.deployment),
+        },
+        signal,
+      );
+    };
+    const expected = status === 'pass' ? 'passed' : 'failed';
+    assert.equal(await run(), expected);
+    assert.equal(await run(), expected);
+    assert.deepEqual(messages, [status === 'pass' ? 'success' : 'failure']);
   });

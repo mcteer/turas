@@ -53,7 +53,7 @@ Keep the [operator's durable records](../../specs/003-enforce-ci-gates/data-mode
 
 ## Current evidence links
 
-The [installed operator](runbook.md#protected-operator-and-recovery) reads the existing automated results in `checks-<attempt>.json` from its protected store and authenticates provider evidence directly. Match the exact candidate, latest attempt, actual command results and independent decisions before linking observations. Recheck expiry and withdrawal through verification. Missing, contradictory or stale proof blocks the decision; never reconstruct a pass from a partial run.
+The [installed operator](runbook.md#protected-operator-and-recovery) reads individual per-attempt check results from its protected store and authenticates provider evidence directly. Match the exact candidate, latest attempt, actual command results and independent decisions before linking observations. Recheck expiry and withdrawal through verification. Missing, contradictory or stale proof blocks the decision; never reconstruct a pass from a partial run.
 
 The terminal command assembles the bundle, generates detached metadata and checks the default verifier’s exact decision in one pass. Only `verified` with exit 0 succeeds. The evidence ledger and operation receipts record facts, not a second approval. Do not add a separate reviewer, approval ledger or signing service. Keep the release decision separate from the [final pre-merge browser check](ci.md#protected-runner-contract).
 

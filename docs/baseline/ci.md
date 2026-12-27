@@ -29,7 +29,7 @@ Require peer review for changes to CI or security controls, not another approval
 
 ## Independent evidence
 
-The [installed browser and terminal commands](runbook.md#protected-operator-and-recovery) read `checks-<attempt>.json` from the protected operator store. Reconcile the existing automated results with authenticated provider records. No separate reviewer, approval ledger or signing service is required. The terminal command generates detached metadata and verifies it in one pass. Only `verified` with exit 0 passes; no second approval follows.
+The [installed browser and terminal commands](runbook.md#protected-operator-and-recovery) join protected per-attempt check outputs with the Vercel summary. Reconcile the existing automated results with authenticated provider records. No separate reviewer, approval ledger or signing service is required. The terminal command generates detached metadata and verifies it in one pass. Only `verified` with exit 0 passes; no second approval follows.
 
 Authenticate the latest run, attempt, task outcomes and complete logs against the expected issuer, controls, team, repository, ref, head, base and tree. Match one `TURAS_CI_V3` summary to the actual four checks and expected test coverage. A dry run, cache hit, skipped task, partial output or log line alone proves nothing. Record failures even if no summary was produced. Keep the [v2 decision and attempt records](ledger.md#v2-decision-and-attempt-records) separate from the native summary and final browser proof. A newer failure supersedes an earlier pass.
 

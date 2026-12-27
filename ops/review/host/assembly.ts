@@ -7,7 +7,7 @@ import { type Bundle, required } from '../../../scripts/baseline/verify.ts';
 import { type Detached, verifyBaseline } from '../baseline.ts';
 import { candidateId } from '../records.ts';
 import { attemptId } from '../release.ts';
-import { collectHostedEvidence } from './operator.ts';
+import { CheckFailed, collectHostedEvidence } from './operator.ts';
 import { publishPrivate, readPrivate } from './store.ts';
 
 type Pins = { revision: string; input: string; storage: string; reviewer: string };
@@ -176,7 +176,8 @@ export async function stageBaseline(
     const stagedDigest = createHash('sha256').update(bytes).digest('hex');
     current();
     return { path, digest, verified: true, attestation: reference, stagedDigest };
-  } catch {
+  } catch (error) {
+    if (error instanceof CheckFailed) throw error;
     return null;
   }
 }

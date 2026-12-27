@@ -43,6 +43,7 @@ type Capture = {
   records: ReturnType<typeof openRecords>;
   signal: AbortSignal;
   now(): number;
+  results(): string;
 };
 
 /** Pin the latest automated results against rollback, never using the archive as
@@ -58,7 +59,8 @@ export function captureEvidence(source: Capture) {
     signal.throwIfAborted();
     const now = source.now();
     requireNativeGrant(grant, now);
-    const text = readPrivate(join(root, `checks-${attempt}.json`));
+    const text = source.results();
+    assert.ok(Buffer.byteLength(text) <= maxBytes);
     const { body } = JSON.parse(text);
     assert.equal(text, JSON.stringify({ request, body }));
     const { issued, expires } = body;

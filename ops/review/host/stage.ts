@@ -6,10 +6,10 @@ import { attemptId, type ReviewSnapshot } from '../release.ts';
 import { stageBaseline } from './assembly.ts';
 import type { ManagedPull } from './bootstrap.ts';
 import type { BrowserGate } from './browser-gate.ts';
-import { promptSteps, runHostedReview } from './operator.ts';
+import { CheckFailed, promptSteps, runHostedReview } from './operator.ts';
 
 type Collection = Parameters<typeof stageBaseline>[0];
-type Stage = Pick<Collection, 'approved' | 'records'> & {
+export type Stage = Pick<Collection, 'approved' | 'records'> & {
   root: string;
   request: string;
   /** Protected check output reader, never a CLI input. */
@@ -22,7 +22,7 @@ type Stage = Pick<Collection, 'approved' | 'records'> & {
 
 /** Resolve automated results from the protected store. The provider ports
  * still authenticate the exact CI graph, task logs and PR on every decision. */
-function verifiedSnapshot(source: Omit<Stage, 'root'>) {
+export function verifiedSnapshot(source: Omit<Stage, 'root'>) {
   const { records, provider } = source;
   const approved = structuredClone(source.approved);
   const raw = source.read();
@@ -134,7 +134,8 @@ export async function stageInstalled(source: Stage, signal = AbortSignal.timeout
     signal.throwIfAborted();
     const { host, pins, attestation } = verifiedSnapshot(source);
     return await stageBaseline(host, source.root, pins, attestation, signal);
-  } catch {
+  } catch (error) {
+    if (error instanceof CheckFailed) throw error;
     return null;
   }
 }
