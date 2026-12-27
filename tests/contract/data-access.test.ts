@@ -856,7 +856,7 @@ function accountFixture(patch: Partial<AccountAccess> = {}) {
   let payloads = 0;
   let clock = 150;
   let locked = false;
-  let row = internal;
+  let row: { id: string; name: string; delivery: string; internal: string } = internal;
   let revokeOnSecondLoad = false;
   const service = accountService({
     async locked(identity, query, work) {
@@ -902,7 +902,7 @@ function accountFixture(patch: Partial<AccountAccess> = {}) {
     setTime(value: number) {
       clock = value;
     },
-    setRow(value: typeof internal) {
+    setRow(value: typeof row) {
       row = value;
     },
     revokeDuringSecondLoad() {
@@ -964,6 +964,12 @@ test('customer UUID selection accepts canonical case without widening scope', as
     items: [delivery],
   });
   assert.equal(f.payloads(), 2);
+  const stored = accountFixture();
+  stored.setRow({ ...internal, id: alder.toUpperCase() });
+  assert.deepEqual(await stored.service.read(stored.session, request), {
+    status: 'complete',
+    items: [delivery],
+  });
 });
 
 test('adapter bindings cannot expand the trusted audience or customer list', async () => {

@@ -384,7 +384,7 @@ async function readItems(
   if (rows.length !== ids.length) return null;
   const items: Account[] = [];
   for (const id of ids) {
-    const row = rows.find((r) => r.id === id);
+    const row = rows.find((r) => validId(r.id) && r.id.toLowerCase() === id);
     if (!row || typeof row.name !== 'string' || typeof row.delivery !== 'string') return null;
     if (query.name && row.name.trim().toLowerCase() !== query.name.trim().toLowerCase())
       return null;
