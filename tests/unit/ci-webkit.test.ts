@@ -59,4 +59,20 @@ test('uses headless WebKit and propagates failure without retrying or falling ba
   await assert.rejects(testPreview(previewOrigin(urls, targets)), /WebKit unavailable/);
   assert.equal(launch.mock.callCount(), 1);
   assert.equal(launch.mock.calls[0].arguments[0]?.headless, true);
+  launch.mock.restore();
+  let options: unknown;
+  const browser = {
+    async newContext(value: unknown) {
+      options = value;
+      throw Error('context unavailable');
+    },
+    async close() {},
+  };
+  t.mock.method(webkit, 'launch', async () => browser);
+  await assert.rejects(testPreview(previewOrigin(urls, targets)), /context unavailable/);
+  assert.deepEqual(options, {
+    serviceWorkers: 'block',
+    ignoreHTTPSErrors: false,
+    extraHTTPHeaders: { 'x-vercel-skip-toolbar': '1' },
+  });
 });

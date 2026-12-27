@@ -33,7 +33,12 @@ export async function assertEmptyPage(inspectAsset: (body: Buffer) => void, orig
   await registerSmokeSelector();
   const browser = await webkit.launch({ headless: true });
   try {
-    const context = await browser.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: false });
+    // Ask Vercel not to inject its toolbar. Keep rejecting all third-party traffic.
+    const context = await browser.newContext({
+      serviceWorkers: 'block',
+      ignoreHTTPSErrors: false,
+      ...(origin === localOrigin ? {} : { extraHTTPHeaders: { 'x-vercel-skip-toolbar': '1' } }),
+    });
     context.setDefaultTimeout(10_000);
     let violations = 0;
     await context.routeWebSocket('**/*', async (socket) => {
