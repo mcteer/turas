@@ -22,11 +22,17 @@ export async function runWorker(handle?: unknown, shutdown?: AbortSignal): Promi
   shutdown?.addEventListener('abort', cancel, { once: true });
   try {
     const { signal } = stop;
-    const interrupted = new Promise<void>((resolve) => {
-      signal.addEventListener('abort', () => resolve(), { once: true });
+    const interrupted = new Promise<'interrupted'>((resolve) => {
+      signal.addEventListener('abort', () => resolve('interrupted'), { once: true });
     });
-    await Promise.race([job(signal), interrupted]);
-    return { status: signal.aborted ? 'incomplete' : 'completed' };
+    // Observe late job failures even when cancellation wins the race. The job
+    // can ignore the signal, so waiting for it here could prevent shutdown.
+    const outcome = job(signal).then(
+      () => 'completed' as const,
+      () => 'failed' as const,
+    );
+    const result = await Promise.race([outcome, interrupted]);
+    return { status: signal.aborted || result !== 'completed' ? 'incomplete' : 'completed' };
   } catch {
     // A job failure may contain private details and cannot prove whether a write committed.
     return { status: 'incomplete' };
