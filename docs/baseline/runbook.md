@@ -125,7 +125,16 @@ python3 -B ops/orbstack/run.py PACKAGE TOOLS PREFLIGHT
 python3 -B ops/orbstack/run.py PACKAGE TOOLS PRIOR --review APPROVAL
 ```
 
-The reviewer checks both operator files, staged dependencies, the image, storage closure, package hashes and denial tests. They independently reproduce `preflight.json` and deliver a private 0400 regular file in an operator-owned 0700 directory: `reviewer` (identity), `approved` (true) and `review` (the complete independently checked preflight object). Authenticate its provenance outside the candidate process. A matching JSON file alone is not authority. Do not substitute the preflight output itself. A changed fingerprint requires a new review.
+The independent reviewer checks both operator files, staged dependencies, the image, storage closure, package hashes and denial tests. It reproduces `preflight.json` and delivers a private 0400 regular file in an operator-owned 0700 directory: `reviewer` (identity), `approved` (true) and `review` (the complete independently checked preflight object). Authenticate its provenance outside the candidate process. A matching JSON file alone is not authority. Do not substitute the preflight output itself. A changed fingerprint requires a new review.
+
+For the pre-live automated qualification, `ops/orbstack/package.py` creates a clean, offline installed application export from an exact Git revision. `ops/orbstack/approve.py` independently compares the package and staged archive with that revision, then checks the pinned Linux Node binary and preflight before writing the private review record. Run the operator code outside the candidate package. `REPO`, `PACKAGE`, `TOOLS`, `PREFLIGHT` and `APPROVAL` are separate canonical paths; `HOST_NODE` is the pinned macOS Node binary.
+
+```sh
+python3 -B ops/orbstack/package.py REPO REVISION HOST_NODE PACKAGE
+python3 -B ops/orbstack/run.py PACKAGE TOOLS PREFLIGHT
+python3 -B ops/orbstack/approve.py REPO REVISION PACKAGE TOOLS PREFLIGHT/preflight.json APPROVAL
+python3 -B ops/orbstack/run.py PACKAGE TOOLS PRIOR --review APPROVAL
+```
 
 The test migration includes one permanently inactive control assignment outside the admitted run namespace. It has no sample or file. Verify its exact contents and row identity along with extension, history and journal identity on both sides of cleanup. Never clear that control to make a destination appear fresh. Keep pre-DDL observations, migration and seed hashes, per-operation results, receipts and cleanup evidence outside the run root. After both initial proofs, recovery and both cleanups, the trusted collector can check the private regular 0400 JSON record `{manifest, a, b, recovery, cleanup}` on stdin with `node tests/integration/storage.test.ts`. Never accept a sample fixture as a real result. Reconcile those observations with the [local ledger](ledger.md) and operator attestations. Collect hosted verdicts separately before merge. If a run was admitted but cleanup or receipt ownership is uncertain, quiesce it, retain its journal, and request explicit renewed cleanup authority. Never retry as fresh.
 
@@ -141,6 +150,15 @@ From the operator-controlled repository root replace `PACKAGE` with the approved
 python3 -B ops/orbstack/handoff.py PACKAGE TOOLS PRIOR PREFLIGHT
 # Only after independent approval, in an operator session:
 python3 -B ops/orbstack/handoff.py PACKAGE TOOLS PRIOR OUT --review APPROVAL
+```
+
+The one-time automated handoff review is `ops/orbstack/approve_handoff.py`. It checks the retained target, pair and cleanup proofs, two distinct clean exports and six-step check transcripts, and writes a one-use private approval. `SECOND_PACKAGE` is another exact-revision offline export; `CHECK_A` and `CHECK_B` are its independently retained clean-run transcripts. Launch the operator and the reader request in separate sessions, then retire the exact stopped target and volume after the handoff is recorded.
+
+```sh
+python3 -B ops/orbstack/approve_handoff.py REPO PACKAGE SECOND_PACKAGE TOOLS PRIOR PREFLIGHT CHECK_A CHECK_B APPROVAL --revision REVISION
+python3 -B ops/orbstack/handoff.py PACKAGE TOOLS PRIOR OUT --review APPROVAL
+python3 -B ops/orbstack/request.py OUT
+python3 -B ops/orbstack/retire.py PRIOR --handoff OUT
 ```
 
 **Reviewer:** in addition to `reviewer`, `approved: true` and the exact independently checked `review` object, include these top-level fields in the private JSON approval:

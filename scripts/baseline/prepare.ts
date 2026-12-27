@@ -35,6 +35,15 @@ export function buildInput(path: string) {
     path === 'tests/integration/migrations/002-customer.sql'
   );
 }
+
+/** Paths that must be reviewed as instruction material even without a private coverage label. */
+export function knownPromptPath(path: string) {
+  return (
+    /^agent\/.*\.md$/i.test(path) ||
+    /template/i.test(path) ||
+    /(^|\/)(agents?|instructions?|skills?)(\.|$)/i.test(path.split('/').at(-1) ?? '')
+  );
+}
 // This exact hidden path is a required public control, never an application root.
 export const dependabotControl = '.github/dependabot.yml';
 export const setupInputs = Object.freeze([

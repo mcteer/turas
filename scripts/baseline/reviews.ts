@@ -3,7 +3,7 @@ import { type NativeSummary, type SummaryPins, verifySummary } from './ci-summar
 import type { Exit } from './command.ts';
 import { digest, fingerprint, sameFingerprint } from './evidence.ts';
 import { relativePath, revisionPattern } from './ledger.ts';
-import { buildInput } from './prepare.ts';
+import { buildInput, knownPromptPath } from './prepare.ts';
 
 // The trusted runner authenticates the issuers and the complete inventory BEFORE
 // reducing it to an offline build. No file inside the candidate supplies trust.
@@ -57,14 +57,7 @@ function prompts(inventory: Inventory, coverage: Coverage, tracked: boolean) {
     previous = path;
     // A known instruction path cannot be downgraded by a metadata label. For
     // embedded prompts the independent full-source classification is mandatory.
-    if (
-      decision[1] ||
-      kind === 'instruction' ||
-      (path.startsWith('agent/') && path.endsWith('.md')) ||
-      /(?:^|\/)(?:(?:agents|instructions?|skills?)\.md|templates?\/|[^/]*template[^/]*$)/i.test(
-        path,
-      )
-    )
+    if (decision[1] || kind === 'instruction' || knownPromptPath(path))
       instructions.push([path, sha]);
   }
   return hash(instructions);

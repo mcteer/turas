@@ -6,12 +6,14 @@ candidate is read as data; none of its scripts execute in this process.
 
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import stat
 import subprocess
+import tarfile
 
 from run import IMAGE, archive
 
@@ -94,7 +96,7 @@ def exact_input(repo, revision, package):
     return sha(json.dumps(sorted(entries), separators=(',', ':')).encode())
 
 
-def private_record(path):
+def private_record(path, limit=4096):
     if path.is_symlink() or path.resolve() != path.absolute():
         raise ValueError('linked private record')
     parent = path.parent.stat()
@@ -103,7 +105,7 @@ def private_record(path):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
         st = os.fstat(f.fileno())
         if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or
-                stat.S_IMODE(st.st_mode) != 0o400 or st.st_nlink != 1 or st.st_size > 4096):
+                stat.S_IMODE(st.st_mode) != 0o400 or st.st_nlink != 1 or st.st_size > limit):
             raise ValueError('invalid private record')
         return json.load(f)
 
@@ -121,8 +123,27 @@ def verify(repo, revision, package, tools, preflight):
     required = {'input', 'storage', 'image', 'archive', 'supervisor'}
     if set(actual) != required or not re.fullmatch('[0-9a-f]{64}', actual['storage']):
         raise ValueError('invalid preflight schema')
+    staged = archive(package, tools)
+    with tarfile.open(fileobj=io.BytesIO(staged)) as tar:
+        seen = set()
+        for member in tar:
+            if not member.name.startswith('app/') or member.name.startswith('app/node_modules/'):
+                continue
+            name = member.name[4:]
+            if name in seen or not source(name) or not member.isfile() or \
+                    tar.extractfile(member).read() != checked_file(package / name):
+                raise ValueError('staged application differs from Git package')
+            seen.add(name)
+    expected_paths = {name for name in CONFIG if (package / name).exists()}
+    for root in ('src', 'scripts', 'tests', 'agent'):
+        directory = package / root
+        if directory.exists():
+            expected_paths.update(path.relative_to(package).as_posix()
+                                  for path in directory.rglob('*') if path.is_file())
+    if seen != expected_paths:
+        raise ValueError('staged application inventory drift')
     checks = {'input': expected, 'image': IMAGE,
-              'archive': sha(archive(package, tools)),
+              'archive': sha(staged),
               'supervisor': sha(checked_file(runner) + checked_file(bootstrap))}
     if any(actual[key] != value for key, value in checks.items()):
         raise ValueError('preflight differs from independently checked inputs')

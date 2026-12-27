@@ -377,7 +377,9 @@ export type ReadResult =
   | typeof unavailable
   | { status: 'general' | 'needs_detail' }
   | { status: 'complete'; items: Account[] };
-/** Keep session issuance on the server. Only deliver and an opaque handle reach adapters. */
+/** Keep session issuance on the server. Only deliver and an opaque handle reach adapters.
+ * afterFetch is a pre-handoff test barrier, not an audit or delivery callback:
+ * it may run even when the final authority check denies the response. */
 export function accountService(store: AccountStore) {
   const registry = sessions();
   return {

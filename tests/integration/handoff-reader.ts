@@ -216,9 +216,17 @@ async function listen(run: Run, respond: (request: string) => Promise<string>) {
     Math.min(60000, run.expires - Date.now()),
   );
   try {
-    server.listen(socketPath);
-    await once(server, 'listening', { signal: abort.signal });
-    fs.chmodSync(socketPath, 0o660);
+    // Create the socket with its final mode. chmod(path) could follow a
+    // replacement entry in the group-writable channel directory.
+    const priorUmask = process.umask(0o117);
+    try {
+      server.listen(socketPath);
+      await once(server, 'listening', { signal: abort.signal });
+    } finally {
+      process.umask(priorUmask);
+    }
+    const entry = fs.lstatSync(socketPath);
+    ensure(entry.isSocket() && (entry.mode & 0o777) === 0o660);
     console.log('READY');
     const [peer] = await once(server, 'connection', { signal: abort.signal });
     socket = peer as Socket;
