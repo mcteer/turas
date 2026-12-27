@@ -63,6 +63,7 @@ timeout(){
     '.tools/bin/node .tools/bin/npm --version') echo 11.21.3 ;;
     '.tools/bin/node .tools/bin/npm ci '*) mkdir -p .cache-npm node_modules; touch .cache-npm/frozen ;;
     '.tools/bin/node node_modules/turbo/bin/turbo --version') echo 2.11.17 ;;
+    '.tools/bin/node -e '*) printf 'synthetic-nonce\n' > .tools/ci-scan-nonce ;;
     *) return 99 ;;
   esac
 }
@@ -100,6 +101,7 @@ test('Amazon Linux retains a frozen npm cache and checked local Turbo without in
   assert.equal(f.run(), 0);
   assert.equal(readFileSync(f.file('.cache-npm/reusable'), 'utf8'), 'warm');
   assert.ok(existsSync(f.file('node_modules')) && existsSync(f.file('.cache-npm/frozen')));
+  assert.ok(existsSync(f.file('.tools/ci-scan-nonce')));
   assert.match(
     f.calls(),
     /e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 \.tools\/node.tar.xz/,
@@ -236,10 +238,11 @@ test('native WebKit requires ordered checks and the automatic Preview', () => {
   }
   assert.deepEqual(load('turbo.json'), {
     $schema: './node_modules/turbo/schema.json',
+    globalDependencies: ['.tools/ci-scan-nonce'],
     tasks: {
       deployment: {},
       'ci:deepsec': {
-        cache: false,
+        cache: true,
         dependsOn: ['ci:checks'],
         tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'],
         env: ['AI_GATEWAY_API_KEY'],

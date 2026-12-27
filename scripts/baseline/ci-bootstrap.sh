@@ -49,3 +49,7 @@ timeout -k 5 180 "${clean[@]}" "$node" .tools/bin/npm ci --cache .cache-npm \
 echo '4b8e2e368429c536cf6f709e1a05ea83e5d8323994c7681a93dde55a3a89655c  node_modules/@turbo/linux-64/bin/turbo' | sha256sum -c -
 version=$(timeout -k 5 10 "${clean[@]}" "$node" node_modules/turbo/bin/turbo --version)
 [[ $version == 2.11.17 ]] || exit 2
+# The same bootstrap snapshot is shared by native tasks in this attempt. Its
+# random input lets Turbo reuse one successful scan in dependent tasks, while
+# a rerun of the same commit must perform a new scan.
+timeout -k 5 10 "${clean[@]}" "$node" -e "require('node:fs').writeFileSync('.tools/ci-scan-nonce', require('node:crypto').randomBytes(32).toString('hex')+'\\n', {mode:0o600})"

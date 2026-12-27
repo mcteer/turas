@@ -1,12 +1,13 @@
 {
   "$schema": "./node_modules/turbo/schema.json",
+  "globalDependencies": [".tools/ci-scan-nonce"],
   "tasks": {
     "ci:checks": {
       "cache": false,
       "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"]
     },
     "ci:deepsec": {
-      "cache": false,
+      "cache": true,
       "dependsOn": ["ci:checks"],
       "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"],
       "env": ["AI_GATEWAY_API_KEY"]
