@@ -544,7 +544,7 @@ function coverageFixture() {
     'tests/unit/sources.test.ts': 1,
     'tests/unit/web-boundary.test.ts': 2,
   });
-  const counts = { tests: 294, passed: 294, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
+  const counts = { tests: 295, passed: 295, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
   return { counts, passed };
 }
 
