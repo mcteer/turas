@@ -1155,7 +1155,9 @@ export async function readPosture(
   if (
     subjects.length !== targets.length ||
     !targets.every(validId) ||
-    !subjects.every((s) => identity.customers.includes(s.customerId))
+    !subjects.every((s) =>
+      identity.customers.some((customer) => customer.toLowerCase() === s.customerId.toLowerCase()),
+    )
   )
     return denied;
   const asOf = mode === 'current' ? null : mode.asOf;

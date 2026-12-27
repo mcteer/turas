@@ -1131,6 +1131,52 @@ for (const audience of ['delivery', 'internal'] as const)
     assert.deepEqual(result.items[0].subject, first);
   });
 
+test('posture keeps customer UUID scope across letter case', async () => {
+  const customerId = 'abcdefab-1111-4111-8111-000000000001';
+  const requested = { ...first, customerId: customerId.toUpperCase() };
+  const identity = {
+    workspace: randomUUID(),
+    principal: randomUUID(),
+    actor: randomUUID(),
+    access: 1,
+    policy: 1,
+    destination: 'profile' as const,
+    allowedAudience: 'delivery' as const,
+    customers: [customerId],
+  };
+  const result = await readPosture(
+    { ...request, subjects: [requested] },
+    identity,
+    {
+      async locked(i, customer, audience, work) {
+        return work({
+          binding: {
+            ...i,
+            customer,
+            audience,
+            active: true,
+            role: 'User',
+            generation: 1,
+            assignment: null,
+            revision: null,
+            purpose: 'delivery',
+            from: 0,
+            until: null,
+          },
+          expiry: null,
+          load: async () => null,
+        });
+      },
+    },
+    async () => {
+      throw Error('no internal read');
+    },
+    [first.scope.id],
+  );
+  assert.equal(result.status, 'partial');
+  assert.deepEqual(result.coverage, { total: 1, complete: 0 });
+});
+
 test('DATA05 proposals authorize before opening a writer and do not disclose a storage error', async () => {
   const { propose } = fallbackRequests();
   const a = {
