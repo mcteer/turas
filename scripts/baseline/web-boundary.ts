@@ -9,6 +9,17 @@ export function verifyWeb(root: string) {
   const fail = () => {
     throw Error('unexpected entry or runtime dependency in baseline web graph');
   };
+  // Next can load these from the project root without an import from app/.
+  // The source inventory also rejects them, but this guard must stand alone.
+  if (
+    readdirSync(root).some(
+      (name) =>
+        ['app', 'pages', 'public'].includes(name) ||
+        (name.startsWith('next.config.') && name !== 'next.config.ts') ||
+        /^(?:middleware|proxy|instrumentation(?:-client)?)\./.test(name),
+    )
+  )
+    fail();
   // Eve discovers the package root. A nested package changes discovery and
   // resolution independently of the inspected Next entry points.
   if (readdirSync(root).includes('agent')) {

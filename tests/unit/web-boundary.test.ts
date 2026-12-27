@@ -34,6 +34,22 @@ test('empty App Router accepts only reviewed web entry points and type dependenc
     assert.throws(() => verifyWeb(root));
     rmSync(path, { recursive: true });
   }
+  for (const alternate of [
+    'app',
+    'pages',
+    'public',
+    'middleware.ts',
+    'proxy.ts',
+    'instrumentation.ts',
+    'instrumentation-client.ts',
+    'next.config.mjs',
+  ]) {
+    const path = join(root, alternate);
+    if (['app', 'pages', 'public'].includes(alternate)) mkdirSync(path);
+    else writeFileSync(path, 'export default {}');
+    assert.throws(() => verifyWeb(root));
+    rmSync(path, { recursive: true });
+  }
   for (const source of [
     `import '../server/helper.ts'`,
     `export * from '../server/data.ts'`,
