@@ -40,6 +40,18 @@ const exitLabel = (status: number | null) =>
   Number.isSafeInteger(status) && status !== null && status >= 0 && status <= 255
     ? String(status)
     : 'none';
+/** Classify private child diagnostics without relaying any of their text. */
+export function cliFailureCategory(stderr: unknown) {
+  if (typeof stderr !== 'string') return 'unknown';
+  if (/429|rate.?limit/i.test(stderr)) return 'rate-limit';
+  if (/quota|credits|billing/i.test(stderr)) return 'quota';
+  if (/401|403|unauthorized|forbidden|invalid.{0,20}key/i.test(stderr)) return 'credential';
+  if (/model.{0,40}(?:not found|unavailable|unsupported)|unsupported.{0,40}model/i.test(stderr))
+    return 'model';
+  if (/timeout|timed out|ETIMEDOUT/i.test(stderr)) return 'timeout';
+  if (/ECONN|ENOTFOUND|fetch failed|network/i.test(stderr)) return 'network';
+  return 'unknown';
+}
 
 export type DeepsecNative = {
   code: number | null;
@@ -197,7 +209,8 @@ function launchCli(paths: string[]): DeepsecLaunch {
         env,
         timeout: processTimeoutMs,
         killSignal: 'SIGKILL',
-        stdio: ['ignore', 'ignore', 'ignore'],
+        stdio: ['ignore', 'ignore', 'pipe'],
+        maxBuffer: 262_144,
       },
     );
     // The scanner writes a summary only when it has findings.
@@ -208,7 +221,7 @@ function launchCli(paths: string[]): DeepsecLaunch {
         code: null,
         comment: timedOut(result.error)
           ? 'scanner timed out'
-          : `scanner unavailable (exit ${exitLabel(result.status)}, report ${existsSync(comment) ? 'yes' : 'no'})`,
+          : `scanner unavailable (exit ${exitLabel(result.status)}, report ${existsSync(comment) ? 'yes' : 'no'}, cause ${cliFailureCategory(result.stderr)})`,
       };
     const revalidated = spawnSync(
       process.execPath,
@@ -230,7 +243,8 @@ function launchCli(paths: string[]): DeepsecLaunch {
         encoding: 'utf8',
         timeout: revalidateTimeoutMs,
         killSignal: 'SIGKILL',
-        stdio: ['ignore', 'ignore', 'ignore'],
+        stdio: ['ignore', 'ignore', 'pipe'],
+        maxBuffer: 262_144,
       },
     );
     if (revalidated.status !== 0)
@@ -238,7 +252,7 @@ function launchCli(paths: string[]): DeepsecLaunch {
         code: null,
         comment: timedOut(revalidated.error)
           ? 'revalidation timed out'
-          : `revalidation unavailable (exit ${exitLabel(revalidated.status)})`,
+          : `revalidation unavailable (exit ${exitLabel(revalidated.status)}, cause ${cliFailureCategory(revalidated.stderr)})`,
       };
     const reported = spawnSync(process.execPath, [cli, 'report', '--project-id', deepsecProject], {
       cwd: process.cwd(),

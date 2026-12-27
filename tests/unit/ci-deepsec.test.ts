@@ -1,12 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  cliFailureCategory,
   type DeepsecLaunch,
   deepsecProject,
   deepsecScan,
   nativeDeepsecLine,
   revalidatedSummary,
 } from '../../scripts/baseline/ci-deepsec.ts';
+
+test('child failure classification never relays private diagnostics', () => {
+  for (const [sample, expected] of [
+    ['secret abc 429 rate limit', 'rate-limit'],
+    ['secret abc quota exceeded', 'quota'],
+    ['secret abc 401 unauthorized', 'credential'],
+    ['secret abc model unavailable', 'model'],
+    ['secret abc ETIMEDOUT', 'timeout'],
+    ['secret abc fetch failed', 'network'],
+    ['secret abc unexpected failure', 'unknown'],
+  ]) {
+    const category = cliFailureCategory(sample);
+    assert.equal(category, expected);
+    assert.ok(!category.includes('secret'));
+  }
+});
 
 const digest = (n: number) => `${n}`.padStart(64, '0');
 const files: [string, string][] = [
