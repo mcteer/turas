@@ -420,6 +420,29 @@ test('unregistered, wrong issuer, drift, unsafe response or supplier failure can
   }
 });
 
+test('missing admission fails before the native setup and WebKit time reserve', async (t) => {
+  const s = setup(t);
+  const route = { ref: s.scope.ref, object: { type: 'commit', sha: s.scope.head } };
+  const waits: number[] = [];
+  const events: string[] = [];
+  await assert.rejects(
+    gateBrowser(s.scope.projection, s.scope.origin, {
+      signal: s.controller.signal,
+      emit: (line) => events.push(line),
+      pause: async (ms) => {
+        waits.push(ms);
+      },
+      launch: async () => assert.fail('unexpected launch'),
+      get: async (path) => (path === '/git/matching-refs/heads/ci/managed/' ? [route] : []),
+    }),
+    /controller unavailable/,
+  );
+  assert.equal(events.length, 1);
+  assert.equal(waits.length, 53);
+  // No real sleeps: each requested delay is relative to the same start time.
+  assert.ok(Math.max(...waits) <= 480_000);
+});
+
 test('the native gate consumes the bound status, not a claim of completed WebKit work', async (t) => {
   const s = setup(t);
   const events: string[] = [];

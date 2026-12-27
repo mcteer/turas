@@ -6,6 +6,10 @@ import { inventoryForCi } from './ci-setup.ts';
 import { previewOrigin, testPreview } from './ci-webkit.ts';
 import { fingerprint } from './evidence.ts';
 
+// The native command is terminated after 900s. Bound admission (including
+// network delays) to 510s, leaving 240s for setup and 150s for startup and WebKit.
+const pollWindow = 480_000;
+const admissionTimeout = pollWindow + 30_000;
 const api = 'https://api.github.com/repos/mcteer/turas';
 const prefix = 'refs/heads/ci/managed/';
 const states = ['success', 'failure', 'error'] as const;
@@ -99,11 +103,12 @@ export async function gateBrowser(projection: string, origin: string, p: Port) {
   p.signal.throwIfAborted();
   p.emit(`TURAS_WEBKIT_REQUEST_V1 ${challenge} ${projection}`);
   // Reserve two reads for discovery/readback and four for rate-limit retries.
-  // Space complete rounds over 30m20s, accounting for time spent reading both lanes.
+  // Space complete rounds over the polling window, accounting for time spent reading both lanes.
   const rounds = 54 / routes.length;
   const started = performance.now();
   for (let i = 0; i < rounds; i++) {
-    if (i) await p.pause(Math.max(0, started + (i * 1_820_000) / (rounds - 1) - performance.now()));
+    if (i)
+      await p.pause(Math.max(0, started + (i * pollWindow) / (rounds - 1) - performance.now()));
     let result: { target: ReturnType<typeof route>; digest: string; exit: number } | undefined;
     for (const target of routes) {
       p.signal.throwIfAborted();
@@ -173,7 +178,7 @@ export function publicReader(
 // Use the provider's immutable deployment mapping, never a caller URL, alias or
 // local web server. Installation and WebKit are both downstream of admission.
 if (import.meta.main) {
-  const signal = AbortSignal.timeout(1_860_000);
+  const signal = AbortSignal.timeout(admissionTimeout);
   let stage = 'admission';
   try {
     assert.equal(process.versions.node, '24.24.0');
@@ -196,7 +201,6 @@ if (import.meta.main) {
           killSignal: 'SIGKILL',
         });
         assert.equal(setup.status, 0);
-        signal.throwIfAborted();
         stage = 'WebKit';
         await testPreview(origin);
         console.log('TURAS_WEBKIT_V1 passed');
