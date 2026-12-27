@@ -260,7 +260,7 @@ export function permitted(i: Identity, q: AccountRequest, b: AccountAccess, now:
     b.destination === i.destination &&
     i.destination === q.destination &&
     validId(b.customer) &&
-    i.customers.includes(b.customer) &&
+    i.customers.some((customer) => customer.toLowerCase() === b.customer.toLowerCase()) &&
     Number.isSafeInteger(b.generation) &&
     b.generation > 0 &&
     Number.isFinite(now) &&
@@ -360,11 +360,15 @@ function sessions() {
 function selection(i: Identity, q: AccountRequest, s: Snapshot) {
   const now = s.now();
   const rows = s.bindings.filter((b) => permitted(i, q, b, now));
-  if (!rows.length || new Set(rows.map((b) => b.customer)).size !== rows.length) return unavailable;
+  if (!rows.length || new Set(rows.map((b) => b.customer.toLowerCase())).size !== rows.length)
+    return unavailable;
   if (!q.ids && rows.length > 1)
     return { status: 'needs_detail', bindings: structuredClone(rows) } as const;
-  const ids = q.ids ?? [rows[0].customer];
-  if (ids.length !== rows.length || !ids.every((id) => rows.some((b) => b.customer === id)))
+  const ids = q.ids ?? [rows[0].customer.toLowerCase()];
+  if (
+    ids.length !== rows.length ||
+    !ids.every((id) => rows.some((b) => b.customer.toLowerCase() === id))
+  )
     return unavailable;
   return { status: 'authorized', ids, bindings: structuredClone(rows) } as const;
 }

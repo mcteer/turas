@@ -7,7 +7,7 @@ export function settings(operation: 'idle' | 'storage' = 'idle', storageGrant?: 
     typeof storageGrant !== 'object' ||
     !('run' in storageGrant) ||
     typeof storageGrant.run !== 'string' ||
-    !/^[-a-z0-9]{1,64}$/.test(storageGrant.run) ||
+    !/^[a-z0-9][-a-z0-9]{0,63}$/.test(storageGrant.run) ||
     !('expires' in storageGrant) ||
     typeof storageGrant.expires !== 'number' ||
     !Number.isSafeInteger(storageGrant.expires) ||

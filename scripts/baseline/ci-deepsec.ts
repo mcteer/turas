@@ -102,6 +102,10 @@ function launchCli(paths: string[], comment: string): DeepsecLaunch {
         keyVariable,
         '--thinking-level',
         'medium',
+        // The first 102-file hosted scan used 886 seconds of a 900-second task.
+        // Parallel batches retain the same file partition and review depth.
+        '--concurrency',
+        '4',
         '--no-ignore',
         '--files-from',
         list,

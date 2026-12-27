@@ -20,6 +20,7 @@ test('offline operation ignores protected settings; missing and malformed settin
     );
   }
   assert.equal(settings('idle', 'private-marker').operation, 'idle');
+  assert.throws(() => settings('storage', { run: '-option', expires: Date.now() + 60_000 }));
 });
 test('only reviewed clean trees under pinned isolation are admitted once', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'clean-'));

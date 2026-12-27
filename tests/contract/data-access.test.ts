@@ -921,6 +921,16 @@ test('account projections apply the server role and requested audience, never ra
   assert.equal(f.payloads(), 1);
 });
 
+test('customer UUID selection accepts canonical case without widening scope', async () => {
+  const f = accountFixture();
+  f.authority.customer = alder.toUpperCase();
+  assert.deepEqual(await f.service.read(f.session, { ...request, ids: [alder.toUpperCase()] }), {
+    status: 'complete',
+    items: [delivery],
+  });
+  assert.equal(f.payloads(), 1);
+});
+
 test('adapter bindings cannot expand the trusted audience or customer list', async () => {
   const user = accountFixture({ role: 'User' });
   // The adapter offers exactly what was requested, but the issued scope is delivery only.
