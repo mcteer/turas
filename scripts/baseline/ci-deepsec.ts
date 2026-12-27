@@ -21,8 +21,8 @@ export const deepsecModel = 'zai/glm-5.2';
 const gateway = 'https://ai-gateway.vercel.sh/v1';
 const keyVariable = 'AI_GATEWAY_API_KEY';
 const maxCommentBytes = 65_536;
-const processTimeoutMs = 660_000;
-const revalidateTimeoutMs = 150_000;
+const processTimeoutMs = 600_000;
+const revalidateTimeoutMs = 220_000;
 // Control characters and absolute local paths must never reach the repair
 // notification, even though DeepSec's own summary is already redacted.
 function hasControlChars(text: string) {
@@ -168,10 +168,6 @@ function launchCli(paths: string[]): DeepsecLaunch {
       gateway,
       '--ai-api-key-env',
       keyVariable,
-      '--thinking-level',
-      'medium',
-      '--concurrency',
-      '8',
     ];
     const result = spawnSync(
       process.execPath,
@@ -179,6 +175,10 @@ function launchCli(paths: string[]): DeepsecLaunch {
         cli,
         'process',
         ...modelOptions,
+        '--thinking-level',
+        'medium',
+        '--concurrency',
+        '8',
         // The scanner runs the same 102-file partition in parallel batches.
         // Leave time for revalidation inside Vercel's 900-second task window.
         '--no-ignore',
@@ -206,7 +206,18 @@ function launchCli(paths: string[]): DeepsecLaunch {
       };
     const revalidated = spawnSync(
       process.execPath,
-      [cli, 'revalidate', ...modelOptions, '--manifest', manifest],
+      [
+        cli,
+        'revalidate',
+        ...modelOptions,
+        // Recheck candidate findings with more reasoning before failing the gate.
+        '--thinking-level',
+        'high',
+        '--concurrency',
+        '8',
+        '--manifest',
+        manifest,
+      ],
       {
         cwd: process.cwd(),
         env,
