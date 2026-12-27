@@ -990,6 +990,16 @@ test('explicit mixed groups, absent IDs, forged sessions and destination changes
   assert.equal(f.payloads(), 0);
 });
 
+test('a name request cannot return a different permitted customer', async () => {
+  const f = accountFixture();
+  const { ids: _ids, ...named } = request;
+  assert.deepEqual(await f.service.read(f.session, { ...named, name: 'Birch' }), unavailable);
+  assert.deepEqual(await f.service.read(f.session, { ...named, name: ' alder ' }), {
+    status: 'complete',
+    items: [delivery],
+  });
+});
+
 test('only ambiguity among permitted names can trigger a distinguishing question', async () => {
   const f = accountFixture();
   const service = accountService({

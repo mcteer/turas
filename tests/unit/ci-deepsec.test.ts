@@ -60,6 +60,7 @@ for (const comment of [
   '/Users/dev/secret/report.md',
   'found at /vercel/jobs/repo/file.ts',
   'found at /workspace/repo/file.ts',
+  'files-from:/tmp/deepsec/files.txt',
   'ok\u0000',
   'tab\u0007char',
 ]) {

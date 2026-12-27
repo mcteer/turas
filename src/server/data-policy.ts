@@ -412,6 +412,8 @@ export function accountService(store: AccountStore) {
           const row = rows.find((r) => r.id === id);
           if (!row || typeof row.name !== 'string' || typeof row.delivery !== 'string')
             return unavailable;
+          if (query.name && row.name.trim().toLowerCase() !== query.name.trim().toLowerCase())
+            return unavailable;
           const item: Account = { id, name: row.name, delivery: row.delivery };
           if (query.audience === 'internal') {
             if (typeof row.internal !== 'string') return unavailable;
