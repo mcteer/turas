@@ -17,9 +17,7 @@ import { fingerprint } from './evidence.ts';
 // therefore exact and never depends on a hidden filter.
 export const deepsecProject = 'turas';
 export const deepsecAgent = 'pi';
-// Full-projection diagnostics on the same package found a real CI trust defect
-// with this model while the prior GLM route returned inconsistent revalidation.
-export const deepsecModel = 'openai/gpt-5.5';
+export const deepsecModel = 'zai/glm-5.2';
 const gateway = 'https://ai-gateway.vercel.sh/v1';
 const keyVariable = 'AI_GATEWAY_API_KEY';
 const maxCommentBytes = 65_536;
