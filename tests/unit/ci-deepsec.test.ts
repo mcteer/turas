@@ -5,6 +5,7 @@ import {
   deepsecProject,
   deepsecScan,
   nativeDeepsecLine,
+  revalidatedSummary,
 } from '../../scripts/baseline/ci-deepsec.ts';
 
 const digest = (n: number) => `${n}`.padStart(64, '0');
@@ -38,6 +39,22 @@ test('a finding fails the gate', () => {
   const scan = run({ code: 1, comment: 'one finding' });
   assert.equal(scan.code, 1);
   assert.equal(scan.comment, 'one finding');
+});
+
+test('revalidation clears only explicit resolved verdicts', () => {
+  const filePath = files[0][0];
+  const report = (verdict: string | undefined) => ({
+    projectId: deepsecProject,
+    files: [{ filePath, findings: [{ revalidation: verdict ? { verdict } : undefined }] }],
+  });
+  for (const verdict of ['false-positive', 'fixed', 'duplicate'])
+    assert.equal(revalidatedSummary(report(verdict), [filePath]).code, 0);
+  for (const verdict of ['true-positive', 'uncertain', 'accepted-risk'])
+    assert.equal(revalidatedSummary(report(verdict), [filePath]).code, 1);
+  for (const verdict of [undefined, 'unknown'])
+    assert.equal(revalidatedSummary(report(verdict), [filePath]).code, null);
+  assert.equal(revalidatedSummary(report('false-positive'), ['another/file.ts']).code, null);
+  assert.equal(revalidatedSummary({ projectId: deepsecProject, files: [] }, [filePath]).code, null);
 });
 
 // Any other exit is an error or an unobserved run: never a pass.

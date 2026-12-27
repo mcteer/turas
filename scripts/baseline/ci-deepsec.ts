@@ -21,7 +21,8 @@ export const deepsecModel = 'zai/glm-5.2';
 const gateway = 'https://ai-gateway.vercel.sh/v1';
 const keyVariable = 'AI_GATEWAY_API_KEY';
 const maxCommentBytes = 65_536;
-const maxTimeoutMs = 1_800_000;
+const processTimeoutMs = 600_000;
+const revalidateTimeoutMs = 240_000;
 // Control characters and absolute local paths must never reach the repair
 // notification, even though DeepSec's own summary is already redacted.
 function hasControlChars(text: string) {
@@ -45,15 +46,67 @@ export type DeepsecNative = {
 
 export type DeepsecLaunch = { code: number | null; comment: string };
 
+/** Reduce DeepSec's own revalidation report. Unknown verdicts stay unavailable. */
+export function revalidatedSummary(report: unknown, paths: string[]): DeepsecLaunch {
+  if (
+    !report ||
+    typeof report !== 'object' ||
+    !('projectId' in report) ||
+    report.projectId !== deepsecProject ||
+    !('files' in report) ||
+    !Array.isArray(report.files)
+  )
+    return { code: null, comment: 'revalidation unavailable' };
+  const allowed = new Set(paths);
+  const outstanding: string[] = [];
+  let count = 0;
+  for (const file of report.files) {
+    if (
+      !file ||
+      typeof file !== 'object' ||
+      typeof file.filePath !== 'string' ||
+      !allowed.has(file.filePath) ||
+      !Array.isArray(file.findings)
+    )
+      return { code: null, comment: 'revalidation unavailable' };
+    for (const finding of file.findings) {
+      const verdict = finding?.revalidation?.verdict;
+      if (
+        typeof verdict !== 'string' ||
+        ![
+          'true-positive',
+          'false-positive',
+          'fixed',
+          'duplicate',
+          'uncertain',
+          'accepted-risk',
+        ].includes(verdict)
+      )
+        return { code: null, comment: 'revalidation unavailable' };
+      count += 1;
+      if (!['false-positive', 'fixed', 'duplicate'].includes(verdict))
+        outstanding.push(file.filePath);
+    }
+  }
+  if (count === 0) return { code: null, comment: 'revalidation unavailable' };
+  const names = [...new Set(outstanding)].toSorted();
+  return names.length
+    ? {
+        code: 1,
+        comment: `${outstanding.length} unresolved DeepSec findings in ${names.join(', ')}`,
+      }
+    : { code: 0, comment: `${count} DeepSec findings cleared by revalidation` };
+}
+
 /** Run the pinned scanner over the projection and reduce it to a bounded verdict. */
 export function deepsecScan(
   files: [string, string][],
-  launch: (paths: string[], comment: string) => DeepsecLaunch,
+  launch: (paths: string[]) => DeepsecLaunch,
 ): DeepsecNative {
   assert.ok(files.length > 0 && files.every(([, digest]) => fingerprint(digest)));
   assert.equal(new Set(files.map(([path]) => path)).size, files.length);
   const paths = files.map(([path]) => path);
-  const { code, comment } = launch(paths, join(tmpdir(), 'turas-deepsec-comment.md'));
+  const { code, comment } = launch(paths);
   // Exit 0 is clean, 1 is a finding; anything else is an unobserved run.
   assert.ok(code === 0 || code === 1, `deepsec exit ${String(code)}`);
   assert.ok(typeof comment === 'string' && !hasControlChars(comment) && !absolute.test(comment));
@@ -76,37 +129,46 @@ export function nativeDeepsecLine(scan: DeepsecNative) {
   return line;
 }
 
-function launchCli(paths: string[], comment: string): DeepsecLaunch {
+function launchCli(paths: string[]): DeepsecLaunch {
   // The scanner reads the key itself; the task never sees or relays its value.
   const key = process.env[keyVariable];
   assert.ok(typeof key === 'string' && key.length > 0);
   const directory = mkdtempSync(join(tmpdir(), 'turas-deepsec-'));
   const list = join(directory, 'files.txt');
+  const manifest = join(directory, 'manifest.json');
+  const comment = join(directory, 'comment.md');
+  const data = join(directory, 'data');
   writeFileSync(list, `${paths.join('\n')}\n`, { mode: 0o600 });
+  writeFileSync(manifest, JSON.stringify(paths), { mode: 0o600 });
   try {
+    const env = { ...process.env, DEEPSEC_DATA_ROOT: data };
+    const cli = 'node_modules/deepsec/dist/cli.mjs';
+    const modelOptions = [
+      '--project-id',
+      deepsecProject,
+      '--agent',
+      deepsecAgent,
+      '--model',
+      deepsecModel,
+      '--ai-provider',
+      'openai',
+      '--ai-base-url',
+      gateway,
+      '--ai-api-key-env',
+      keyVariable,
+      '--thinking-level',
+      'medium',
+      '--concurrency',
+      '4',
+    ];
     const result = spawnSync(
       process.execPath,
       [
-        'node_modules/deepsec/dist/cli.mjs',
+        cli,
         'process',
-        '--project-id',
-        deepsecProject,
-        '--agent',
-        deepsecAgent,
-        '--model',
-        deepsecModel,
-        '--ai-provider',
-        'openai',
-        '--ai-base-url',
-        gateway,
-        '--ai-api-key-env',
-        keyVariable,
-        '--thinking-level',
-        'medium',
+        ...modelOptions,
         // The first 102-file hosted scan used 886 seconds of a 900-second task.
         // Parallel batches retain the same file partition and review depth.
-        '--concurrency',
-        '4',
         '--no-ignore',
         '--files-from',
         list,
@@ -116,14 +178,42 @@ function launchCli(paths: string[], comment: string): DeepsecLaunch {
       {
         cwd: process.cwd(),
         encoding: 'utf8',
-        timeout: maxTimeoutMs,
+        env,
+        timeout: processTimeoutMs,
         killSignal: 'SIGKILL',
         stdio: ['ignore', 'ignore', 'ignore'],
       },
     );
     // The scanner writes a summary only when it has findings.
-    const written = existsSync(comment) ? readFileSync(comment, 'utf8') : '';
-    return { code: result.status, comment: written.length > 0 ? written : 'no findings' };
+    if (result.status === 0) return { code: 0, comment: 'no findings' };
+    // An errored batch exits 1 before writing comment-out; never reclassify it.
+    if (result.status !== 1 || !existsSync(comment))
+      return { code: null, comment: 'scanner unavailable' };
+    const revalidated = spawnSync(
+      process.execPath,
+      [cli, 'revalidate', ...modelOptions, '--manifest', manifest],
+      {
+        cwd: process.cwd(),
+        env,
+        encoding: 'utf8',
+        timeout: revalidateTimeoutMs,
+        killSignal: 'SIGKILL',
+        stdio: ['ignore', 'ignore', 'ignore'],
+      },
+    );
+    if (revalidated.status !== 0) return { code: null, comment: 'revalidation unavailable' };
+    const reported = spawnSync(process.execPath, [cli, 'report', '--project-id', deepsecProject], {
+      cwd: process.cwd(),
+      env,
+      encoding: 'utf8',
+      timeout: 15_000,
+      killSignal: 'SIGKILL',
+      stdio: ['ignore', 'ignore', 'ignore'],
+    });
+    const path = join(data, deepsecProject, 'reports', 'report.json');
+    if (reported.status !== 0 || !existsSync(path))
+      return { code: null, comment: 'revalidation unavailable' };
+    return revalidatedSummary(JSON.parse(readFileSync(path, 'utf8')), paths);
   } catch {
     return { code: null, comment: 'scanner unavailable' };
   } finally {
