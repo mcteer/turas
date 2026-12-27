@@ -84,16 +84,26 @@ export function revalidatedSummary(report: unknown, paths: string[]): DeepsecLau
       )
         return { code: null, comment: 'revalidation unavailable' };
       count += 1;
-      if (!['false-positive', 'fixed', 'duplicate'].includes(verdict))
-        outstanding.push(file.filePath);
+      if (!['false-positive', 'fixed', 'duplicate'].includes(verdict)) {
+        const line =
+          Array.isArray(finding.lineNumbers) &&
+          Number.isSafeInteger(finding.lineNumbers[0]) &&
+          finding.lineNumbers[0] > 0
+            ? `:L${finding.lineNumbers[0]}`
+            : '';
+        const slug =
+          typeof finding.vulnSlug === 'string' && /^[a-z0-9-]{1,64}$/.test(finding.vulnSlug)
+            ? finding.vulnSlug
+            : 'unknown';
+        outstanding.push(`${file.filePath}${line} (${slug}, ${verdict})`);
+      }
     }
   }
   if (count === 0) return { code: null, comment: 'revalidation unavailable' };
-  const names = [...new Set(outstanding)].toSorted();
-  return names.length
+  return outstanding.length
     ? {
         code: 1,
-        comment: `${outstanding.length} unresolved DeepSec findings in ${names.join(', ')}`,
+        comment: `${outstanding.length} unresolved DeepSec findings: ${outstanding.join(', ')}`,
       }
     : { code: 0, comment: `${count} DeepSec findings cleared by revalidation` };
 }

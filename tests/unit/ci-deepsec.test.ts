@@ -45,12 +45,27 @@ test('revalidation clears only explicit resolved verdicts', () => {
   const filePath = files[0][0];
   const report = (verdict: string | undefined) => ({
     projectId: deepsecProject,
-    files: [{ filePath, findings: [{ revalidation: verdict ? { verdict } : undefined }] }],
+    files: [
+      {
+        filePath,
+        findings: [
+          {
+            revalidation: verdict ? { verdict } : undefined,
+            lineNumbers: [23],
+            vulnSlug: 'missing-auth',
+          },
+        ],
+      },
+    ],
   });
   for (const verdict of ['false-positive', 'fixed', 'duplicate'])
     assert.equal(revalidatedSummary(report(verdict), [filePath]).code, 0);
   for (const verdict of ['true-positive', 'uncertain', 'accepted-risk'])
     assert.equal(revalidatedSummary(report(verdict), [filePath]).code, 1);
+  assert.match(
+    revalidatedSummary(report('true-positive'), [filePath]).comment,
+    /src\/worker\/main\.ts:L23 \(missing-auth, true-positive\)/,
+  );
   for (const verdict of [undefined, 'unknown'])
     assert.equal(revalidatedSummary(report(verdict), [filePath]).code, null);
   assert.equal(revalidatedSummary(report('false-positive'), ['another/file.ts']).code, null);
