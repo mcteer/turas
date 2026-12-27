@@ -117,6 +117,78 @@ export function scanReportHasFindings(report: unknown, paths: string[]): boolean
   return hasFindings;
 }
 
+/** Recover only a well-formed strict subset; malformed or foreign reports fail closed. */
+export function partialScanReport(report: unknown, paths: string[]): boolean {
+  if (
+    !report ||
+    typeof report !== 'object' ||
+    !('projectId' in report) ||
+    report.projectId !== deepsecProject ||
+    !('files' in report) ||
+    !Array.isArray(report.files) ||
+    report.files.length >= paths.length
+  )
+    return false;
+  const allowed = new Set(paths);
+  const seen = new Set<string>();
+  for (const file of report.files) {
+    if (
+      !file ||
+      typeof file !== 'object' ||
+      typeof file.filePath !== 'string' ||
+      !allowed.has(file.filePath) ||
+      seen.has(file.filePath) ||
+      !Array.isArray(file.findings)
+    )
+      return false;
+    seen.add(file.filePath);
+  }
+  return true;
+}
+
+/** The resumed checkpoint may add results, never erase earlier findings. */
+export function retainedPartialFindings(before: unknown, after: unknown): boolean {
+  if (
+    !before ||
+    typeof before !== 'object' ||
+    !('files' in before) ||
+    !Array.isArray(before.files) ||
+    !after ||
+    typeof after !== 'object' ||
+    !('files' in after) ||
+    !Array.isArray(after.files)
+  )
+    return false;
+  for (const file of before.files) {
+    if (!file || typeof file !== 'object' || !Array.isArray(file.findings)) return false;
+    const next = after.files.find(
+      (item: unknown) =>
+        item && typeof item === 'object' && 'filePath' in item && item.filePath === file.filePath,
+    );
+    if (!next || !Array.isArray(next.findings)) return false;
+    for (const finding of file.findings) {
+      if (
+        !finding ||
+        typeof finding !== 'object' ||
+        typeof finding.findingId !== 'string' ||
+        !next.findings.some(
+          (item: unknown) =>
+            item &&
+            typeof item === 'object' &&
+            'findingId' in item &&
+            item.findingId === finding.findingId &&
+            'vulnSlug' in item &&
+            item.vulnSlug === finding.vulnSlug &&
+            'lineNumbers' in item &&
+            JSON.stringify(item.lineNumbers) === JSON.stringify(finding.lineNumbers),
+        )
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
 export type DeepsecNative = {
   code: number | null;
   projectId: string;
@@ -277,6 +349,7 @@ export function launchCli(
       });
     const started = Date.now();
     let result = runProcess(processTimeoutMs, 8, false);
+    const findingExit = result.status === 1 && existsSync(comment);
     const firstCategory = cliFailureCategory(`${result.stdout}\n${result.stderr}`);
     const recoveryMs = scannerRecoveryMs(
       result.status,
@@ -284,11 +357,13 @@ export function launchCli(
       firstCategory,
       Date.now() - started,
     );
+    let recovered = false;
     if (recoveryMs > 0) {
       // DeepSec keeps completed file checkpoints and retries errored/pending
       // files. Lower parallelism reduces another burst against the gateway.
       console.error(`DeepSec recovering incomplete scan (${firstCategory})`);
       result = runProcess(recoveryMs, 2, true);
+      recovered = true;
     }
     // Direct mode writes a summary for findings. Recovery mode does not, and
     // its zero exit describes only work done on that invocation.
@@ -299,20 +374,45 @@ export function launchCli(
           ? 'scanner timed out'
           : `scanner unavailable (exit ${exitLabel(result.status)}, report ${existsSync(comment) ? 'yes' : 'no'}, cause ${cliFailureCategory(`${result.stdout}\n${result.stderr}`)})`,
       };
-    const reported = spawnSync(process.execPath, [cli, 'report', '--project-id', deepsecProject], {
-      cwd: process.cwd(),
-      env,
-      encoding: 'utf8',
-      timeout: 15_000,
-      killSignal: 'SIGKILL',
-      stdio: ['ignore', 'ignore', 'ignore'],
-    });
+    const reportProject = () =>
+      spawnSync(process.execPath, [cli, 'report', '--project-id', deepsecProject], {
+        cwd: process.cwd(),
+        env,
+        encoding: 'utf8',
+        timeout: 15_000,
+        killSignal: 'SIGKILL',
+        stdio: ['ignore', 'ignore', 'ignore'],
+      });
     const path = join(data, deepsecProject, 'reports', 'report.json');
-    if (reported.status !== 0 || !existsSync(path))
+    if (reportProject().status !== 0 || !existsSync(path))
       return { code: null, comment: 'scanner report unavailable' };
-    const report = JSON.parse(readFileSync(path, 'utf8'));
-    const hasFindings = scanReportHasFindings(report, paths);
-    if (hasFindings === null || (result.status === 1 && !hasFindings))
+    let report = JSON.parse(readFileSync(path, 'utf8'));
+    let hasFindings = scanReportHasFindings(report, paths);
+    if (hasFindings === null && !recovered && partialScanReport(report, paths)) {
+      const firstReport = report;
+      const category = cliFailureCategory(`${result.stdout}\n${result.stderr}`);
+      const transient =
+        result.status === 0 ||
+        (result.status === 1 && ['batch-errors', 'network', 'rate-limit'].includes(category));
+      const elapsed = Date.now() - started;
+      const remaining = Math.min(maxRecoveryMs, processDeadlineMs - elapsed);
+      if (transient && remaining >= 45_000) {
+        // A zero exit can leave pending files in DeepSec's project checkpoint.
+        // Resume only those entries once, then re-read the entire project report.
+        console.error('DeepSec recovering incomplete report');
+        result = runProcess(remaining, 2, true);
+        recovered = true;
+        if (result.status !== 0 && result.status !== 1)
+          return { code: null, comment: 'scanner recovery unavailable' };
+        if (reportProject().status !== 0 || !existsSync(path))
+          return { code: null, comment: 'scanner report unavailable' };
+        report = JSON.parse(readFileSync(path, 'utf8'));
+        hasFindings = scanReportHasFindings(report, paths);
+        if (!retainedPartialFindings(firstReport, report))
+          return { code: null, comment: 'scanner report incomplete' };
+      }
+    }
+    if (hasFindings === null || ((result.status === 1 || findingExit) && !hasFindings))
       return { code: null, comment: 'scanner report incomplete' };
     if (!hasFindings) return { code: 0, comment: 'no findings' };
     const revalidateTimeoutMs = revalidationBudgetMs(Date.now() - started);
