@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { report } from './command.ts';
-import { fingerprint, type Observation, validate } from './evidence.ts';
+import { fingerprint, type Observation, sameFingerprint, validate } from './evidence.ts';
 import { ids, initial, type Row, validateRows, type Work } from './ledger.ts';
 
 const startup = ['install', 'lint', 'typecheck', 'test', 'build', 'smoke', 'worker', 'settings'];
@@ -326,7 +326,7 @@ export function verify(
     if (
       !review ||
       !approvedDigest ||
-      createHash('sha256').update(JSON.stringify(b)).digest('hex') !== approvedDigest
+      !sameFingerprint(createHash('sha256').update(JSON.stringify(b)).digest('hex'), approvedDigest)
     )
       return [...ids];
     return reconcile(b, storageDigest(storageManifest), review);

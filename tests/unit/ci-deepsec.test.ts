@@ -56,7 +56,13 @@ test('a duplicated path cannot inflate the partition', () => {
 });
 
 // Defense in depth: the host revalidates these, but the task must not emit them.
-for (const comment of ['/Users/dev/secret/report.md', 'ok\u0000', 'tab\u0007char']) {
+for (const comment of [
+  '/Users/dev/secret/report.md',
+  'found at /vercel/jobs/repo/file.ts',
+  'found at /workspace/repo/file.ts',
+  'ok\u0000',
+  'tab\u0007char',
+]) {
   test(`redacts ${JSON.stringify(comment)}`, () => {
     assert.throws(() => run({ code: 0, comment }));
   });

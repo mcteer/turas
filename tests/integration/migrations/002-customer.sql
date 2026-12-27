@@ -219,6 +219,9 @@ BEGIN
     UPDATE membership SET access_version=access_version+1 WHERE workspace_id=w AND id=member;
     RETURN next_id;
 END $$;
+-- Only the isolated rehearsal's fixture role can call this primitive directly
+-- to exercise lock and overlap behavior. Runtime service and consumer roles
+-- have no grant; production writes enter through apply_assignment.
 GRANT EXECUTE ON FUNCTION customer_data.change_assignment TO turas_fixture;
 
 -- The admitted backend supplies transaction-local opaque identity metadata. Lock

@@ -31,7 +31,8 @@ function hasControlChars(text: string) {
   }
   return false;
 }
-const absolute = /(^|[\s`"'(])\/(?:Users|home|root|var|tmp|etc|opt|private|proc|sys)\//;
+// Match a path shape rather than guessing which root a CI provider mounts.
+const absolute = /(^|[\s`"'(])\/(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+/;
 
 export type DeepsecNative = {
   code: number | null;

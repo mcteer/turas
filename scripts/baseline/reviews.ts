@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { type NativeSummary, type SummaryPins, verifySummary } from './ci-summary.ts';
 import type { Exit } from './command.ts';
-import { digest, fingerprint } from './evidence.ts';
+import { digest, fingerprint, sameFingerprint } from './evidence.ts';
 import { relativePath, revisionPattern } from './ledger.ts';
 import { buildInput } from './prepare.ts';
 
@@ -121,7 +121,7 @@ export function reviews(
       !Number.isSafeInteger(trust.validUntil) ||
       trust.validUntil <= now ||
       trust.policy !== 'baseline-v1' ||
-      trust.approvedDigest !== hash(bundle) ||
+      !sameFingerprint(trust.approvedDigest, hash(bundle)) ||
       trust.base !== hash(bundle.base) ||
       trust.candidate !== hash(bundle.candidate) ||
       trust.base === trust.candidate ||
@@ -282,7 +282,7 @@ function evaluateV2(value: unknown, authority: unknown, now: number, securityOnl
       !bindingKeys.every((k) => bundle[k] === approval[k]) ||
       bundle.input !== approval.input ||
       bundle.task !== 'ci:checks' ||
-      approval.approvedDigest !== hash(bundle)
+      !sameFingerprint(approval.approvedDigest, hash(bundle))
     )
       return 2;
 

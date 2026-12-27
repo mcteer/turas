@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { digest } from './evidence.ts';
+import { digest, sameFingerprint } from './evidence.ts';
 
 const required = [
   'package.json',
@@ -118,7 +118,7 @@ export function prepare(
   )
     throw Error('runner: require isolation, pinned tools and unused run ID');
   const value = inputs(root);
-  if (value !== review.digest) throw Error('reviewer: input drift');
+  if (!sameFingerprint(value, review.digest)) throw Error('reviewer: input drift');
   used.add(review.run);
   return value;
 }
@@ -128,7 +128,8 @@ export function prepare(
 export function assertPackage(expected: string, child: boolean) {
   if (realpathSync(join(import.meta.dirname, '../..')) !== realpathSync(process.cwd()))
     throw Error('storage launcher outside reviewed package');
-  if (digest(sourceEntries(process.cwd(), true)) !== expected) throw Error('unapproved package');
+  if (!sameFingerprint(digest(sourceEntries(process.cwd(), true)), expected))
+    throw Error('unapproved package');
   if (child) return;
   const launcher = process.env.npm_execpath;
   const pinned = realpathSync(join(dirname(process.execPath), 'npm'));
