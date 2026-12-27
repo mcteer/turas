@@ -36,6 +36,10 @@ function hasControlChars(text: string) {
 const absolute = /(^|[\s`"'(:=])\/(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+/;
 const timedOut = (error: Error | undefined) =>
   error && 'code' in error && error.code === 'ETIMEDOUT';
+const exitLabel = (status: number | null) =>
+  Number.isSafeInteger(status) && status !== null && status >= 0 && status <= 255
+    ? String(status)
+    : 'none';
 
 export type DeepsecNative = {
   code: number | null;
@@ -202,7 +206,9 @@ function launchCli(paths: string[]): DeepsecLaunch {
     if (result.status !== 1 || !existsSync(comment))
       return {
         code: null,
-        comment: timedOut(result.error) ? 'scanner timed out' : 'scanner unavailable',
+        comment: timedOut(result.error)
+          ? 'scanner timed out'
+          : `scanner unavailable (exit ${exitLabel(result.status)}, report ${existsSync(comment) ? 'yes' : 'no'})`,
       };
     const revalidated = spawnSync(
       process.execPath,
@@ -232,7 +238,7 @@ function launchCli(paths: string[]): DeepsecLaunch {
         code: null,
         comment: timedOut(revalidated.error)
           ? 'revalidation timed out'
-          : 'revalidation unavailable',
+          : `revalidation unavailable (exit ${exitLabel(revalidated.status)})`,
       };
     const reported = spawnSync(process.execPath, [cli, 'report', '--project-id', deepsecProject], {
       cwd: process.cwd(),
