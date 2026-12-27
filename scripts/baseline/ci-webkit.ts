@@ -32,7 +32,7 @@ export function previewOrigin(urls: string, targets: string): string {
   return origin;
 }
 
-/** Only call after independent admission of this exact same-commit Preview. */
+/** Use only the root Preview from the native deployment dependency. */
 export async function testPreview(origin: string): Promise<void> {
   checkOrigin(origin);
   await assertEmptyPage(inspectAsset, origin);

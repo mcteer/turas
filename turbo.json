@@ -8,7 +8,7 @@
     "deployment": {},
     "ci:webkit": {
       "cache": false,
-      "dependsOn": ["//#deployment"],
+      "dependsOn": ["ci:checks", "//#deployment"],
       "tags": ["ci", "ci:os:ubuntu", "ci:oidc:deployments"],
       "passThroughEnv": ["VERCEL_DEPLOYMENT_URLS", "VERCEL_DEPLOYMENT_TARGETS"]
     }

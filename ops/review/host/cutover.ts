@@ -88,17 +88,23 @@ async function updateRestriction(get: Get, protection: unknown) {
     rules.length !== 1
   )
     return false;
-  const applied = object(rules[0]);
-  const id = applied.ruleset_id;
-  const update = { type: 'update', parameters: { update_allows_fetch_and_merge: false } };
+  const { ruleset_id: id, ruleset_source_type, ruleset_source, ...update } = object(rules[0]);
+  // GitHub can omit the whole parameters object. No default is documented:
+  // upstream sync is inapplicable only on a confirmed non-fork. Both GETs
+  // must return the same exact rule; never normalize partial parameters.
+  const bareNonFork =
+    repo.fork === false &&
+    !Object.hasOwn(repo, 'parent') &&
+    !Object.hasOwn(repo, 'source') &&
+    isDeepStrictEqual(update, { type: 'update' });
+  const explicit = { type: 'update', parameters: { update_allows_fetch_and_merge: false } };
   if (
     typeof id !== 'number' ||
     !Number.isSafeInteger(id) ||
     id <= 0 ||
-    applied.ruleset_source_type !== 'Repository' ||
-    applied.ruleset_source !== repository ||
-    applied.type !== update.type ||
-    !isDeepStrictEqual(applied.parameters, update.parameters)
+    ruleset_source_type !== 'Repository' ||
+    ruleset_source !== repository ||
+    (!bareNonFork && !isDeepStrictEqual(update, explicit))
   )
     return false;
   const detail = object(await get(`rulesets/${id}`));

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run only from the separately admitted WebKit task, never during early checks.
+# Run only from the native WebKit task, never during early checks.
 set -euo pipefail
 exec </dev/null >/dev/null 2>&1
 umask 077

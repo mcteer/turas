@@ -197,7 +197,7 @@ test('WebKit installation failures do not pass', (t) => {
   assert.match(f.calls(), /install --with-deps webkit/);
 });
 
-test('WebKit waits for its Preview without Turbo replaying uncached checks', () => {
+test('native WebKit depends on both isolated checks and the automatic Preview', () => {
   const load = (file: string) =>
     JSON.parse(readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8'));
   const { scripts } = load('package.json');
@@ -211,7 +211,7 @@ test('WebKit waits for its Preview without Turbo replaying uncached checks', () 
       deployment: {},
       'ci:webkit': {
         cache: false,
-        dependsOn: ['//#deployment'],
+        dependsOn: ['ci:checks', '//#deployment'],
         tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:deployments'],
         passThroughEnv: ['VERCEL_DEPLOYMENT_URLS', 'VERCEL_DEPLOYMENT_TARGETS'],
       },

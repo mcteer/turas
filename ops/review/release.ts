@@ -119,6 +119,22 @@ export function terminalReference(
 const blocked = { state: 'blocked' } as const;
 const failed = { state: 'failed' } as const;
 
+/** Do not qualify earlier browser runs using decisions issued afterwards. */
+export function orderedChecks(
+  execution: Extract<Execution, { state: 'passed' }>,
+  bundle: ReviewBundleV2,
+) {
+  const { prerequisitesEnded, browserStarted } = execution;
+  return (
+    !!bundle.deepsec &&
+    !!bundle.prompt &&
+    Number.isSafeInteger(prerequisitesEnded) &&
+    Number.isSafeInteger(browserStarted) &&
+    Math.max(prerequisitesEnded, bundle.deepsec.issued) <= bundle.prompt.issued &&
+    bundle.prompt.issued <= browserStarted
+  );
+}
+
 /** Re-read independent authority around the provider observation. This result
  * is not an action grant and does not require a Preview, task list or status. */
 export async function aggregateReview(candidate: Candidate, ports: ReviewPorts) {
@@ -169,6 +185,7 @@ export async function aggregateReview(candidate: Candidate, ports: ReviewPorts) 
       !same(execution.summary, bundle.summary) ||
       !bundle.deepsec ||
       !bundle.prompt ||
+      !orderedChecks(execution, bundle) ||
       !Number.isSafeInteger(execution.expires)
     )
       return blocked;

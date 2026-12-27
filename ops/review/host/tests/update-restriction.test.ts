@@ -100,6 +100,55 @@ test('complete diagnostic requires both classic protection and a separate applie
   assert.equal(current.enforcementConfirmed, false);
 });
 
+test('matching bare update rules qualify only for a confirmed non-fork with no upstream', async () => {
+  function bare() {
+    const f = fixture();
+    Object.assign(f.repo, { fork: false });
+    Reflect.deleteProperty(f.applied, 'parameters');
+    Reflect.deleteProperty(f.detail.rules[0], 'parameters');
+    return f;
+  }
+  const result = await bare().inspect();
+  assert.equal(result.updateRestricted, true);
+  assert.equal(result.enforcementConfirmed, true);
+  for (const extra of [
+    { fork: true },
+    { fork: null },
+    { fork: 'false' },
+    { parent: { id: 1 } },
+    { source: { id: 1 } },
+  ]) {
+    const f = bare();
+    Object.assign(f.repo, extra);
+    assert.equal((await f.inspect()).updateRestricted, false);
+  }
+  const unknown = bare();
+  Reflect.deleteProperty(unknown.repo, 'fork');
+  assert.equal((await unknown.inspect()).updateRestricted, false);
+  for (const parameters of [
+    null,
+    undefined,
+    {},
+    { update_allows_fetch_and_merge: true },
+    { update_allows_fetch_and_merge: 'false' },
+    { update_allows_fetch_and_merge: false, other: true },
+  ]) {
+    const f = bare();
+    Object.assign(f.applied, { parameters });
+    Object.assign(f.detail.rules[0], { parameters });
+    assert.equal((await f.inspect()).updateRestricted, false);
+  }
+  for (const side of ['effective', 'detail']) {
+    const f = bare();
+    const rule = side === 'effective' ? f.applied : f.detail.rules[0];
+    Object.assign(rule, { parameters: { update_allows_fetch_and_merge: false } });
+    assert.equal((await f.inspect()).updateRestricted, false);
+    Reflect.deleteProperty(rule, 'parameters');
+    Object.assign(rule, { other: true });
+    assert.equal((await f.inspect()).updateRestricted, false);
+  }
+});
+
 test('reject incomplete, unrelated, ambiguous or weaker applied rules and detail', async () => {
   for (const change of [
     (f: F) => {

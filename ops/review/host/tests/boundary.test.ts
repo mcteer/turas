@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { routineReference } from '../../../../scripts/baseline/reviews.ts';
@@ -13,27 +13,16 @@ import { nativeFixture } from '../../tests/ci-fixture.ts';
 import { controlledReview } from '../../tests/rehearsal.ts';
 import { localEvidence, stageBaseline } from '../assembly.ts';
 import { terminalCiPorts } from '../boundary.ts';
+import { hostCommand } from '../cli.ts';
 import { collectHostedEvidence, type HostedReview, runHostedReview } from '../operator.ts';
 import { issuedVerdict, joinChecks } from '../results.ts';
 import { stageInstalled } from '../stage.ts';
 import { publishPrivate, readPrivate } from '../store.ts';
+import { verifyGitPreview } from '../vercel-get.ts';
 import { makeStore } from './host-fixture.ts';
 import { nativeRequest, retainedResult } from './native-fixture.ts';
 
-function confirmBrowser(
-  records: ReturnType<typeof openRecords>,
-  approved: ReturnType<typeof nativeFixture>['approved'],
-) {
-  const challenge = '5'.repeat(64);
-  const binding = createHash('sha256')
-    .update(JSON.stringify(['webkit-v1', attemptId(approved), challenge, '6'.repeat(64), 0]))
-    .digest('hex');
-  records.reserve(challenge, 'browser.status', 0);
-  const receipt = `${binding}.${'7'.repeat(64)}`;
-  records.confirm(challenge, 'browser.status', receipt, 0, (value) => value === receipt);
-}
-
-function setup(t: TestContext, admitted = true, epoch?: number) {
+function setup(t: TestContext, epoch?: number) {
   const f = nativeFixture(1, nativeRequest().approved.ref, epoch);
   const { approved, boundary: audit } = f;
   const { candidate, ref } = approved;
@@ -47,7 +36,6 @@ function setup(t: TestContext, admitted = true, epoch?: number) {
   const operation = createHash('sha256').update('one native dispatch').digest('hex');
   const budget = { unit: 'attempts' as const, limit: 1, scope: `native.${candidate.head}` };
   records.reserveNative(operation, dispatchBinding(approved, candidateId(candidate)), 1, budget);
-  if (admitted) confirmBrowser(records, approved);
   const deps = { records, audit: async () => f.witness() };
   const pulls = [
     {
@@ -68,7 +56,40 @@ function setup(t: TestContext, admitted = true, epoch?: number) {
         pulls: async () => pulls,
       }),
     );
-  return { read, audit, deps, f, pulls, operation, budget };
+  const deployment = {
+    id: f.preview.deploymentId,
+    project: f.preview.projectId,
+    head: candidate.head,
+    source: 'git' as const,
+    environment: 'preview',
+    projection: candidate.projection,
+    origin: 'https://turas-123456789-team.vercel.app',
+    build: 'd'.repeat(64),
+  };
+  const live = {
+    id: deployment.id,
+    projectId: deployment.project,
+    ownerId: approved.teamId,
+    readyState: 'READY',
+    target: null,
+    url: deployment.origin.slice(8),
+    gitSource: { type: 'github', repoId: 1504831682, ref: pulls[0].branch, sha: candidate.head },
+    meta: {
+      githubRepoId: '1504831682',
+      githubCommitRef: pulls[0].branch,
+      githubCommitSha: candidate.head,
+    },
+  };
+  const send = async (args: string[], signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const path = args.at(-1);
+    assert.ok(path);
+    const data = path === `/v13/deployments/${deployment.id}` ? live : f.read(path);
+    return Buffer.from(`HTTP 200 OK\ncontent-type: application/json\n\n${JSON.stringify(data)}`);
+  };
+  const verifyPreview = (value: Parameters<typeof verifyGitPreview>[2], signal: AbortSignal) =>
+    verifyGitPreview(approved, f.preview.projectId, value, signal, send);
+  return { read, audit, deps, f, pulls, operation, budget, deployment, live, send, verifyPreview };
 }
 
 test('terminal reads fence withdrawals, cancellation and changes of PR ownership', async (t) => {
@@ -110,12 +131,21 @@ test('terminal review requires the exact native V3 summary and independent audit
   }
 });
 
-test('terminal WebKit logs without their confirmed approval cannot establish a pass', async (t) => {
-  const missing = setup(t, false);
-  assert.equal((await missing.read()).state, 'blocked');
-  const revoked = setup(t);
-  revoked.deps.records.withdraw('6'.repeat(64));
-  assert.equal((await revoked.read()).state, 'blocked');
+test('terminal WebKit evidence binds the projection without a separate status or writer', async (t) => {
+  const { f, read } = setup(t);
+  assert.equal((await read()).state, 'passed');
+  const marker = `TURAS_WEBKIT_V1 passed ${f.approved.candidate.projection}`;
+  assert.deepEqual(
+    f.browserLines.map((line) => line.message),
+    [marker],
+  );
+  for (const message of ['TURAS_WEBKIT_V1 passed', `TURAS_WEBKIT_V1 passed ${'0'.repeat(64)}`]) {
+    f.browserLines[0].message = message;
+    assert.equal((await read()).state, 'blocked');
+  }
+  f.browserLines[0].message = marker;
+  f.browserLines.push({ ...f.browserLines[0] });
+  assert.equal((await read()).state, 'blocked');
 });
 
 test('a successful checks summary cannot substitute for the separate final WebKit task', async (t) => {
@@ -279,7 +309,7 @@ for (const failed of [false, true, 'revoked'] as const)
   );
 
 test('terminal joins issued check outputs with the real provider adapter; stale, mismatched and withdrawn inputs fail', async (t) => {
-  const { deps, f, pulls, audit } = setup(t);
+  const { deps, f, pulls, audit, deployment, live, verifyPreview } = setup(t);
   const { ports, bundle, approval } = controlledReview(f);
   const grant = { ...nativeRequest({ requestedAt: f.now - 2 }), approved: f.approved };
   grant.plan.projectId = f.preview.projectId;
@@ -297,7 +327,7 @@ test('terminal joins issued check outputs with the real provider adapter; stale,
     input: bundle.input,
     withdrawn: [],
     browser: {
-      preview: { deployment: { id: f.preview.deploymentId, project: f.preview.projectId } },
+      preview: { deployment },
     },
     issued: f.now - 1,
     expires: f.now + 5000,
@@ -306,22 +336,60 @@ test('terminal joins issued check outputs with the real provider adapter; stale,
   const put = (name: string, data: unknown) =>
     writeFileSync(path(name), JSON.stringify(data), { mode: 0o600 });
   const joinResults = () =>
-    joinChecks(
-      {
-        grant,
-        root,
-        records: deps.records,
-        signal: AbortSignal.timeout(10000),
-        now: () => f.now,
-        active: () => true,
-        provider: { ...ports.ci, pulls: async () => pulls.map((p) => ({ ...p, draft: false })) },
+    joinChecks({
+      grant,
+      root,
+      records: deps.records,
+      signal: AbortSignal.timeout(10000),
+      now: () => f.now,
+      active: () => true,
+      provider: {
+        ...ports.ci,
+        verifyPreview,
+        pulls: async () => pulls.map((p) => ({ ...p, draft: false })),
       },
-      'terminal',
-    );
+    });
+  put('observation', { ...observation, browser: undefined });
+  const rejected = { ...prompt, status: 'fail' };
+  put('prompt', { decision: rejected, changed: null });
+  await assert.rejects(joinResults, { name: 'CheckFailed' });
+  for (const invalid of [{ expires: f.now }, { attempt: 'b'.repeat(64) }, { unexpected: true }]) {
+    put('prompt', { decision: { ...rejected, ...invalid }, changed: null });
+    await assert.rejects(joinResults, (e: Error) => e.name !== 'CheckFailed');
+  }
+  put('prompt', { decision: rejected, changed: null });
+  put('observation', { ...observation, withdrawn: [prompt.reference] });
+  await assert.rejects(joinResults, (e: Error) => e.name !== 'CheckFailed');
+  put('prompt', {});
   put('observation', observation);
+  put('deepsec', retainedResult({ ...deepsec, status: 'fail' }));
+  put('observation', { ...observation, browser: undefined });
+  await assert.rejects(joinResults, { name: 'CheckFailed' });
+  put('observation', { ...observation, browser: undefined, expires: f.now });
+  await assert.rejects(joinResults, (e: Error) => e.name !== 'CheckFailed');
+  put('observation', observation);
+  await assert.rejects(joinResults, { name: 'CheckFailed' });
   put('deepsec', report);
   await assert.rejects(joinResults);
   put('prompt', { decision: prompt, changed: null });
+  // Successful checks and a ready Preview cannot authenticate a running task.
+  const runs = [f.invocation, ...f.history, f.job.run, f.webkit.run];
+  const terminal = structuredClone(runs);
+  for (const run of runs) Reflect.deleteProperty(run, 'completed');
+  for (const invocation of [f.invocation, ...f.history]) {
+    invocation.status = 'awaiting_jobs';
+    Reflect.deleteProperty(invocation, 'runConclusion');
+  }
+  assert.equal((await f.inspect()).state, 'pending');
+  await assert.rejects(joinResults);
+  assert.equal(
+    readdirSync(root).some((name) => name.startsWith('capture-checks-')),
+    false,
+  );
+  for (const [index, run] of runs.entries()) Object.assign(run, terminal[index]);
+  live.gitSource.sha = 'b'.repeat(40);
+  await assert.rejects(joinResults);
+  live.gitSource.sha = deployment.head;
   const result = await joinResults();
   const body = JSON.parse(result.read());
   assert.deepEqual(body.bundle, bundle);
@@ -349,7 +417,10 @@ test('terminal joins issued check outputs with the real provider adapter; stale,
 
 test('BASE04 collection requires independent current records, not a completed baseline or App', async (t) => {
   // The isolated verifier uses the real clock; leave time for all fixture variants.
-  const { deps, f, pulls, audit } = setup(t, true, Date.now() + 60000);
+  const { deps, f, pulls, audit, deployment, live, send, verifyPreview } = setup(
+    t,
+    Date.now() + 60000,
+  );
   const { ports, candidate, bundle, approval } = controlledReview(f);
   assert.ok(bundle.deepsec);
   const report = retainedResult(bundle.deepsec);
@@ -509,12 +580,12 @@ test('BASE04 collection requires independent current records, not a completed ba
       withdrawn: string[];
       audit: typeof audit;
       changed: Awaited<ReturnType<typeof changed | typeof machine>> | null;
-      browser: { preview: { deployment: { project: string; id: string } } };
+      browser: { preview: { deployment: typeof deployment } };
       pins: typeof pins;
     } = {
       purpose: 'turas-ci-checks/v1',
       browser: {
-        preview: { deployment: { project: f.preview.projectId, id: f.preview.deploymentId } },
+        preview: { deployment },
       },
       attempt: attemptId(host.approved),
       issued: f.now - 1,
@@ -541,7 +612,11 @@ test('BASE04 collection requires independent current records, not a completed ba
         active: () => active,
         approved: host.approved,
         records: deps.records,
-        provider: { ...host.provider, pulls: async () => pulls.map((p) => ({ ...p, draft })) },
+        provider: {
+          ...host.provider,
+          verifyPreview,
+          pulls: async () => pulls.map((p) => ({ ...p, draft })),
+        },
       });
     assert.equal(localEvidence(root, pins).length, 46);
     for (const bad of [
@@ -584,7 +659,6 @@ test('BASE04 collection requires independent current records, not a completed ba
     const capturedStore = makeStore(t);
     initializeRecords(capturedStore.ledgerPath, capturedStore.checkpointPath);
     const captureRecords = openRecords(capturedStore.ledgerPath, capturedStore.checkpointPath);
-    confirmBrowser(captureRecords, f.approved);
     const write = (kind: string, value: unknown) =>
       publishPrivate(
         join(capturedStore.root, `${kind}-${body.attempt}.json`),
@@ -606,18 +680,19 @@ test('BASE04 collection requires independent current records, not a completed ba
       pins,
     });
     const deliver = async (failAfterJoin = false) => {
-      const joined = await joinChecks(
-        {
-          root: capturedStore.root,
-          grant,
-          records: captureRecords,
-          now: () => f.now,
-          signal: AbortSignal.timeout(10000),
-          active: () => active,
-          provider: { ...host.provider, pulls: async () => pulls.map((p) => ({ ...p, draft })) },
+      const joined = await joinChecks({
+        root: capturedStore.root,
+        grant,
+        records: captureRecords,
+        now: () => f.now,
+        signal: AbortSignal.timeout(10000),
+        active: () => active,
+        provider: {
+          ...host.provider,
+          verifyPreview,
+          pulls: async () => pulls.map((p) => ({ ...p, draft })),
         },
-        'terminal',
-      );
+      });
       if (failAfterJoin) {
         for (const inv of [f.invocation, ...f.history])
           inv.completed.conclusion = inv.runConclusion.result = 'failed';
@@ -626,9 +701,98 @@ test('BASE04 collection requires independent current records, not a completed ba
       raw = joined.read();
       return stageInstalled({ ...joined, root });
     };
+    if (sample === first) {
+      const cwd = makeStore(t).root;
+      mkdirSync(join(cwd, '.vercel'));
+      const scope = (projectId: string) =>
+        writeFileSync(
+          join(cwd, '.vercel', 'project.json'),
+          JSON.stringify({ projectId, orgId: f.approved.teamId, projectName: 'fixture' }),
+        );
+      const argv = ['verify', '--store', capturedStore.root, '--baseline', root];
+      let time = f.now;
+      const run = (...extra: string[]) =>
+        hostCommand([...argv, ...extra], {
+          cwd,
+          now: () => time,
+          send,
+          pulls: async () => pulls.map((p) => ({ ...p, draft })),
+        });
+      const output = t.mock.method(console, 'log', () => {});
+      scope(f.preview.projectId);
+      assert.equal(await run(), 2, 'missing grant');
+      capturedStore.saveGrant({ version: 1, request: grant, savedAt: f.now });
+      assert.equal(await run(), 2, 'unregistered ref');
+      capturedStore.addRef({
+        ref: f.approved.ref,
+        head: f.approved.candidate.head,
+        writer: 14141920,
+        createdAt: f.now,
+      });
+      scope('prj_other');
+      assert.equal(await run(), 2, 'wrong linked project');
+      scope(f.preview.projectId);
+      assert.equal(await run('--evidence', root), 2);
+      time = grant.approved.expires;
+      assert.equal(await run(), 2, 'expired grant');
+      time = f.now;
+      const reportPath = join(capturedStore.root, `deepsec-${body.attempt}.json`);
+      writeFileSync(reportPath, JSON.stringify(retainedResult({ ...deepsec, status: 'fail' })));
+      assert.equal(await run(), 1, 'authenticated failed check');
+      argv[4] = join(root, 'not-staged');
+      assert.equal(await run(), 1, 'failure does not depend on a staged baseline');
+      argv[4] = root;
+      writeFileSync(reportPath, JSON.stringify(report));
+      live.readyState = 'ERROR';
+      assert.equal(await run(), 2, 'unready Preview');
+      live.readyState = 'READY';
+      assert.equal(output.mock.callCount(), 0);
+      assert.deepEqual(readdirSync(root), before);
+      argv.splice(0, argv.length, 'collect', '--store', capturedStore.root);
+      assert.equal(await run('--baseline', root), 2);
+      assert.equal(await run(), 0, 'collect hosted evidence without any baseline');
+      const receipt = JSON.parse(output.mock.calls[0].arguments[0]);
+      assert.equal(receipt.state, 'collected');
+      assert.equal(receipt.reference, sample.aggregate.decision.reference);
+      const path = join(capturedStore.root, `hosted-${receipt.attestation}.json`);
+      const saved = readPrivate(path);
+      const rows = JSON.parse(saved).observations;
+      assert.deepEqual(
+        rows.map((r: { command: string }) => r.command),
+        ['ci:gate', 'deepsec', 'prompt-diff', 'hosted'],
+      );
+      assert.equal(rows[0].artifacts[0], receipt.reference);
+      assert.equal(await run(), 0);
+      assert.equal(readPrivate(path), saved);
+      assert.deepEqual(readdirSync(root), before);
+      writeFileSync(path, '{}');
+      assert.equal(await run(), 2, 'never trust or replace a conflicting receipt');
+      writeFileSync(path, saved);
+      output.mock.resetCalls();
+      argv.splice(0, argv.length, 'verify', '--store', capturedStore.root, '--baseline', root);
+      assert.equal(await run(), 0);
+      assert.equal(output.mock.callCount(), 1);
+      const summary = JSON.parse(output.mock.calls[0].arguments[0]);
+      output.mock.restore();
+      assert.deepEqual(Object.keys(summary).sort(), [
+        'attestation',
+        'digest',
+        'stagedDigest',
+        'state',
+      ]);
+      assert.equal(summary.state, 'verified');
+      for (const key of ['digest', 'attestation', 'stagedDigest'])
+        assert.match(summary[key], /^[a-f0-9]{64}$/);
+    }
     const staged = await deliver();
     assert.ok(staged);
     const bytes = readPrivate(staged.path);
+    if (sample === first) {
+      live.url = 'turas-987654321-team.vercel.app';
+      assert.equal(await stage(), null, 'Preview changed after joining');
+      live.url = deployment.origin.slice(8);
+      assert.equal(readPrivate(staged.path), bytes);
+    }
     const { bundle: assembled, aggregate } = JSON.parse(bytes);
     assert.deepEqual(aggregate.decision, sample.aggregate.decision);
     assert.equal(aggregate.expires, body.expires);

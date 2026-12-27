@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import type { CiApproval, CiPorts } from '../ci.ts';
 import { candidateId, type openRecords } from '../records.ts';
 import { attemptId } from '../release.ts';
-import { verifyBrowserReceipt } from './browser-status.ts';
 
 type Sources = {
   records: ReturnType<typeof openRecords>;
@@ -35,8 +34,6 @@ export function terminalCiPorts(
   return {
     preview: structuredClone(provider.preview),
     now: () => provider.now(),
-    verifyBrowser: (challenge, digest) =>
-      verifyBrowserReceipt(records, attemptId(pin), challenge, digest),
     get: (path, signal) => provider.get(path, signal),
     async boundary(signal) {
       available(signal);

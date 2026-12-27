@@ -67,7 +67,7 @@ export function controlledReview(f = fixture(2)) {
     projection: candidate.projection,
     policy: candidate.policy,
   };
-  const proof = { ...binding, issued: f.now - 1, expires };
+  const proof = { ...binding, issued: f.webkit.run.started.startedAt - 1, expires };
   const input = sha('controlled input');
   const summary = verifySummary(f.summary, {
     projection: candidate.projection,

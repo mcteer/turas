@@ -26,8 +26,7 @@ test('read the exact terminal tree and unfiltered logs for the approved native r
   const result = await f.inspect();
   assert.equal(result.state, 'passed');
   assert.deepEqual(result.summary, f.summary);
-  const expected = { challenge: '5'.repeat(64), digest: '6'.repeat(64) };
-  assert.deepEqual(result.browser, expected);
+  assert.ok(!('browser' in result));
   assert.equal(result.expires, f.boundary.expires);
   assert.equal(result.candidateId, candidateId(candidate));
   assert.equal(result.invocationId, invocationId);
@@ -39,19 +38,6 @@ test('read the exact terminal tree and unfiltered logs for the approved native r
     f.requests.filter((p) => p.endsWith('/logs')),
     [f.logs, f.browserLogs, f.logs, f.browserLogs],
   );
-  const ports: ci.CiPorts = {
-    preview: f.preview,
-    now: () => f.now,
-    current: async () => f.current,
-    boundary: () => f.witness(),
-    get: async (path) => f.read(path),
-    verifyBrowser(challenge, digest) {
-      assert.deepEqual({ challenge, digest }, expected);
-    },
-  };
-  assert.equal((await ci.inspectCi(f.approved, ports)).state, 'passed');
-  f.browserLines[1].message = `TURAS_WEBKIT_GATE_V1 ${controls}`;
-  assert.equal((await ci.inspectCi(f.approved, ports)).state, 'blocked');
 });
 
 function skipWebkit(f: Fixture) {
@@ -70,167 +56,127 @@ function awaitingWebkit(f: Fixture) {
   Reflect.deleteProperty(f.webkit.run, 'completed');
 }
 
-function liveBrowser() {
-  const f = fixture(2);
-  awaitingWebkit(f);
-  f.webkit.run.started = { startedAt: epoch + 7200 };
-  const path = f.logs.replace('tskd1_Ly8jY2k6Y2hlY2tz', 'tskd1_Ly8jY2k6d2Via2l0');
-  const challenge = '5'.repeat(64);
-  const message = `TURAS_WEBKIT_REQUEST_V1 ${challenge} ${candidate.projection}`;
-  const line = { timestamp: epoch + 7600, level: 'info', message };
-  const logs = { lines: [line] };
-  const controller = new AbortController();
-  const ports: ci.CiPorts = {
-    preview: f.preview,
-    now: () => f.now,
-    current: async () => structuredClone(f.current),
-    boundary: () => f.witness(),
-    get: async (url, signal) => {
-      signal.throwIfAborted();
-      f.requests.push(url);
-      return structuredClone(url === path ? logs : f.read(url));
-    },
-  };
-  return {
-    f,
-    path,
-    challenge,
-    message,
-    line,
-    logs,
-    ports,
-    controller,
-    read: () => ci.browserChallenge(f.approved, ports, controller.signal),
-  };
-}
-
-test('browser admission rereads the running request, checks, scope and exact rerun', async () => {
-  for (const tag of ['', 'ci:webkit: ']) {
-    const { read, f, path, line, challenge } = liveBrowser();
-    if (tag) {
-      f.webkit.run.started.startedAt = epoch + 4900;
-      line.timestamp = epoch + 5100;
-    }
-    line.message = tag + line.message;
-    assert.equal(await read(), challenge);
-    for (const url of [f.logs, path, f.treePath])
-      assert.equal(f.requests.filter((request) => request === url).length, 2);
-  }
+test('native verification has no pre-terminal admission API', () => {
+  assert.ok(!('browserChallenge' in ci));
+  assert.ok(!('inspectCore' in ci));
 });
 
-test('browser admission rejects missing, mixed, foreign, premature and replayed markers', async () => {
-  const { message } = liveBrowser();
-  for (const lines of [
+test('only the terminal WebKit task can prove the exact projection', async () => {
+  const pass = `TURAS_WEBKIT_V1 passed ${candidate.projection}`;
+  for (const messages of [
     [],
-    [message, message],
-    [message, `TURAS_WEBKIT_GATE_V1 ${controls}`],
-    [message, 'TURAS_CI_V3 {}'],
-    ['ci:checks: TURAS_CI_V3 {}', `ci:webkit: ${message}`],
-    [message, 'child: TURAS_WEBKIT_OTHER'],
-    [`ci:checks: ${message}`],
-    [`ci:webkit: ci:webkit: ${message}`],
-    [`${message}\n`],
-    [message.replace(candidate.projection, controls)],
-    [message.replace('5', 'Z')],
+    [pass, pass],
+    [pass, `TURAS_WEBKIT_GATE_V1 ${controls}`],
+    [`TURAS_WEBKIT_REQUEST_V1 ${controls} ${candidate.projection}`, pass],
+    [pass, 'TURAS_CI_V3 {}'],
+    ['ci:checks: TURAS_CI_V3 {}', `ci:webkit: ${pass}`],
+    [pass, 'child: TURAS_WEBKIT_OTHER'],
+    [`ci:checks: ${pass}`],
+    [`ci:webkit: ci:webkit: ${pass}`],
+    ['TURAS_WEBKIT_V1 passed'],
+    [`${pass}\n`],
+    [`${pass} `],
+    [pass.slice(0, -1)],
+    [pass.replace(candidate.projection, controls)],
+    [pass.replace(candidate.projection, candidate.projection.toUpperCase())],
   ]) {
-    const x = liveBrowser();
-    x.logs.lines = lines.map((message) => ({ ...x.line, message }));
-    await assert.rejects(x.read(), /Inconclusive CI evidence/);
+    const f = fixture();
+    const [line] = f.browserLines;
+    f.browserLines.splice(0, 1, ...messages.map((message) => ({ ...line, message })));
+    assert.equal((await f.inspect()).state, 'blocked', JSON.stringify(messages));
   }
+  const f = fixture();
+  const [summary] = f.messages();
+  f.messages = () => [summary, pass];
+  assert.equal((await f.inspect()).state, 'blocked');
 });
 
-test('browser admission requires fresh successful checks, a running task and a live grant', async () => {
-  const invalid: ((x: ReturnType<typeof liveBrowser>) => void)[] = [
-    ({ f }) => {
-      f.messages = () => [];
-    },
-    ({ f }) => {
-      f.summary.steps[0].exit = 1;
-    },
-    ({ f }) => {
-      f.task.run.completed.conclusion.result = 'failed';
-    },
-    ({ f }) => {
-      Reflect.deleteProperty(f.webkit.run, 'started');
-    },
-    ({ f }) => {
-      Object.assign(f.webkit.run, { cancellation: {} });
-    },
-    ({ f }) => {
-      Object.assign(f.webkit.run, {
-        completed: { completedAt: epoch + 8000, conclusion: { result: 'succeeded' } },
-      });
-    },
-    ({ f }) => {
-      for (const inv of [f.invocation, f.history[1]]) inv.status = 'jobs_on_hive_completed';
-    },
-    ({ f }) => {
-      f.webkit.run.started.startedAt = epoch + 4599;
-    },
-    ({ f }) => {
-      f.webkit.run.attempt++;
-    },
-    ({ f }) => {
-      f.boundary.custody = false;
-    },
-    ({ f }) => {
-      f.current.attempt++;
-    },
-    ({ line }) => {
-      line.timestamp = epoch + 7199;
-    },
-    ({ line, f }) => {
-      line.timestamp = f.now + 1;
-    },
-    ({ logs }) => {
-      Object.assign(logs, { pagination: { next: 'more' } });
-    },
-    ({ controller }) => controller.abort(),
-    ({ ports }) => {
-      ports.get = async () => {
-        throw Error('private provider diagnostic');
-      };
-    },
-  ];
-  for (const mutate of invalid) {
-    const x = liveBrowser();
-    mutate(x);
-    await assert.rejects(x.read(), { message: 'Inconclusive CI evidence' });
-  }
+test('Turbo may replay the original checks once before the terminal WebKit pass', async () => {
+  const f = fixture();
+  const { version, ...rest } = f.summary;
+  const replay = {
+    level: 'info',
+    timestamp: epoch + 7300,
+    message: `ci:checks: ${prefix}${JSON.stringify({ ...rest, version })}`,
+  };
+  f.browserLines.unshift(replay);
+  assert.equal((await f.inspect()).state, 'passed');
+  f.messages = () => [];
+  assert.equal((await f.inspect()).state, 'blocked');
 });
 
-test('browser admission blocks expiry, revocation and changed observations during replay', async () => {
+test('nested Turbo output cannot substitute, contradict, repeat or follow the pass', async () => {
   for (const fault of [
-    'abort',
-    'logs',
-    'time',
-    'grant',
-    'current',
-    'expiry',
-    'attempt',
-    'complete',
+    'untagged',
+    'double tag',
+    'different',
+    'duplicate key',
+    'duplicate',
+    'late',
+    'early',
+    'after',
+    'alone',
+    'changed',
   ]) {
-    const x = liveBrowser();
-    const { f, ports, line, path } = x;
-    const get = ports.get;
-    ports.get = async (url, signal) => {
-      const result = await get(url, signal);
-      if (url === path) {
-        if (fault === 'abort') x.controller.abort();
-        if (fault === 'logs') line.message = line.message.replace(x.challenge, controls);
-        if (fault === 'time') line.timestamp++;
+    const f = fixture();
+    const [pass] = f.browserLines;
+    const [record] = f.messages();
+    const replay = { ...pass, message: `ci:checks: ${record}`, timestamp: epoch + 7300 };
+    f.browserLines.unshift(replay);
+    if (fault === 'untagged') replay.message = record;
+    if (fault === 'double tag') replay.message = `ci:webkit: ${replay.message}`;
+    if (fault === 'different')
+      replay.message = replay.message.replace(candidate.projection, controls);
+    if (fault === 'duplicate key') replay.message = replay.message.replace('{', '{"version":3,');
+    if (fault === 'duplicate') f.browserLines.unshift(replay);
+    if (fault === 'late') replay.timestamp = pass.timestamp + 1;
+    if (fault === 'early') replay.timestamp = f.webkit.run.started.startedAt - 1;
+    if (fault === 'after') f.browserLines.reverse();
+    if (fault === 'alone') f.browserLines.pop();
+    if (fault === 'changed') {
+      const read = f.read;
+      f.read = (path) => {
+        const data = structuredClone(read(path));
+        if (path === f.browserLogs) f.browserLines.shift();
+        return data;
+      };
+    }
+    assert.equal((await f.inspect()).state, 'blocked', fault);
+  }
+});
+
+test('WebKit marker must fall within the recorded execution interval', async () => {
+  for (const [offset, expected] of [
+    [7199, 'blocked'],
+    [7200, 'passed'],
+    [7800, 'passed'],
+    [7801, 'blocked'],
+    [7400.5, 'blocked'],
+  ] as const) {
+    const f = fixture();
+    f.browserLines[0].timestamp = epoch + offset;
+    assert.equal((await f.inspect()).state, expected, String(offset));
+  }
+});
+
+test('terminal evidence blocks expiry, revocation or drift during WebKit replay', async () => {
+  for (const fault of ['logs', 'time', 'grant', 'current', 'expiry', 'attempt', 'completion']) {
+    const f = fixture(2);
+    const read = f.read;
+    f.read = (path) => {
+      const result = structuredClone(read(path));
+      if (path === f.browserLogs) {
+        if (fault === 'logs') f.browserLines[0].message = 'other';
+        if (fault === 'time') f.browserLines[0].timestamp++;
         if (fault === 'grant') f.witness = async () => null;
         if (fault === 'current') f.current.candidate.base = '9'.repeat(40);
         if (fault === 'expiry') f.now = f.boundary.expires;
         if (fault === 'attempt') f.history.push({ ...f.invocation, attempt: 3 });
-        if (fault === 'complete')
-          Object.assign(f.webkit.run, {
-            completed: { completedAt: epoch + 8000, conclusion: { result: 'succeeded' } },
-          });
+        if (fault === 'completion') f.webkit.run.completed.completedAt++;
       }
       return result;
     };
-    await assert.rejects(x.read(), /Inconclusive CI evidence/, fault);
+    assert.equal((await f.inspect()).state, 'blocked', fault);
   }
 });
 
@@ -243,48 +189,27 @@ test('a terminal WebKit failure after successful checks is failed, not a checks 
   f.messages = () => [];
   f.witness = async () => null;
   assert.equal((await f.inspect()).state, 'failed');
-  // The retired graph dispatched nested checks. It may prove a failure, never a pass.
-  f.webkit.definition.dependencyTaskDefinitionIds.unshift(f.task.definition.taskDefinitionId);
-  assert.equal((await f.inspect()).state, 'failed');
   f.job.run.completed.conclusion.result = 'succeeded';
   assert.equal((await f.inspect()).state, 'blocked');
 });
 
-test('only browser admission can use core success before terminal WebKit evidence', async () => {
-  const f = fixture();
-  awaitingWebkit(f);
-  Reflect.deleteProperty(f.webkit, 'run');
-  f.taskRuns.pop();
-  f.job.tasks.reverse();
-  f.taskRuns.reverse();
-  f.webkit.definition.dependencyTaskDefinitionIds.reverse();
-  f.boundary.issued = epoch + 7000;
-  assert.equal((await f.inspect()).state, 'pending');
-  assert.ok(!f.requests.includes(f.browserLogs));
-  const { f: live, ports } = liveBrowser();
-  live.webkit.run.started.startedAt = epoch + 4900;
-  const queued = liveBrowser();
-  Reflect.deleteProperty(queued.f.task.run, 'completed');
-  queued.f.webkit.run.started.startedAt = epoch + 4900;
-  assert.equal((await queued.f.inspect()).state, 'pending');
-  await assert.rejects(queued.read());
-  const legacy = liveBrowser();
-  legacy.f.webkit.definition.dependencyTaskDefinitionIds.unshift(
-    legacy.f.task.definition.taskDefinitionId,
-  );
-  await assert.rejects(legacy.read());
-  const core = () => ci.inspectCore(live.approved, ports);
-  ports.verifyBrowser = () => assert.fail('never bind terminal proof during admission');
-  const observed = await core();
-  assert.equal(observed.state, 'passed');
-  assert.ok(!('browser' in observed));
-  assert.equal((await ci.inspectCi(live.approved, ports)).state, 'pending');
-  live.boundary.issued = epoch + 6999;
-  assert.equal((await core()).state, 'blocked');
-  live.boundary.issued = epoch + 7000;
-  live.webkit.run.completed = { completedAt: epoch + 7800, conclusion: { result: 'succeeded' } };
-  assert.equal((await ci.inspectCi(live.approved, ports)).state, 'pending');
-  assert.notEqual((await core()).state, 'passed');
+test('no pass before both dependencies, WebKit and the invocation are complete', async () => {
+  for (const phase of ['waiting', 'queued', 'running', 'finished']) {
+    const f = fixture();
+    awaitingWebkit(f);
+    if (phase === 'waiting') {
+      Reflect.deleteProperty(f.webkit, 'run');
+      f.taskRuns.pop();
+    }
+    if (phase === 'running' || phase === 'finished')
+      f.webkit.run.started = { startedAt: epoch + 7200 };
+    if (phase === 'finished')
+      f.webkit.run.completed = { completedAt: epoch + 7800, conclusion: { result: 'succeeded' } };
+    f.job.tasks.reverse();
+    f.taskRuns.reverse();
+    assert.equal((await f.inspect()).state, 'pending', phase);
+    assert.ok(!f.requests.includes(f.browserLogs));
+  }
 });
 
 test('native checks require a complete independent boundary, not a task claim or a managed receipt', async () => {
@@ -330,59 +255,6 @@ test('accept a bare record or exactly one provider tag on the approved task', as
 });
 
 test('reject foreign, nested, decorated, noncanonical or mixed task markers', async () => {
-  type BrowserLines = Fixture['browserLines'];
-  const faults: ((lines: BrowserLines) => void)[] = [
-    (lines) => {
-      lines.length = 0;
-    },
-    (lines) => {
-      lines.shift();
-    },
-    (lines) => {
-      lines.splice(1, 1);
-    },
-    (lines) => {
-      lines.pop();
-    },
-    (lines) => {
-      lines.reverse();
-    },
-    (lines) => {
-      lines.push(lines[2]);
-    },
-    (lines) => {
-      lines[0].message = lines[0].message.replace(candidate.projection, controls);
-    },
-    (lines) => {
-      lines[1].message = `TURAS_WEBKIT_GATE_V1 ${'A'.repeat(64)}`;
-    },
-    (lines) => {
-      lines[1].message = lines[1].message.slice(0, -1);
-    },
-    (lines) => {
-      lines[2].message = 'ci:checks: TURAS_WEBKIT_V1 passed';
-    },
-    (lines) => {
-      lines[2].message += '\n';
-    },
-    (lines) => {
-      lines.push({ ...lines[2], message: 'TURAS_CI_V3 {}' });
-    },
-    (lines) => {
-      lines[0].timestamp = epoch + 7199;
-    },
-    (lines) => {
-      lines[1].timestamp = lines[0].timestamp - 1;
-    },
-    (lines) => {
-      lines[2].timestamp = epoch + 7801;
-    },
-  ];
-  for (const mutate of faults) {
-    const other = fixture();
-    mutate(other.browserLines);
-    assert.equal((await other.inspect()).state, 'blocked', String(mutate));
-  }
   const f = fixture();
   const [record] = f.messages();
   const tagged = `ci:checks: ${record}`;
@@ -588,7 +460,7 @@ test('block changes to any authenticated evidence channel during readback', asyn
   let reads = 0;
   changed.read = (path) => {
     if (path === changed.browserLogs && ++reads === 2) {
-      changed.browserLines[1].message = `TURAS_WEBKIT_GATE_V1 ${controls}`;
+      changed.browserLines[0].message = `TURAS_WEBKIT_V1 passed ${controls}`;
     }
     return read(path);
   };
@@ -635,12 +507,10 @@ test('only a corroborated unavailable V3 failure distinguishes a prerequisite ou
 });
 
 test('bound job definition, scheduling and run creation in provider order without clock tolerance', async () => {
-  const concurrent = fixture();
-  concurrent.webkit.run.started.startedAt = epoch + 4900;
-  concurrent.browserLines[0].timestamp = epoch + 5100;
-  assert.equal((await concurrent.inspect()).state, 'passed');
-  concurrent.browserLines[1].timestamp = epoch + 6999;
-  assert.equal((await concurrent.inspect()).state, 'blocked');
+  const simultaneous = fixture();
+  simultaneous.webkit.run.createdAt = simultaneous.deployment.run.completed.completedAt =
+    simultaneous.task.run.completed.completedAt;
+  assert.equal((await simultaneous.inspect()).state, 'passed');
   const invalidPreview: ((f: Fixture) => void)[] = [
     (f) => {
       f.job.tasks.splice(1, 1);
@@ -692,7 +562,7 @@ test('bound job definition, scheduling and run creation in provider order withou
       f.deployment.run.completed.completedAt = epoch + 4399;
     },
     (f) => {
-      f.deployment.run.completed.completedAt = epoch + 4701;
+      f.deployment.run.completed.completedAt = epoch + 7101;
     },
     (f) => {
       f.deployment.run.completed.conclusion.result = 'failed';
@@ -832,7 +702,24 @@ const invalid: Record<string, (f: Fixture) => void> = {
   'missing Preview dependency': (f) => {
     f.webkit.definition.dependencyTaskDefinitionIds.pop();
   },
-  'legacy nested checks dependency cannot qualify': (f) => {
+  'missing checks dependency': (f) => {
+    f.webkit.definition.dependencyTaskDefinitionIds.shift();
+  },
+  'browser queued before checks completed': (f) => {
+    f.webkit.run.createdAt = epoch + 6999;
+  },
+  'browser started while checks pending': (f) => {
+    awaitingWebkit(f);
+    Reflect.deleteProperty(f.task.run, 'completed');
+    f.webkit.run.started = { startedAt: epoch + 7200 };
+  },
+  'contradictory browser success': (f) => {
+    Object.assign(f.webkit.run.completed.conclusion, { reason: 'canceled' });
+  },
+  'cached browser': (f) => {
+    Object.assign(f.webkit.run, { cached: true });
+  },
+  'duplicate checks dependency': (f) => {
     f.webkit.definition.dependencyTaskDefinitionIds.unshift(f.task.definition.taskDefinitionId);
   },
   'extra task dependency': (f) => {
@@ -1099,8 +986,9 @@ test('the latest terminal failure dominates unavailable corroboration and a late
 });
 
 test('distinguish cancellation, missing attempt and a genuinely running task; never expose provider output', async () => {
-  const canceling = liveBrowser();
-  const { f } = canceling;
+  const f = fixture(2);
+  awaitingWebkit(f);
+  f.webkit.run.started = { startedAt: epoch + 7200 };
   const cancellation = {
     mode: 'cancel',
     requestedAt: epoch + 7900,
@@ -1111,7 +999,7 @@ test('distinguish cancellation, missing attempt and a genuinely running task; ne
   assert.equal(pendingCancel.state, 'blocked');
   assert.equal(pendingCancel.reason, 'cancellation requested');
   assert.equal(f.requests.filter((path) => path.endsWith('/task-runs')).length, 2);
-  await assert.rejects(canceling.read());
+  assert.ok(!f.requests.includes(f.browserLogs));
   cancellation.requestedAt = f.now + 1;
   assert.equal((await f.inspect()).reason, 'execution unavailable or inconsistent');
   cancellation.requestedAt = epoch + 7900;
@@ -1162,6 +1050,8 @@ test('distinguish cancellation, missing attempt and a genuinely running task; ne
     Reflect.deleteProperty(row, 'runConclusion');
   }
   awaitingWebkit(running);
+  Reflect.deleteProperty(running.webkit, 'run');
+  running.taskRuns.pop();
   Reflect.deleteProperty(running.task.run, 'completed');
   assert.equal((await running.inspect()).state, 'pending');
   assert.ok(!running.requests.includes(running.logs));

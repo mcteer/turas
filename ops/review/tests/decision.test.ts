@@ -148,6 +148,8 @@ test('one human approval per changed use, including restored absence and removal
         candidateId: f.binding.candidate,
         state: 'passed',
         reason: 'execution verified',
+        prerequisitesEnded: 115,
+        browserStarted: 125,
         expires: 199,
         summary: bundle.summary,
       }),

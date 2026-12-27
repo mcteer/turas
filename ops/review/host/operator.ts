@@ -7,7 +7,6 @@ import { type HostPorts, runOperator } from '../main.ts';
 import { candidateId } from '../records.ts';
 import { aggregateReview, attemptId, guardFor, type ReviewSnapshot } from '../release.ts';
 import { terminalCiPorts } from './boundary.ts';
-import { admitBrowser, type BrowserGate } from './browser-gate.ts';
 import { publishPrivate, readPrivate } from './store.ts';
 
 type FailureJob = Parameters<NonNullable<HostPorts['repair']>>[0];
@@ -24,15 +23,13 @@ export type HostedReview = Omit<HostPorts, 'ports'> & {
   provider: Parameters<typeof terminalCiPorts>[2];
 };
 
-/** Protected installation entry point. Return a local review summary; only
- * independently authorized private repair jobs may reach the scheduler inbox. */
+/** Return a local review summary; only independently authorized private repair
+ * jobs may reach the scheduler inbox. */
 export async function runHostedReview(
-  ...args:
-    | [command: 'browser', host: BrowserGate, signal: AbortSignal]
-    | [command: 'review' | 'guard', host: HostedReview, signal?: AbortSignal]
+  command: 'review' | 'guard',
+  host: HostedReview,
+  signal?: AbortSignal,
 ) {
-  const [command, host, signal] = args;
-  if (command === 'browser') return { state: await admitBrowser(host, signal) };
   const action = command === 'guard' ? 'merge' : 'review';
   try {
     if (command !== 'review' && command !== 'guard') throw Error('Unsupported command');
@@ -92,7 +89,7 @@ type Collection = Pick<
   changed?(subject: string, signal: AbortSignal): Promise<ChangedProof>;
 };
 
-/** Use the same prompt evidence before WebKit and during terminal collection. */
+/** Validate prompt evidence for terminal collection and baseline staging. */
 export function promptSteps(
   { approval, bundle }: ReviewSnapshot,
   extra: ChangedProof | undefined,

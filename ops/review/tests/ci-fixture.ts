@@ -278,10 +278,10 @@ export function nativeFixture(attempt = 1, branch = 'refs/heads/ci/native', epoc
     taskDefinitionId: webkitId,
     name: '//#ci:webkit',
     operation: { kind: 'command', command: 'turbo run //#ci:webkit' },
-    dependencyTaskDefinitionIds: [deploymentId],
+    dependencyTaskDefinitionIds: [taskDefinitionId, deploymentId],
   });
   webkit.run.taskDefinitionId = webkitId;
-  webkit.run.createdAt = epoch + 4700;
+  webkit.run.createdAt = epoch + 7100;
   webkit.run.started.startedAt = epoch + 7200;
   webkit.run.completed.completedAt = epoch + 7800;
   const job = { ...base.job, tasks: [base.task, deployment, webkit] };
@@ -289,10 +289,12 @@ export function nativeFixture(attempt = 1, branch = 'refs/heads/ci/native', epoc
   const taskRuns = [base.task.run, deployment.run, webkit.run];
   const browserLogs = base.logs.replace(taskDefinitionId, webkitId);
   const browserLines = [
-    `TURAS_WEBKIT_REQUEST_V1 ${'5'.repeat(64)} ${candidate.projection}`,
-    `TURAS_WEBKIT_GATE_V1 ${'6'.repeat(64)}`,
-    'TURAS_WEBKIT_V1 passed',
-  ].map((message, i) => ({ level: 'info', timestamp: epoch + 7300 + i * 200, message }));
+    {
+      level: 'info',
+      timestamp: epoch + 7700,
+      message: `TURAS_WEBKIT_V1 passed ${candidate.projection}`,
+    },
+  ];
   const read = base.read;
   const f = Object.assign(base, {
     browserLogs,

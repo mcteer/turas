@@ -61,6 +61,8 @@ function fixture() {
     invocationId: run.invocationId,
     attempt: 2,
     summary,
+    prerequisitesEnded: 95,
+    browserStarted: 115,
     expires: 190,
   };
   const proof = { ...binding, issued: 100, expires: 180 };
@@ -194,7 +196,7 @@ test('checkout gate never reruns application checks or accepts the retired file 
     { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   assert.equal(child.status, 2);
-  assert.match(child.stdout, /protected operator/);
+  assert.match(child.stdout, /authenticated Vercel CI/);
   assert.doesNotMatch(child.stdout, /offline=|check: \{/);
 });
 
@@ -226,4 +228,19 @@ test('re-approval cannot transfer a verdict across provider teams or a stale can
   assert.deepEqual(await aggregateReview({ ...candidate, generation: 2 }, fixture().ports), {
     state: 'blocked',
   });
+});
+
+test('a later verdict cannot retroactively qualify WebKit', async () => {
+  for (const [security, prompt] of [
+    [105, 100],
+    [90, 94],
+    [101, 116],
+    [117, 118],
+  ]) {
+    const f = fixture();
+    f.bundle.deepsec.issued = security;
+    f.bundle.prompt.issued = prompt;
+    f.approval.approvedDigest = hash(f.bundle);
+    assert.equal((await f.inspect()).state, 'blocked');
+  }
 });

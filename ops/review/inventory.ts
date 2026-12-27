@@ -298,7 +298,7 @@ export function compareInventory(base: Signed, head: Signed, pin: Authority) {
 }
 
 /** Resolve the task proof against the inventory pinned by the independently
- * authenticated candidate. The active path comes from the protected operator,
+ * authenticated candidate. The active path comes from the independent verifier,
  * not from the submitted task record. Never reread mutable checkbox progress
  * as part of the frozen inventory. */
 export function taskMembership(base: Coverage, head: Coverage, activePath: string) {

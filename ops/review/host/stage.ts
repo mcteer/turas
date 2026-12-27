@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { fingerprint, validate } from '../../../scripts/baseline/evidence.ts';
 import type { CiPorts } from '../ci.ts';
 import { candidateId } from '../records.ts';
 import { attemptId, type ReviewSnapshot } from '../release.ts';
 import { stageBaseline } from './assembly.ts';
 import type { ManagedPull } from './bootstrap.ts';
-import type { BrowserGate } from './browser-gate.ts';
-import { CheckFailed, promptSteps, runHostedReview } from './operator.ts';
+import { CheckFailed, collectHostedEvidence, promptSteps } from './operator.ts';
+import { publishPrivate, readPrivate } from './store.ts';
+import type { verifyGitPreview } from './vercel-get.ts';
 
 type Collection = Parameters<typeof stageBaseline>[0];
 export type Stage = Pick<Collection, 'approved' | 'records'> & {
@@ -16,9 +19,29 @@ export type Stage = Pick<Collection, 'approved' | 'records'> & {
   read(): string;
   active(): boolean;
   provider: Pick<CiPorts, 'now' | 'get'> & {
+    verifyPreview(
+      deployment: Parameters<typeof verifyGitPreview>[2],
+      signal: AbortSignal,
+    ): Promise<void>;
     pulls(signal: AbortSignal): Promise<(ManagedPull & { draft: boolean })[]>;
   };
 };
+
+/** Each CI audit rechecks the Git deployment from the provider, never only the task log. */
+export function previewAudit(
+  provider: Stage['provider'],
+  deployment: Parameters<typeof verifyGitPreview>[2],
+  audit: unknown,
+  active: () => void,
+) {
+  assert.ok(fingerprint(deployment.build));
+  return async (signal: AbortSignal) => {
+    active();
+    await provider.verifyPreview(structuredClone(deployment), signal);
+    active();
+    return audit;
+  };
+}
 
 /** Resolve automated results from the protected store. The provider ports
  * still authenticate the exact CI graph, task logs and PR on every decision. */
@@ -86,12 +109,7 @@ export function verifiedSnapshot(source: Omit<Stage, 'root'>) {
     approved,
     records,
     generation: current.candidate.generation,
-    sources: {
-      audit: async () => {
-        now();
-        return audit;
-      },
-    },
+    sources: { audit: previewAudit(provider, deployment, audit, now) },
     provider: {
       preview: { projectId: deployment.project, deploymentId: deployment.id },
       get: provider.get,
@@ -122,13 +140,11 @@ export function verifiedSnapshot(source: Omit<Stage, 'root'>) {
     host,
     pins,
     attestation: { reference, expires, request: source.request, issued },
-    browser: body.browser,
     now,
   };
 }
 
-/** Terminal collection and pre-terminal admission use the same protected source but never
- * substitute a running browser task for a completed one. */
+/** Stage terminal evidence from authenticated sources without running a launcher. */
 export async function stageInstalled(source: Stage, signal = AbortSignal.timeout(30000)) {
   try {
     signal.throwIfAborted();
@@ -140,63 +156,32 @@ export async function stageInstalled(source: Stage, signal = AbortSignal.timeout
   }
 }
 
-type Preview = NonNullable<Awaited<ReturnType<BrowserGate['read']>>['preview']>;
-/** A separate writer role consumes current automated results, never the review
- * process's authority. Changed uses need a completed independent evaluation. */
-export async function admitInstalledBrowser(
-  source: Omit<Stage, 'root'>,
-  writer: {
-    projectId: string;
-    verify(deployment: Preview['deployment']): Promise<void>;
-    status(): Promise<BrowserGate['status']>;
-  },
-  signal: AbortSignal,
-) {
+/** Archive a complete CI observation set independently of local storage evidence.
+ * A receipt is audit evidence only: retries must authenticate the live checks again. */
+export async function recordHosted(source: Stage) {
+  const { host, attestation, now } = verifiedSnapshot(source);
+  const result = await collectHostedEvidence(host);
+  assert.ok(result);
+  const { aggregate, observations } = result;
+  const { reference } = aggregate.decision;
+  const path = join(source.root, `hosted-${attestation.reference}.json`);
+  const receipt = { version: 1, attestation, decision: aggregate.decision, observations };
+  assert.ok(now() < aggregate.expires);
   try {
-    signal.throwIfAborted();
-    const { host, browser, now } = verifiedSnapshot(source);
-    const live: Awaited<ReturnType<BrowserGate['read']>> = browser;
-    assert.ok(live.ready === true && live.preview && live.preview.smoke === null);
-    assert.equal(live.project.id, writer.projectId);
-    const { deployment } = live.preview;
-    const read = async () => {
-      signal.throwIfAborted();
-      now();
-      await writer.verify(structuredClone(deployment));
-      now();
-      return structuredClone(live);
-    };
-    await read();
-    const pulls = await host.provider.pulls(signal);
-    assert.ok(
-      pulls.some(
-        (p) =>
-          p.number === host.approved.candidate.pr &&
-          p.head === host.approved.candidate.head &&
-          p.base === host.approved.candidate.base &&
-          `refs/heads/${p.branch}` === host.approved.ref,
-      ),
-    );
-    const status = await writer.status();
-    const result = await runHostedReview(
-      'browser',
-      {
-        ...host,
-        read,
-        status,
-        early: host.review,
-        active: () => {
-          now();
-          return !signal.aborted;
-        },
-        prompts: async () => {
-          throw Error('Independent evaluation pending');
-        },
-      },
-      signal,
-    );
-    return result.state;
-  } catch {
-    return 'blocked' as const;
+    publishPrivate(path, JSON.stringify(receipt));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
   }
+  const raw = readPrivate(path);
+  const saved = JSON.parse(raw);
+  // Keep the first observation IDs and timing; all substantive fields must match.
+  for (const [i, row] of observations.entries()) {
+    const { id, timestamp, elapsed } = saved.observations[i];
+    Object.assign(row, { id, timestamp, elapsed });
+    validate(row);
+    assert.ok(Date.parse(timestamp) >= attestation.issued && Date.parse(timestamp) <= now());
+  }
+  assert.equal(raw, JSON.stringify(receipt));
+  assert.ok(now() < aggregate.expires);
+  return { reference, attestation: attestation.reference };
 }

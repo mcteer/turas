@@ -3,7 +3,6 @@ import { generateKeyPairSync } from 'node:crypto';
 import test from 'node:test';
 import { signingRef } from '../bootstrap.ts';
 import { hostCommand } from '../cli.ts';
-import { installedCommand } from '../installed.ts';
 import { managedPulls } from '../routing.ts';
 
 const repo = { id: 1504831682, full_name: 'mcteer/turas' };
@@ -59,6 +58,8 @@ test('review can identify the pinned writer from public material alone', () => {
 test('retired execution commands fail closed before any credential, store or remote access', async () => {
   for (const command of [
     'run',
+    'browser',
+    'terminal',
     'inspect',
     'deliver-custody',
     'deliver-browser',
@@ -66,10 +67,19 @@ test('retired execution commands fail closed before any credential, store or rem
     'deliver-review',
     'stage',
   ])
-    await assert.rejects(installedCommand([command]), /Protected host unavailable/);
-  for (const argv of [['run'], ['bootstrap', '--push']]) {
-    assert.equal(await hostCommand(argv), 2);
-  }
+    assert.equal(await hostCommand([command]), 2);
+  assert.equal(await hostCommand(['bootstrap', '--push']), 2);
+  for (const args of [
+    [],
+    ['--store', 'relative', '--baseline', '/base'],
+    ['--baseline', 'relative', '--store', '/store'],
+    ['--store', '/a', '--store', '/b'],
+    ['--store', '/a', '--baseline', '/b', '--reader', '/tool'],
+    ['--request', '/input'],
+    ['--cwd', '/checkout'],
+    ['--baseline', '/b', '--store'],
+  ])
+    assert.equal(await hostCommand(['verify', ...args]), 2);
 });
 
 test('cutover inspects the exact managed PR, not main, and denies drift and ambiguous issuers', async () => {
