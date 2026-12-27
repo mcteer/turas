@@ -69,7 +69,12 @@ test('uses headless WebKit and propagates failure without retrying or falling ba
     async close() {},
   };
   t.mock.method(webkit, 'launch', async () => browser);
-  await assert.rejects(testPreview(previewOrigin(urls, targets)), /context unavailable/);
+  const stages: string[] = [];
+  await assert.rejects(
+    testPreview(previewOrigin(urls, targets), (stage) => stages.push(stage)),
+    /context unavailable/,
+  );
+  assert.deepEqual(stages, ['launch', 'context']);
   assert.deepEqual(options, {
     serviceWorkers: 'block',
     ignoreHTTPSErrors: false,

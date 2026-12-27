@@ -53,12 +53,14 @@ if (import.meta.main) {
       },
       async launch(origin) {
         stage = 'WebKit';
-        await testPreview(origin);
+        await testPreview(origin, (detail) => {
+          stage = `WebKit ${detail}`;
+        });
       },
     });
     console.log(result);
   } catch {
     console.error(`Preview check failed: ${stage}`);
-    process.exitCode = stage === 'WebKit' ? 1 : 2;
+    process.exitCode = stage.startsWith('WebKit') ? 1 : 2;
   }
 }

@@ -33,7 +33,7 @@ export function previewOrigin(urls: string, targets: string): string {
 }
 
 /** Use only the root Preview from the native deployment dependency. */
-export async function testPreview(origin: string): Promise<void> {
+export async function testPreview(origin: string, report?: (stage: string) => void): Promise<void> {
   checkOrigin(origin);
-  await assertEmptyPage(inspectAsset, origin);
+  await assertEmptyPage(inspectAsset, origin, report);
 }
