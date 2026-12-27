@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { tap } from 'node:test/reporters';
+import { nativeSteps } from './ci-summary.ts';
 import { type Exit, emptyEnvironment, report } from './command.ts';
 import { digest } from './evidence.ts';
 import { sourceEntries } from './prepare.ts';
@@ -12,7 +12,14 @@ import { sourceEntries } from './prepare.ts';
 const commands = {
   lint: ['biome', 'check', 'src', 'scripts', 'tests', 'next.config.ts'],
   typecheck: ['tsc', '--noEmit'],
-  test: ['node', '--test', 'tests/unit/*.test.ts', 'tests/contract/*.test.ts'],
+  // Match npm test: bound nested worker startup contention on high-core hosts.
+  test: [
+    'node',
+    '--test',
+    '--test-concurrency=4',
+    'tests/unit/*.test.ts',
+    'tests/contract/*.test.ts',
+  ],
   security: ['node', 'scripts/baseline/security.ts'],
   build: ['next', 'build'],
   smoke: ['node', 'scripts/baseline/smoke.ts'],
@@ -45,8 +52,6 @@ type HostedReport = {
     todo: number;
     cancelled: number;
   }[];
-  build: string;
-  smoke: string;
 };
 
 /** Only fixed step names and numeric outcomes cross the launcher boundary.
@@ -133,9 +138,12 @@ const minimum = {
   'tests/contract/storage-proof.test.ts': 3,
   'tests/contract/verify.test.ts': 9,
   'tests/contract/worker.test.ts': 7,
-  'tests/unit/ci-isolation.test.ts': 14,
+  'tests/unit/ci-browser.test.ts': 6,
+  'tests/unit/ci-deepsec.test.ts': 12,
+  'tests/unit/ci-prompt.test.ts': 6,
+  'tests/unit/ci-webkit.test.ts': 4,
   'tests/unit/ci-report.test.ts': 7,
-  'tests/unit/ci-request.test.ts': 7,
+  'tests/unit/ci-request.test.ts': 9,
   'tests/unit/ci-setup.test.ts': 6,
   'tests/unit/data-measures.test.ts': 9,
   'tests/unit/data-rubric.test.ts': 18,
@@ -218,33 +226,6 @@ export async function invoke(
   }
 }
 
-// Unlike a local rerun, the hosted launcher mounts only fresh writable outputs.
-function freshOutputs(cwd: string) {
-  const next = join(cwd, '.next');
-  const dir = lstatSync(next, { throwIfNoEntry: false });
-  const env = lstatSync(join(cwd, 'next-env.d.ts'), { throwIfNoEntry: false });
-  if (
-    (dir && (!dir.isDirectory() || readdirSync(next).length)) ||
-    (env && (!env.isFile() || env.nlink !== 1 || env.size !== 0)) ||
-    lstatSync(join(cwd, '.turbo'), { throwIfNoEntry: false })
-  )
-    throw new HostedCheckError('build', 2, null);
-}
-
-function buildDigest(cwd: string) {
-  const path = join(cwd, '.next/BUILD_ID');
-  const file = lstatSync(path);
-  if (
-    !lstatSync(join(cwd, '.next')).isDirectory() ||
-    !file.isFile() ||
-    file.nlink !== 1 ||
-    file.size < 1 ||
-    file.size > 256
-  )
-    throw Error('invalid build marker');
-  return createHash('sha256').update(readFileSync(path)).digest('hex');
-}
-
 async function execute(cwd: string, name: Name, hosted?: HostedReport): Promise<Step> {
   const [tool, ...args] = commands[name];
   const scripts = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')).scripts;
@@ -252,12 +233,9 @@ async function execute(cwd: string, name: Name, hosted?: HostedReport): Promise<
     if (hosted) throw new HostedCheckError(name, 2, null);
     return { name, code: 2 };
   }
-  if (hosted && name === 'build') freshOutputs(cwd);
-  if (hosted && name === 'smoke' && buildDigest(cwd) !== hosted.build)
-    throw new HostedCheckError(name, 2, null);
   const entry = tool === 'node' ? [...args] : [`node_modules/${binaries[tool]}`, ...args];
   if (name === 'test') entry.splice(1, 0, `--test-reporter=${import.meta.url}`);
-  const { code, output } = await invoke(cwd, entry);
+  const { code, output } = await invoke(cwd, entry, 120_000, hosted ? 'clean-node' : undefined);
   if (hosted && code !== 0) {
     throw new HostedCheckError(name, code === null || unavailable(name, code) ? 2 : 1, code);
   }
@@ -285,40 +263,27 @@ async function execute(cwd: string, name: Name, hosted?: HostedReport): Promise<
       const result = JSON.parse(output.trim().split('\n').at(-1) ?? '');
       if (result.command !== name || result.status !== 'pass') throw Error('missing pass');
     }
-    if (hosted && name === 'build') hosted.build = buildDigest(cwd);
-    if (hosted && name === 'smoke') {
-      hosted.smoke = buildDigest(cwd);
-      if (hosted.smoke !== hosted.build) throw Error('build drift');
-    }
     return { name, code };
   } catch {
     throw new HostedCheckError(name, 1, code);
   }
 }
 
-async function sequence(cwd: string, hosted?: HostedReport): Promise<Check> {
-  const files = sourceEntries(cwd, true);
-  const input = digest(files);
-  if (hosted) {
-    for (const [id] of files) {
-      if (/^tests\/(unit|contract)\/[^/]+\.test\.ts$/.test(id))
-        hosted.suites.push({ id, passed: 0, failed: 0, skipped: 0, todo: 0, cancelled: 0 });
-    }
-  }
+/** Local check and both test:gate runs retain the ordered build and smoke steps. */
+export async function runCheck(cwd: string): Promise<Check> {
+  const input = digest(sourceEntries(cwd, true));
   const results: Step[] = [];
   for (const name of steps) {
     const started = performance.now();
     let step: Step;
     try {
-      step = await execute(cwd, name, hosted);
-    } catch (error) {
-      if (hosted)
-        throw error instanceof HostedCheckError ? error : new HostedCheckError(name, 2, null);
+      step = await execute(cwd, name);
+    } catch {
       step = { name, code: 1 };
     }
     step.elapsed = Math.round(performance.now() - started);
     results.push(step);
-    if (!hosted) console.log(`check: ${JSON.stringify(step)}`);
+    console.log(`check: ${JSON.stringify(step)}`);
     // Never build unsafe inputs or smoke stale output after a failed build.
     if ((name === 'security' || name === 'build') && step.code !== 0) break;
   }
@@ -326,26 +291,27 @@ async function sequence(cwd: string, hosted?: HostedReport): Promise<Check> {
   return { input, steps: results };
 }
 
-/** Uncached and identical for check, both test:gate runs, and the CI gate. */
-export async function runCheck(cwd: string): Promise<Check> {
-  return sequence(cwd);
-}
-
-/** The trusted launcher alone emits the bounded report, never the children. */
+/** Await every native process before cleanup. Report failures in command order,
+ * independent of scheduling; Preview and WebKit have their own evidence. */
 export async function runHostedCheck(cwd: string): Promise<HostedReport> {
-  const hosted: HostedReport = { steps: [], suites: [], build: '', smoke: '' };
-  try {
-    freshOutputs(cwd);
-    const result = await sequence(cwd, hosted);
-    if (aggregate(result.steps) !== 0) throw new HostedCheckError('test', 1, 0);
-    for (const { name, code } of result.steps) {
-      if (code === null) throw new HostedCheckError('input', 2, null);
-      hosted.steps.push({ name, exit: code });
-    }
-    return hosted;
-  } catch (error) {
-    throw error instanceof HostedCheckError ? error : new HostedCheckError('input', 2, null);
+  const files = sourceEntries(cwd, true);
+  const hosted: HostedReport = { steps: [], suites: [] };
+  for (const [id] of files) {
+    if (/^tests\/(unit|contract)\/[^/]+\.test\.ts$/.test(id))
+      hosted.suites.push({ id, passed: 0, failed: 0, skipped: 0, todo: 0, cancelled: 0 });
   }
+  const results = await Promise.allSettled(nativeSteps.map((name) => execute(cwd, name, hosted)));
+  if (digest(sourceEntries(cwd, true)) !== digest(files))
+    throw new HostedCheckError('input', 2, null);
+  for (const [index, result] of results.entries()) {
+    const name = nativeSteps[index];
+    if (result.status === 'rejected')
+      throw result.reason instanceof HostedCheckError
+        ? result.reason
+        : new HostedCheckError(name, 2, null);
+    hosted.steps.push({ name, exit: 0 });
+  }
+  return hosted;
 }
 
 if (import.meta.main) {

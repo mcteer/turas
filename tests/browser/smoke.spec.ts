@@ -7,7 +7,7 @@ import test from 'node:test';
 
 const host = '127.0.0.1';
 const port = 3000;
-const origin = `http://${host}:${port}`;
+const localOrigin = `http://${host}:${port}`;
 const excluded = [
   '/design-references/visual-mocks/home.html',
   '/AGENTS.md',
@@ -24,16 +24,32 @@ const excluded = [
   '/api/storage',
 ];
 
-/** Called only after the smoke command has established ownership of the listener. */
-export async function assertEmptyPage(inspectAsset: (body: Buffer) => void) {
+/** Caller proves local listener ownership or admits the exact CI Preview first. */
+export async function assertEmptyPage(
+  inspectAsset: (body: Buffer) => void,
+  origin = localOrigin,
+  report?: (stage: string) => void,
+) {
   const { webkit } = await import('playwright');
+  const { assertNoUnexpectedContent, registerSmokeSelector } = await import(
+    '../../scripts/baseline/empty-page.ts'
+  );
+  await registerSmokeSelector();
+  report?.('launch');
   const browser = await webkit.launch({ headless: true });
   try {
-    const context = await browser.newContext({ serviceWorkers: 'block' });
+    // Preview toolbar injection is disabled at project level. Reject all foreign requests.
+    report?.('context');
+    const context = await browser.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: false });
     context.setDefaultTimeout(10_000);
-    let violations = 0;
+    // Expose fixed categories only, never page messages, paths or response content.
+    const violations = new Set<string>();
+    function violation(reason: string) {
+      violations.add(reason);
+      report?.([...violations].join(' '));
+    }
     await context.routeWebSocket('**/*', async (socket) => {
-      violations++;
+      violation('socket');
       await socket.close();
     });
     await context.route('**/*', async (route) => {
@@ -45,25 +61,48 @@ export async function assertEmptyPage(inspectAsset: (body: Buffer) => void) {
           : url.pathname.startsWith('/_next/static/') &&
             ['script', 'stylesheet', 'font'].includes(request.resourceType());
       if (!allowed || url.origin !== origin || request.method() !== 'GET') {
-        violations++;
+        if (url.origin !== origin) {
+          if (url.origin === 'https://vercel.live') violation('toolbar origin');
+          else if (url.hostname.endsWith('.vercel.app')) violation('other deployment');
+          else if (url.protocol !== 'https:') violation('non https');
+          else violation('foreign origin');
+        } else if (request.method() !== 'GET') violation('method');
+        else if (url.pathname === '/favicon.ico') violation('favicon');
+        else if (url.pathname.startsWith('/_next/')) violation('next resource');
+        else if (url.pathname.startsWith('/_vercel/')) violation('vercel resource');
+        else violation('other route');
         return route.abort();
       }
       // Inspect the bytes actually served. Never follow redirects around the origin check.
+      let reason = 'fetch';
       try {
         const response = await route.fetch({ maxRedirects: 0, timeout: 10_000 });
+        reason = 'asset status';
         assert.equal(response.status(), 200);
+        reason = 'asset inspection';
         inspectAsset(await response.body());
+        reason = 'fulfillment';
         await route.fulfill({ response });
       } catch {
-        violations++;
+        violation(reason);
         await route.abort();
       }
     });
     const page = await context.newPage();
-    page.on('pageerror', () => {
-      violations++;
+    page.on('pageerror', (error) => {
+      violation(
+        /hydration|Minified React error #418/i.test(error.message)
+          ? 'hydration'
+          : /syntax/i.test(error.name)
+            ? 'syntax'
+            : /chunk/i.test(error.message)
+              ? 'chunk'
+              : 'page error',
+      );
     });
+    if (!violations.size) report?.('navigation');
     const response = await page.goto(`${origin}/`);
+    if (!violations.size) report?.('document');
     assert.equal(response?.status(), 200);
     assert.match(response.headers()['content-type'] ?? '', /^text\/html(?:;|$)/i);
     assert.ok((await page.title()).trim(), 'document title required');
@@ -76,26 +115,15 @@ export async function assertEmptyPage(inspectAsset: (body: Buffer) => void) {
     assert.equal(await main.locator('*').count(), 0);
     assert.ok(!(await main.textContent())?.trim(), 'main must be empty');
     assert.ok(!(await page.locator('body').innerText()).trim(), 'unexpected page text');
-    // Playwright counts Next's clipped, one-pixel accessibility live region as visible.
-    const empty = await page.locator('body *:visible:not(main)').evaluateAll((elements) =>
-      elements.every((element) => {
-        const root = element.getRootNode();
-        return (
-          root instanceof ShadowRoot &&
-          root.host.localName === 'next-route-announcer' &&
-          element.matches('div#__next-route-announcer__[role="alert"]:empty') &&
-          getComputedStyle(element).clip === 'rect(0px, 0px, 0px, 0px)'
-        );
-      }),
-    );
-    assert.ok(empty, 'unexpected visible element');
+    await assertNoUnexpectedContent(page);
+    if (!violations.size) report?.('excluded routes');
     for (const path of excluded) {
       const result = await context.request.get(origin + path, { maxRedirects: 0, timeout: 5000 });
       assert.equal(result.status(), 404, `unexpected route: ${path}`);
       inspectAsset(await result.body());
     }
     await context.close();
-    assert.equal(violations, 0, 'unexpected traffic, asset or page error');
+    assert.equal(violations.size, 0, 'unexpected traffic, asset or page error');
   } finally {
     await browser.close();
   }

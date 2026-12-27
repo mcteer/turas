@@ -10,7 +10,7 @@ const command = (...args: string[]) =>
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
-test('staged operator rehearses review, redacted guard, denial and restart without a deployment', () => {
+test('staged operator rehearses review, private eligibility and denial without publishing a check', () => {
   const run = command('--rehearse');
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stderr, '');
@@ -18,8 +18,7 @@ test('staged operator rehearses review, redacted guard, denial and restart witho
     scope: 'controlled',
     review: 'passed',
     preview: 'in_progress',
-    publication: 'confirmed',
-    writes: 1,
+    eligibility: 'Merge eligibility',
     adverse: 'failed',
     outage: 'blocked',
     withdrawn: 'blocked',

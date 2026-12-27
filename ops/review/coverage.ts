@@ -4,30 +4,33 @@ import { isDeepStrictEqual } from 'node:util';
 // Pinned Node 24 reporter, independently reconciled against the reviewed suite
 // inventory. Keep worker cases separate: only their stage has the offline pins.
 const core = {
-  acceptance: 44,
-  aggregate: 6,
+  acceptance: 46,
+  aggregate: 7,
   baseline: 4,
   catchup: 5,
-  'ci-dependencies': 6,
-  ci: 160,
-  decision: 45,
+  'ci-dependencies': 9,
+  ci: 171,
+  decision: 46,
+  'deepsec-integration': 3,
+  deepsec: 13,
   evaluation: 33,
-  export: 13,
+  export: 14,
   gateway: 12,
-  github: 7,
-  inventory: 28,
+  inventory: 30,
   issues: 22,
   main: 2,
-  'managed-status': 4,
-  managed: 16,
+  managed: 4,
   meter: 25,
   readiness: 65,
   recommendations: 52,
-  records: 42,
+  records: 44,
   release: 13,
-  smoke: 9,
+  repairs: 12,
+  smoke: 11,
+  storage: 7,
+  't042-cutover': 7,
 };
-const workers = { 'worker-calibration': 4, 'worker-review': 4, worker: 6 };
+const workers = { 'worker-calibration': 4, 'worker-review': 5, worker: 6 };
 
 function verify(text: string, suites: Record<string, number>) {
   const passed = Object.entries(suites).map(([name, n]) => [`ops/review/tests/${name}.test.ts`, n]);

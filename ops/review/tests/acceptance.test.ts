@@ -4,17 +4,17 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import type { GuardPorts } from '../github.ts';
 import {
   type HostPorts,
+  operator,
   type RepairAuthority,
   type RepairProposal,
   runOperator,
   runRepair,
 } from '../main.ts';
 import { candidateId, initializeRecords, openRecords, preflightId } from '../records.ts';
-import { attemptId } from '../release.ts';
-import { controlledReview } from './rehearsal.ts';
+import { attemptId, dispatchBinding } from '../release.ts';
+import { controlledGitPreview, controlledReview } from './rehearsal.ts';
 
 function setup(t: TestContext) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'review-accept-'));
@@ -23,7 +23,7 @@ function setup(t: TestContext) {
   initializeRecords(...paths);
   const records = () => openRecords(...paths);
   const c = controlledReview();
-  const { f, candidate, ports, target } = c;
+  const { f, candidate, ports } = c;
   const permit = {
     teamId: f.approved.teamId,
     execution: candidateId(f.approved.candidate),
@@ -42,8 +42,7 @@ function setup(t: TestContext) {
     receipt: '2'.repeat(64),
     state: 'succeeded' as 'succeeded' | 'cancelled' | 'failed',
   };
-  let observed: Awaited<ReturnType<GuardPorts['readback']>> = null;
-  const counts = { writes: 0, cancels: 0, reads: 0 };
+  const counts = { cancels: 0, reads: 0 };
   const host: HostPorts = {
     approved: f.approved,
     generation: candidate.generation,
@@ -59,17 +58,6 @@ function setup(t: TestContext) {
       counts.cancels++;
       throw Error('private response lost');
     },
-    writer: {
-      target,
-      sequence: 1,
-      current: async () => ({ ...target, sequence: 1, available: true }),
-      readback: async () => observed,
-      write: async (check) => {
-        counts.writes++;
-        observed = check;
-        throw Error('private acknowledgement lost');
-      },
-    },
   };
   const run = async (command: Parameters<typeof runOperator>[0]) => {
     const result = await runOperator(command, { ...host, records: records() });
@@ -77,20 +65,52 @@ function setup(t: TestContext) {
     assert.doesNotMatch(JSON.stringify(result), /private|example|[a-f0-9]{40}/);
     return result.state;
   };
-  return { ...c, host, authority, terminal, counts, records, run, observed: () => observed };
+  return { ...c, host, authority, terminal, counts, records, run };
 }
 
-test('admission reserves once, restart after a lost App acknowledgement uses exact readback', async (t) => {
+test('a managed repeat cannot reserve before settlement or use another attempt allowance', async (t) => {
+  const s = setup(t);
+  const a = s.host.approved;
+  const first = { ...a, attempt: 1 };
+  const prior = attemptId(first);
+  const binding = dispatchBinding(first, candidateId(first.candidate));
+  assert.equal(a.attempt, 2);
+  const budget = { scope: `managed.retry.${attemptId(a)}`, unit: 'attempts' as const, limit: 1 };
+  for (const p of [s.host.permit, s.authority]) Object.assign(p, { maximum: 1, budget });
+  const records = s.records();
+  const original = '8'.repeat(64);
+  records.reserveNative(original, binding, 1, {
+    scope: `managed.${a.candidate.head}`,
+    unit: 'attempts',
+    limit: 1,
+  });
+  records.reserve(prior, 'managed', 0);
+  records.confirm(prior, 'managed', '7'.repeat(64), 0, () => true);
+  assert.equal(await s.run('reserve'), 'blocked');
+  assert.equal(records.effect(s.host.permit.operation, 'native'), undefined);
+  records.settleNative(original, binding, '3'.repeat(64), null, '4'.repeat(64), '5'.repeat(64));
+  const correct = budget.scope;
+  budget.scope = `managed.retry.${prior}`;
+  assert.equal(await s.run('reserve'), 'blocked');
+  budget.scope = correct;
+  assert.equal(await s.run('reserve'), 'pending');
+  assert.equal(await s.run('reserve'), 'blocked');
+  assert.equal(records.remaining(correct), 0);
+});
+test('admission reserves once; a fresh local review needs no publication capability', async (t) => {
   const s = setup(t);
   assert.equal(await s.run('review'), 'blocked');
   assert.equal(await s.run('reserve'), 'pending');
   assert.equal(s.records().remaining('native'), 20);
   assert.equal(await s.run('reserve'), 'blocked');
-  assert.equal(await s.run('review'), 'blocked');
-  assert.equal(s.observed()?.status, 'in_progress');
+  const service = operator(s.host.approved, s.ports, s.host.generation);
+  assert.equal('publish' in service, false);
+  const summary = await runOperator('review', s.host);
+  assert.equal(summary.state, 'passed');
+  assert.equal(summary.next, 'Collect baseline evidence');
+  assert.equal(summary.check, 'CI review');
   assert.equal(await s.run('review'), 'passed');
   assert.equal(s.records().remaining('native'), 70);
-  assert.equal(s.counts.writes, 1);
 });
 for (const key of ['teamId', 'execution', 'subject', 'operation'] as const)
   test(`wrong ${key} cannot reserve or inspect`, async (t) => {
@@ -98,7 +118,7 @@ for (const key of ['teamId', 'execution', 'subject', 'operation'] as const)
     s.authority[key] = '3'.repeat(64);
     assert.equal(await s.run('reserve'), 'blocked');
     assert.equal(await s.run('review'), 'blocked');
-    assert.deepEqual(s.counts, { reads: 0, writes: 0, cancels: 0 });
+    assert.deepEqual(s.counts, { reads: 0, cancels: 0 });
   });
 test('recover a failed initial attempt with independent shutdown evidence and no release authority', async (t) => {
   const s = setup(t);
@@ -153,7 +173,6 @@ test('recover a failed initial attempt with independent shutdown evidence and no
   terminal.shutdown = '6'.repeat(64);
   assert.equal(await recover(), 'blocked');
   assert.equal((await runOperator('guard', host)).state, 'blocked');
-  assert.equal(s.counts.writes, 0);
 });
 
 test('count-only recovery requires a valid current shutdown for the exact native attempt', async (t) => {
@@ -182,7 +201,6 @@ test('count-only recovery requires a valid current shutdown for the exact native
   grant.attempt = row.attempt;
   assert.equal(await s.run('recover'), 'pending');
   assert.equal(s.records().effect(row.operation, 'native')?.counted, true);
-  assert.equal(s.counts.writes, 0);
 });
 
 test('attempt-only CI grant records the actual price without imposing a price cap', async (t) => {
@@ -213,7 +231,6 @@ test('adverse independent review wakes the assigned agent once before native bil
   assert.deepEqual(jobs, [
     { subject: s.id, attempt: s.terminal.attempt, reference: s.bundle.deepsec.reference },
   ]);
-  assert.equal(s.observed()?.conclusion, 'failure');
   const slot = `repair.${s.terminal.attempt}.${s.bundle.deepsec.reference}`;
   assert.equal(s.records().effect(s.id, slot)?.state, 'uncertain');
   s.host.repairReadback = async (job) => ({ ...job, subject: '0'.repeat(64) });
@@ -244,7 +261,7 @@ test('missing delivery adapter consumes no repair slot and cannot prevent settle
   assert.equal(delivered, 1);
 });
 
-test('withdrawal during repair prevents publication of a stale failure', async (t) => {
+test('withdrawal during repair blocks the stale failure summary and its confirmation', async (t) => {
   const s = setup(t);
   assert.ok(s.bundle.deepsec);
   s.bundle.deepsec.status = 'fail';
@@ -254,30 +271,31 @@ test('withdrawal during repair prevents publication of a stale failure', async (
   };
   await s.run('reserve');
   assert.equal(await s.run('review'), 'blocked');
-  assert.equal(s.counts.writes, 0);
+  const slot = `repair.${s.terminal.attempt}.${s.bundle.deepsec.reference}`;
+  assert.equal(s.records().effect(s.id, slot)?.state, 'uncertain');
   assert.equal(s.records().remaining('native'), 70);
 });
 
-test('no asynchronous evidence read separates publication reservation and dispatch', async (t) => {
-  const s = setup(t);
-  assert.ok(s.bundle.deepsec);
-  s.bundle.deepsec.status = 'fail';
-  s.approval.approvedDigest = createHash('sha256').update(JSON.stringify(s.bundle)).digest('hex');
-  const reference = s.bundle.deepsec.reference;
-  const review = s.ports.review;
-  const stream = createHash('sha256')
-    .update(JSON.stringify(['release-check', s.target.repository, s.target.checkId]))
-    .digest('hex');
-  s.ports.review = async (...args) => {
-    if (s.records().effect(stream, 'after.0') && s.counts.writes === 0) {
-      s.approval.withdrawn.push(reference);
-    }
-    return review(...args);
-  };
-  await s.run('reserve');
-  await s.run('review');
-  assert.equal(s.counts.writes, 1);
-  assert.equal(s.approval.withdrawn.length, 0);
+test('a concurrent cancellation, withdrawal or abort during decision prevents eligibility', async (t) => {
+  for (const change of ['cancel', 'withdraw', 'abort', 'generation']) {
+    const s = await automatic(t);
+    await s.run('reserve');
+    const controller = new AbortController();
+    const baseline = s.ports.baseline;
+    let checked = false;
+    s.ports.baseline = async (...args) => {
+      const proof = await baseline(...args);
+      checked = true;
+      if (change === 'cancel') s.records().reserve(s.terminal.operation, 'cancel', 0);
+      if (change === 'withdraw') s.records().withdraw(s.terminal.receipt);
+      if (change === 'abort') controller.abort();
+      if (change === 'generation') s.host.generation++;
+      return proof;
+    };
+    const result = await runOperator('guard', s.host, controller.signal);
+    assert.equal(checked, true, change);
+    assert.equal(result.state, 'blocked', change);
+  }
 });
 
 test('unverified, withdrawn and stale findings cannot trigger repairs', async (t) => {
@@ -321,8 +339,6 @@ test('cancel with lost response is never repeated; charge remains reserved until
   assert.equal(s.records().effect(s.host.permit.operation, 'cancel')?.state, 'confirmed');
   assert.equal(s.records().remaining('native'), 70);
   assert.equal(await s.run('review'), 'blocked');
-  assert.equal(s.observed()?.conclusion, 'failure');
-  assert.equal(s.counts.writes, 1);
 });
 for (const failure of [
   'attempt',
@@ -335,7 +351,8 @@ for (const failure of [
   'automatic',
 ] as const)
   test(`no eligibility on ${failure}`, async (t) => {
-    const s = setup(t);
+    const taskFailure = failure === 'omitted' || failure === 'reopened';
+    const s = taskFailure ? await automatic(t) : setup(t);
     await s.run('reserve');
     switch (failure) {
       case 'attempt':
@@ -375,8 +392,9 @@ for (const failure of [
         break;
       }
     }
-    for (let i = 0; i < 2; i++) assert.equal(await s.run('review'), 'blocked');
-    assert.notEqual(s.observed()?.summary.state, 'passed');
+    if (taskFailure) assert.equal(await s.run('review'), 'passed');
+    for (let i = 0; i < 2; i++)
+      assert.equal(await s.run(taskFailure ? 'guard' : 'review'), 'blocked');
     if (failure === 'attempt' || failure === 'cost')
       assert.equal(s.records().remaining('native'), 20);
   });
@@ -385,7 +403,7 @@ test('scheduler defaults off; unknown release commands cannot trigger any provid
   assert.equal(await s.run('tick'), 'pending');
   for (const cmd of ['merge', 'preview', 'deploy', 'production'])
     assert.equal(await s.run(cmd as 'review'), 'blocked');
-  assert.deepEqual(s.counts, { reads: 0, writes: 0, cancels: 0 });
+  assert.deepEqual(s.counts, { reads: 0, cancels: 0 });
 });
 
 test('an expired execution cannot reserve even with a longer host permit', async (t) => {
@@ -525,11 +543,10 @@ test('first push needs neither a fictitious PR nor invocation; only matching exe
   s.terminal.attempt = attemptId(approved);
   assert.equal(await s.run('recover'), 'pending');
   assert.equal(s.records().remaining('native'), 70);
-  assert.equal(await s.run('review'), 'blocked');
   assert.equal(await s.run('review'), 'passed');
 });
 
-test('recovery can settle an expired dispatch with independent authority but cannot publish', async (t) => {
+test('recovery can settle an expired dispatch but cannot grant local eligibility', async (t) => {
   const s = setup(t);
   await s.run('reserve');
   s.authority.active = false;
@@ -545,17 +562,14 @@ test('recovery can settle an expired dispatch with independent authority but can
   assert.equal(await s.run('recover'), 'pending');
   assert.equal(s.records().remaining('native'), 70);
   assert.equal(await s.run('review'), 'blocked');
-  assert.equal(s.counts.writes, 0);
 });
-test('fresh failure publishes a negative check even with unavailable aggregate', async (t) => {
+test('fresh terminal failure remains actionable even with unavailable aggregate', async (t) => {
   const s = setup(t);
   await s.run('reserve');
   s.disconnect();
   s.terminal.state = 'failed';
   assert.equal(await s.run('review'), 'failed');
-  assert.equal(s.observed()?.conclusion, 'failure');
   assert.equal(await s.run('review'), 'failed');
-  assert.equal(s.counts.writes, 1);
 });
 test('attempt replacement before settlement cannot consume the original reservation', async (t) => {
   const s = setup(t);
@@ -576,17 +590,20 @@ test('one provider receipt cannot settle two separate native operations', async 
   assert.equal(s.records().remaining('native'), 20);
 });
 
-test('guard command verifies merge eligibility only; a superseding failed attempt invalidates a prior success', async (t) => {
+async function automatic(t: TestContext) {
   const s = setup(t);
   const live = await s.ports.read(new AbortController().signal);
   const deployment = {
     id: 'dpl_fixture',
+    source: 'git' as const,
+    head: s.candidate.head,
     project: live.project.id,
     environment: 'preview',
     projection: s.candidate.projection,
     origin: 'https://immutable.example.invalid',
     build: 'f'.repeat(64),
   };
+  controlledGitPreview(live, s.f.now).deploymentId = deployment.id;
   s.ports.read = async () => ({
     ...live,
     preview: {
@@ -603,23 +620,47 @@ test('guard command verifies merge eligibility only; a superseding failed attemp
     },
   });
   s.ports.grant = (action, id) => action === 'merge' && id === s.id;
+  return s;
+}
+
+test('automatic CI produces evidence before task closure but cannot authorize release', async (t) => {
+  const s = await automatic(t);
+  let reads = 0;
+  s.ports.tasks = s.ports.baseline = async () => {
+    reads++;
+    throw Error('not assembled yet');
+  };
   await s.run('reserve');
+  assert.equal(await s.run('review'), 'passed');
+  assert.equal(reads, 0);
   assert.equal(await s.run('guard'), 'blocked');
+  assert.ok(reads > 0);
+  const live = await s.ports.read(AbortSignal.timeout(1000));
+  assert.ok(live.preview?.smoke);
+  live.preview.smoke.deploymentId = 'dpl_other';
+  s.ports.read = async () => live;
+  assert.equal(await s.run('review'), 'blocked');
+});
+
+test('guard command verifies merge eligibility only; a superseding failed attempt invalidates a prior success', async (t) => {
+  const s = await automatic(t);
+  const live = await s.ports.read(AbortSignal.timeout(1000));
+  s.ports.read = async () => live;
+  await s.run('reserve');
+  const summary = await runOperator('guard', s.host);
+  assert.equal(summary.state, 'passed');
+  assert.equal(summary.check, 'Merge eligibility');
+  assert.equal(summary.next, 'Merge eligible');
   assert.equal(await s.run('guard'), 'passed');
-  assert.equal(s.observed()?.conclusion, 'success');
   s.f.approved.attempt++;
   s.terminal.attempt = live.attempt = attemptId(s.f.approved);
   s.terminal.state = 'failed';
   s.terminal.receipt = '9'.repeat(64);
   s.host.permit.operation = s.authority.operation = s.terminal.operation = '4'.repeat(64);
   s.host.permit.maximum = s.authority.maximum = 50;
-  s.host.writer.sequence = 2;
-  s.host.writer.current = async () => ({ ...s.target, sequence: 2, available: true });
   assert.equal(await s.run('reserve'), 'pending');
   assert.equal(await s.run('guard'), 'failed');
-  assert.equal(s.observed()?.conclusion, 'failure');
   assert.equal(await s.run('guard'), 'failed');
-  assert.equal(s.counts.writes, 2);
 });
 
 test('mandatory operator suites reject omissions, substitutions, duplicates and partial runs', async () => {
@@ -645,32 +686,35 @@ test('mandatory operator suites reject omissions, substitutions, duplicates and 
     };
   };
   const core = report({
-    acceptance: 44,
-    aggregate: 6,
+    acceptance: 46,
+    aggregate: 7,
     baseline: 4,
     catchup: 5,
-    'ci-dependencies': 6,
-    ci: 160,
-    decision: 45,
+    'ci-dependencies': 9,
+    ci: 171,
+    decision: 46,
+    'deepsec-integration': 3,
+    deepsec: 13,
     evaluation: 33,
-    export: 13,
+    export: 14,
     gateway: 12,
-    github: 7,
-    inventory: 28,
+    inventory: 30,
     issues: 22,
     main: 2,
-    'managed-status': 4,
-    managed: 16,
+    managed: 4,
     meter: 25,
     readiness: 65,
     recommendations: 52,
-    records: 42,
+    records: 44,
     release: 13,
-    smoke: 9,
+    repairs: 12,
+    smoke: 11,
+    storage: 7,
+    't042-cutover': 7,
   });
-  const workers = report({ 'worker-calibration': 4, 'worker-review': 4, worker: 6 });
+  const workers = report({ 'worker-calibration': 4, 'worker-review': 5, worker: 6 });
   const check = (a = core, b = workers) => operatorCoverage(JSON.stringify(a), JSON.stringify(b));
-  assert.equal(check(), 627);
+  assert.equal(check(), 672);
   for (const lane of [core, workers]) {
     const reject = (value: typeof core) =>
       assert.throws(() => (lane === core ? check(value, workers) : check(core, value)));
@@ -723,16 +767,15 @@ test('preflight-only recovery cancels once without PR or invocation and accounts
   assert.equal(s.records().remaining('native'), 70);
   assert.equal(s.records().effect(permit.operation, 'cancel')?.state, 'confirmed');
   assert.equal((await runOperator('review', before)).state, 'blocked');
-  assert.equal(s.counts.writes, 0);
 });
-test('late negative result cannot overwrite the check for a newer attempt on the same candidate', async (t) => {
+test('late negative result cannot stand in for a newer attempt on the same candidate', async (t) => {
   const s = setup(t);
   await s.run('reserve');
   s.terminal.state = 'failed';
   const read = s.ports.read;
   s.ports.read = async (signal) => ({ ...(await read(signal)), attempt: 'f'.repeat(64) });
-  await s.run('guard');
-  assert.equal(s.counts.writes, 0);
+  assert.equal(await s.run('guard'), 'blocked');
+  assert.equal(s.records().remaining('native'), 70);
 });
 
 function repairFixture(t: TestContext) {

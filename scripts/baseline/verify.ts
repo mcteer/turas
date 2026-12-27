@@ -35,7 +35,10 @@ const bound = (value: string) =>
   !['unbound', 'local', 'unknown'].includes(value);
 
 // Aggregate only independently reviewed summaries. Detailed grant, storage and CI validation belongs to their issuers.
-type Review = Binding | { scope: 'history-v1' } | { scope: 'local-001'; storageInput: string };
+type Review =
+  | (Binding & { policyApproval?: string })
+  | { scope: 'history-v1' }
+  | { scope: 'local-001'; storageInput: string };
 const bundleFields = [
   'version',
   'rows',
@@ -79,7 +82,11 @@ function matchesReview(b: Bundle, review: Review) {
   return (
     b.version === 2 &&
     exact(b, [...bundleFields, 'decision']) &&
-    exact(review, ['version', ...bindings]) &&
+    ('policyApproval' in review
+      ? typeof review.policyApproval === 'string' &&
+        fingerprint(review.policyApproval) &&
+        exact(review, ['version', ...bindings, 'policyApproval'])
+      : exact(review, ['version', ...bindings])) &&
     review.version === 2 &&
     d?.version === 2 &&
     exact(d, ['version', ...bindings, 'revision', 'input', 'state']) &&
@@ -90,7 +97,7 @@ function matchesReview(b: Bundle, review: Review) {
     d.input === b.input
   );
 }
-const hostedSteps = [...ci, 'dspy-gepa', 'human-approval'];
+const hostedSteps = [...ci, 'dspy-gepa', 'human-approval', 'policy-approval'];
 function reconcile(b: Bundle, currentStorageDigest: string | undefined, review: Review): Work[] {
   validateRows(b.rows);
   const local = 'scope' in review && review.scope === 'local-001' ? review : undefined;
@@ -139,8 +146,20 @@ function reconcile(b: Bundle, currentStorageDigest: string | undefined, review: 
       if (o?.work === id) linked.set(o.command, o);
     }
     const steps = local && id === 'BASE04' ? [...offline, ...fresh] : [...required[id]];
-    if (id === 'BASE04' && linked.get('prompt-diff')?.observed === 'changed')
-      steps.push('dspy-gepa', 'human-approval');
+    if (id === 'BASE04') {
+      // Only the independent detached decision may select the routine lane.
+      const policy = 'policyApproval' in review ? review.policyApproval : undefined;
+      const changed = linked.get('prompt-diff')?.observed === 'changed';
+      const approval = linked.get('policy-approval');
+      if (
+        policy &&
+        (!changed || approval?.artifacts.length !== 1 || approval.artifacts[0] !== policy)
+      ) {
+        blocked.push(id);
+        continue;
+      }
+      if (changed) steps.push('dspy-gepa', policy ? 'policy-approval' : 'human-approval');
+    }
     if (
       row.evidence.length !== steps.length ||
       linked.size !== steps.length ||
@@ -372,7 +391,7 @@ if (import.meta.main) {
   }
   console.log(
     local
-      ? 'local-001: local development only; CI/hosted pending (DeepSec and prompt reviews required before Preview)'
+      ? 'local-001: local development only; CI/hosted pending (DeepSec and prompt reviews required before merge)'
       : history
         ? 'history-v1: historical evidence only; no current eligibility'
         : `Release gate: CI/hosted ${blocked.includes('BASE04') ? 'unverified' : 'verified'}`,

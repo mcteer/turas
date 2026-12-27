@@ -5,7 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { tools } from '../../../scripts/baseline/ci-summary.ts';
 import { candidateId } from '../records.ts';
-import { aggregateReview } from '../release.ts';
+import { aggregateReview, nativeSecurity } from '../release.ts';
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const candidate = {
@@ -41,21 +41,17 @@ function fixture() {
     policy: candidate.policy,
   };
   const controls = hash('controls'),
-    build = hash('build'),
     suite = 'tests/unit/check.test.ts';
   const summary = {
-    version: 2 as const,
+    version: 3 as const,
     projection: candidate.projection,
     controls,
     tools,
-    steps: ['lint', 'typecheck', 'test', 'security', 'build', 'smoke'].map((name) => ({
+    steps: ['lint', 'typecheck', 'test', 'security'].map((name) => ({
       name,
       exit: 0,
     })),
     suites: [{ id: suite, passed: 3, failed: 0, skipped: 0, todo: 0, cancelled: 0 }],
-    build,
-    smoke: build,
-    cleanup: true as const,
   };
   const execution = {
     state: 'passed' as const,
@@ -65,6 +61,9 @@ function fixture() {
     invocationId: run.invocationId,
     attempt: 2,
     summary,
+    deepsecEnded: 100,
+    prerequisitesEnded: 95,
+    browserStarted: 115,
     expires: 190,
   };
   const proof = { ...binding, issued: 100, expires: 180 };
@@ -73,12 +72,7 @@ function fixture() {
     input,
     task: 'ci:checks' as const,
     summary: structuredClone(summary),
-    deepsec: {
-      ...proof,
-      issuer: 'vercel-labs-deepsec' as const,
-      status: 'pass' as 'pass' | 'fail',
-      reference: hash('security'),
-    },
+    deepsec: nativeSecurity(binding, execution.deepsecEnded, execution.expires),
     prompt: {
       ...proof,
       issuer: 'independent-review' as const,
@@ -134,8 +128,13 @@ test('protected aggregate binds exact provider observation and independent decis
     (f: ReturnType<typeof fixture>) => f.execution.attempt++,
     (f) => (f.execution.teamId = 'team_other'),
     (f) => (f.run.teamId = 'team_other'),
-    (f) => (f.execution.summary.build = hash('other')),
+    (f) => (f.execution.summary.controls = hash('other')),
     (f) => f.approval.withdrawn.push(f.bundle.deepsec.reference),
+    (f) => f.execution.deepsecEnded--,
+    (f) => {
+      f.bundle.deepsec.issuer = 'vercel-labs-deepsec';
+      f.approval.approvedDigest = hash(f.bundle);
+    },
     (f) => (f.execution.expires = 150),
     (f) => (f.approval.changed = true),
   ] as ((f: ReturnType<typeof fixture>) => unknown)[]) {
@@ -198,7 +197,7 @@ test('checkout gate never reruns application checks or accepts the retired file 
     { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   assert.equal(child.status, 2);
-  assert.match(child.stdout, /protected operator/);
+  assert.match(child.stdout, /authenticated Vercel CI/);
   assert.doesNotMatch(child.stdout, /offline=|check: \{/);
 });
 
@@ -230,4 +229,19 @@ test('re-approval cannot transfer a verdict across provider teams or a stale can
   assert.deepEqual(await aggregateReview({ ...candidate, generation: 2 }, fixture().ports), {
     state: 'blocked',
   });
+});
+
+test('a later verdict cannot retroactively qualify WebKit', async () => {
+  for (const [security, prompt] of [
+    [105, 100],
+    [90, 94],
+    [101, 116],
+    [117, 118],
+  ]) {
+    const f = fixture();
+    f.bundle.deepsec.issued = security;
+    f.bundle.prompt.issued = prompt;
+    f.approval.approvedDigest = hash(f.bundle);
+    assert.equal((await f.inspect()).state, 'blocked');
+  }
 });

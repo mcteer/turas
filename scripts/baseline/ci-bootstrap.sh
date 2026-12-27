@@ -4,6 +4,11 @@
 set -euo pipefail
 umask 077
 exec </dev/null >/dev/null 2>&1
+# The provider invokes Bash with -p so startup hooks cannot run before this check.
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD; do
+  [[ -z ${!key+x} ]] || exit 2
+done
 [[ $# == 0 && $(uname -m) == x86_64 ]] || exit 2
 grep -Eq '^ID="?amzn"?$' /etc/os-release
 grep -Eq '^VERSION_ID="?2023"?$' /etc/os-release
@@ -13,7 +18,7 @@ done
 for file in .npmrc npm-shrinkwrap.json; do
   [[ ! -e $file && ! -L $file ]] || exit 2
 done
-echo '4d6c3a2c887d9d52dbb4eb7b439ebf9719cf40d9adb304fca871c0e5031bdf56  package-lock.json' | sha256sum -c -
+echo '10a85aca1a41d51565007acf4a86a8c7fbc9583ddee2ca7963806e097fce5e11  package-lock.json' | sha256sum -c -
 for dir in .tools .cache-npm node_modules; do
   [[ ! -L $dir && ( ! -e $dir || -d $dir ) ]] || exit 2
 done

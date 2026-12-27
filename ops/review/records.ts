@@ -59,6 +59,8 @@ type Effect = {
   context?: string;
   // Count-only terminal settlements record shutdown in context, never a fake price.
   counted?: true;
+  /** New managed settlements also retain the revocable shutdown reference. */
+  shutdown?: string;
   // Absence denotes an unmetered or historical effect. Null awaits settlement.
   usage?: Usage | null;
   received?: boolean;
@@ -299,6 +301,12 @@ function validate(s: History) {
       if (e.counted === true) {
         requireValid(e.binding && e.budget?.unit === 'attempts');
         fields.push('counted');
+        if (e.shutdown !== undefined) {
+          requireValid(
+            e.budget.scope.startsWith('managed.') && hex(e.shutdown) && e.shutdown !== e.receipt,
+          );
+          fields.push('shutdown');
+        }
       } else {
         requireValid(e.cost !== undefined && count(e.cost));
         if (e.binding && e.budget?.unit !== 'attempts') requireValid(e.cost <= e.reserved);
@@ -332,7 +340,11 @@ function pendingBytes(state: History) {
     if (binding) {
       // Native receipt and context have the same fixed width as the binding.
       const cost = budget?.unit === 'attempts' ? Number.MAX_SAFE_INTEGER : reserved;
-      pending += JSON.stringify({ receipt: binding, cost, context: binding }).length - 1;
+      const terminal =
+        budget?.unit === 'attempts' && budget.scope.startsWith('managed.')
+          ? { receipt: binding, counted: true, context: binding, shutdown: binding }
+          : { receipt: binding, cost, context: binding };
+      pending += JSON.stringify(terminal).length - 1;
       continue;
     }
     if (usage === null)
@@ -382,7 +394,11 @@ function read(path: string, limit = maxBytes) {
         st.size <= BigInt(limit),
     );
     const bytes = Buffer.alloc(Number(st.size));
-    requireValid(readSync(fd, bytes) === bytes.length);
+    for (let offset = 0; offset < bytes.length; ) {
+      const n = readSync(fd, bytes, offset, bytes.length - offset, null);
+      requireValid(n > 0);
+      offset += n;
+    }
     const end = lstatSync(path, { bigint: true });
     requireValid(st.ino === end.ino && st.dev === end.dev && st.ctimeNs === end.ctimeNs);
     return new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -426,19 +442,43 @@ function decode(bytes: string, pin: string) {
   return s;
 }
 
-/** Explicit enrollment only. A missing file never grants a new history. */
+/** Explicit enrollment only. After a crash the owner must independently verify
+ * writer exit and reconcile the staged files offline before removing the empty
+ * checkpoint.lock directory. Never remove a lock or re-pin a lone ledger here. */
 export function initializeRecords(path: string, checkpoint: string) {
   exclusive(path, checkpoint, () => {
-    requireValid(!lstatSync(checkpoint, { throwIfNoEntry: false }));
-    const bytes = JSON.stringify({
-      version: 2,
-      instance: randomUUID(),
-      proofs: [],
-      withdrawn: [],
-      effects: {},
-    });
-    stage(path, bytes);
-    stage(checkpoint, digest(bytes));
+    const pending = `${checkpoint}.enrolling`;
+    requireValid(path !== pending && !lstatSync(checkpoint, { throwIfNoEntry: false }));
+    const existing = lstatSync(path, { throwIfNoEntry: false });
+    if (!lstatSync(pending, { throwIfNoEntry: false })) {
+      requireValid(!existing);
+      const bytes = JSON.stringify({
+        version: 2,
+        instance: randomUUID(),
+        proofs: [],
+        withdrawn: [],
+        effects: {},
+      });
+      const pin = digest(bytes);
+      const temp = `${checkpoint}.${randomUUID()}`;
+      stage(`${path}.${pin}`, bytes);
+      stage(temp, pin);
+      renameSync(temp, pending);
+      flush(pending);
+    }
+    // Only the independent, durable enrollment pin can authorize completion.
+    // A missing checkpoint after ordinary use must never reset history.
+    const pin = read(pending, 64);
+    requireValid(hex(pin));
+    const staged = `${path}.${pin}`;
+    const state = decode(read(existing ? path : staged), pin);
+    requireValid(
+      !state.proofs.length && !state.withdrawn.length && !Object.keys(state.effects).length,
+    );
+    if (!existing) renameSync(staged, path);
+    flush(path);
+    renameSync(pending, checkpoint);
+    flush(checkpoint);
   });
 }
 
@@ -681,6 +721,34 @@ export function openRecords(path: string, checkpoint: string) {
     judgeResponse(id: string, name: string, authorized: JudgeAuthorization) {
       return judgeResponses(id, [name], authorized)?.[0];
     },
+    /** A spent slot alone cannot distinguish a lost acknowledgement from a
+     * settled run. Read the prior native and managed outcomes in one snapshot. */
+    settledNative(scope: string, bindings: readonly string[], attempt: string) {
+      const { state } = snapshot();
+      const active = (ref: string | undefined) =>
+        !!ref && hex(ref) && !state.withdrawn.includes(ref);
+      const managed = state.effects[key(attempt, 'managed')];
+      if (!active(attempt) || managed?.state !== 'confirmed' || !active(managed.receipt))
+        return false;
+      return Object.entries(state.effects).some(
+        ([id, e]) =>
+          id.endsWith(':native') &&
+          e.budget?.scope === scope &&
+          e.budget.unit === 'attempts' &&
+          e.budget.limit === 1 &&
+          e.state === 'confirmed' &&
+          e.reserved === 1 &&
+          !!e.binding &&
+          bindings.includes(e.binding) &&
+          active(id.slice(0, 64)) &&
+          active(e.binding) &&
+          active(e.receipt) &&
+          active(e.context) &&
+          // Older counted settlements fold shutdown into a non-invertible
+          // context. Any withdrawal makes their eligibility ambiguous.
+          (!e.counted || (e.shutdown ? active(e.shutdown) : state.withdrawn.length === 0)),
+      );
+    },
     remaining(scope: string) {
       const b = balances(snapshot().state).get(scope);
       requireValid(b);
@@ -723,6 +791,7 @@ export function openRecords(path: string, checkpoint: string) {
           requireValid(
             e.receipt === receipt &&
               e.context === context &&
+              (e.shutdown === undefined || e.shutdown === shutdown) &&
               (cost === null ? e.counted === true : !e.counted && Object.is(e.cost, cost)),
           );
           return;
@@ -731,7 +800,9 @@ export function openRecords(path: string, checkpoint: string) {
         Object.assign(
           e,
           { state: 'confirmed', receipt, context },
-          cost === null ? { counted: true } : { cost },
+          cost === null
+            ? { counted: true, ...(e.budget?.scope.startsWith('managed.') ? { shutdown } : {}) }
+            : { cost },
         );
       });
     },

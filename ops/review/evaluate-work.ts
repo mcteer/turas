@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { isDeepStrictEqual as same } from 'node:util';
+import { fingerprint } from '../../scripts/baseline/evidence.ts';
+import { type ReviewBundleV2, reviewVerdict } from '../../scripts/baseline/reviews.ts';
 import type { Assessment } from './decision.ts';
 import {
   assessSubmission,
@@ -8,9 +11,11 @@ import {
   type JudgePorts,
   judgeComparison,
 } from './evaluation.ts';
+import { publishPrivate, readPrivate } from './host/store.ts';
 import { type MeterGrant, type MeterPlan, type MeterPorts, meter } from './meter.ts';
-import type { Work } from './readiness.ts';
+import type { ReadinessPorts, Work } from './readiness.ts';
 import type { judgeRoutes, openRecords } from './records.ts';
+import { type Candidate, candidateId } from './records.ts';
 import { runWorker, type WorkerPins } from './worker.ts';
 
 type Plan = MeterPlan & {
@@ -346,4 +351,119 @@ export async function evaluateWork(
     judgment: { candidate, receipt: result.receipt, count: cases.length },
   };
   return { id, proof, receipt: hash(id, proof, report, assessment), assessment, report };
+}
+
+/** Host-owned inputs only. The protected source verifies the same-attempt core,
+ * existing security decision and exact Git Preview before releasing any plan. */
+export type PromptWorker = {
+  root: string;
+  now(): number;
+  prerequisites(
+    subject: string,
+    attempt: string,
+    signal: AbortSignal,
+  ): Promise<{
+    core: string;
+    preview: string;
+    withdrawn: string[];
+    deepsec: ReviewBundleV2['deepsec'];
+  }>;
+  resolve(work: Work, signal: AbortSignal): Promise<EvaluationPorts>;
+};
+
+/** One instance per readiness reconciliation. Restore controls only from verified
+ * receipts, never from a previous in-memory run or a candidate-supplied file. */
+export function promptWorker(
+  candidate: Candidate,
+  attempt: string,
+  host: PromptWorker,
+  grant: ReadinessPorts['grant'],
+) {
+  const subject = candidateId(candidate);
+  const controls = new Map<string, unknown>();
+  const file = (receipt: string) => {
+    requireValid(/^[0-9a-f]{64}$/.test(receipt));
+    return join(host.root, `evaluation-${receipt}.json`);
+  };
+  let pinned: string[] | undefined;
+  async function current(signal: AbortSignal) {
+    signal.throwIfAborted();
+    requireValid(fingerprint(attempt));
+    const { core, preview, withdrawn, deepsec } = await host.prerequisites(
+      subject,
+      attempt,
+      signal,
+    );
+    signal.throwIfAborted();
+    const binding = {
+      version: 2 as const,
+      candidate: subject,
+      attempt,
+      projection: candidate.projection,
+      policy: candidate.policy,
+      changed: true,
+      withdrawn,
+    };
+    const now = host.now();
+    requireValid(
+      Number.isSafeInteger(now) &&
+        Array.isArray(withdrawn) &&
+        withdrawn.every(fingerprint) &&
+        deepsec &&
+        reviewVerdict('deepsec', deepsec, binding, now) === 0,
+    );
+    const refs = [core, preview, deepsec.reference];
+    requireValid(
+      new Set(refs).size === 3 && refs.every((ref) => fingerprint(ref) && !withdrawn.includes(ref)),
+    );
+    pinned ??= refs;
+    requireValid(same(pinned, refs));
+  }
+  async function resolve(work: Work, signal: AbortSignal) {
+    await current(signal);
+    const ports = await host.resolve(work, signal);
+    requireValid(
+      ports.candidate === subject &&
+        ports.revision === candidate.head &&
+        ports.plan.use === work.use,
+    );
+    return ports;
+  }
+  const execute =
+    (recover: boolean): ReadinessPorts['evaluate'] =>
+    async (work, guard, signal) => {
+      const ports = await resolve(work, signal);
+      const check = async () => {
+        await guard();
+        await current(signal);
+      };
+      const control = work.arm === 'comparison' ? controls.get(work.use) : undefined;
+      const result = await evaluateWork(work, ports, check, signal, control, recover);
+      await check();
+      const path = file(result.receipt);
+      const data = JSON.stringify(result);
+      try {
+        publishPrivate(path, data);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+      requireValid(readPrivate(path) === data);
+      return result.receipt;
+    };
+  return {
+    async grant(signal) {
+      await current(signal);
+      return grant(signal);
+    },
+    evaluate: execute(false),
+    recover: execute(true),
+    async valid(receipt, work, signal) {
+      const ports = await resolve(work, signal);
+      const result: Result = JSON.parse(readPrivate(file(receipt)));
+      if (!currentEvaluation(work, receipt, result, ports)) return 'withdrawn';
+      if (work.arm === 'control') controls.set(work.use, result.control);
+      await current(signal);
+      return 'current';
+    },
+  } satisfies Pick<ReadinessPorts, 'grant' | 'valid' | 'evaluate' | 'recover'>;
 }

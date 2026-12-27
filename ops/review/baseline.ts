@@ -23,6 +23,7 @@ export type { Bundle };
 export type Detached = {
   version: number;
   approvedDigest: string;
+  policyApproval?: string;
   validUntil: number;
   storageManifest: { version: number; digest: string };
   candidate: string;

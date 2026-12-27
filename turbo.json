@@ -4,6 +4,24 @@
     "ci:checks": {
       "cache": false,
       "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"]
+    },
+    "ci:deepsec": {
+      "cache": false,
+      "dependsOn": ["ci:checks"],
+      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"],
+      "env": ["AI_GATEWAY_API_KEY"]
+    },
+    "ci:prompt": {
+      "cache": false,
+      "dependsOn": ["ci:checks", "ci:deepsec"],
+      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"]
+    },
+    "deployment": {},
+    "ci:webkit": {
+      "cache": false,
+      "dependsOn": ["ci:checks", "ci:deepsec", "ci:prompt", "//#deployment"],
+      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:deployments"],
+      "passThroughEnv": ["VERCEL_DEPLOYMENT_URLS", "VERCEL_DEPLOYMENT_TARGETS"]
     }
   }
 }

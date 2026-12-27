@@ -1,7 +1,14 @@
 import copy
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
 import unittest
+from unittest.mock import patch
+import handoff
+from request import request
 from handoff import binding, validate_pair
-from run import target, digest
+from run import target, digest, save
 
 
 class Handoff(unittest.TestCase):
@@ -103,7 +110,7 @@ class Handoff(unittest.TestCase):
         self.assertGreaterEqual(RECEIPT_TIMEOUT_SECONDS, 600)
         with TemporaryDirectory() as name:
             out = Path(name)
-            (out / 'ready').write_text('9999999999')  # valid (unexpired) approval window
+            save(out / 'ready', 9999999999)  # valid (unexpired) approval window
             with self.assertRaises(RuntimeError):
                 request(out, timeout_seconds=0)  # zero budget surfaces 'unavailable'
             self.assertTrue((out / 'request').exists())
@@ -126,3 +133,179 @@ class Handoff(unittest.TestCase):
             with self.assertRaises(ValueError):
                 private_output_dir(parent / 'evidence2')
             os.chmod(parent, 0o700)  # restore so cleanup can recurse
+
+
+class Protocol(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.out = Path(folder.name)
+        self.cid = 'a' * 64
+        self.result = ['processed:5:ALDER', 'unavailable', 'unavailable']
+
+    def test_parent_owner_and_privacy(self):
+        with patch('os.getuid', return_value=os.getuid() + 1), self.assertRaises(ValueError):
+            handoff.private_output_dir(self.out / 'foreign')
+        self.out.chmod(0o750)
+        with self.assertRaises(ValueError):
+            handoff.private_output_dir(self.out / 'shared')
+
+    def test_prior_records(self):
+        save(self.out / 'original', {})
+        record = self.out / 'pair.json'
+        record.symlink_to('original')
+        with self.assertRaises(ValueError):
+            handoff.load(self.out, 'pair')
+        record.unlink()
+        save(record, 'x' * 1000000)
+        with self.assertRaises(ValueError):
+            handoff.load(self.out, 'pair')
+        record.unlink()
+        save(record, {})
+        self.assertEqual(handoff.load(self.out, 'pair'), {})
+        os.link(record, self.out / 'alias')
+        with self.assertRaises(ValueError):
+            handoff.load(self.out, 'pair')
+
+    def test_private_ready_and_directory(self):
+        save(self.out / 'original', 9999999999)
+        ready = self.out / 'ready'
+        ready.symlink_to('original')
+        with self.assertRaises(ValueError):
+            request(self.out, 0)
+        ready.unlink()
+        save(ready, 9999999999)
+        self.out.chmod(0o755)
+        with self.assertRaises(ValueError):
+            request(self.out, 0)
+        self.assertFalse((self.out / 'request').exists())
+
+    def test_duplicate_before_and_during_link(self):
+        save(self.out / 'ready', 9999999999)
+        with patch('os.link', side_effect=FileExistsError), self.assertRaises(ValueError):
+            request(self.out, 0)
+        (self.out / 'request').touch()
+        with patch('os.link') as link, self.assertRaises(ValueError):
+            request(self.out, 0)
+        link.assert_not_called()
+        self.assertEqual(list(self.out.glob('request-*')), [])
+
+    def test_readiness_withdrawn_during_publish(self):
+        save(self.out / 'ready', 9999999999)
+        link = os.link
+        def withdraw(src, dst):
+            (self.out / 'ready').unlink()
+            link(src, dst)
+        with patch('os.link', withdraw), self.assertRaises(ValueError):
+            request(self.out, 0)
+
+    def test_fast_acceptance_and_private_delivery(self):
+        link = os.link
+        for symlink in (False, True):
+            out = handoff.private_output_dir(self.out / str(symlink))
+            save(out / 'ready', 9999999999)
+            def finish(src, dst):
+                link(src, dst)
+                token = dst.read_text()
+                (out / 'ready').rename(out / ('accepted-' + token))
+                save(out / 'receipt', dict(request=token, result=self.result))
+                if symlink:
+                    (out / 'delivered.json').symlink_to('receipt')
+                else:
+                    (out / 'receipt').rename(out / 'delivered.json')
+            with patch('os.link', finish), patch('builtins.print') as output:
+                if symlink:
+                    with self.assertRaises(RuntimeError):
+                        request(out, 1)
+                    output.assert_not_called()
+                else:
+                    request(out, 1)
+                    output.assert_called_once_with('read-a:', *self.result)
+
+    def operate(self, token=None, fault=None):
+        pair = {'A': target('a', self.cid)}
+        calls = []
+        self.calls = calls
+        def docker(*args, **kwargs):
+            calls.append(args)
+            if fault == 'stop' and args[0] == 'stop':
+                raise OSError('stop failed')
+            if args == ('inspect', self.cid):
+                return '[{}]'
+            if args[0] == 'inspect':
+                if args[2] == '{{.State.Status}}':
+                    return 'running' if fault == 'stop' else 'exited'
+                if fault == 'inspect':
+                    raise OSError('inspection')
+                return 'running none ' + handoff.IMAGE + (' changed' if fault == 'drift' else ' owner')
+        def publish(*args, **kwargs):
+            if token:
+                record = self.out / 'request'
+                record.write_text(token)
+                record.chmod(0o400)
+        with patch('handoff.docker', docker), patch('handoff.lifecycle', return_value='safe'), \
+                patch('handoff.certificate', return_value='pin'), patch('builtins.print', publish), \
+                patch('handoff.exercise', return_value=self.result,
+                      side_effect=RuntimeError('primary') if fault in ('drift', 'inspect') else None):
+            handoff.deliver(self.out, time.time() + 300, pair, {'lifecycle': 'safe'},
+                            'turas.baseline=owner', 'pin', b'')
+
+    def assert_failed(self):
+        self.assertTrue((self.out / 'failed').exists())
+        self.assertFalse((self.out / 'ready').exists())
+        self.assertFalse((self.out / 'delivered.json').exists())
+
+    def test_wait_timeout(self):
+        with patch('time.monotonic', side_effect=[0, 301]), self.assertRaisesRegex(ValueError, 'expired'):
+            self.operate()
+        self.assert_failed()
+        self.assertEqual(self.calls, [])
+
+    def test_invalid_request(self):
+        with self.assertRaisesRegex(ValueError, 'invalid'):
+            self.operate('invalid')
+        self.assert_failed()
+        self.assertEqual(self.calls, [])
+
+    def test_delivery_after_verified_stop(self):
+        token = 'a' * 32
+        self.operate(token)
+        self.assertFalse((self.out / 'ready').exists())
+        self.assertTrue((self.out / ('accepted-' + token)).exists())
+        self.assertFalse((self.out / 'failed').exists())
+        self.assertEqual(handoff.load(self.out, 'stopped'), dict(container=self.cid, stopped=True))
+        self.assertEqual(handoff.load(self.out, 'delivered'), dict(request=token, result=self.result))
+
+    def test_stop_failure_prevents_delivery(self):
+        with self.assertRaisesRegex(OSError, 'stop failed'):
+            self.operate('a' * 32, 'stop')
+        self.assertFalse((self.out / 'stopped.json').exists())
+        self.assert_failed()
+
+    def test_delivery_failure(self):
+        rename = Path.rename
+        def fail_delivery(path, destination):
+            if destination.name == 'delivered.json':
+                raise OSError('delivery')
+            return rename(path, destination)
+        with patch.object(Path, 'rename', fail_delivery), self.assertRaisesRegex(OSError, 'delivery'):
+            self.operate('a' * 32)
+        self.assert_failed()
+
+    def test_cleanup_preserves_error_and_stops_exact_container(self):
+        for fault in ('drift', 'inspect'):
+            with self.subTest(fault=fault), TemporaryDirectory() as folder:
+                self.out = Path(folder)
+                with self.assertRaisesRegex(RuntimeError, 'primary') as caught:
+                    self.operate('a' * 32, fault)
+                self.assertIsNotNone(caught.exception.__cause__)
+                self.assertIn(('stop', '-t', '2', self.cid), self.calls)
+                self.assertTrue((self.out / 'stopped.json').exists())
+                self.assert_failed()
+
+    def test_exercise_cleanup_preserves_failure(self):
+        pair = {k.upper(): target(k, k * 64) for k in 'ab'}
+        with patch('handoff.docker', side_effect=[None, RuntimeError('primary'), OSError('cleanup')]), \
+                patch('handoff.certificate', return_value='pin'), self.assertRaisesRegex(RuntimeError, 'primary') as caught:
+            handoff.exercise(pair, dict(input='input', storage='storage'), self.out, 'pin', 'c' * 32, time.time()+60)
+        self.assertIsInstance(caught.exception.__cause__, OSError)

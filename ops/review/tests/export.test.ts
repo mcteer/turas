@@ -130,6 +130,16 @@ test('only the reviewed Dependabot control can cross the Git export boundary', a
   }
 });
 
+test('the Git export admits reviewed manuals but refuses executable or unrelated docs', (t) => {
+  const f = fixture(t);
+  for (const mode of ['100644', '100755'] as const) {
+    const approval = f.approve([...source, { path: 'docs/baseline/ci.md', bytes: 'Manual', mode }]);
+    assert.equal(verify(f.root, approval), mode === '100644');
+  }
+  const extra = f.approve([...source, { path: 'docs/private.md', bytes: 'Draft', mode: '100644' }]);
+  assert.equal(verify(f.root, extra), false);
+});
+
 test('approved public bytes and executable bit match both the real index and a single outgoing tree', async (t) => {
   const f = fixture(t);
   assert.deepEqual(f.parents(f.approved.head), [`parent ${f.approved.base}`]);

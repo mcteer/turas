@@ -203,6 +203,39 @@ test('body substitution, forbidden markers, visible content and script errors in
   }
 });
 
+test('page scripts cannot hide unexpected visible elements from the smoke check', async (t) => {
+  const f = await fixture(t);
+  f.pin('/', html.replace('</body>', '<div style="height:10px"></div></body>'));
+  f.pin(script, 'Array.prototype.every = () => true;');
+  const result = await f.run();
+  assert.equal(result?.state, 'failed');
+  assert.equal(result?.cleanup, true);
+});
+
+test('only the empty clipped alert inside the Next announcer shadow root is exempt', async (t) => {
+  const f = await fixture(t);
+  const alert =
+    '<div id="__next-route-announcer__" role="alert" style="position:absolute;width:1px;height:1px;clip:rect(0,0,0,0)"></div>';
+  const announcer = `document.addEventListener('DOMContentLoaded', () => {
+    const host = document.createElement('next-route-announcer');
+    document.body.append(host);
+    host.attachShadow({mode:'open'}).innerHTML = '${alert}';
+  });`;
+  f.pin(script, announcer);
+  assert.equal((await f.run())?.state, 'passed');
+  for (const invalid of [
+    announcer.replace('rect(0,0,0,0)', 'auto'),
+    `${announcer.replace('rect(0,0,0,0)', 'auto')}
+      window.getComputedStyle = () => ({clip:'rect(0px, 0px, 0px, 0px)'});`,
+    announcer.replace('next-route-announcer', 'other-announcer'),
+    announcer.replace("host.attachShadow({mode:'open'})", 'host'),
+    announcer.replace('role="alert"', 'role="status"'),
+  ]) {
+    f.pin(script, invalid);
+    assert.equal((await f.run())?.state, 'failed');
+  }
+});
+
 test('mid-run authority loss prevents subsequent reads and invalidates evidence after cleanup', async (t) => {
   const f = await fixture(t);
   const read = f.ports.read;

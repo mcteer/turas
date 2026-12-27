@@ -42,3 +42,6 @@ Thumbs.db
 /AGENTS.md
 /turas-rebuild-roadmap.md
 /specs/
+
+# DeepSec local project state contains machine-specific paths.
+/data/

@@ -27,10 +27,16 @@ const rel = (s: unknown) =>
   !s.startsWith('/') &&
   !s.includes('\\') &&
   !s.split('/').some((p) => p === '' || p === '.' || p === '..') &&
-  /^[\w.@+()/\[\]-]+$/.test(s);
+  /^[\w.@+()/[\]-]+$/.test(s);
 const projectIdPattern = /^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/;
 const maxCommentBytes = 65_536;
-const controlChars = /[\x00-\x08\x0b\x0c\x0e-\x1f]/;
+function hasControlChars(text: string) {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 32 && code !== 9 && code !== 10 && code !== 13) return true;
+  }
+  return false;
+}
 // Defense in depth: DeepSec's own summary is redacted, but a leaked absolute
 // local path must never reach the repair notification either.
 const absolutePath = /(^|[\s`"'(])\/(?:Users|home|root|var|tmp|etc|opt|private|proc|sys)\//;
@@ -45,7 +51,7 @@ export type DeepsecBinding = {
 
 export type DeepsecConfig = {
   version: string;
-  agent: 'claude' | 'codex';
+  agent: 'claude' | 'codex' | 'pi';
   maxCostUsd: number;
   maxDurationMs: number;
   ttlMs: number;
@@ -99,7 +105,7 @@ export function validateDeepsecConfig(config: DeepsecConfig) {
     config &&
       typeof config.version === 'string' &&
       /^\d+\.\d+\.\d+$/.test(config.version) &&
-      (config.agent === 'claude' || config.agent === 'codex') &&
+      (config.agent === 'claude' || config.agent === 'codex' || config.agent === 'pi') &&
       Number.isFinite(config.maxCostUsd) &&
       config.maxCostUsd > 0 &&
       config.maxCostUsd <= 10_000 &&
@@ -125,13 +131,11 @@ export function validateDeepsecScan(scan: DeepsecScanResult, files: string[]) {
       new Set(scan.ignored).size === scan.ignored.length &&
       typeof scan.comment === 'string' &&
       scan.comment.length <= maxCommentBytes &&
-      !controlChars.test(scan.comment) &&
+      !hasControlChars(scan.comment) &&
       !absolutePath.test(scan.comment) &&
       Array.isArray(scan.evidence) &&
       scan.evidence.length > 0 &&
-      scan.evidence.every(
-        ([path, value]) => rel(path) && hex64(value),
-      ) &&
+      scan.evidence.every(([path, value]) => rel(path) && hex64(value)) &&
       new Set(scan.evidence.map(([path]) => path)).size === scan.evidence.length,
   );
   // The scan must account for every reviewed file exactly once: investigated
@@ -199,7 +203,12 @@ export function issueDeepsec(input: DeepsecInput, scan: DeepsecScanResult): Deep
     ok: true,
     issued: {
       verdict,
-      proof: { issuer: DEEPSEC_ISSUER, reference, issued: verdict.issued, expires: verdict.expires },
+      proof: {
+        issuer: DEEPSEC_ISSUER,
+        reference,
+        issued: verdict.issued,
+        expires: verdict.expires,
+      },
       summary: scan.comment,
     },
   };

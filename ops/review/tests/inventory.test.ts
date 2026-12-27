@@ -420,6 +420,29 @@ test('no GitHub siblings, workflows, aliases, executable modes or signed conceal
   assert.throws(() => compareInventory(f.a.seal(), right, authority));
 });
 
+test('only the six baseline manuals are public read-only controls', (t) => {
+  const f = fixture(t);
+  for (const name of ['ci', 'ledger', 'runbook', 'settings', 'sources', 'toolchain']) {
+    const path = `docs/baseline/${name}.md`;
+    f.b.add(path, 'Public operator manual', 'source', true);
+    assert.equal(buildInput(path), false);
+  }
+  assert.equal(f.compare().manifest.filter((row) => row.path.startsWith('docs/')).length, 6);
+  for (const path of [
+    'docs/other.md',
+    'docs/baseline/draft.md',
+    'docs/baseline/CI.md',
+    'src/docs/baseline/ci.md',
+  ])
+    assert.throws(() => assertPublic(path, Buffer.from('manual')), path);
+  const hidden = fixture(t);
+  hidden.b.add('docs/baseline/ci.md', 'manual', 'excluded', false);
+  const row = hidden.b.coverage.files.at(-1);
+  assert.ok(row);
+  row.reason = 'not published';
+  assert.throws(hidden.compare);
+});
+
 test('both npm manifest and lockfile pairs publish; operator files remain controls only', (t) => {
   const f = fixture(t);
   for (const prefix of ['', 'ops/review/']) {
@@ -776,10 +799,68 @@ test('ten signed uses through readiness: code-only, individual and shared edits 
     const first = await run();
     assert.equal(first.state, selected.length ? 'assessed' : 'exempt');
     assert.deepEqual(await run(), first);
+    const { promptDecision } = await import('../decision.ts');
+    const attempt = sha('native attempt');
+    const snapshots = { base: left, head: right, publicKey };
+    const unchanged = (withdrawn: string[] = []) =>
+      promptDecision(
+        candidate,
+        attempt,
+        {
+          candidate: candidateId(candidate),
+          attempt,
+          issued: 90,
+          now: 100,
+          expires: 300,
+          withdrawn,
+          snapshots,
+        },
+        [],
+      );
+    if (selected.length) assert.throws(() => unchanged());
+    else {
+      const proof = unchanged();
+      assert.equal(proof.status, 'not-applicable');
+      assert.equal(proof.expires, 200);
+      assert.equal(proof.attempt, attempt);
+      assert.throws(() => unchanged([proof.reference]));
+      assert.throws(() => unchanged([inventory]));
+      right.signature[0] ^= 1;
+      assert.throws(() => unchanged());
+    }
     assert.equal(grants > 0, selected.length > 0);
     assert.deepEqual(
       calls,
       selected.flatMap((use) => [`control:${use}`, `comparison:${use}`]),
     );
   }
+});
+
+test('only intact runtime Markdown wording slots qualify, not changed bindings, shared controls or code', async (t) => {
+  const { runtimeWording } = await import('../inventory.ts');
+  const f = fixture(t);
+  const path = 'agent/a4/iNsTrUcTiOnS.md';
+  f.b.change(path, 'Describe 4.');
+  function inspect() {
+    const { inventory, projection } = f.compare();
+    return runtimeWording(
+      { ...authority, inventory, projection, tree: 'c'.repeat(40), pr: 5, generation: 1 },
+      f.a.seal(),
+      f.b.seal(),
+      publicKey,
+      100,
+    );
+  }
+  const [slot] = inspect();
+  assert.equal(slot.use, 'answer-4');
+  assert.equal(slot.revision, sha('Describe 4.'));
+  assert.equal(slot.rollback, sha('Answer 4.'));
+  f.b.coverage.uses[4].binding = 'new';
+  assert.throws(inspect);
+  f.b.coverage.uses[4].binding = 'agent-4';
+  f.b.change('agent/other.md', 'New shared content.');
+  assert.throws(inspect);
+  f.b.change('agent/other.md', 'Be brief.');
+  f.b.change('src/app.ts', 'new implementation');
+  assert.throws(inspect);
 });

@@ -21,8 +21,8 @@ export type WorkerJob =
   | { kind: 'calibrate'; route: unknown; cases: unknown; seed: number };
 type Exchange = (request: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
 const limit = 2 * 1024 * 1024;
-const runtimeDigest = 'bfa38731078f8f69e34a6b41805862c58276d82049a3a52231a09045da057bc9';
-const installedDigest = '312748eae9d29ac3400b8198e32c29d9db9117e9d0b107c26e95ef7616462765';
+const runtimeDigest = '7007fec40d96286ba120013b38fdd5f64198a8686dd0c296936c72cbac0c7406';
+const installedDigest = '222be61e84d2c7b6d698e3eb47a8f1a824b3064f79119fc3c75a43650a586194';
 const lockDigest = '8be2f41b9521923e7504a285aa3ddb2c93e4772ee22842163666543a590f29aa';
 const denied = () => Error('Evaluation worker unavailable');
 function check(ok: unknown): asserts ok {
@@ -193,7 +193,10 @@ export async function runWorker(
     const bound = structuredClone(pins);
     directory(bound.site, true);
     directory(dirname(bound.site), true);
-    const work = mkdtempSync(join(dirname(bound.site), `evaluation-${process.pid}-`));
+    // Stage the sources at the tree root, outside the digested library tree and the
+    // policy's library/site subpaths, so the worker's isolation probe can deny its
+    // parent directory (the sandbox allows the work subpath but not its parent).
+    const work = mkdtempSync(join(dirname(dirname(bound.python)), `evaluation-${process.pid}-`));
     try {
       const source = join(import.meta.dirname, 'evaluation');
       directory(source);

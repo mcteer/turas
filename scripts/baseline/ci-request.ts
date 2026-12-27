@@ -1,156 +1,54 @@
 import assert from 'node:assert/strict';
-import { createPublicKey, randomBytes, verify } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
-import { inventoryForCi } from './ci-setup.ts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { HostedCheckError, runHostedCheck } from './check.ts';
+import { checkInstall, inventoryForCi, stageApplication } from './ci-setup.ts';
+import { checkedResults, tools, verifyFailure } from './ci-summary.ts';
 import { fingerprint } from './evidence.ts';
 
-const api = 'https://api.github.com/repos/mcteer/turas';
-const prefix = 'refs/heads/ci/managed/';
-const states = ['success', 'failure', 'error'] as const;
-export type Handoff = { ref: string; head: string; projection: string; challenge: string };
-export function responseBytes(scope: Handoff, exit: 0 | 1 | 2, digest: string) {
-  const { ref, head, projection, challenge } = scope;
-  assert.ok(/^refs\/heads\/ci\/managed\/[0-9a-f]{64}$/.test(ref) && /^[0-9a-f]{40}$/.test(head));
-  assert.ok([projection, challenge, digest].every(fingerprint) && states[exit]);
-  return Buffer.from(
-    JSON.stringify([
-      'turas-managed/v1',
-      1504831682,
-      ref,
-      head,
-      projection,
-      challenge,
-      states[exit],
-      digest,
-    ]),
-  );
+type Inventory = Pick<ReturnType<typeof inventoryForCi>, 'projection' | 'controls' | 'suites'>;
+/** Publish only a closed, bounded record, never a child stream or diagnostic. */
+export function nativeLine(result: unknown, { projection, controls, suites }: Inventory) {
+  assert.ok(fingerprint(projection) && fingerprint(controls));
+  const identity = { version: 3, projection, controls, tools };
+  const failed = result !== null && typeof result === 'object' && Object.hasOwn(result, 'status');
+  const summary = failed
+    ? { ...identity, failure: result }
+    : { ...identity, ...checkedResults(result, suites) };
+  if (failed) verifyFailure(summary, identity);
+  const line = `TURAS_CI_V3 ${JSON.stringify(summary)}`;
+  assert.ok(Buffer.byteLength(line) < 65536);
+  return line;
 }
-function decode(text: string, size: number) {
-  const bytes = Buffer.from(text, 'base64url');
-  assert.equal(bytes.length, size);
-  assert.equal(bytes.toString('base64url'), text);
-  return bytes;
-}
-function route(value: unknown) {
-  const { ref, object } = value as { ref: string; object: { type: string; sha: string } };
-  assert.ok(typeof ref === 'string' && /^refs\/heads\/ci\/managed\/[a-f0-9]{64}$/.test(ref));
-  assert.ok(
-    object.type === 'commit' && typeof object.sha === 'string' && /^[a-f0-9]{40}$/.test(object.sha),
-  );
-  return { ref, head: object.sha };
-}
-/** Public routing is not admission. The protected operator independently pins the
- * ref, signer, commit and live task before accepting this one-time challenge. */
-export function verifyResponse(scope: Handoff, row: Record<string, unknown>) {
-  const { description, state, id, creator } = row;
-  assert.ok(
-    row.context === `turas/handoff/${scope.challenge}` &&
-      row.url === `${api}/statuses/${scope.head}` &&
-      row.target_url === null,
-  );
-  assert.ok(
-    typeof id === 'number' &&
-      Number.isSafeInteger(id) &&
-      id > 0 &&
-      (creator as { id: number }).id === 14141920,
-  );
-  assert.ok(
-    typeof description === 'string' && /^v1:[A-Za-z0-9_-]{43}:[A-Za-z0-9_-]{86}$/.test(description),
-  );
-  const [, encoded, sig] = description.split(':');
-  const digest = decode(encoded, 32).toString('hex');
-  assert.ok(state === 'success' || state === 'failure' || state === 'error');
-  const exit = states.indexOf(state);
-  assert.ok(exit === 0 || exit === 1 || exit === 2);
-  const message = responseBytes(scope, exit, digest);
-  const x = Buffer.from(scope.ref.slice(prefix.length), 'hex').toString('base64url');
-  const key = createPublicKey({ format: 'jwk', key: { kty: 'OKP', crv: 'Ed25519', x } });
-  assert.ok(verify(null, message, key, decode(sig, 64)));
-  return { digest, exit, id };
-}
-type Port = {
-  signal: AbortSignal;
-  get(path: string): Promise<unknown>;
-  emit(line: string): void;
-  pause(): Promise<void>;
-};
-export async function requestChecks(projection: string, p: Port) {
-  p.signal.throwIfAborted();
-  assert.ok(fingerprint(projection));
-  const refs = await p.get('/git/matching-refs/heads/ci/managed/');
-  // At most two active lanes (frozen and rehearsal). Revisions of one PR
-  // retain its ref; a content-equivalent correction is not the frozen attempt.
-  assert.ok(Array.isArray(refs) && refs.length > 0 && refs.length <= 2);
-  const routes = refs.map(route);
-  assert.equal(new Set(routes.map((r) => r.ref)).size, routes.length);
-  assert.equal(new Set(routes.map((r) => r.head)).size, routes.length);
-  const challenge = randomBytes(32).toString('hex');
-  p.signal.throwIfAborted();
-  p.emit(`TURAS_CI_REQUEST_V1 ${challenge} ${projection}`);
-  // The protected host answers after a full managed run (prepare + verify),
-  // whose budget is the approved plan timeout (at most 30 minutes by contract).
-  // Poll past that budget so a slow but valid answer is never abandoned; the
-  // launcher cap below stays above the plan timeout for the same reason.
-  for (let i = 0; i < 57; i++) {
-    if (i) await p.pause();
-    let result: { target: ReturnType<typeof route>; digest: string; exit: number } | undefined;
-    for (const target of routes) {
-      p.signal.throwIfAborted();
-      const rows = await p.get(`/commits/${target.head}/statuses?per_page=100`);
-      assert.ok(Array.isArray(rows) && rows.length < 100);
-      for (const row of rows) {
-        if (row.context.toLowerCase() !== `turas/handoff/${challenge}`) continue;
-        assert.ok(!result);
-        result = { target, ...verifyResponse({ ...target, projection, challenge }, row) };
-      }
-    }
-    if (result) {
-      const { target } = result;
-      assert.deepEqual(route(await p.get(`/git/ref/${target.ref.slice(5)}`)), target);
-      p.signal.throwIfAborted();
-      p.emit(`TURAS_CI_RESULT_V1 ${result.digest}`);
-      return result.exit;
-    }
+
+async function requestChecks(root: string) {
+  const before = inventoryForCi(root);
+  const temp = mkdtempSync(join(tmpdir(), 'native-checks-'));
+  const app = join(temp, 'app');
+  let result:
+    | Awaited<ReturnType<typeof runHostedCheck>>
+    | Pick<HostedCheckError, 'step' | 'status' | 'exit'>;
+  try {
+    assert.equal(process.versions.node, tools.node);
+    stageApplication(root, app, before);
+    await checkInstall(app, root, before.input, join(root, '.tools/bin/npm'));
+    result = await runHostedCheck(app);
+  } catch (error) {
+    const { step, status, exit } =
+      error instanceof HostedCheckError ? error : new HostedCheckError('input', 2, null);
+    result = { step, status, exit };
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
   }
-  throw Error('controller unavailable');
-}
-async function read(path: string, signal: AbortSignal) {
-  const response = await fetch(api + path, {
-    credentials: 'omit',
-    redirect: 'error',
-    cache: 'no-store',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'Accept-Encoding': 'identity',
-      'User-Agent': 'turas-ci',
-      'X-GitHub-Api-Version': '2022-11-28',
-    },
-  });
-  assert.ok(response.status === 200 && !response.headers.has('link') && response.body);
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.length;
-    assert.ok(size <= 524288);
-    chunks.push(chunk);
-  }
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  assert.deepEqual(inventoryForCi(root), before);
+  console.log(nativeLine(result, before));
+  return 'status' in result ? result.status : 0;
 }
 if (import.meta.main) {
-  const signal = AbortSignal.timeout(1860000);
   try {
-    assert.equal(process.versions.node, '24.24.0');
-    assert.equal(process.argv.length, 2);
-    const { projection } = inventoryForCi(process.cwd());
-    process.exitCode = await requestChecks(projection, {
-      signal,
-      get: (path) => read(path, signal),
-      emit: (line) => console.log(line),
-      pause: () => delay(32000, undefined, { signal }),
-    });
+    process.exitCode = await requestChecks(process.cwd());
   } catch {
-    console.log('verification unavailable: managed handoff');
     process.exitCode = 2;
   }
 }

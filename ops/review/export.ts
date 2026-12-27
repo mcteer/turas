@@ -189,11 +189,11 @@ export function verifyExport(root: string, approval: Approval): boolean {
     }
     assert(!remaining.size && !emptyDirs.size);
     const objects = git.objects(expected);
-    for (const { path, sha256 } of files) {
+    for (const { path, sha256, mode } of files) {
       const body = objects.get(staged.get(path) ?? '');
       assert(body && body.length <= 64 * 1024 * 1024);
       assert.equal(createHash('sha256').update(body).digest('hex'), sha256);
-      assertPublic(path, body);
+      assertPublic(path, body, mode);
     }
     return before === inspect(root);
   } catch {
