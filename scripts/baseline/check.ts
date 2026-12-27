@@ -12,7 +12,14 @@ import { sourceEntries } from './prepare.ts';
 const commands = {
   lint: ['biome', 'check', 'src', 'scripts', 'tests', 'next.config.ts'],
   typecheck: ['tsc', '--noEmit'],
-  test: ['node', '--test', 'tests/unit/*.test.ts', 'tests/contract/*.test.ts'],
+  // Match npm test: bound nested worker startup contention on high-core hosts.
+  test: [
+    'node',
+    '--test',
+    '--test-concurrency=4',
+    'tests/unit/*.test.ts',
+    'tests/contract/*.test.ts',
+  ],
   security: ['node', 'scripts/baseline/security.ts'],
   build: ['next', 'build'],
   smoke: ['node', 'scripts/baseline/smoke.ts'],

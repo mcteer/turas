@@ -11,7 +11,7 @@
   "scripts": {
     "inventory": "node scripts/baseline/inventory.ts",
     "verify:baseline": "node scripts/baseline/verify.ts",
-    "test": "node --test tests/unit/*.test.ts tests/contract/*.test.ts",
+    "test": "node --test --test-concurrency=4 tests/unit/*.test.ts tests/contract/*.test.ts",
     "lint": "biome check src scripts tests next.config.ts",
     "typecheck": "tsc --noEmit",
     "build": "next build",
