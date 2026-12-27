@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import {
   customerDigest,
+  readAssessment,
   readPosture,
   readReviewBasis,
   reviewOutcome,
@@ -54,6 +55,34 @@ const request = {
   audience: 'delivery',
   projection: 'brief',
 };
+
+test('direct assessment read refuses a customer outside the server scope before storage', async () => {
+  let opened = false;
+  const identity = {
+    workspace: randomUUID(),
+    principal: randomUUID(),
+    actor: randomUUID(),
+    access: 1,
+    policy: 1,
+    destination: 'profile' as const,
+    allowedAudience: 'internal' as const,
+    customers: [subject(2).customerId],
+  };
+  const results: unknown[] = [];
+  await readAssessment(
+    async () => {
+      opened = true;
+      throw Error('storage reached');
+    },
+    identity,
+    first.customerId,
+    first.scope.id,
+    null,
+    (value) => results.push(value),
+  );
+  assert.equal(opened, false);
+  assert.deepEqual(results, [null]);
+});
 
 test('readPosture accepts current and historical shapes but no missing or unknown fields', () => {
   assert.equal(validateRequest(request), true);

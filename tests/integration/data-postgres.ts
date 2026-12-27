@@ -1987,7 +1987,7 @@ async function posture(
         guard,
       );
     const answers: (Posture | null)[] = [];
-    await readAssessment(read, t.alder, assessmentId(n), asOf, (r) => {
+    await readAssessment(read, identity, t.alder, assessmentId(n), asOf, (r) => {
       answers.push(r);
     });
     ensure(answers.length === 1);

@@ -770,12 +770,19 @@ export function draftStatus(
 /** The service adapter establishes transaction-local identity. Release only under the same account locks. */
 export async function readAssessment(
   read: Writer,
+  identity: Identity,
   customerId: string,
   target: string,
   asOf: string | null,
   send: (value: Posture | null) => void,
 ) {
-  if (!validId(customerId) || !validId(target) || (asOf !== null && !instant(asOf))) {
+  if (
+    !validId(customerId) ||
+    !Array.isArray(identity?.customers) ||
+    !identity.customers.some((customer) => customer.toLowerCase() === customerId.toLowerCase()) ||
+    !validId(target) ||
+    (asOf !== null && !instant(asOf))
+  ) {
     send(null);
     return;
   }
@@ -1233,7 +1240,7 @@ export async function readPosture(
     if (!authorized) return denied;
     const snapshots: (Posture | null)[] = [];
     if (complete)
-      await readAssessment(reader, s.customerId, targets[index], asOf, (value) => {
+      await readAssessment(reader, identity, s.customerId, targets[index], asOf, (value) => {
         snapshots.push(value);
       });
     const snapshot = snapshots[0];
