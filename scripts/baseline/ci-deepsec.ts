@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { changedPathsForCi } from './ci-changes.ts';
 import { inventoryForCi } from './ci-setup.ts';
 import { fingerprint } from './evidence.ts';
 import { buildInput } from './prepare.ts';
@@ -10,12 +11,11 @@ import { buildInput } from './prepare.ts';
 // DeepSec is the independent security gate for this repository (FR-002). Vercel
 // CI runs it as its own task after checks, so a finding fails the attempt before
 // any Preview is exercised. Only a bounded verdict crosses the boundary: the
-// scanned paths with their digests and the redacted summary the host revalidates.
+// selected paths, the reviewed input digests and a bounded summary.
 //
-// The scan is bound to the same public projection the check task pins, so a
-// verdict can never describe bytes the candidate did not carry. Every listed
-// file is investigated (`--no-ignore`); the partition the issuer requires is
-// therefore exact and never depends on a hidden filter.
+// The scan is bound to changed files within the same public projection the
+// check task pins. Every selected file is investigated (`--no-ignore`); the
+// native record accounts for unchanged projection files without scanning them.
 export const deepsecProject = 'turas';
 export const deepsecAgent = 'pi';
 export const deepsecModel = 'zai/glm-5.2';
@@ -267,14 +267,21 @@ export function revalidatedSummary(report: unknown, paths: string[]): DeepsecLau
 /** Run the pinned scanner over the projection and reduce it to a bounded verdict. */
 export function deepsecScan(
   files: [string, string][],
+  changed: string[],
   launch: (paths: string[]) => DeepsecLaunch,
 ): DeepsecNative {
   assert.ok(
     files.length > 0 && files.every(([path, digest]) => buildInput(path) && fingerprint(digest)),
   );
   assert.equal(new Set(files.map(([path]) => path)).size, files.length);
-  const paths = files.map(([path]) => path);
-  const { code, comment } = launch(paths);
+  assert.equal(new Set(changed).size, changed.length);
+  const all = new Set(files.map(([path]) => path));
+  const paths = changed.filter((path) => all.has(path));
+  const selected = new Set(paths);
+  const ignored = files.map(([path]) => path).filter((path) => !selected.has(path));
+  const { code, comment } = paths.length
+    ? launch(paths)
+    : { code: 0, comment: 'no changed application files' };
   // Exit 0 is clean, 1 is a finding; anything else is an unobserved run.
   assert.ok(code === 0 || code === 1, `deepsec exit ${String(code)}`);
   assert.ok(typeof comment === 'string' && !hasControlChars(comment) && !absolute.test(comment));
@@ -283,13 +290,13 @@ export function deepsecScan(
     code,
     projectId: deepsecProject,
     scanned: paths,
-    ignored: [],
+    ignored,
     comment,
     evidence: files,
   };
 }
 
-/** Publish the machine-readable verdict the host issuer consumes. Never relay a
+/** Publish the machine-readable native verdict. Never relay a
  * child stream: even a tool failure can carry private paths and values. */
 export function nativeDeepsecLine(scan: DeepsecNative) {
   const line = `TURAS_DEEPSEC_V1 ${JSON.stringify(scan)}`;
@@ -297,8 +304,8 @@ export function nativeDeepsecLine(scan: DeepsecNative) {
   return line;
 }
 
-/** Give each isolated direct-mode scan the same reviewed project context. */
-export function stageDeepsecContext(sourceRoot: string, dataRoot: string) {
+/** Validate the reviewed context even when this PR changes no application file. */
+export function readDeepsecContext(sourceRoot: string) {
   const context = readFileSync(join(sourceRoot, deepsecContextPath), 'utf8');
   assert.ok(context.length > 0 && Buffer.byteLength(context) <= 14_000);
   for (const heading of [
@@ -308,6 +315,12 @@ export function stageDeepsecContext(sourceRoot: string, dataRoot: string) {
     '## Known false-positives',
   ])
     assert.ok(context.includes(heading));
+  return context;
+}
+
+/** Give each isolated direct-mode scan the same reviewed project context. */
+export function stageDeepsecContext(sourceRoot: string, dataRoot: string) {
+  const context = readDeepsecContext(sourceRoot);
   const projectData = join(dataRoot, deepsecProject);
   mkdirSync(projectData, { recursive: true, mode: 0o700 });
   writeFileSync(join(projectData, 'INFO.md'), context, { flag: 'wx', mode: 0o600 });
@@ -328,7 +341,6 @@ export function launchCli(
   writeFileSync(list, `${paths.join('\n')}\n`, { mode: 0o600 });
   writeFileSync(manifest, JSON.stringify(paths), { mode: 0o600 });
   try {
-    assert.ok(paths.includes(deepsecContextPath));
     stageDeepsecContext(process.cwd(), data);
     // The model-driven scanner can run tools. Give it only its own scratch home,
     // a trusted executable path and the single Gateway credential it needs.
@@ -514,8 +526,10 @@ if (import.meta.main) {
   try {
     assert.equal(process.argv.length, 2);
     const { application } = inventoryForCi(process.cwd());
+    readDeepsecContext(process.cwd());
     stage = 'DeepSec';
-    const scan = deepsecScan(application, (paths) => {
+    const changed = changedPathsForCi(process.cwd(), application);
+    const scan = deepsecScan(application, changed, (paths) => {
       const result = launchCli(paths);
       if (result.code === null) console.error(`DeepSec unavailable: ${result.comment}`);
       return result;

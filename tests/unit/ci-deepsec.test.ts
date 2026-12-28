@@ -164,10 +164,16 @@ process.exit(3);
   try {
     process.env.AI_GATEWAY_API_KEY = 'synthetic-test-key';
     Object.assign(process.env, { SYNTHETIC_UNRELATED_SECRET: 'synthetic' });
-    assert.deepEqual(launchCli([...files.map(([path]) => path), deepsecContextPath], cli), {
-      code: 0,
-      comment: 'no findings',
-    });
+    assert.deepEqual(
+      launchCli(
+        files.map(([path]) => path),
+        cli,
+      ),
+      {
+        code: 0,
+        comment: 'no findings',
+      },
+    );
   } finally {
     if (previousUnrelated === undefined)
       Reflect.deleteProperty(process.env, 'SYNTHETIC_UNRELATED_SECRET');
@@ -248,7 +254,11 @@ const files: [string, string][] = [
 ];
 
 function run(launch: DeepsecLaunch) {
-  return deepsecScan(files, () => launch);
+  return deepsecScan(
+    files,
+    files.map(([path]) => path),
+    () => launch,
+  );
 }
 
 test('a clean projection passes and partitions every file exactly once', () => {
@@ -268,6 +278,30 @@ test('a clean projection passes and partitions every file exactly once', () => {
   assert.deepEqual(scan.evidence, files);
 });
 
+test('changed-file review scans only selected inputs and verifies an empty selection', () => {
+  const selected = files[0][0];
+  let calls = 0;
+  const scan = deepsecScan(files, [selected, 'README.md'], (paths) => {
+    calls++;
+    assert.deepEqual(paths, [selected]);
+    return { code: 0, comment: 'no findings' };
+  });
+  assert.deepEqual(scan.scanned, [selected]);
+  assert.deepEqual(scan.ignored, [files[1][0]]);
+  const empty = deepsecScan(files, ['README.md'], () => {
+    calls++;
+    throw Error('empty selection launched scanner');
+  });
+  assert.equal(empty.code, 0);
+  assert.deepEqual(empty.scanned, []);
+  assert.deepEqual(
+    empty.ignored,
+    files.map(([path]) => path),
+  );
+  assert.equal(calls, 1);
+  assert.throws(() => deepsecScan(files, [selected, selected], () => ({ code: 0, comment: '' })));
+});
+
 test('a finding fails the gate', () => {
   const scan = run({ code: 1, comment: 'one finding' });
   assert.equal(scan.code, 1);
@@ -276,7 +310,7 @@ test('a finding fails the gate', () => {
 
 test('scanner rejects paths outside the reviewed application projection', () => {
   for (const path of ['../.env.local', '/tmp/secret.ts', 'scripts/other.sh'])
-    assert.throws(() => deepsecScan([[path, digest(3)]], () => ({ code: 0, comment: '' })));
+    assert.throws(() => deepsecScan([[path, digest(3)]], [path], () => ({ code: 0, comment: '' })));
 });
 
 test('revalidation clears only explicit resolved verdicts', () => {
@@ -318,11 +352,17 @@ for (const code of [null, 2, 137]) {
 }
 
 test('an empty projection is a caller error', () => {
-  assert.throws(() => deepsecScan([], () => ({ code: 0, comment: '' })));
+  assert.throws(() => deepsecScan([], [], () => ({ code: 0, comment: '' })));
 });
 
 test('a duplicated path cannot inflate the partition', () => {
-  assert.throws(() => deepsecScan([...files, files[0]], () => ({ code: 0, comment: '' })));
+  assert.throws(() =>
+    deepsecScan(
+      [...files, files[0]],
+      files.map(([path]) => path),
+      () => ({ code: 0, comment: '' }),
+    ),
+  );
 });
 
 // Defense in depth: the host revalidates these, but the task must not emit them.
