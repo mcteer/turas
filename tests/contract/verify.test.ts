@@ -428,3 +428,15 @@ test('mixed runs, conflicting results, stale or unbound identities and self-appr
     assert.ok(reconcile(b).length, String(mutate));
   }
 });
+
+test('a protected storage operator cannot also be the author, even with a matching review digest', () => {
+  const b = fixture();
+  const operator = b.rows.find((row) => row.id === 'BASE04');
+  assert.ok(operator);
+  operator.owner = b.author;
+  for (const o of b.observations) {
+    if (o.contributor === 'operator') o.contributor = b.author;
+  }
+  assert.ok(reconcile(b).includes('BASE04'));
+  assert.ok(reconcile(b).includes('BASE05'));
+});

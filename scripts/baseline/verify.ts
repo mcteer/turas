@@ -101,12 +101,16 @@ const hostedSteps = [...ci, 'dspy-gepa', 'human-approval', 'policy-approval'];
 function reconcile(b: Bundle, currentStorageDigest: string | undefined, review: Review): Work[] {
   validateRows(b.rows);
   const local = 'scope' in review && review.scope === 'local-001' ? review : undefined;
+  const operator = b.rows.find((r) => r.id === 'BASE04')?.owner;
   if (
     !matchesReview(b, review) ||
     !fingerprint(b.input) ||
     !bound(b.author) ||
     !bound(b.reviewer) ||
+    !operator ||
+    !bound(operator) ||
     b.author === b.reviewer ||
+    [b.author, b.second, b.reviewer, 'ci-runner'].includes(operator) ||
     !Array.isArray(b.observations)
   )
     return [...ids];
@@ -129,7 +133,6 @@ function reconcile(b: Bundle, currentStorageDigest: string | undefined, review: 
   const storage = new Map<string, Observation>();
   const grants = new Set<string>(),
     proofs = new Set<string>();
-  const operator = b.rows.find((r) => r.id === 'BASE04')?.owner;
   for (const id of ids) {
     const row = b.rows.find((r) => r.id === id);
     if (
