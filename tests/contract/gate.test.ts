@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -433,11 +433,13 @@ test('DATA adapters cannot enter the web graph via page, layout or Next config',
     ['next.config.ts', `import('./tests/integration/data-fixtures.ts')`],
   ];
   for (const [path] of entries) writeFileSync(join(root, path), 'export default {}');
+  const config = readFileSync(new URL('../../next.config.ts', import.meta.url), 'utf8');
+  writeFileSync(join(root, 'next.config.ts'), config);
   verifyWeb(root);
   for (const [path, edge] of entries) {
     writeFileSync(join(root, path), `${edge};export default {}`);
     assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
-    writeFileSync(join(root, path), 'export default {}');
+    writeFileSync(join(root, path), path === 'next.config.ts' ? config : 'export default {}');
   }
   verifyWeb(process.cwd());
 });
