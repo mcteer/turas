@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -20,6 +21,10 @@ export const deepsecProject = 'turas';
 export const deepsecAgent = 'pi';
 export const deepsecModel = 'zai/glm-5.2';
 export const deepsecContextPath = 'scripts/baseline/deepsec-info.md';
+// This file instructs the scanner. A PR must update the reviewed pin as a CI
+// control change before any altered context can reach the model.
+export const deepsecContextDigest =
+  'b23c140e0bb21ec65b02755b43ccf6d34fa30325544041b913474313e8391aaa';
 // Owner-approved build/test exception. The guarded migration cannot install on
 // Neon; remove this exception before enabling a production domain connection.
 export const rehearsalSqlException = 'tests/integration/migrations/002-customer.sql';
@@ -331,8 +336,10 @@ export function nativeDeepsecLine(scan: DeepsecNative) {
 
 /** Validate the reviewed context even when this PR changes no application file. */
 export function readDeepsecContext(sourceRoot: string) {
-  const context = readFileSync(join(sourceRoot, deepsecContextPath), 'utf8');
-  assert.ok(context.length > 0 && Buffer.byteLength(context) <= 14_000);
+  const bytes = readFileSync(join(sourceRoot, deepsecContextPath));
+  assert.ok(bytes.length > 0 && bytes.length <= 14_000);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), deepsecContextDigest);
+  const context = bytes.toString('utf8');
   for (const heading of [
     '## What this codebase does',
     '## Auth shape',

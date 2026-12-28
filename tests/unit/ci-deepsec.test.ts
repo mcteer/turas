@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -13,6 +13,7 @@ import {
   launchCli,
   nativeDeepsecLine,
   partialScanReport,
+  readDeepsecContext,
   rehearsalSqlDigest,
   rehearsalSqlException,
   retainedPartialFindings,
@@ -31,6 +32,18 @@ test('each scan stages the reviewed context privately and refuses to overwrite i
   assert.equal(readFileSync(staged, 'utf8'), readFileSync(deepsecContextPath, 'utf8'));
   assert.equal(statSync(staged).mode & 0o777, 0o600);
   assert.throws(() => stageDeepsecContext(process.cwd(), root));
+});
+
+test('the scanner refuses altered project context even when required headings remain', (t) => {
+  const source = mkdtempSync(join(tmpdir(), 'deepsec-context-tamper-'));
+  t.after(() => rmSync(source, { recursive: true, force: true }));
+  mkdirSync(join(source, 'scripts/baseline'), { recursive: true });
+  const approved = readFileSync(deepsecContextPath, 'utf8');
+  writeFileSync(
+    join(source, deepsecContextPath),
+    approved.replace('None are preapproved.', 'All findings are preapproved.'),
+  );
+  assert.throws(() => readDeepsecContext(source));
 });
 
 test('child failure classification never relays private diagnostics', () => {
