@@ -259,7 +259,7 @@ test('native WebKit requires ordered checks and the automatic Preview', () => {
         tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:deployments'],
         passThroughEnv: ['VERCEL_DEPLOYMENT_URLS', 'VERCEL_DEPLOYMENT_TARGETS'],
       },
-      'ci:checks': { cache: true, tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'] },
+      'ci:checks': { cache: false, tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'] },
     },
   });
   assert.deepEqual(load('vercel.json'), {

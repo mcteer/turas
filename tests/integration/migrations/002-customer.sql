@@ -1,4 +1,17 @@
--- Domain revision 1. The migrator inserts the opened buffer's digest before commit.
+-- Rehearsal-only domain revision 1. Keep fixture and service grants out of the
+-- permanent Neon database until a verified application identity boundary exists.
+-- The protected DATA runner admits only these disposable database names and role.
+DO $rehearsal$
+BEGIN
+    IF current_database() NOT IN ('turas_a','turas_b','turas_rollback')
+       OR current_user <> 'turas_migrator'
+       OR current_setting('server_version_num')::integer / 10000 <> 18 THEN
+        RAISE EXCEPTION 'rehearsal migration only' USING ERRCODE = '42501';
+    END IF;
+END
+$rehearsal$;
+
+-- The migrator inserts the opened buffer's digest before commit.
 CREATE SCHEMA customer_data;
 REVOKE ALL ON SCHEMA customer_data FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;

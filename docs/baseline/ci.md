@@ -4,7 +4,7 @@ Vercel CI runs the repository checks and publishes `Vercel CI` to GitHub. `main`
 
 ## Execution
 
-1. `//#ci:checks` runs lint, typecheck, mandatory tests and the existing security checks without a deployment dependency. The bootstrap nonce and disabled remote cache require a fresh execution on each attempt; dependent tasks may reuse that successful result inside the attempt. A Git Preview may build the same commit in parallel.
+1. `//#ci:checks` runs lint, typecheck, mandatory tests and the existing security checks without a deployment dependency. It runs freshly for each native task because remote caching is disabled. A Git Preview may build the same commit in parallel.
 2. `//#ci:deepsec` follows passing checks and scans the complete reviewed application partition using `zai/glm-5.2`. A clean exit requires complete coverage and revalidation of retained findings. Unresolved, uncertain, unavailable or failed scans block. A successful task may be reused by dependent tasks within the same attempt; a new attempt scans again. Do not change the model, suppress findings or switch executors as a recovery tactic.
 
    Each isolated scan stages the versioned [project context](../../scripts/baseline/deepsec-info.md) as DeepSec's `INFO.md`. It states the actual auth and Neon boundaries and grants no preapproved false-positive exemption. The exact reviewed CI shell scripts enter the scanner input as well as the fingerprint, and the scanner child receives only its scratch home, executable path and Gateway credential. Review changes to this context or file admission as CI security-control changes. Model output can still vary; inspect the private report in an isolated reproduction when a finding needs diagnosis, and require a fresh full scan after a code correction.
@@ -26,6 +26,8 @@ Vercel CI runs the repository checks and publishes `Vercel CI` to GitHub. `main`
 For Spec 003 completion, retain one-time evidence of a failed required check, corrected GLM 5.2 pass, task ordering, exact Preview smoke, GitHub protection readback and control-change denial/rollback. An authenticated provider result is needed for hosted claims; local fixtures and markers alone do not establish them. Preserve baseline, prompt, repair and storage audit material under their own access rules.
 
 ## Budget and recovery
+
+The only current domain DDL, `tests/integration/migrations/002-customer.sql`, is confined to the protected DATA rehearsal databases by an opening database, role and PostgreSQL-version guard. Its fixture and service grants are for synthetic build/test data. The permanent Neon database needs a separate production migration and server-derived identity before those domain functions are reachable there. The temporary Admin/User/Partner Basic Auth values remain in ignored local configuration; CI never copies their values into the reviewed package.
 
 Bound provider retries and spend. DeepSec retries an incomplete network, rate-limit or batch-error scan once within the task deadline using its pending/error checkpoints and lower concurrency. Do not automatically retry quota, budget, credential or model failures. For quota failures, inspect both Gateway credits and active team, project and key budgets; change a shared budget only under owner authority, then rerun the entire native CI attempt. A newer failure supersedes an older pass. Reconcile interrupted repairs before dispatching another, and keep the GitHub gate closed when evidence is missing.
 

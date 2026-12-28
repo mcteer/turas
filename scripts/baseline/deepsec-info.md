@@ -2,11 +2,11 @@
 
 ## What this codebase does
 
-Turas is a Next.js application under development. The repository includes a web shell, server-side domain logic, native Vercel CI scripts, and PostgreSQL domain migration and integration adapters. Neon is the intended permanent PostgreSQL store. The local database and its data are disposable rehearsal resources, but `tests/integration/migrations/002-customer.sql` is currently the sole source of domain DDL. Code location alone does not make that migration safe for Production.
+Turas is a Next.js application under development. The repository includes a web shell, server-side domain logic, native Vercel CI scripts, and PostgreSQL domain migration and integration adapters. Neon is the intended permanent PostgreSQL store. The local database and its data are disposable rehearsal resources. `tests/integration/migrations/002-customer.sql` is the only domain DDL currently in the repository; its opening guard permits only the DATA rehearsal database names, role and PostgreSQL version. The protected runner separately attests isolated targets. No production domain migration or application database route exists yet.
 
 ## Auth shape
 
-The application does not yet have a production user authentication provider or protected domain API route. Three username/password pairs in an ignored local environment file are for build/test only; their values are never part of the scanned source and they do not authenticate a production database session. The integration adapter sets transaction-local `turas.*` PostgreSQL settings. A SQL client with the same database role can set custom settings too. The migration defines separate migrator, fixture, service, consumer, verifier and cleanup roles with different grants.
+The application does not yet have a production user authentication provider or protected domain API route. Three username/password pairs in an ignored local environment file are for temporary build/test Basic Auth; their values are never part of the scanned source and they do not authenticate a production database session. The isolated integration adapter sets transaction-local `turas.*` PostgreSQL settings. A SQL client with the same database role can set custom settings too. The rehearsal migration defines separate migrator, fixture, service, consumer, verifier and cleanup roles with different grants. The production data adapter must derive tenant identity from a verified server account before it is enabled.
 
 ## Threat model
 

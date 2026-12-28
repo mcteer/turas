@@ -4,7 +4,7 @@
   "remoteCache": { "enabled": false },
   "tasks": {
     "ci:checks": {
-      "cache": true,
+      "cache": false,
       "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"]
     },
     "ci:deepsec": {

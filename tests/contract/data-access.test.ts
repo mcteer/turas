@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { Writer as RecordWriter } from '../../src/server/data-command.ts';
@@ -54,6 +55,24 @@ const descriptor = {
   operation: 'exercise',
   roles: ['fixture', 'service', 'consumer'],
 } as const;
+
+test('rehearsal-only domain DDL rejects other databases before creating its schema', () => {
+  const sql = readFileSync(
+    new URL('../integration/migrations/002-customer.sql', import.meta.url),
+    'utf8',
+  );
+  const firstDdl = sql.indexOf('CREATE SCHEMA customer_data');
+  const guard = sql.slice(0, firstDdl);
+  assert.ok(firstDdl > 0 && guard.includes('DO $rehearsal$'));
+  for (const expected of [
+    "current_database() NOT IN ('turas_a','turas_b','turas_rollback')",
+    "current_user <> 'turas_migrator'",
+    "current_setting('server_version_num')::integer / 10000 <> 18",
+    "RAISE EXCEPTION 'rehearsal migration only' USING ERRCODE = '42501'",
+    '$rehearsal$;',
+  ])
+    assert.ok(guard.includes(expected), expected);
+});
 
 test('DATA rejects a caller-supplied grant, npm parent, child route and target arguments', () => {
   const root = fileURLToPath(new URL('../../', import.meta.url));

@@ -508,7 +508,7 @@ test('post-install exclusions never relax clean admission or follow output symli
 });
 
 const dataFloors = {
-  'tests/contract/data-access.test.ts': 35,
+  'tests/contract/data-access.test.ts': 36,
   'tests/contract/data-customer.test.ts': 34,
   'tests/contract/data-delivery.test.ts': 14,
   'tests/unit/data-measures.test.ts': 9,
@@ -544,7 +544,7 @@ function coverageFixture() {
     'tests/unit/sources.test.ts': 1,
     'tests/unit/web-boundary.test.ts': 2,
   });
-  const counts = { tests: 314, passed: 314, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
+  const counts = { tests: 315, passed: 315, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
   return { counts, passed };
 }
 
