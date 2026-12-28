@@ -791,10 +791,37 @@ test('v2 distinguishes adverse, unavailable and untrusted decisions without a de
 });
 
 test('v2 prompt applicability comes only from the independent approval', async () => {
-  const { reviewsV2 } = await import('../../scripts/baseline/reviews.ts');
+  const { reviewsV2, routineReference } = await import('../../scripts/baseline/reviews.ts');
   const { bundle, authority } = nativeReview();
-  const evaluated = { ...bundle, prompt: { ...bundle.prompt, status: 'pass' } };
+  const routine = {
+    policy: hash('approved prompt policy'),
+    evaluation: hash('approved evaluation'),
+  };
+  const evaluated = {
+    ...bundle,
+    prompt: {
+      ...bundle.prompt,
+      status: 'pass',
+      routine,
+      reference: routineReference(
+        bundle.candidate,
+        bundle.attempt,
+        routine.policy,
+        routine.evaluation,
+      ),
+    },
+  };
   assert.equal(reviewsV2(evaluated, { ...authority(evaluated), changed: true }, now), 0);
+  const unevaluated = { ...bundle, prompt: { ...bundle.prompt, status: 'pass' } };
+  assert.equal(reviewsV2(unevaluated, { ...authority(unevaluated), changed: true }, now), 2);
+  for (const altered of [
+    { routine: { ...routine, evaluation: hash('other evaluation') } },
+    { routine: { ...routine, policy: hash('other policy') } },
+    { reference: hash('unbound verdict') },
+  ]) {
+    const mismatch = { ...evaluated, prompt: { ...evaluated.prompt, ...altered } };
+    assert.equal(reviewsV2(mismatch, { ...authority(mismatch), changed: true }, now), 2);
+  }
   assert.equal(reviewsV2(bundle, { ...authority(bundle), changed: true }, now), 2);
   for (const value of [bundle, evaluated]) {
     const { changed: _omitted, ...missing } = authority(value);

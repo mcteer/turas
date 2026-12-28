@@ -447,10 +447,10 @@ export function launchCli(
     let hasFindings = scanReportHasFindings(report, paths);
     if (hasFindings === null && !recovered && partialScanReport(report, paths)) {
       const firstReport = report;
-      const category = cliFailureCategory(`${result.stdout}\n${result.stderr}`);
-      const transient =
-        result.status === 0 ||
-        (result.status === 1 && ['batch-errors', 'network', 'rate-limit'].includes(category));
+      // A strict subset is itself evidence of unfinished work. DeepSec may
+      // return exit 1 with a finding summary but no recognizable error text.
+      // Resume missing entries once; the complete report must retain findings.
+      const transient = result.status === 0 || result.status === 1;
       const elapsed = Date.now() - started;
       const remaining = Math.min(maxRecoveryMs, processDeadlineMs - elapsed);
       if (transient && remaining >= 45_000) {

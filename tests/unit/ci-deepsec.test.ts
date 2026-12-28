@@ -185,6 +185,71 @@ process.exit(3);
   }
 });
 
+test('a finding exit with an incomplete report resumes missing entries without an error label', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'turas-deepsec-finding-partial-'));
+  const cli = join(directory, 'cli.mjs');
+  const previousKey = process.env.AI_GATEWAY_API_KEY;
+  writeFileSync(
+    cli,
+    `import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const root = process.env.DEEPSEC_DATA_ROOT;
+const statePath = join(root, 'state.json');
+const args = process.argv.slice(2);
+if (args[0] === 'process' && args.includes('--files-from')) {
+  const paths = readFileSync(args[args.indexOf('--files-from') + 1], 'utf8').trim().split('\\n');
+  mkdirSync(root, { recursive: true });
+  writeFileSync(statePath, JSON.stringify({ paths, complete: false, verdict: null }));
+  writeFileSync(args[args.indexOf('--comment-out') + 1], 'one finding');
+  process.exit(1);
+}
+if (args[0] === 'process' && args.includes('--manifest')) {
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  if (JSON.stringify(state.paths) !== readFileSync(args[args.indexOf('--manifest') + 1], 'utf8')) process.exit(3);
+  state.complete = true;
+  writeFileSync(statePath, JSON.stringify(state));
+  process.exit(0);
+}
+if (args[0] === 'revalidate') {
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  if (!state.complete) process.exit(3);
+  state.verdict = 'false-positive';
+  writeFileSync(statePath, JSON.stringify(state));
+  process.exit(0);
+}
+if (args[0] === 'report') {
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  const path = join(root, 'turas', 'reports', 'report.json');
+  mkdirSync(join(root, 'turas', 'reports'), { recursive: true });
+  const finding = { findingId: 'finding_1', vulnSlug: 'missing-auth', lineNumbers: [7],
+    revalidation: state.verdict ? { verdict: state.verdict } : undefined };
+  writeFileSync(path, JSON.stringify({ projectId: 'turas',
+    files: (state.complete ? state.paths : state.paths.slice(0, 1))
+      .map((filePath, index) => ({ filePath, findings: index === 0 ? [finding] : [] })) }));
+  process.exit(0);
+}
+process.exit(3);
+`,
+  );
+  try {
+    process.env.AI_GATEWAY_API_KEY = 'synthetic-test-key';
+    assert.deepEqual(
+      launchCli(
+        files.map(([path]) => path),
+        cli,
+      ),
+      {
+        code: 0,
+        comment: '1 DeepSec findings cleared by revalidation',
+      },
+    );
+  } finally {
+    if (previousKey === undefined) delete process.env.AI_GATEWAY_API_KEY;
+    else process.env.AI_GATEWAY_API_KEY = previousKey;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('recovery keeps earlier findings and requires their revalidation', () => {
   const directory = mkdtempSync(join(tmpdir(), 'turas-deepsec-fake-'));
   const cli = join(directory, 'cli.mjs');

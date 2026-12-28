@@ -323,6 +323,10 @@ export function reviewVerdict(
     approval.withdrawn.includes(proof.reference)
   )
     return 2;
+  // A changed prompt cannot pass on an issuer status alone: its authenticated
+  // record must identify the policy and evaluation used for this attempt.
+  if (kind === 'prompt' && approval.changed && proof.status === 'pass' && !('routine' in proof))
+    return 2;
   if ('routine' in proof) {
     const r = proof.routine;
     if (
