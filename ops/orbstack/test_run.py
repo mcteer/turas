@@ -12,6 +12,9 @@ from run import check_context, target, envelope
 class Archive(unittest.TestCase):
     migrations = ('tests/integration/migrations/001-baseline.sql',
                   'tests/integration/migrations/002-customer.sql')
+    ci_inputs = ('scripts/baseline/ci-bootstrap.sh',
+                 'scripts/baseline/ci-dependencies.sh',
+                 'scripts/baseline/deepsec-info.md')
 
     def setUp(self):
         private = TemporaryDirectory()
@@ -20,7 +23,7 @@ class Archive(unittest.TestCase):
         self.package, self.tools = root / 'app', root / 'tools'
         self.files = ('package.json', 'package-lock.json', 'biome.json', 'next.config.ts',
                       'turbo.json', 'tsconfig.json', 'src/app/page.tsx', 'scripts/check.ts',
-                      'tests/check.test.ts', *self.migrations)
+                      'tests/check.test.ts', *self.migrations, *self.ci_inputs)
         for name in self.files:
             self.write(name)
         (self.package / 'package-lock.json').write_text(json.dumps({'packages': {
@@ -68,6 +71,11 @@ class Archive(unittest.TestCase):
         for name in self.migrations:
             (self.package / name).unlink()
             with self.assertRaises(ValueError):
+                archive(self.package, self.tools)
+            self.write(name)
+        for name in self.ci_inputs:
+            (self.package / name).unlink()
+            with self.assertRaisesRegex(ValueError, 'missing migration or CI input'):
                 archive(self.package, self.tools)
             self.write(name)
 

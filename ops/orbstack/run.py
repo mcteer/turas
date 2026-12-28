@@ -72,6 +72,9 @@ def application_files(package):
     outputs = {'node_modules', '.next', '.turbo', 'next-env.d.ts'}
     migrations = {'tests/integration/migrations/001-baseline.sql',
                   'tests/integration/migrations/002-customer.sql'}
+    ci_inputs = {'scripts/baseline/ci-bootstrap.sh',
+                 'scripts/baseline/ci-dependencies.sh',
+                 'scripts/baseline/deepsec-info.md'}
     reserved = {'design-references', 'private', 'specs', 'docs', 'dist', 'build', 'coverage',
                 'node_modules', 'test-results', 'playwright-report', 'input.sha256'}
 
@@ -97,7 +100,7 @@ def application_files(package):
                 yield from walk(path)
                 continue
             extensions = ('.md', '.ts') if relative.startswith('agent/') else ('.ts', '.tsx')
-            if not relative.endswith(extensions) and relative not in migrations:
+            if not relative.endswith(extensions) and relative not in migrations | ci_inputs:
                 raise ValueError('unexpected source')
             yield relative
 
@@ -116,8 +119,8 @@ def application_files(package):
     for root in (*roots, 'agent'):
         if root in names:
             files.extend(walk(package / root))
-    if not migrations.issubset(files):
-        raise ValueError('missing migration')
+    if not (migrations | ci_inputs).issubset(files):
+        raise ValueError('missing migration or CI input')
     return files
 
 
