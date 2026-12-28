@@ -52,7 +52,7 @@ export async function cleanup(adapter: CleanupAdapter) {
 // Write-once intents let an interrupted file removal be distinguished from a missing source.
 function entry(run: Run, event: string) {
   privateDirectory(run.target.journal);
-  ensure(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(run.run));
+  ensure(typeof run.run === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(run.run));
   ensure(/^[a-z0-9-]+$/.test(event));
   return join(run.target.journal, `${run.run}-${event}.json`);
 }

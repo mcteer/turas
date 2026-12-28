@@ -132,6 +132,13 @@ function roots(t: TestContext) {
   return { root, journal };
 }
 
+test('cleanup journal refuses a run ID that could escape its private directory', (t) => {
+  const { journal } = roots(t);
+  const run = { run: '../escape', target: { journal } } as unknown as Run;
+  assert.throws(() => record(run, 'empty', {}));
+  assert.deepEqual(readdirSync(journal), []);
+});
+
 test('restricted worker loads reviewed code and pg, can read only an inherited synthetic descriptor outside its mounts', (t) => {
   const { root, journal } = roots(t);
   const cert = '--allow-fs-read=/etc/turas/server.crt';
