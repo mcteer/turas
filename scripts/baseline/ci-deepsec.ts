@@ -412,8 +412,14 @@ export function launchCli(
           return { code: null, comment: 'scanner report incomplete' };
       }
     }
-    if (hasFindings === null || ((result.status === 1 || findingExit) && !hasFindings))
+    if (hasFindings === null || ((result.status === 1 || findingExit) && !hasFindings)) {
+      // The report itself is private. Counts and fixed categories are enough
+      // to distinguish a partial checkpoint from a contradictory CLI exit.
+      console.error(
+        `DeepSec report diagnostic: exit=${exitLabel(result.status)} cause=${cliFailureCategory(`${result.stdout}\n${result.stderr}`)} entries=${Array.isArray(report?.files) ? report.files.length : 'invalid'} expected=${paths.length} partial=${partialScanReport(report, paths)} verdict=${hasFindings === null ? 'invalid' : 'clean'} summary=${existsSync(comment)} recovered=${recovered}`,
+      );
       return { code: null, comment: 'scanner report incomplete' };
+    }
     if (!hasFindings) return { code: 0, comment: 'no findings' };
     const revalidateTimeoutMs = revalidationBudgetMs(Date.now() - started);
     if (revalidateTimeoutMs === 0) return { code: null, comment: 'revalidation time unavailable' };
