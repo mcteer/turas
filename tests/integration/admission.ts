@@ -298,7 +298,7 @@ export function authenticate(
   };
   // Cleanup must still be from the retained, reviewed package, not a changed candidate.
   frozen(grant.manifest);
-  assertPackage(grant.input, child);
+  assertPackage(grant.input);
   // Project only owner-supplied authority, never spread request fields into the run.
   const target = name.endsWith('-b') ? grant.aliases.B : grant.aliases.A;
   const { project, branch, database, root, journal } = target;

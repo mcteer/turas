@@ -132,14 +132,17 @@ export function prepare(
   return value;
 }
 
-/** Bind protected admission to the complete reviewed tree, independently of storage-only drift.
- * The child is launched directly by the admitted parent without an npm environment. */
-export function assertPackage(expected: string, child: boolean) {
+/** Bind every protected process to the complete reviewed tree, independently of storage-only drift. */
+export function assertPackage(expected: string) {
   if (realpathSync(join(import.meta.dirname, '../..')) !== realpathSync(process.cwd()))
     throw Error('storage launcher outside reviewed package');
   if (!sameFingerprint(digest(sourceEntries(process.cwd(), true)), expected))
     throw Error('unapproved package');
-  if (child) return;
+}
+
+/** The parent entry point requires the installed npm launcher. Worker children
+ * are spawned directly by that admitted parent and have no npm environment. */
+export function assertNpmLauncher() {
   const launcher = process.env.npm_execpath;
   const pinned = realpathSync(join(dirname(process.execPath), 'npm'));
   if (!launcher || realpathSync(launcher) !== pinned) throw Error('untrusted package launcher');
