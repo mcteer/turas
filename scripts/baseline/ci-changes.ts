@@ -88,16 +88,7 @@ export function changedPathsForCi(root: string, application: [string, string][],
       base === head ? git(root, home, ['rev-parse', 'HEAD^']).toString('utf8').trim() : base;
     assert.match(from, sha);
     return entries(
-      git(root, home, [
-        'diff',
-        '--name-only',
-        '-z',
-        '--find-renames',
-        '--diff-filter=ACMRT',
-        from,
-        head,
-        '--',
-      ]),
+      git(root, home, ['diff', '--name-only', '-z', '--find-renames', from, head, '--']),
     );
   } finally {
     rmSync(home, { recursive: true, force: true });

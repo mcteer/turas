@@ -271,6 +271,9 @@ DECLARE w uuid := nullif(current_setting('turas.workspace',true),'')::uuid;
     aud text := current_setting('turas.audience',true); dest text := current_setting('turas.destination',true);
     m membership%ROWTYPE;
 BEGIN
+    -- The migration's opening guard protects installation; this guard also
+    -- denies a copied function on any persistent application database.
+    IF current_database() NOT IN ('turas_a','turas_b','turas_rollback') THEN RETURN; END IF;
     IF (ids IS NULL)=(label IS NULL) OR (ids IS NOT NULL AND coalesce(cardinality(ids),0) NOT BETWEEN 1 AND 20)
        OR current_setting('turas.ceiling',true) IS NULL OR current_setting('turas.ceiling',true) NOT IN ('delivery','internal')
        OR (aud='internal' AND current_setting('turas.ceiling',true)<>'internal')

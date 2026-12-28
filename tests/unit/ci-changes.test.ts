@@ -41,6 +41,7 @@ test('PR file selection uses the main merge base and rejects dirty inputs', (t) 
   ];
   assert.deepEqual(changedPathsForCi(root, application, false), [
     'README.md',
+    'src/app/deleted.ts',
     'src/app/new.ts',
     'src/app/page.tsx',
     'tests/unit/new.test.ts',
@@ -56,6 +57,7 @@ test('PR file selection uses the main merge base and rejects dirty inputs', (t) 
   git('update-ref', 'refs/remotes/turas-ci/main', 'HEAD');
   assert.deepEqual(changedPathsForCi(root, application, false), [
     'README.md',
+    'src/app/deleted.ts',
     'src/app/new.ts',
     'src/app/page.tsx',
     'tests/unit/new.test.ts',

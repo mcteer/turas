@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { changedPathsForCi } from './ci-changes.ts';
 import { inventoryForCi } from './ci-setup.ts';
 import { fingerprint } from './evidence.ts';
 import { knownPromptPath } from './prepare.ts';
@@ -7,9 +8,9 @@ import { knownPromptPath } from './prepare.ts';
 // before the browser task, which is the only ordering `orderedChecks` accepts:
 // max(prerequisites, deepsec) <= prompt <= browser.
 //
-// The step classifies; it never tunes. A projection that carries no effective
-// prompt dependency cannot have changed one, and costs no model call. A
-// projection that does carry one requires the DSPy/GEPA evaluation the protected
+// The step classifies; it never tunes. A diff with no changed prompt path costs
+// no model call, even when the projection has unchanged prompt dependencies. A
+// diff with a changed prompt path requires the DSPy/GEPA evaluation the protected
 // worker issues, so an unevaluated change fails the attempt instead of silently
 // passing. That gate is deliberately coarse until the worker's evaluation is
 // wired to this task; revisit when a prompt file first lands in the projection.
@@ -21,15 +22,19 @@ export type PromptClassification = {
   dependencies: [string, string][];
 };
 
-/** Classify the effective prompt dependencies of one projection. */
-export function classifyPrompts(files: [string, string][]): PromptClassification {
+/** Classify current dependencies and actual prompt changes, including removals. */
+export function classifyPrompts(
+  files: [string, string][],
+  changedPaths: string[],
+): PromptClassification {
   assert.ok(files.every(([, digest]) => fingerprint(digest)));
+  assert.equal(new Set(changedPaths).size, changedPaths.length);
   const dependencies = files
     .filter(([path]) => knownPromptPath(path))
     .map(([path, digest]) => [path, digest] as [string, string])
     .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   assert.equal(new Set(dependencies.map(([path]) => path)).size, dependencies.length);
-  return { version: 1, changed: dependencies.length > 0, dependencies };
+  return { version: 1, changed: changedPaths.some(knownPromptPath), dependencies };
 }
 
 /** Bounded machine output. Never relay a Git or model diagnostic. */
@@ -43,7 +48,8 @@ if (import.meta.main) {
   try {
     assert.equal(process.argv.length, 2);
     const { application } = inventoryForCi(process.cwd());
-    const classification = classifyPrompts(application);
+    const changedPaths = changedPathsForCi(process.cwd(), application);
+    const classification = classifyPrompts(application, changedPaths);
     console.log(nativePromptLine(classification));
     // An unevaluated prompt change fails the attempt; the protected worker
     // issues the evaluation, and only then may the attempt be resubmitted.
