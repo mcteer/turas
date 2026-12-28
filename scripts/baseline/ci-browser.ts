@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { attestCurrentRun } from './ci-attest.ts';
 import { inventoryForCi } from './ci-setup.ts';
 import { previewOrigin, testPreview } from './ci-webkit.ts';
 import { fingerprint } from './evidence.ts';
@@ -58,6 +59,8 @@ if (import.meta.main) {
         });
       },
     });
+    stage = 'attestation';
+    await attestCurrentRun(inventoryForCi(process.cwd()).projection);
     console.log(result);
   } catch {
     console.error(`Preview check failed: ${stage}`);

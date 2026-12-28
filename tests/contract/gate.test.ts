@@ -533,6 +533,7 @@ function coverageFixture() {
     'tests/contract/verify.test.ts': 9,
     'tests/contract/worker.test.ts': 7,
     'tests/unit/ci-browser.test.ts': 6,
+    'tests/unit/ci-attest.test.ts': 2,
     'tests/unit/ci-deepsec.test.ts': 24,
     'tests/unit/ci-prompt.test.ts': 6,
     'tests/unit/ci-webkit.test.ts': 4,
@@ -544,7 +545,7 @@ function coverageFixture() {
     'tests/unit/sources.test.ts': 1,
     'tests/unit/web-boundary.test.ts': 2,
   });
-  const counts = { tests: 309, passed: 309, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
+  const counts = { tests: 311, passed: 311, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
   return { counts, passed };
 }
 
@@ -567,7 +568,7 @@ for (const [file, floor] of Object.entries(dataFloors)) {
 test('the pinned Node summary must be complete, unique and consistent', async () => {
   const { testSummary } = await import('../../scripts/baseline/check.ts');
   const { counts, passed } = coverageFixture();
-  assert.equal(passed.length, 29);
+  assert.equal(passed.length, 30);
   const summary = JSON.stringify({ counts, passed, deliberate: false });
   assert.deepEqual(testSummary(summary), {
     tests: counts.tests,

@@ -105,6 +105,7 @@ export function inventoryForCi(root: string) {
     'turbo.json',
     'scripts/baseline/check.ts',
     'scripts/baseline/ci-browser.ts',
+    'scripts/baseline/ci-attest.ts',
     'scripts/baseline/ci-request.ts',
     'scripts/baseline/ci-webkit.ts',
     'scripts/baseline/ci-summary.ts',
