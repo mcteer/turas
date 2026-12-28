@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sendCiAttestation } from '../../scripts/baseline/ci-attest.ts';
+import { requiresManagedReceipt, sendCiAttestation } from '../../scripts/baseline/ci-attest.ts';
 
 const sha = 'a'.repeat(40);
 const projection = 'b'.repeat(64);
+const token = (ref: string) =>
+  `${Buffer.from('{}').toString('base64url')}.${Buffer.from(JSON.stringify({ ref })).toString('base64url')}.signature`;
+
+test('only a managed CI token ref requires a receipt', () => {
+  assert.equal(requiresManagedReceipt(token(`refs/heads/ci/managed/${'c'.repeat(64)}`)), true);
+  assert.equal(requiresManagedReceipt(token('refs/heads/003-native-vercel-ci-final')), false);
+  assert.throws(() => requiresManagedReceipt('bad'));
+  assert.throws(() => requiresManagedReceipt(token('refs/heads/ci/managed/bad')));
+});
 test('last-task receipt goes only to the fixed issuer endpoint', async () => {
   let calls = 0;
   await sendCiAttestation('synthetic-token', sha, projection, async (input, init) => {
