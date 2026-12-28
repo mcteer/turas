@@ -347,6 +347,7 @@ test('revalidation clears only explicit resolved verdicts', () => {
             revalidation: verdict ? { verdict } : undefined,
             lineNumbers: [23],
             vulnSlug: 'missing-auth',
+            title: 'Missing authorization check',
           },
         ],
       },
@@ -360,6 +361,13 @@ test('revalidation clears only explicit resolved verdicts', () => {
     revalidatedSummary(report('true-positive'), [filePath]).comment,
     /src\/worker\/main\.ts:L23 \(missing-auth, true-positive\)/,
   );
+  assert.match(
+    revalidatedSummary(report('true-positive'), [filePath]).comment,
+    /Missing authorization check/,
+  );
+  const unsafe = report('true-positive');
+  unsafe.files[0].findings[0].title = 'Injected\nSECRET=sample';
+  assert.doesNotMatch(revalidatedSummary(unsafe, [filePath]).comment, /Injected|SECRET/);
   for (const verdict of [undefined, 'unknown'])
     assert.equal(revalidatedSummary(report(verdict), [filePath]).code, null);
   assert.equal(revalidatedSummary(report('false-positive'), ['another/file.ts']).code, null);

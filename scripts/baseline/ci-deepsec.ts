@@ -254,7 +254,15 @@ export function revalidatedSummary(report: unknown, paths: string[]): DeepsecLau
           typeof finding.vulnSlug === 'string' && /^[a-z0-9-]{1,64}$/.test(finding.vulnSlug)
             ? finding.vulnSlug
             : 'unknown';
-        outstanding.push(`${file.filePath}${line} (${slug}, ${verdict})`);
+        // The model's title is untrusted. Allow only a short, single-line
+        // diagnostic so operators can investigate without publishing reports.
+        const title =
+          typeof finding.title === 'string' &&
+          finding.title.length <= 160 &&
+          /^[A-Za-z0-9][A-Za-z0-9 ,.:;()/_'-]*$/.test(finding.title)
+            ? `: ${finding.title}`
+            : '';
+        outstanding.push(`${file.filePath}${line} (${slug}, ${verdict})${title}`);
       }
     }
   }
