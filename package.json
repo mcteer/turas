@@ -11,7 +11,7 @@
   "scripts": {
     "inventory": "node scripts/baseline/inventory.ts",
     "verify:baseline": "node scripts/baseline/verify.ts",
-    "test": "node --test tests/unit/*.test.ts tests/contract/*.test.ts",
+    "test": "node --test --test-concurrency=4 tests/unit/*.test.ts tests/contract/*.test.ts",
     "lint": "biome check src scripts tests next.config.ts",
     "typecheck": "tsc --noEmit",
     "build": "next build",
@@ -23,7 +23,11 @@
     "security": "node scripts/baseline/security.ts",
     "check": "node scripts/baseline/check.ts",
     "test:gate": "node scripts/baseline/gate.ts",
-    "ci:gate": "node scripts/baseline/ci-gate.ts"
+    "ci:checks": ".tools/bin/node scripts/baseline/ci-request.ts",
+    "ci:gate": "node scripts/baseline/ci-gate.ts",
+    "ci:deepsec": "node scripts/baseline/ci-deepsec.ts",
+    "ci:prompt": "node scripts/baseline/ci-prompt.ts",
+    "ci:webkit": ".tools/bin/node scripts/baseline/ci-browser.ts"
   },
   "dependencies": {
     "next": "16.5.3",
@@ -37,6 +41,7 @@
     "@types/pg": "8.23.1",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "deepsec": "2.3.16",
     "pg": "8.23.1",
     "playwright": "1.66.1",
     "turbo": "2.11.17",

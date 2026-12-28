@@ -900,7 +900,7 @@ export async function reconstruct(
   const i = structuredClone(identity);
   if (
     !validId(customer) ||
-    !i.customers.includes(customer) ||
+    !i.customers.some((allowed) => allowed.toLowerCase() === customer.toLowerCase()) ||
     (audience === 'internal' && i.allowedAudience !== 'internal')
   )
     return send({ status: 'unavailable' });
@@ -918,7 +918,7 @@ export async function reconstruct(
   function allowed(f: Frame | null): f is Frame {
     if (
       !f ||
-      f.binding.customer !== customer ||
+      f.binding.customer.toLowerCase() !== customer.toLowerCase() ||
       !permitted(i, q, f.binding, Date.now()) ||
       (f.expiry !== null && Date.now() >= f.expiry)
     )

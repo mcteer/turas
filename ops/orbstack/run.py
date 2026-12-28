@@ -63,24 +63,76 @@ def docker(*args, data=b'', timeout=60):
     return result.stdout.decode().strip()
 
 
+def application_files(package):
+    # Match sourceEntries(installed=true) on the original package: projecting a
+    # hand-picked subset first would hide alternate layouts from the staged check.
+    configs = ('package.json', 'package-lock.json', 'biome.json', 'next.config.ts',
+               'turbo.json', 'tsconfig.json')
+    roots = ('src', 'scripts', 'tests')
+    outputs = {'node_modules', '.next', '.turbo', 'next-env.d.ts'}
+    migrations = {'tests/integration/migrations/001-baseline.sql',
+                  'tests/integration/migrations/002-customer.sql'}
+    reserved = {'design-references', 'private', 'specs', 'docs', 'dist', 'build', 'coverage',
+                'node_modules', 'test-results', 'playwright-report', 'input.sha256'}
+
+    def children(directory):
+        if not stat.S_ISDIR(directory.lstat().st_mode):
+            raise ValueError('expected source directory')
+        names = sorted(item.name for item in directory.iterdir())
+        if not names or len({name.lower() for name in names}) != len(names):
+            raise ValueError('empty or aliased source directory')
+        return names
+
+    def walk(directory):
+        for name in children(directory):
+            path = directory / name
+            relative = path.relative_to(package).as_posix()
+            if (not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]*', name) or
+                    name.lower().endswith(('.', '.pem', '.key', '.p12', '.pfx')) or
+                    name.lower() in reserved or
+                    re.match(r'(credentials?|secrets?|tokens?|id_rsa|id_ed25519)(\.|$)', name, re.I) or
+                    relative.lower() == 'src/agent'):
+                raise ValueError('unapproved source path')
+            if stat.S_ISDIR(path.lstat().st_mode):
+                yield from walk(path)
+                continue
+            extensions = ('.md', '.ts') if relative.startswith('agent/') else ('.ts', '.tsx')
+            if not relative.endswith(extensions) and relative not in migrations:
+                raise ValueError('unexpected source')
+            yield relative
+
+    names = set(children(package))
+    required = set(configs + roots)
+    if not required <= names or names - required - outputs - {'agent'}:
+        raise ValueError('unexpected application layout')
+    for name in names & outputs:
+        entry = (package / name).lstat()
+        if name == 'next-env.d.ts':
+            if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1:
+                raise ValueError('unexpected generated file')
+        elif not stat.S_ISDIR(entry.st_mode):
+            raise ValueError('unexpected generated directory')
+    files = list(configs)
+    for root in (*roots, 'agent'):
+        if root in names:
+            files.extend(walk(package / root))
+    if not migrations.issubset(files):
+        raise ValueError('missing migration')
+    return files
+
+
 def archive(package, tools):
     # No Docker build context, host mounts, application secrets or native Mac binaries.
+    sources = application_files(package)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w') as tar:
-        def add(path, dest):
-            if path.resolve() != path.absolute() or path.name.startswith('.env'):
+        def add(path, dest, tree=False):
+            if path.is_symlink() or path.resolve() != path.absolute() or path.name.startswith('.env'):
                 raise ValueError('unsafe staging input')
-            if path.is_symlink():
-                raise ValueError('linked staging input')
-            if path.is_dir():
+            if tree and path.is_dir():
                 for item in sorted(path.iterdir()):
-                    add(item, dest + '/' + item.name)
+                    add(item, dest + '/' + item.name, tree=True)
                 return
-            if dest.startswith(('app/src/', 'app/tests/', 'app/scripts/')) and not (
-                    re.fullmatch(r'app/(src|tests|scripts)/[a-zA-Z0-9_./-]+\.tsx?', dest) or
-                    dest in ('app/tests/integration/migrations/001-baseline.sql',
-                             'app/tests/integration/migrations/002-customer.sql')):
-                raise ValueError('unexpected source')
             if not path.is_file() or path.stat().st_nlink != 1:
                 raise ValueError('unexpected staging input')
             info = tarfile.TarInfo(dest)
@@ -89,9 +141,8 @@ def archive(package, tools):
             info.size = len(content)
             tar.addfile(info, io.BytesIO(content))
         add(tools / 'bin/node', 'usr/local/bin/node')
-        add(tools / 'lib/node_modules/npm', 'usr/local/lib/node_modules/npm')
-        for name in ['package.json', 'package-lock.json', 'biome.json', 'next.config.ts',
-                     'turbo.json', 'tsconfig.json', 'src', 'scripts', 'tests']:
+        add(tools / 'lib/node_modules/npm', 'usr/local/lib/node_modules/npm', tree=True)
+        for name in sources:
             add(package / name, 'app/' + name)
         lock = json.loads((package / 'package-lock.json').read_bytes())['packages']
         todo, seen = ['pg', 'typescript'], set()
@@ -103,7 +154,7 @@ def archive(package, tools):
                 raise ValueError('unexpected storage dependency')
             seen.add(name)
             dep = 'node_modules/' + name
-            add(package / dep, 'app/' + dep)
+            add(package / dep, 'app/' + dep, tree=True)
             todo.extend(lock[dep].get('dependencies', {}))
     return buf.getvalue()
 
@@ -148,7 +199,7 @@ for role in $roles; do
   install -o 1001 -g 1001 -m 0400 /private/credentials/"$role" /private/active/"$role"
 done
 chown 1001:1001 /private/active
-setpriv --reuid=1001 --regid=1001 --clear-groups --no-new-privs node /usr/local/bin/npm --offline --ignore-scripts --no-audit --no-fund --cache=/tmp/npm run test:storage -- --case "$1" < /private/grant
+setpriv --reuid=1001 --regid=1001 --clear-groups --no-new-privs node /usr/local/bin/npm --offline --ignore-scripts --no-audit --no-fund --cache=/tmp/npm run test:storage -- --case "$1" 9>&- < /private/grant
 '''
 
 
@@ -176,6 +227,14 @@ def approved(path, review, forbidden):
             not re.fullmatch('[a-zA-Z0-9_-]{1,64}', verdict.get('reviewer', ''))):
         raise ValueError('missing independent review or operator, image, tools or package drift')
     return verdict
+
+
+def private_parent(path):
+    # Mirror approved(): the parent of the evidence directory must be operator-owned
+    # with no group/other bits, so `out` cannot be renamed or swapped out from under us.
+    parent = path.parent.stat()
+    if parent.st_uid != os.getuid() or parent.st_mode & 0o077:
+        raise ValueError('require private evidence directory')
 
 
 def certificate(cid):
@@ -306,6 +365,52 @@ exec setpriv --reuid=1001 --regid=1001 --clear-groups --no-new-privs node tests/
     print('pair oracle passed', flush=True)
 
 
+def retire_baseline(out, pair, label):
+    # Retire only exact IDs created by this invocation. This is not a row-cleanup proof.
+    # A target whose `docker run` acknowledgement was lost is never recorded in `pair`, so
+    # also reconcile by exact label — validating label, image and isolation exactly as
+    # attest() does — so neither the container nor its anonymous volume is orphaned.
+    failures = []
+    for alias, dest in pair.items():
+        cid = dest['branch']
+        try:
+            if docker('inspect', '--format', '{{index .Config.Labels "turas.baseline"}}', cid) != label.split('=')[1]:
+                raise ValueError('ownership lost')
+            key = alias.lower()
+            pending = ((out / f'fresh-{key}.grant.json').exists() and
+                       not (out / f'cleanup-{key}.json').exists())
+            if pending or (alias == 'A' and (out / 'oracle.json').exists()):
+                # BASE05 must reuse this initialized target, never an imitation or new migration.
+                docker('exec', '-u', 'postgres', cid, 'pg_ctl', '-D', '/var/lib/postgresql/turas',
+                       '-m', 'fast', '-w', '-t', '20', 'stop')
+                docker('stop', '-t', '2', cid)
+                if docker('inspect', '--format', '{{.State.Status}}', cid) != 'exited':
+                    raise ValueError('retained A is not stopped')
+                save(out / (alias + '.stopped.json'), dict(container=cid, stopped=True, pending=pending))
+                print(alias, 'stopped: cleanup pending' if pending else 'stopped for handoff', flush=True)
+                continue
+            docker('rm', '-fv', cid)
+            if docker('ps', '-aq', '--filter', 'id=' + cid):
+                raise ValueError('retirement not confirmed')
+            save(out / (alias + '.retired.json'), dict(container=cid, retired=True))
+            print('retired', alias, flush=True)
+        except Exception:
+            failures.append(alias)
+    known = {dest['branch'] for dest in pair.values()}
+    value = label.split('=', 1)[1]
+    for cid in docker('ps', '-aq', '--no-trunc', '--filter', 'label=' + label).splitlines():
+        if cid in known:
+            continue
+        info, = json.loads(docker('inspect', cid))
+        if (info['Id'] != cid or info['Config']['Labels'].get('turas.baseline') != value or
+                info['Config']['Image'] != IMAGE or info['HostConfig']['NetworkMode'] != 'none'):
+            raise ValueError('baseline ownership uncertain')
+        docker('rm', '-fv', cid)
+        if docker('ps', '-aq', '--filter', 'id=' + cid):
+            raise ValueError('retirement not confirmed')
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path, help='clean installed copy')
@@ -321,6 +426,7 @@ def main():
     if url != 'unix://' + str(Path.home() / '.orbstack/run/docker.sock'):
         raise ValueError('unexpected Docker socket')
     check_context(url, docker('info', '--format', '{{.OperatingSystem}}'))
+    private_parent(out)
     out.mkdir(mode=0o700)
     blob = archive(args.package.resolve(), args.tools.resolve())
     bootstrap = (HERE / 'bootstrap.sh').read_bytes()
@@ -333,6 +439,9 @@ def main():
     save(out / 'review.json', verdict)
     pair = {}
     label = 'turas.baseline=' + str(uuid.uuid4())
+    # Persist the reconciliation label before any `docker run`, so a container created
+    # but never acknowledged is still attributable even if this process is killed.
+    save(out / 'baseline-intent.json', dict(label=label))
     try:
         for alias in 'ab':
             cid = docker('run', '--pull=never', '--platform=linux/arm64', '-d', '--network', 'none', '--label', label,
@@ -358,33 +467,7 @@ def main():
             print('isolated database', alias, 'ready', flush=True)
         rehearse(pair, review, out)
     finally:
-        # Retire only exact IDs created by this invocation. This is not a row-cleanup proof.
-        failures = []
-        for alias, dest in pair.items():
-            cid = dest['branch']
-            try:
-                if docker('inspect', '--format', '{{index .Config.Labels "turas.baseline"}}', cid) != label.split('=')[1]:
-                    raise ValueError('ownership lost')
-                key = alias.lower()
-                pending = ((out / f'fresh-{key}.grant.json').exists() and
-                           not (out / f'cleanup-{key}.json').exists())
-                if pending or (alias == 'A' and (out / 'oracle.json').exists()):
-                    # BASE05 must reuse this initialized target, never an imitation or new migration.
-                    docker('exec', '-u', 'postgres', cid, 'pg_ctl', '-D', '/var/lib/postgresql/turas',
-                           '-m', 'fast', '-w', '-t', '20', 'stop')
-                    docker('stop', '-t', '2', cid)
-                    if docker('inspect', '--format', '{{.State.Status}}', cid) != 'exited':
-                        raise ValueError('retained A is not stopped')
-                    save(out / (alias + '.stopped.json'), dict(container=cid, stopped=True, pending=pending))
-                    print(alias, 'stopped: cleanup pending' if pending else 'stopped for handoff', flush=True)
-                    continue
-                docker('rm', '-fv', cid)
-                if docker('ps', '-aq', '--filter', 'id=' + cid):
-                    raise ValueError('retirement not confirmed')
-                save(out / (alias + '.retired.json'), dict(container=cid, retired=True))
-                print('retired', alias, flush=True)
-            except Exception:
-                failures.append(alias)
+        failures = retire_baseline(out, pair, label)
         if failures:
             raise RuntimeError('operator retirement required: ' + ','.join(failures))
 

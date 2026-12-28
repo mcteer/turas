@@ -260,7 +260,7 @@ export function permitted(i: Identity, q: AccountRequest, b: AccountAccess, now:
     b.destination === i.destination &&
     i.destination === q.destination &&
     validId(b.customer) &&
-    i.customers.includes(b.customer) &&
+    i.customers.some((customer) => customer.toLowerCase() === b.customer.toLowerCase()) &&
     Number.isSafeInteger(b.generation) &&
     b.generation > 0 &&
     Number.isFinite(now) &&
@@ -360,20 +360,51 @@ function sessions() {
 function selection(i: Identity, q: AccountRequest, s: Snapshot) {
   const now = s.now();
   const rows = s.bindings.filter((b) => permitted(i, q, b, now));
-  if (!rows.length || new Set(rows.map((b) => b.customer)).size !== rows.length) return unavailable;
+  if (!rows.length || new Set(rows.map((b) => b.customer.toLowerCase())).size !== rows.length)
+    return unavailable;
   if (!q.ids && rows.length > 1)
     return { status: 'needs_detail', bindings: structuredClone(rows) } as const;
-  const ids = q.ids ?? [rows[0].customer];
-  if (ids.length !== rows.length || !ids.every((id) => rows.some((b) => b.customer === id)))
+  const ids = q.ids ?? [rows[0].customer.toLowerCase()];
+  if (
+    ids.length !== rows.length ||
+    !ids.every((id) => rows.some((b) => b.customer.toLowerCase() === id))
+  )
     return unavailable;
   return { status: 'authorized', ids, bindings: structuredClone(rows) } as const;
+}
+
+async function readItems(
+  s: Snapshot,
+  ids: string[],
+  query: AccountRequest,
+): Promise<Account[] | null> {
+  const fields = ['id', 'name', 'delivery'];
+  if (query.audience === 'internal') fields.push('internal');
+  const rows = await s.load(ids, fields);
+  if (rows.length !== ids.length) return null;
+  const items: Account[] = [];
+  for (const id of ids) {
+    const row = rows.find((r) => validId(r.id) && r.id.toLowerCase() === id);
+    if (!row || typeof row.name !== 'string' || typeof row.delivery !== 'string') return null;
+    if (query.name && row.name.trim().toLowerCase() !== query.name.trim().toLowerCase())
+      return null;
+    const item: Account = { id, name: row.name, delivery: row.delivery };
+    if (query.audience === 'internal') {
+      if (typeof row.internal !== 'string') return null;
+      item.internal = row.internal;
+    }
+    items.push(item);
+  }
+  return items;
 }
 
 export type ReadResult =
   | typeof unavailable
   | { status: 'general' | 'needs_detail' }
   | { status: 'complete'; items: Account[] };
-/** Keep session issuance on the server. Only deliver and an opaque handle reach adapters. */
+/** Keep session issuance on the server. Only deliver and an opaque handle reach adapters.
+ * afterFetch is a pre-handoff test barrier, not an audit or delivery callback:
+ * it may run even when the final authority check denies the response. */
 export function accountService(store: AccountStore) {
   const registry = sessions();
   return {
@@ -399,32 +430,24 @@ export function accountService(store: AccountStore) {
         if (selected.status === 'unavailable') return selected;
         if (selected.status === 'needs_detail')
           return { status: 'buffered', selected, items: [] } as const;
-        const fields = ['id', 'name', 'delivery'];
-        if (query.audience === 'internal') fields.push('internal');
-        const rows = await s.load(selected.ids, fields);
-        if (rows.length !== selected.ids.length) return unavailable;
-        const items: Account[] = [];
-        for (const id of selected.ids) {
-          const row = rows.find((r) => r.id === id);
-          if (!row || typeof row.name !== 'string' || typeof row.delivery !== 'string')
-            return unavailable;
-          const item: Account = { id, name: row.name, delivery: row.delivery };
-          if (query.audience === 'internal') {
-            if (typeof row.internal !== 'string') return unavailable;
-            item.internal = row.internal;
-          }
-          items.push(item);
-        }
+        const items = await readItems(s, selected.ids, query);
+        if (!items) return unavailable;
         return { status: 'buffered', selected, items } as const;
       });
       if (prepared.status !== 'buffered') return send(unavailable);
       await afterFetch?.();
       await store.locked<void>(identity, query, async (s) => {
-        // No await between the post-lock clock check and synchronous handoff.
+        // The second load catches row changes after the first lock. Recheck
+        // authority after that await, then hand off without another suspension.
         const current = selection(identity, query, s);
         if (!isDeepStrictEqual(current, prepared.selected)) return send(unavailable);
         if (current.status === 'needs_detail') return send({ status: 'needs_detail' });
-        send({ status: 'complete', items: [...prepared.items] });
+        if (current.status !== 'authorized') return send(unavailable);
+        const fresh = await readItems(s, current.ids, query);
+        if (!fresh || !isDeepStrictEqual(fresh, prepared.items)) return send(unavailable);
+        if (!isDeepStrictEqual(selection(identity, query, s), prepared.selected))
+          return send(unavailable);
+        send({ status: 'complete', items: fresh });
       });
     },
   };

@@ -1,10 +1,28 @@
 {
   "$schema": "./node_modules/turbo/schema.json",
+  "globalDependencies": [".tools/ci-scan-nonce"],
   "tasks": {
-    "ci:gate": {
+    "ci:checks": {
       "cache": false,
-      "tags": ["ci"],
-      "passThroughEnv": ["npm_execpath", "npm_config_cache"]
+      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"]
+    },
+    "ci:deepsec": {
+      "cache": true,
+      "dependsOn": ["ci:checks"],
+      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"],
+      "env": ["AI_GATEWAY_API_KEY"]
+    },
+    "ci:prompt": {
+      "cache": false,
+      "dependsOn": ["ci:checks", "ci:deepsec"],
+      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"]
+    },
+    "deployment": {},
+    "ci:webkit": {
+      "cache": false,
+      "dependsOn": ["ci:checks", "ci:deepsec", "ci:prompt", "//#deployment"],
+      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:deployments"],
+      "passThroughEnv": ["VERCEL_DEPLOYMENT_URLS", "VERCEL_DEPLOYMENT_TARGETS"]
     }
   }
 }

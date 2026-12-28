@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { instant, validId } from './data-policy.ts';
 
+// Public version fingerprint of the journey source, not an authorization secret.
+// The issuer independently checks authority before this rubric compatibility check.
 export const journeySource = 'e586a8def1d6e52b5b9dd8dbcfe8928086977c09ecd81c05c1bad0cf7852e37e';
+// This rubric took effect on 2026-12-17; earlier assessments use their prior version.
 export const effectiveFrom = '2026-12-17T00:00:00Z';
 export type Track = 'engineering' | 'business';
 // Versioned machine vocabulary. Proof components are reviewed assertions, never extracted from prose.

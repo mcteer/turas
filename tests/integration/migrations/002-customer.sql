@@ -219,6 +219,9 @@ BEGIN
     UPDATE membership SET access_version=access_version+1 WHERE workspace_id=w AND id=member;
     RETURN next_id;
 END $$;
+-- Only the isolated rehearsal's fixture role can call this primitive directly
+-- to exercise lock and overlap behavior. Runtime service and consumer roles
+-- have no grant; production writes enter through apply_assignment.
 GRANT EXECUTE ON FUNCTION customer_data.change_assignment TO turas_fixture;
 
 -- The admitted backend supplies transaction-local opaque identity metadata. Lock
@@ -518,9 +521,9 @@ BEGIN
         WHERE (workspace_id,customer_id,id,head_revision_id)=(w,c,target,changed) RETURNING stream_position INTO STRICT seq;
     INSERT INTO receipt(workspace_id,created_by,operation_id,customer_id,effect_id,result_kind,result_revision_id)
         VALUES(w,who,op.id,c,target,'assignment',changed) RETURNING id INTO rid;
-    -- An injected invalid decision exercises a real audit constraint and rollback.
+    -- Only the isolated fixture login may inject an invalid audit decision.
     INSERT INTO audit_event(workspace_id,created_by,actor_id,opaque_subject,action,policy_revision,decision,reason_code,correlation_id,operation_id)
-        VALUES(w,who,who,target,op.action,1,CASE WHEN current_setting('turas.fail_audit',true)='on' THEN 'fault' ELSE 'success' END,
+        VALUES(w,who,who,target,op.action,1,CASE WHEN session_user='turas_fixture' AND current_setting('turas.fail_audit',true)='on' THEN 'fault' ELSE 'success' END,
             'accepted',trace,op.id);
     INSERT INTO outbox(workspace_id,created_by,operation_id,ordinal,customer_id,subject_kind,aggregate_id,aggregate_revision,position,event_type)
         VALUES(w,who,op.id,1,c,'assignment',target,rev.number,seq,'access.changed') RETURNING id INTO eid;
@@ -575,14 +578,16 @@ CREATE FUNCTION customer_data.lease_due(dest text,deadline timestamptz,batch int
 RETURNS TABLE(event jsonb,recipient text,lease uuid,until double precision)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
 BEGIN
-    IF batch IS NULL OR batch NOT BETWEEN 1 AND 10 OR deadline IS NULL OR deadline<=clock_timestamp()
+    IF dest IS NULL OR dest NOT IN ('posture-refresh','draft-refresh') OR batch IS NULL
+        OR batch NOT BETWEEN 1 AND 10 OR deadline IS NULL OR deadline<=clock_timestamp()
         OR deadline>clock_timestamp()+interval '30 seconds' THEN RAISE EXCEPTION 'invalid lease'; END IF;
-    WITH expired AS (SELECT x.workspace_id,x.id FROM delivery x WHERE x.recipient=dest AND x.attempt>=3
+    WITH expired AS (SELECT x.workspace_id,x.id FROM delivery x WHERE x.run_id=current_run() AND x.recipient=dest AND x.attempt>=3
         AND x.state='leased' AND x.lease_until<=clock_timestamp() ORDER BY x.due_at,x.id LIMIT batch FOR UPDATE SKIP LOCKED)
     UPDATE delivery d SET state='blocked',lease_id=NULL,lease_until=NULL,last_reason='exhausted'
         FROM expired WHERE (d.workspace_id,d.id)=(expired.workspace_id,expired.id);
     RETURN QUERY WITH due AS (
-        SELECT x.workspace_id,x.id FROM delivery x WHERE x.recipient=dest AND x.attempt<3 AND (x.destination_key IS NULL OR x.last_reason IN ('confirmed','revoked'))
+        SELECT x.workspace_id,x.id FROM delivery x WHERE x.run_id=current_run() AND x.recipient=dest
+            AND x.attempt<3 AND (x.destination_key IS NULL OR x.last_reason IN ('confirmed','revoked'))
             AND ((x.state='ready' AND x.due_at<=clock_timestamp()) OR (x.state='leased' AND x.lease_until<=clock_timestamp()))
         ORDER BY x.due_at,x.id LIMIT batch FOR UPDATE SKIP LOCKED
     ), leased AS (
@@ -1501,7 +1506,7 @@ BEGIN
     INSERT INTO receipt(workspace_id,created_by,operation_id,customer_id,effect_id,result_kind,result_revision_id)
         VALUES(w,who,op.id,c,op.target_id,op.target_kind,revision) RETURNING id INTO rid;
     INSERT INTO audit_event(workspace_id,created_by,actor_id,opaque_subject,action,policy_revision,decision,reason_code,correlation_id,operation_id)
-        VALUES(w,who,who,op.target_id,op.action,op.policy_revision,CASE WHEN current_setting('turas.fail_audit',true)='on' THEN 'fault' ELSE 'success' END,
+        VALUES(w,who,who,op.target_id,op.action,op.policy_revision,CASE WHEN session_user='turas_fixture' AND current_setting('turas.fail_audit',true)='on' THEN 'fault' ELSE 'success' END,
           'accepted',op.correlation_id,op.id);
     INSERT INTO outbox(workspace_id,created_by,operation_id,ordinal,customer_id,subject_kind,aggregate_id,aggregate_revision,position,event_type)
         VALUES(w,who,op.id,1,c,op.target_kind,op.target_id,gen,seq,notification) RETURNING id INTO eid;
@@ -2904,8 +2909,15 @@ BEGIN
     FOREACH rel IN ARRAY ARRAY['workspace','principal','membership','customer','customer_assignment','customer_assignment_revision','operation','receipt','audit_event','outbox','delivery','dispatch_binding','consumer_cursor','refresh_marker','consumer_receipt','sink_receipt','relationship','relationship_revision','customer_profile_revision','business_function','business_unit','team','team_revision','workload','workload_revision','capability_scope','capability_scope_revision','scope_member','customer_observation','customer_observation_revision','handoff','handoff_revision','product','workload_product','workload_product_revision','measure','measure_revision','measure_point','readiness_answer','readiness_answer_revision','evidence','evidence_revision','source_conflict','record_effect','evidence_state','evidence_tombstone','evidence_link','relationship_link','customer_profile_link','team_link','workload_link','capability_scope_link','handoff_link','customer_observation_link','workload_product_link','measure_link','readiness_answer_link','draft_dependency','intake_successor','conflict_candidate','rubric','requirement','requirement_edge','review_grant','assessment','assessment_revision','finding','finding_evidence','assessment_dependency','dependency_member','dimension_score','dimension_evidence','finding_component','proposal','proposal_revision','review_decision'] LOOP
         EXECUTE format('ALTER TABLE customer_data.%I ENABLE ROW LEVEL SECURITY',rel);
         EXECUTE format('ALTER TABLE customer_data.%I FORCE ROW LEVEL SECURITY',rel);
-        EXECUTE format('CREATE POLICY owned ON customer_data.%I TO turas_migrator,turas_fixture,turas_cleanup
+        EXECUTE format('CREATE POLICY owned ON customer_data.%I TO turas_migrator
             USING (run_id=customer_data.current_run()) WITH CHECK (run_id=customer_data.current_run())',rel);
+        -- The fixture and cleanup roles can set custom GUCs, so a matching
+        -- run_id alone must not grant them writes to the retained control run.
+        EXECUTE format('CREATE POLICY exercise ON customer_data.%I TO turas_fixture,turas_cleanup
+            USING (run_id=customer_data.current_run() AND EXISTS
+                (SELECT FROM customer_data.probe p WHERE p.run_id=customer_data.current_run() AND p.kind=''exercise''))
+            WITH CHECK (run_id=customer_data.current_run() AND EXISTS
+                (SELECT FROM customer_data.probe p WHERE p.run_id=customer_data.current_run() AND p.kind=''exercise''))',rel);
         EXECUTE format('CREATE POLICY inspect ON customer_data.%I FOR SELECT TO turas_verifier USING (true)',rel);
         EXECUTE format('GRANT SELECT ON customer_data.%I TO turas_verifier,turas_cleanup,turas_fixture',rel);
         EXECUTE format('GRANT DELETE ON customer_data.%I TO turas_cleanup',rel);
@@ -3198,7 +3210,7 @@ BEGIN
         THEN RAISE EXCEPTION 'review required' USING ERRCODE='P1004'; END IF;
     RETURN jsonb_build_object('target',target,'basis',basis,'snapshot',snapshot);
 END $$;
-GRANT EXECUTE ON FUNCTION customer_data.lock_review TO turas_service;
+GRANT EXECUTE ON FUNCTION customer_data.lock_review TO turas_service, turas_fixture;
 
 -- Copy immutable children by value. Only surrogate IDs change; prior review attribution is not reissued.
 CREATE FUNCTION customer_data.copy_finding(w uuid,c uuid,old_id uuid,new_id uuid) RETURNS void
@@ -3296,7 +3308,7 @@ BEGIN
         CASE WHEN accept_change THEN 'requirement.accepted' ELSE 'requirement.disputed' END,NULL,dispatch_until);
     RETURN review_result(w,c,op.id);
 END $$;
-GRANT EXECUTE ON FUNCTION customer_data.commit_review TO turas_service;
+GRANT EXECUTE ON FUNCTION customer_data.commit_review TO turas_service, turas_fixture;
 
 -- Resolve targets and recheck dependency versions without exposing grant rows.
 CREATE FUNCTION customer_data.caller_state(c uuid) RETURNS TABLE(grants text, expiry double precision)

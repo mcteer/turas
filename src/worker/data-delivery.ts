@@ -135,7 +135,7 @@ export async function recoverUncertain(
 export async function deliverLocal(writer: Writer, lease: Lease, shutdown?: AbortSignal) {
   const { event, recipient, lease: token } = structuredClone(lease);
   if (
-    !validEvent(event, event) ||
+    !validEvent(event, lease.event) ||
     !validId(token) ||
     !['posture-refresh', 'draft-refresh'].includes(recipient)
   )
@@ -215,7 +215,7 @@ export async function destinationStep(
   if (step === 'unknown') return 'pause';
   const { event, recipient, lease: token } = structuredClone(lease);
   if (
-    !validEvent(event, event) ||
+    !validEvent(event, lease.event) ||
     !validId(token) ||
     !['posture-refresh', 'draft-refresh'].includes(recipient)
   )
