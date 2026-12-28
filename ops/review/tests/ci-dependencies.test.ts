@@ -157,7 +157,7 @@ function installer(t: TestContext) {
       *' .tools/bin/node -e '*) [[ ! -e bad-tool ]] ;;
       *' .tools/bin/node node_modules/playwright/cli.js install-deps --dry-run webkit') [[ -e ready ]] ;;
       *' .tools/bin/node node_modules/playwright/cli.js install-deps webkit') [[ ! -e missing ]] ;;
-      *' .tools/bin/node node_modules/playwright/cli.js install webkit') [[ ! -e failed ]] ;;
+      *' .tools/bin/node node_modules/playwright/cli.js install webkit') echo 'certificate cache updated' >&2; [[ ! -e failed ]] ;;
       *) return 99 ;;
     esac
   }
@@ -215,7 +215,7 @@ test('missing system dependencies stop before browser download', (t) => {
 test('WebKit installation failures do not pass', (t) => {
   const f = installer(t);
   writeFileSync(f.file('failed'), '');
-  assert.notEqual(f.run(), 0);
+  assert.equal(f.run(), 34);
   assert.match(
     f.calls(),
     /install-deps --dry-run webkit[\s\S]*install-deps webkit[\s\S]*install webkit/,

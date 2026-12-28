@@ -4,9 +4,21 @@ import ts from 'typescript';
 
 /** BASE02 has no runtime imports, routes or assets. Revisit this allowlist before the first product UI. */
 export function verifyWeb(root: string) {
+  // The baseline page has no client code. Header values are part of its
+  // security boundary, so a changed value needs an explicit policy update.
+  const expectedHeaders = new Map([
+    [
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    ],
+    ['Strict-Transport-Security', 'max-age=63072000; includeSubDomains'],
+    ['Referrer-Policy', 'strict-origin-when-cross-origin'],
+    ['Permissions-Policy', 'camera=(), microphone=(), geolocation=()'],
+    ['X-Content-Type-Options', 'nosniff'],
+  ]);
   const src = join(root, 'src');
   const app = join(src, 'app');
-  const fail = () => {
+  const fail = (): never => {
     throw Error('unexpected entry or runtime dependency in baseline web graph');
   };
   // Next can load these from the project root without an import from app/.
@@ -45,6 +57,8 @@ export function verifyWeb(root: string) {
   if (!lstatSync(app).isDirectory() || readdirSync(app).sort().join() !== 'layout.tsx,page.tsx')
     fail();
   for (const file of ['next.config.ts', 'src/app/layout.tsx', 'src/app/page.tsx']) {
+    const seenHeaders = new Set<string>();
+    let seenSource = false;
     const path = join(root, file);
     if (!lstatSync(path).isFile()) fail();
     const source = ts.createSourceFile(
@@ -109,18 +123,34 @@ export function verifyWeb(root: string) {
             )
           )
             fail();
-          if (
-            name === 'key' &&
-            (!ts.isStringLiteral(node.initializer) ||
-              ![
-                'Content-Security-Policy',
-                'Strict-Transport-Security',
-                'Referrer-Policy',
-                'Permissions-Policy',
-                'X-Content-Type-Options',
-              ].includes(node.initializer.text))
-          )
-            fail();
+          if (name === 'source') {
+            if (
+              seenSource ||
+              !ts.isStringLiteral(node.initializer) ||
+              node.initializer.text !== '/:path*'
+            )
+              fail();
+            seenSource = true;
+          }
+          if (name === 'key') {
+            const keyNode = node.initializer;
+            if (!ts.isStringLiteral(keyNode)) return fail();
+            const key = keyNode.text;
+            if (!expectedHeaders.has(key) || seenHeaders.has(key)) fail();
+            if (!ts.isObjectLiteralExpression(node.parent)) fail();
+            const value = node.parent.properties.find(
+              (property) =>
+                ts.isPropertyAssignment(property) && property.name.getText(source) === 'value',
+            );
+            if (
+              !value ||
+              !ts.isPropertyAssignment(value) ||
+              !ts.isStringLiteral(value.initializer) ||
+              value.initializer.text !== expectedHeaders.get(key)
+            )
+              fail();
+            seenHeaders.add(key);
+          }
         }
       }
       if (ts.isImportDeclaration(node)) {
@@ -185,5 +215,7 @@ export function verifyWeb(root: string) {
       ts.forEachChild(node, inspect);
     }
     inspect(source);
+    if (file === 'next.config.ts' && (!seenSource || seenHeaders.size !== expectedHeaders.size))
+      fail();
   }
 }

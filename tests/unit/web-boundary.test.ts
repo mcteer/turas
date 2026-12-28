@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,10 +10,8 @@ test('empty App Router accepts only reviewed web entry points and type dependenc
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'src/app'), { recursive: true });
   const put = (file: string, text: string) => writeFileSync(join(root, file), text);
-  put(
-    'next.config.ts',
-    `import type { NextConfig } from 'next';const config: NextConfig={};export default config;`,
-  );
+  const config = readFileSync(new URL('../../next.config.ts', import.meta.url), 'utf8');
+  put('next.config.ts', config);
   put(
     'src/app/layout.tsx',
     `import type { ReactNode } from 'react';export default function Layout({children}:{children:ReactNode}){return <body>{children}</body>}`,
@@ -91,10 +89,18 @@ test('empty App Router accepts only reviewed web entry points and type dependenc
     `import type { NextConfig } from 'next';const config:NextConfig={async headers(){return [{source:'/:path*',headers:[{key:'Refresh',value:'0;url=https://example.test'}]}]}};export default config;`,
   );
   assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
-  put(
-    'next.config.ts',
-    `import type { NextConfig } from 'next';const config: NextConfig={};export default config;`,
-  );
+  for (const [original, weakened] of [
+    ["default-src 'self'", 'default-src *'],
+    ['max-age=63072000', 'max-age=0'],
+    ['Content-Security-Policy', 'Refresh'],
+    ["source: '/:path*'", "source: '/open'"],
+    ["{ key: 'X-Content-Type-Options', value: 'nosniff' },", ''],
+  ]) {
+    assert.ok(config.includes(original));
+    put('next.config.ts', config.replace(original, weakened));
+    assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+  }
+  put('next.config.ts', config);
   put('src/app/route.ts', 'export function GET(){}');
   assert.throws(() => verifyWeb(root));
 });
@@ -104,8 +110,12 @@ test('eve has one root outside Next, with no runtime or type edge into the web g
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const path of ['src/app', 'agent/skills/example'])
     mkdirSync(join(root, path), { recursive: true });
-  for (const file of ['src/app/layout.tsx', 'src/app/page.tsx', 'next.config.ts'])
+  for (const file of ['src/app/layout.tsx', 'src/app/page.tsx'])
     writeFileSync(join(root, file), 'export default {}');
+  writeFileSync(
+    join(root, 'next.config.ts'),
+    readFileSync(new URL('../../next.config.ts', import.meta.url)),
+  );
   writeFileSync(join(root, 'agent/instructions.md'), 'Synthetic only.');
   writeFileSync(join(root, 'agent/skills/example/SKILL.md'), 'Synthetic skill.');
   verifyWeb(root);

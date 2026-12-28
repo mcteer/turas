@@ -39,6 +39,9 @@ install_step() {
     /403 Forbidden|407 Proxy/ { code=37 }
     END { exit code+0 }' && return 0
   codes=("${PIPESTATUS[@]}")
+  # Match diagnostics only after a failed installer. A successful install may
+  # mention certificates, timeouts or packages in ordinary progress output.
+  if [[ ${codes[0]} == 0 ]]; then return 0; fi
   if [[ ${codes[0]} == 124 ]]; then exit $((failure + 10)); fi
   if (( codes[1] >= 34 && codes[1] <= 37 )); then exit "${codes[1]}"; fi
   exit "$failure"

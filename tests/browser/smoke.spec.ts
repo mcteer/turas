@@ -109,6 +109,16 @@ export async function assertEmptyPage(
       response.headers()['strict-transport-security'],
       'max-age=63072000; includeSubDomains',
     );
+    assert.equal(
+      response.headers()['content-security-policy'],
+      "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    );
+    assert.equal(response.headers()['referrer-policy'], 'strict-origin-when-cross-origin');
+    assert.equal(
+      response.headers()['permissions-policy'],
+      'camera=(), microphone=(), geolocation=()',
+    );
+    assert.equal(response.headers()['x-content-type-options'], 'nosniff');
     assert.ok((await page.title()).trim(), 'document title required');
     assert.ok(
       (await page.locator('html').getAttribute('lang'))?.trim(),
