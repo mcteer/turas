@@ -5,7 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { tools } from '../../../scripts/baseline/ci-summary.ts';
 import { candidateId } from '../records.ts';
-import { aggregateReview } from '../release.ts';
+import { aggregateReview, nativeSecurity } from '../release.ts';
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const candidate = {
@@ -61,6 +61,7 @@ function fixture() {
     invocationId: run.invocationId,
     attempt: 2,
     summary,
+    deepsecEnded: 100,
     prerequisitesEnded: 95,
     browserStarted: 115,
     expires: 190,
@@ -71,12 +72,7 @@ function fixture() {
     input,
     task: 'ci:checks' as const,
     summary: structuredClone(summary),
-    deepsec: {
-      ...proof,
-      issuer: 'vercel-labs-deepsec' as const,
-      status: 'pass' as 'pass' | 'fail',
-      reference: hash('security'),
-    },
+    deepsec: nativeSecurity(binding, execution.deepsecEnded, execution.expires),
     prompt: {
       ...proof,
       issuer: 'independent-review' as const,
@@ -134,6 +130,11 @@ test('protected aggregate binds exact provider observation and independent decis
     (f) => (f.run.teamId = 'team_other'),
     (f) => (f.execution.summary.controls = hash('other')),
     (f) => f.approval.withdrawn.push(f.bundle.deepsec.reference),
+    (f) => f.execution.deepsecEnded--,
+    (f) => {
+      f.bundle.deepsec.issuer = 'vercel-labs-deepsec';
+      f.approval.approvedDigest = hash(f.bundle);
+    },
     (f) => (f.execution.expires = 150),
     (f) => (f.approval.changed = true),
   ] as ((f: ReturnType<typeof fixture>) => unknown)[]) {

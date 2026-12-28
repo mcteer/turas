@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HostedCheckError, runHostedCheck } from './check.ts';
-import { checkInstall, inventoryForCi, stageApplication } from './ci-setup.ts';
+import { checkInstall, inventoryForCi, stageApplication, stageVerifiedNpm } from './ci-setup.ts';
 import { checkedResults, tools, verifyFailure } from './ci-summary.ts';
 import { fingerprint } from './evidence.ts';
 
@@ -32,7 +32,8 @@ async function requestChecks(root: string) {
   try {
     assert.equal(process.versions.node, tools.node);
     stageApplication(root, app, before);
-    await checkInstall(app, root, before.input, join(root, '.tools/bin/npm'));
+    const npm = stageVerifiedNpm(root, temp);
+    await checkInstall(app, root, before.input, npm);
     result = await runHostedCheck(app);
   } catch (error) {
     const { step, status, exit } =

@@ -26,6 +26,30 @@ test('read the exact terminal tree and unfiltered logs for the approved native r
   const result = await f.inspect();
   assert.equal(result.state, 'passed');
   assert.deepEqual(result.summary, f.summary);
+  assert.equal(result.deepsecEnded, f.deepsec.run.completed.completedAt);
+  for (const change of [
+    'missing',
+    'retry',
+    'cached',
+    'foreign',
+    'early',
+    'skipped',
+    'late',
+    'wrong-command',
+  ]) {
+    const altered = fixture();
+    const { deepsec, prompt } = altered;
+    if (change === 'missing') altered.job.tasks.splice(2, 1);
+    if (change === 'retry') deepsec.run.attempt++;
+    if (change === 'cached') Object.assign(deepsec.run, { cached: true });
+    if (change === 'foreign') deepsec.run.invocationAttempt++;
+    if (change === 'early') deepsec.run.createdAt--;
+    if (change === 'skipped') deepsec.run.completed.conclusion.result = 'skipped';
+    if (change === 'late')
+      prompt.run.completed.completedAt = altered.webkit.run.started.startedAt + 1;
+    if (change === 'wrong-command') deepsec.definition.operation.command = 'other';
+    assert.equal((await altered.inspect()).state, 'blocked', change);
+  }
   assert.ok(!('browser' in result));
   assert.equal(result.expires, f.boundary.expires);
   assert.equal(result.candidateId, candidateId(candidate));
@@ -41,8 +65,10 @@ test('read the exact terminal tree and unfiltered logs for the approved native r
 });
 
 function skipWebkit(f: Fixture) {
-  Reflect.deleteProperty(f.webkit.run, 'started');
-  f.webkit.run.completed.conclusion.result = 'skipped';
+  for (const task of [f.deepsec, f.prompt, f.webkit]) {
+    Reflect.deleteProperty(task.run, 'started');
+    task.run.completed.conclusion.result = 'skipped';
+  }
 }
 
 function awaitingWebkit(f: Fixture) {
@@ -508,8 +534,8 @@ test('only a corroborated unavailable V3 failure distinguishes a prerequisite ou
 
 test('bound job definition, scheduling and run creation in provider order without clock tolerance', async () => {
   const simultaneous = fixture();
-  simultaneous.webkit.run.createdAt = simultaneous.deployment.run.completed.completedAt =
-    simultaneous.task.run.completed.completedAt;
+  simultaneous.deployment.run.completed.completedAt = simultaneous.webkit.run.createdAt =
+    simultaneous.prompt.run.completed.completedAt;
   assert.equal((await simultaneous.inspect()).state, 'passed');
   const invalidPreview: ((f: Fixture) => void)[] = [
     (f) => {
@@ -1052,6 +1078,10 @@ test('distinguish cancellation, missing attempt and a genuinely running task; ne
   awaitingWebkit(running);
   Reflect.deleteProperty(running.webkit, 'run');
   running.taskRuns.pop();
+  for (const task of [running.prompt, running.deepsec]) {
+    Reflect.deleteProperty(task, 'run');
+    running.taskRuns.pop();
+  }
   Reflect.deleteProperty(running.task.run, 'completed');
   assert.equal((await running.inspect()).state, 'pending');
   assert.ok(!running.requests.includes(running.logs));

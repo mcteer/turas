@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { digest } from './evidence.ts';
+import { digest, sameFingerprint } from './evidence.ts';
 
 const required = [
   'package.json',
@@ -33,6 +33,15 @@ export function buildInput(path: string) {
     /^(src|tests|scripts)\/.+\.tsx?$/.test(path) ||
     path === 'tests/integration/migrations/001-baseline.sql' ||
     path === 'tests/integration/migrations/002-customer.sql'
+  );
+}
+
+/** Paths that must be reviewed as instruction material even without a private coverage label. */
+export function knownPromptPath(path: string) {
+  return (
+    /^agent\/.*\.md$/i.test(path) ||
+    /template/i.test(path) ||
+    /(^|\/)(agents?|instructions?|skills?)(\.|$)/i.test(path.split('/').at(-1) ?? '')
   );
 }
 // This exact hidden path is a required public control, never an application root.
@@ -118,7 +127,7 @@ export function prepare(
   )
     throw Error('runner: require isolation, pinned tools and unused run ID');
   const value = inputs(root);
-  if (value !== review.digest) throw Error('reviewer: input drift');
+  if (!sameFingerprint(value, review.digest)) throw Error('reviewer: input drift');
   used.add(review.run);
   return value;
 }
@@ -128,7 +137,8 @@ export function prepare(
 export function assertPackage(expected: string, child: boolean) {
   if (realpathSync(join(import.meta.dirname, '../..')) !== realpathSync(process.cwd()))
     throw Error('storage launcher outside reviewed package');
-  if (digest(sourceEntries(process.cwd(), true)) !== expected) throw Error('unapproved package');
+  if (!sameFingerprint(digest(sourceEntries(process.cwd(), true)), expected))
+    throw Error('unapproved package');
   if (child) return;
   const launcher = process.env.npm_execpath;
   const pinned = realpathSync(join(dirname(process.execPath), 'npm'));

@@ -9,7 +9,7 @@ import { reviewsV2 } from '../../../scripts/baseline/reviews.ts';
 import { promptDecision, routineEvidence } from '../decision.ts';
 import { type Coverage, compareInventory, runtimeWording } from '../inventory.ts';
 import { candidateId } from '../records.ts';
-import { aggregateReview, attemptId } from '../release.ts';
+import { aggregateReview, attemptId, nativeSecurity } from '../release.ts';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -108,14 +108,7 @@ test('one human approval per changed use, including restored absence and removal
     input,
     task: 'ci:checks' as const,
     prompt,
-    deepsec: {
-      ...f.binding,
-      issuer: 'vercel-labs-deepsec' as const,
-      status: 'pass' as const,
-      reference: sha('security'),
-      issued: 110,
-      expires: 190,
-    },
+    deepsec: nativeSecurity(f.binding, 110, 199),
     summary: {
       version: 3 as const,
       projection: candidate.projection,
@@ -148,6 +141,7 @@ test('one human approval per changed use, including restored absence and removal
         candidateId: f.binding.candidate,
         state: 'passed',
         reason: 'execution verified',
+        deepsecEnded: 110,
         prerequisitesEnded: 115,
         browserStarted: 125,
         expires: 199,

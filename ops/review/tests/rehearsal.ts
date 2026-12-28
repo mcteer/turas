@@ -10,6 +10,7 @@ import {
   type ActionPorts,
   attemptId,
   automaticPreviewQualified,
+  nativeSecurity,
   type ReviewSnapshot,
 } from '../release.ts';
 import { baselineFixture } from './baseline-fixture.ts';
@@ -80,12 +81,7 @@ export function controlledReview(f = fixture(2)) {
     input,
     task: 'ci:checks',
     summary,
-    deepsec: {
-      ...proof,
-      issuer: 'vercel-labs-deepsec',
-      status: 'pass',
-      reference: sha('controlled verdict'),
-    },
+    deepsec: nativeSecurity(binding, f.deepsec.run.completed.completedAt, f.boundary.expires),
     prompt: {
       ...proof,
       issuer: 'independent-review',

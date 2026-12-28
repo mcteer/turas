@@ -8,35 +8,14 @@ import {
   reviewVerdict,
 } from '../../../scripts/baseline/reviews.ts';
 import { inspectCi, revalidateExecution } from '../ci.ts';
-import { type DeepsecInput, type DeepsecScanResult, issueDeepsec } from '../deepsec.ts';
 import { candidateId } from '../records.ts';
-import { attemptId, orderedChecks } from '../release.ts';
+import { attemptId, nativeSecurity, orderedChecks } from '../release.ts';
 import { requireNativeGrant } from './admission.ts';
 import { terminalCiPorts } from './boundary.ts';
 import { captureEvidence } from './capture.ts';
 import { CheckFailed } from './operator.ts';
 import { previewAudit, type Stage, verifiedSnapshot } from './stage.ts';
 import { readPrivate } from './store.ts';
-
-type Binding = Pick<ReviewBundleV2, 'candidate' | 'attempt' | 'projection' | 'policy'>;
-
-/** Read the private issuer's original output. Never forward its scan contents. */
-export function issuedVerdict(report: unknown, binding: Binding, now: number) {
-  const { input, scan, outcome } = report as {
-    input: DeepsecInput;
-    scan: DeepsecScanResult;
-    outcome: unknown;
-  };
-  // issueDeepsec is a deterministic validator over retained bytes, not a scanner.
-  const computed = issueDeepsec(input, scan);
-  assert.ok(computed.ok);
-  assert.deepEqual(computed, outcome);
-  const { verdict } = computed.issued;
-  for (const key of ['candidate', 'attempt', 'projection', 'policy'] as const)
-    assert.equal(verdict[key], binding[key]);
-  assert.ok(Number.isSafeInteger(now) && verdict.issued <= now && now < verdict.expires);
-  return verdict;
-}
 
 type Source = Omit<Parameters<typeof captureEvidence>[0], 'results'> &
   Pick<Stage, 'active' | 'provider'>;
@@ -78,19 +57,6 @@ export async function joinChecks(source: Source) {
     projection: pin.candidate.projection,
     policy: pin.candidate.policy,
   };
-  // An authenticated failure is final even before a Preview exists. Conversely,
-  // unavailable review evidence must not mask a confirmed native failure.
-  function security() {
-    const verdict = issuedVerdict(load('deepsec'), binding, now());
-    assert.ok(!withdrawn.includes(verdict.reference) && records.available(verdict.reference));
-    return verdict;
-  }
-  let deepsec: ReturnType<typeof security> | undefined;
-  try {
-    deepsec = security();
-  } catch {
-    // Still inspect the native result below. Missing proof can never pass.
-  }
   let prompt: ReviewBundleV2['prompt'];
   let changed: unknown;
   try {
@@ -111,7 +77,7 @@ export async function joinChecks(source: Source) {
   } catch {
     // A missing prompt record cannot suppress an authenticated failure either.
   }
-  if (deepsec?.status === 'fail' || prompt?.status === 'fail') {
+  if (prompt?.status === 'fail') {
     const { controls, qualification, candidate } = pin;
     assert.equal(revalidateExecution(current, pin), binding.candidate);
     assert.ok(
@@ -131,15 +97,20 @@ export async function joinChecks(source: Source) {
     active();
     throw new CheckFailed();
   }
-  const { deployment } = browser.preview;
-  const { project, id } = deployment;
-  assert.equal(project, grant.plan.projectId);
+  const deployment = browser?.preview?.deployment;
+  if (deployment) assert.equal(deployment.project, grant.plan.projectId);
   const ci = terminalCiPorts(
     pin,
-    { records, audit: previewAudit(provider, deployment, audit, active) },
+    {
+      records,
+      audit: async (signal) => {
+        assert.ok(deployment);
+        return previewAudit(provider, deployment, audit, active)(signal);
+      },
+    },
     {
       ...provider,
-      preview: { projectId: project, deploymentId: id },
+      preview: { projectId: grant.plan.projectId, deploymentId: deployment?.id ?? null },
       current: async () => current,
     },
   );
@@ -147,7 +118,8 @@ export async function joinChecks(source: Source) {
   active();
   if (execution.state === 'failed') throw new CheckFailed();
   assert.equal(execution.state, 'passed');
-  assert.ok(deepsec && now() < deepsec.expires && records.available(deepsec.reference));
+  const deepsec = nativeSecurity(binding, execution.deepsecEnded, execution.expires);
+  assert.ok(!withdrawn.includes(deepsec.reference) && records.available(deepsec.reference));
   assert.ok(prompt && now() < prompt.expires && records.available(prompt.reference));
   const bundle: ReviewBundleV2 = {
     version: 2,

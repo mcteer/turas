@@ -1,20 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyPrompts, nativePromptLine, promptName } from '../../scripts/baseline/ci-prompt.ts';
+import { classifyPrompts, nativePromptLine } from '../../scripts/baseline/ci-prompt.ts';
+import { knownPromptPath } from '../../scripts/baseline/prepare.ts';
 
 const digest = (n: number) => `${n}`.padStart(64, '0');
 
-test('the name rule matches the shared prompt convention', () => {
-  // The private inventory reads the basename, so a directory name never counts.
-  for (const path of ['src/agent/instructions.md', 'src/worker/SKILL.md', 'agent/templates.md'])
-    assert.ok(promptName.test(path.split('/').at(-1) ?? ''), path);
+test('the shared rule covers instruction paths, not only basenames', () => {
+  for (const path of [
+    'src/agent/instructions.md',
+    'src/worker/SKILL.md',
+    'agent/templates.md',
+    'agent/shared/context.md',
+    'agent/templates/helpers.ts',
+  ])
+    assert.ok(knownPromptPath(path), path);
   for (const path of [
     'src/worker/main.ts',
     'scripts/baseline/ci-prompt.ts',
     'tests/unit/x.test.ts',
-    'agent/templates/helpers.ts',
   ])
-    assert.ok(!promptName.test(path.split('/').at(-1) ?? ''), path);
+    assert.ok(!knownPromptPath(path), path);
 });
 
 // No effective prompt dependency means nothing could have changed. This is the
@@ -32,10 +37,10 @@ test('a projection without prompt dependencies is unchanged', () => {
 test('a prompt dependency requires the evaluation', () => {
   const classification = classifyPrompts([
     ['src/worker/main.ts', digest(1)],
-    ['src/agent/instructions.md', digest(2)],
+    ['agent/shared/context.md', digest(2)],
   ]);
   assert.equal(classification.changed, true);
-  assert.deepEqual(classification.dependencies, [['src/agent/instructions.md', digest(2)]]);
+  assert.deepEqual(classification.dependencies, [['agent/shared/context.md', digest(2)]]);
 });
 
 test('dependencies are sorted and never duplicated', () => {

@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tools } from './ci-summary.ts';
 import { digest } from './evidence.ts';
@@ -15,6 +23,46 @@ import {
 
 const generated = new Set(['.git', '.tools', '.cache-npm', 'node_modules', '.turbo']);
 const hash = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+// The verified bootstrap archive supplies npm, but its extracted .tools tree is
+// excluded from the source inventory. Copy and verify the complete npm package
+// before running any of its JavaScript; never execute it from the checkout.
+// npm 11.21.3 in the SHA-256-pinned official Node 24.24.0 Linux x64 archive.
+const officialNpmTree = '67ffb4469e6ef2f9a92d663fb4f27bd3f2030dbffba1e01875139702091bbbf1';
+export function npmTreeDigest(root: string) {
+  const rows: [string, string][] = [];
+  let bytes = 0;
+  function walk(dir: string, prefix: string) {
+    for (const name of readdirSync(dir).sort()) {
+      const relative = prefix ? `${prefix}/${name}` : name;
+      const file = join(dir, name);
+      const st = lstatSync(file);
+      if (st.isDirectory()) walk(file, relative);
+      else {
+        assert.ok(st.isFile() && st.nlink === 1 && st.size <= 151_278);
+        bytes += st.size;
+        assert.ok(rows.length < 1_927 && bytes <= 12_287_153);
+        rows.push([relative, hash(file)]);
+      }
+    }
+  }
+  assert.ok(lstatSync(root).isDirectory());
+  walk(root, '');
+  assert.ok(rows.length > 0);
+  return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+}
+
+export function stageVerifiedNpm(root: string, temp: string) {
+  const link = join(root, '.tools/bin/npm');
+  assert.ok(lstatSync(link).isSymbolicLink());
+  assert.equal(readlinkSync(link), '../lib/node_modules/npm/bin/npm-cli.js');
+  const source = join(root, '.tools/lib/node_modules/npm');
+  const staged = join(temp, 'npm');
+  assert.equal(npmTreeDigest(source), officialNpmTree);
+  cpSync(source, staged, { recursive: true, force: false, errorOnExist: true });
+  assert.equal(npmTreeDigest(staged), officialNpmTree);
+  return join(staged, 'bin/npm-cli.js');
+}
 
 /** Recompute public fingerprints for the protected reader. Never use a checkout as its own approval. */
 export function inventoryForCi(root: string) {

@@ -1,11 +1,234 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import {
+  cliFailureCategory,
   type DeepsecLaunch,
   deepsecProject,
   deepsecScan,
+  launchCli,
   nativeDeepsecLine,
+  partialScanReport,
+  retainedPartialFindings,
+  revalidatedSummary,
+  revalidationBudgetMs,
+  scannerRecoveryMs,
+  scanReportHasFindings,
 } from '../../scripts/baseline/ci-deepsec.ts';
+
+test('child failure classification never relays private diagnostics', () => {
+  for (const [sample, expected] of [
+    ['secret abc quota_for_entity_exceeded', 'budget'],
+    ['secret abc 429 rate limit', 'rate-limit'],
+    ['secret abc quota exceeded', 'quota'],
+    ['secret abc 401 unauthorized', 'credential'],
+    ['secret abc model unavailable', 'model'],
+    ['secret abc ETIMEDOUT', 'timeout'],
+    ['secret abc fetch failed', 'network'],
+    ['secret abc Errored batches: 2', 'batch-errors'],
+    ['secret abc unexpected failure', 'unknown'],
+  ]) {
+    const category = cliFailureCategory(sample);
+    assert.equal(category, expected);
+    assert.ok(!category.includes('secret'));
+  }
+});
+
+test('only incomplete transient scans may resume within the reserved time', () => {
+  assert.equal(scannerRecoveryMs(1, false, 'batch-errors', 76_000), 180_000);
+  assert.equal(scannerRecoveryMs(1, false, 'network', 500_000), 110_000);
+  assert.equal(scannerRecoveryMs(1, false, 'rate-limit', 570_000), 0);
+  for (const category of ['budget', 'quota', 'credential', 'model', 'unknown'])
+    assert.equal(scannerRecoveryMs(1, false, category, 76_000), 0);
+  assert.equal(scannerRecoveryMs(1, true, 'batch-errors', 76_000), 0);
+  assert.equal(scannerRecoveryMs(0, false, 'batch-errors', 76_000), 0);
+  assert.equal(scannerRecoveryMs(null, false, 'batch-errors', 76_000), 0);
+});
+
+test('revalidation uses remaining CI time and reserves reporting time', () => {
+  assert.equal(revalidationBudgetMs(280_000), 400_000);
+  assert.equal(revalidationBudgetMs(600_000), 250_000);
+  assert.equal(revalidationBudgetMs(820_000), 0);
+  assert.equal(revalidationBudgetMs(Number.NaN), 0);
+});
+
+test('a resumed scan needs a complete report including prior findings', () => {
+  const paths = files.map(([path]) => path);
+  const report = (findings: unknown[]) => ({
+    projectId: deepsecProject,
+    files: [
+      { filePath: paths[0], findings },
+      { filePath: paths[1], findings: [] },
+    ],
+  });
+  assert.equal(scanReportHasFindings(report([]), paths), false);
+  assert.equal(scanReportHasFindings(report([{ vulnSlug: 'missing-auth' }]), paths), true);
+  assert.equal(scanReportHasFindings({ ...report([]), files: [report([]).files[0]] }, paths), null);
+  assert.equal(
+    scanReportHasFindings(
+      { ...report([]), files: [report([]).files[0], report([]).files[0]] },
+      paths,
+    ),
+    null,
+  );
+  assert.equal(scanReportHasFindings({ ...report([]), projectId: 'other' }, paths), null);
+});
+
+test('only a strict subset of reviewed files can trigger incomplete-report recovery', () => {
+  const paths = files.map(([path]) => path);
+  const report = (files: unknown[]) => ({ projectId: deepsecProject, files });
+  const first = { filePath: paths[0], findings: [] };
+  assert.equal(partialScanReport(report([first]), paths), true);
+  assert.equal(partialScanReport(report([]), paths), true);
+  assert.equal(
+    partialScanReport(report([first, { filePath: paths[1], findings: [] }]), paths),
+    false,
+  );
+  assert.equal(partialScanReport(report([first, first]), paths), false);
+  assert.equal(partialScanReport(report([{ filePath: 'other', findings: [] }]), paths), false);
+  assert.equal(partialScanReport(report([{ filePath: paths[0] }]), paths), false);
+});
+
+test('partial recovery cannot discard a finding already recorded', () => {
+  const first = {
+    filePath: files[0][0],
+    findings: [{ findingId: 'f1', vulnSlug: 'missing-auth', lineNumbers: [7] }],
+  };
+  const before = { projectId: deepsecProject, files: [first] };
+  const after = {
+    projectId: deepsecProject,
+    files: [
+      { ...first, findings: [] },
+      { filePath: files[1][0], findings: [] },
+    ],
+  };
+  assert.equal(retainedPartialFindings(before, after), false);
+  assert.equal(retainedPartialFindings(before, { ...after, files: [first, after.files[1]] }), true);
+});
+
+test('a zero-exit scan with a partial report resumes missing entries once', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'turas-deepsec-partial-'));
+  const cli = join(directory, 'cli.mjs');
+  const previousKey = process.env.AI_GATEWAY_API_KEY;
+  writeFileSync(
+    cli,
+    `import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const root = process.env.DEEPSEC_DATA_ROOT;
+const statePath = join(root, 'state.json');
+const args = process.argv.slice(2);
+if (args[0] === 'process' && args.includes('--files-from')) {
+  const paths = readFileSync(args[args.indexOf('--files-from') + 1], 'utf8').trim().split('\\n');
+  mkdirSync(root, { recursive: true });
+  writeFileSync(statePath, JSON.stringify({ paths, complete: false }));
+  process.exit(0);
+}
+if (args[0] === 'process' && args.includes('--manifest')) {
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  if (JSON.stringify(state.paths) !== readFileSync(args[args.indexOf('--manifest') + 1], 'utf8'))
+    process.exit(3);
+  state.complete = true;
+  writeFileSync(statePath, JSON.stringify(state));
+  process.exit(0);
+}
+if (args[0] === 'report') {
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  const path = join(root, 'turas', 'reports', 'report.json');
+  mkdirSync(join(root, 'turas', 'reports'), { recursive: true });
+  writeFileSync(path, JSON.stringify({ projectId: 'turas',
+    files: (state.complete ? state.paths : state.paths.slice(0, 1))
+      .map(filePath => ({ filePath, findings: [] })) }));
+  process.exit(0);
+}
+process.exit(3);
+`,
+  );
+  try {
+    process.env.AI_GATEWAY_API_KEY = 'synthetic-test-key';
+    assert.deepEqual(
+      launchCli(
+        files.map(([path]) => path),
+        cli,
+      ),
+      {
+        code: 0,
+        comment: 'no findings',
+      },
+    );
+  } finally {
+    if (previousKey === undefined) delete process.env.AI_GATEWAY_API_KEY;
+    else process.env.AI_GATEWAY_API_KEY = previousKey;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('recovery keeps earlier findings and requires their revalidation', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'turas-deepsec-fake-'));
+  const cli = join(directory, 'cli.mjs');
+  const previousKey = process.env.AI_GATEWAY_API_KEY;
+  writeFileSync(
+    cli,
+    `import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const root = process.env.DEEPSEC_DATA_ROOT;
+const statePath = join(root, 'state.json');
+const args = process.argv.slice(2);
+const command = args[0];
+if (command === 'process' && args.includes('--files-from')) {
+  const list = args[args.indexOf('--files-from') + 1];
+  const paths = readFileSync(list, 'utf8').trim().split('\\n');
+  mkdirSync(root, { recursive: true });
+  writeFileSync(statePath, JSON.stringify({ paths, retried: false, verdict: null }));
+  console.log('Errored batches: 1');
+  process.exit(1);
+}
+if (command === 'process' && args.includes('--manifest')) {
+  const manifest = args[args.indexOf('--manifest') + 1];
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  if (JSON.stringify(state.paths) !== readFileSync(manifest, 'utf8')) process.exit(3);
+  state.retried = true;
+  writeFileSync(statePath, JSON.stringify(state));
+  process.exit(0);
+}
+if (command === 'revalidate') {
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  if (!state.retried) process.exit(3);
+  state.verdict = 'false-positive';
+  writeFileSync(statePath, JSON.stringify(state));
+  process.exit(0);
+}
+if (command === 'report') {
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  const path = join(root, 'turas', 'reports', 'report.json');
+  mkdirSync(join(root, 'turas', 'reports'), { recursive: true });
+  writeFileSync(path, JSON.stringify({
+    projectId: 'turas',
+    files: state.paths.map((filePath, index) => ({
+      filePath,
+      findings: index === 0 ? [{ vulnSlug: 'missing-auth', lineNumbers: [7],
+        revalidation: state.verdict ? { verdict: state.verdict } : undefined }] : [],
+    })),
+  }));
+  process.exit(0);
+}
+process.exit(3);
+`,
+  );
+  try {
+    process.env.AI_GATEWAY_API_KEY = 'synthetic-test-key';
+    const result = launchCli(
+      files.map(([path]) => path),
+      cli,
+    );
+    assert.deepEqual(result, { code: 0, comment: '1 DeepSec findings cleared by revalidation' });
+  } finally {
+    if (previousKey === undefined) delete process.env.AI_GATEWAY_API_KEY;
+    else process.env.AI_GATEWAY_API_KEY = previousKey;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 const digest = (n: number) => `${n}`.padStart(64, '0');
 const files: [string, string][] = [
@@ -40,6 +263,37 @@ test('a finding fails the gate', () => {
   assert.equal(scan.comment, 'one finding');
 });
 
+test('revalidation clears only explicit resolved verdicts', () => {
+  const filePath = files[0][0];
+  const report = (verdict: string | undefined) => ({
+    projectId: deepsecProject,
+    files: [
+      {
+        filePath,
+        findings: [
+          {
+            revalidation: verdict ? { verdict } : undefined,
+            lineNumbers: [23],
+            vulnSlug: 'missing-auth',
+          },
+        ],
+      },
+    ],
+  });
+  for (const verdict of ['false-positive', 'fixed', 'duplicate'])
+    assert.equal(revalidatedSummary(report(verdict), [filePath]).code, 0);
+  for (const verdict of ['true-positive', 'uncertain', 'accepted-risk'])
+    assert.equal(revalidatedSummary(report(verdict), [filePath]).code, 1);
+  assert.match(
+    revalidatedSummary(report('true-positive'), [filePath]).comment,
+    /src\/worker\/main\.ts:L23 \(missing-auth, true-positive\)/,
+  );
+  for (const verdict of [undefined, 'unknown'])
+    assert.equal(revalidatedSummary(report(verdict), [filePath]).code, null);
+  assert.equal(revalidatedSummary(report('false-positive'), ['another/file.ts']).code, null);
+  assert.equal(revalidatedSummary({ projectId: deepsecProject, files: [] }, [filePath]).code, null);
+});
+
 // Any other exit is an error or an unobserved run: never a pass.
 for (const code of [null, 2, 137]) {
   test(`exit ${String(code)} is not a verdict`, () => {
@@ -56,7 +310,14 @@ test('a duplicated path cannot inflate the partition', () => {
 });
 
 // Defense in depth: the host revalidates these, but the task must not emit them.
-for (const comment of ['/Users/dev/secret/report.md', 'ok\u0000', 'tab\u0007char']) {
+for (const comment of [
+  '/Users/dev/secret/report.md',
+  'found at /vercel/jobs/repo/file.ts',
+  'found at /workspace/repo/file.ts',
+  'files-from:/tmp/deepsec/files.txt',
+  'ok\u0000',
+  'tab\u0007char',
+]) {
   test(`redacts ${JSON.stringify(comment)}`, () => {
     assert.throws(() => run({ code: 0, comment }));
   });

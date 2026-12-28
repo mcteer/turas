@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, type KeyObject, verify } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { dependabotControl, publicInput } from '../../scripts/baseline/prepare.ts';
+import { dependabotControl, knownPromptPath, publicInput } from '../../scripts/baseline/prepare.ts';
 import { type Candidate, candidateId, preflightId } from './records.ts';
 
 type File = {
@@ -43,7 +43,6 @@ const publicPath =
   /^(?:(?:src|agent|tests|scripts|ops\/(?:review|orbstack))\/|(?:\.gitignore|package(?:-lock)?\.json|biome\.json|tsconfig\.json|next\.config\.ts|turbo\.json|vercel\.json)$)/;
 // Only these operator manuals belong in the public tree, never in the application.
 const baselineManual = /^docs\/baseline\/(?:ci|ledger|runbook|settings|sources|toolchain)\.md$/;
-const promptName = /(^|\/)(agents?|instructions?|skills?|templates?)(\.|$)/i;
 function exact(value: object, keys: string) {
   assert.deepEqual(Object.keys(value).sort(), keys.split(' ').sort());
 }
@@ -119,10 +118,9 @@ function readSnapshot(root: string, rows: File[]) {
     if (row.kind === 'instruction') assert.equal(row.publish, domain(row.path) !== 'private');
     else assert.equal(row.publish, row.kind === 'source');
     if (row.kind === 'source') {
-      assert(!promptName.test(row.path.split('/').at(-1) ?? ''));
-      // Shared prose and templates require explicit coverage even if their
-      // filenames do not match an eve discovery convention.
-      assert(!/^agent\/.*\.md$/i.test(row.path) && !/template/i.test(row.path));
+      // Known instruction locations cannot be downgraded to source. Embedded
+      // instructions still require the independent full-source coverage.
+      assert(!knownPromptPath(row.path));
     }
     if (baselineManual.test(row.path)) assert(row.kind === 'source' && row.publish);
     if (!row.publish)

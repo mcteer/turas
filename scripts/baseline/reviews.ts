@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { type NativeSummary, type SummaryPins, verifySummary } from './ci-summary.ts';
 import type { Exit } from './command.ts';
-import { digest, fingerprint } from './evidence.ts';
+import { digest, fingerprint, sameFingerprint } from './evidence.ts';
 import { relativePath, revisionPattern } from './ledger.ts';
-import { buildInput } from './prepare.ts';
+import { buildInput, knownPromptPath } from './prepare.ts';
 
 // The trusted runner authenticates the issuers and the complete inventory BEFORE
 // reducing it to an offline build. No file inside the candidate supplies trust.
@@ -57,14 +57,7 @@ function prompts(inventory: Inventory, coverage: Coverage, tracked: boolean) {
     previous = path;
     // A known instruction path cannot be downgraded by a metadata label. For
     // embedded prompts the independent full-source classification is mandatory.
-    if (
-      decision[1] ||
-      kind === 'instruction' ||
-      (path.startsWith('agent/') && path.endsWith('.md')) ||
-      /(?:^|\/)(?:(?:agents|instructions?|skills?)\.md|templates?\/|[^/]*template[^/]*$)/i.test(
-        path,
-      )
-    )
+    if (decision[1] || kind === 'instruction' || knownPromptPath(path))
       instructions.push([path, sha]);
   }
   return hash(instructions);
@@ -121,7 +114,7 @@ export function reviews(
       !Number.isSafeInteger(trust.validUntil) ||
       trust.validUntil <= now ||
       trust.policy !== 'baseline-v1' ||
-      trust.approvedDigest !== hash(bundle) ||
+      !sameFingerprint(trust.approvedDigest, hash(bundle)) ||
       trust.base !== hash(bundle.base) ||
       trust.candidate !== hash(bundle.candidate) ||
       trust.base === trust.candidate ||
@@ -193,7 +186,10 @@ export type ReviewBundleV2 = NativeBinding & {
   input: string;
   task: 'ci:checks';
   summary?: NativeSummary;
-  deepsec?: NativeVerdict & { issuer: 'vercel-labs-deepsec'; status: 'pass' | 'fail' };
+  deepsec?: NativeVerdict & {
+    issuer: 'vercel-ci' | 'vercel-labs-deepsec';
+    status: 'pass' | 'fail';
+  };
   prompt?: NativeVerdict & {
     issuer: 'independent-review';
     routine?: { policy: string; evaluation: string };
@@ -279,7 +275,7 @@ function evaluateV2(value: unknown, authority: unknown, now: number, securityOnl
       !bindingKeys.every((k) => bundle[k] === approval[k]) ||
       bundle.input !== approval.input ||
       bundle.task !== 'ci:checks' ||
-      approval.approvedDigest !== hash(bundle)
+      !sameFingerprint(approval.approvedDigest, hash(bundle))
     )
       return 2;
 
@@ -314,7 +310,11 @@ export function reviewVerdict(
       kind === 'prompt' ? ['routine'] : [],
     ) ||
     !bindingKeys.every((k) => proof[k] === approval[k]) ||
-    proof.issuer !== (kind === 'deepsec' ? 'vercel-labs-deepsec' : 'independent-review') ||
+    // Historical bundles stay readable. Live aggregation additionally binds the
+    // Vercel task reference to the current, corroborated provider execution.
+    (kind === 'deepsec'
+      ? proof.issuer !== 'vercel-ci' && proof.issuer !== 'vercel-labs-deepsec'
+      : proof.issuer !== 'independent-review') ||
     !time(proof.issued) ||
     proof.issued > now ||
     !time(proof.expires) ||

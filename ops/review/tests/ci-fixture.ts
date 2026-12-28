@@ -274,19 +274,45 @@ export function nativeFixture(attempt = 1, branch = 'refs/heads/ci/native', epoc
       },
     },
   };
+  function gate(name: string, id: string, dependencies: string[], offset: number) {
+    const node = structuredClone(base.task);
+    Object.assign(node.definition, {
+      name,
+      taskDefinitionId: id,
+      dependencyTaskDefinitionIds: dependencies,
+      operation: { kind: 'command', command: `turbo run ${name}` },
+    });
+    node.run.taskDefinitionId = id;
+    node.run.createdAt = epoch + offset;
+    node.run.started.startedAt = epoch + offset + 10;
+    node.run.completed.completedAt = epoch + offset + 40;
+    return node;
+  }
+  const deepsec = gate('//#ci:deepsec', 'tskd1_Ly8jY2k6ZGVlcHNlYw', [taskDefinitionId], 7000);
+  const prompt = gate(
+    '//#ci:prompt',
+    'tskd1_Ly8jY2k6cHJvbXB0',
+    [taskDefinitionId, deepsec.definition.taskDefinitionId],
+    7050,
+  );
   Object.assign(webkit.definition, {
     taskDefinitionId: webkitId,
     name: '//#ci:webkit',
     operation: { kind: 'command', command: 'turbo run //#ci:webkit' },
-    dependencyTaskDefinitionIds: [taskDefinitionId, deploymentId],
+    dependencyTaskDefinitionIds: [
+      taskDefinitionId,
+      deepsec.definition.taskDefinitionId,
+      prompt.definition.taskDefinitionId,
+      deploymentId,
+    ],
   });
   webkit.run.taskDefinitionId = webkitId;
   webkit.run.createdAt = epoch + 7100;
   webkit.run.started.startedAt = epoch + 7200;
   webkit.run.completed.completedAt = epoch + 7800;
-  const job = { ...base.job, tasks: [base.task, deployment, webkit] };
+  const job = { ...base.job, tasks: [base.task, deployment, deepsec, prompt, webkit] };
   const tree = { ...base.tree, jobs: [job] };
-  const taskRuns = [base.task.run, deployment.run, webkit.run];
+  const taskRuns = [base.task.run, deployment.run, deepsec.run, prompt.run, webkit.run];
   const browserLogs = base.logs.replace(taskDefinitionId, webkitId);
   const browserLines = [
     {
@@ -310,6 +336,8 @@ export function nativeFixture(attempt = 1, branch = 'refs/heads/ci/native', epoc
       return path === browserLogs ? { lines: browserLines } : read(path);
     },
     webkit,
+    deepsec,
+    prompt,
     summary,
     boundary,
     witness: async (): Promise<typeof boundary | null> => structuredClone(boundary),

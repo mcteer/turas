@@ -32,7 +32,7 @@ export type CiApproval = Current & {
  * current independently resolves the latest authorized PR and invocation. */
 export type CiPorts = {
   /** Independently approved Git Preview identity, not inferred from the CI graph. */
-  preview: { projectId: string; deploymentId: string };
+  preview: { projectId: string; deploymentId: string | null };
   now(): number;
   current(signal: AbortSignal): Promise<Current | null>;
   boundary(signal: AbortSignal): Promise<unknown>;
@@ -41,6 +41,8 @@ export type CiPorts = {
 
 const jobDefinitionId = 'jobd1_Turborepo';
 const taskDefinitionId = 'tskd1_Ly8jY2k6Y2hlY2tz';
+const deepsecId = 'tskd1_Ly8jY2k6ZGVlcHNlYw';
+const promptId = 'tskd1_Ly8jY2k6cHJvbXB0';
 const webkitId = 'tskd1_Ly8jY2k6d2Via2l0';
 const deploymentId = 'tskd1_Ly8jZGVwbG95bWVudA';
 const origins = new Set([
@@ -239,16 +241,68 @@ function history(value: unknown, pin: CiApproval, now: number) {
   return ordered;
 }
 
-/** The virtual Preview dependency is materialized as a third definition. It
- * runs no command. WebKit can have a definition before it gets a run. */
+/** Downstream definitions can exist before Vercel queues their runs. */
 function taskGraph(value: unknown) {
-  check(Array.isArray(value) && value.length === 3);
+  check(Array.isArray(value) && value.length === 5);
   const tasks = value.map(row);
   const node = (id: string) => {
     const task = one(tasks.filter((t) => row(t.definition).taskDefinitionId === id));
-    return page(task, id === webkitId && !('run' in task) ? ['definition'] : ['definition', 'run']);
+    const downstream = [deepsecId, promptId, webkitId, deploymentId].includes(id);
+    return page(task, downstream && !('run' in task) ? ['definition'] : ['definition', 'run']);
   };
-  return { task: node(taskDefinitionId), browser: node(webkitId), deployment: node(deploymentId) };
+  return {
+    task: node(taskDefinitionId),
+    deepsec: node(deepsecId),
+    prompt: node(promptId),
+    browser: node(webkitId),
+    deployment: node(deploymentId),
+  };
+}
+
+/** Read provider status only. A log marker, local report or nested Turbo replay
+ * cannot substitute for the uncached, first run of the actual task. */
+function gateRun(
+  task: Row,
+  name: 'deepsec' | 'prompt',
+  child: Row,
+  jobStart: number,
+  ready: number | null,
+) {
+  const id = name === 'deepsec' ? deepsecId : promptId;
+  const identity = { ...child, taskDefinitionId: id };
+  const definition = row(task.definition);
+  const defined = timestamp(definition.createdAt);
+  const command = `//#ci:${name}`;
+  check(
+    defined >= jobStart &&
+      same(definition, {
+        ...identity,
+        createdAt: defined,
+        name: command,
+        packageDirectory: '',
+        dependencyTaskDefinitionIds:
+          name === 'deepsec' ? [taskDefinitionId] : [taskDefinitionId, deepsecId],
+        operation: { kind: 'command', command: `turbo run ${command}` },
+      }),
+  );
+  if (!('run' in task)) return { last: defined, end: null, failed: false };
+  const run = row(task.run);
+  fields(run, { ...identity, attempt: 1 });
+  for (const flag of ['deploymentBinding', 'cached', 'cancellation', 'skipped'])
+    check(!(flag in run));
+  const queued = timestamp(run.createdAt);
+  check(defined <= queued);
+  const started = 'started' in run ? timestamp(row(run.started).startedAt) : null;
+  if (started !== null) check(ready !== null && ready <= queued && queued <= started);
+  if (!('completed' in run)) return { run, last: started ?? queued, end: null, failed: false };
+  const completed = row(run.completed);
+  const last = timestamp(completed.completedAt);
+  check((started ?? queued) <= last);
+  const result = row(completed.conclusion).result;
+  if (started === null) check(ready === null && (result === 'skipped' || result === 'canceled'));
+  else check(result === 'succeeded' || result === 'failed');
+  if (result === 'succeeded') check(same(completed.conclusion, { result: 'succeeded' }));
+  return { run, last, end: result === 'succeeded' ? last : null, failed: result === 'failed' };
 }
 
 function deploymentRun(
@@ -258,10 +312,10 @@ function deploymentRun(
   created: number,
   jobStart: number,
   jobEnd: number,
+  gateFailed: boolean,
 ) {
   const { projectId, deploymentId: id } = preview;
   check(typeof projectId === 'string' && /^prj_[\w-]{1,128}$/.test(projectId));
-  check(typeof id === 'string' && /^dpl_[\w-]{1,160}$/.test(id));
   const identity = { ...child, taskDefinitionId: deploymentId };
   const definition = row(task.definition);
   const defined = timestamp(definition.createdAt);
@@ -275,6 +329,16 @@ function deploymentRun(
       operation: { kind: 'deployment', projectId, target: 'preview' },
     }),
   );
+  check(jobStart <= defined && defined <= jobEnd);
+  // A corroborated gate failure is final even while the parallel Preview is
+  // unavailable. This branch cannot grant a successful browser or review.
+  if (gateFailed) {
+    if (!('run' in task)) return { run: null, ended: defined };
+    const run = row(task.run);
+    fields(run, { ...identity, attempt: 1 });
+    return { run, ended: defined };
+  }
+  check(typeof id === 'string' && /^dpl_[\w-]{1,160}$/.test(id));
   const run = row(task.run);
   const binding = row(run.deploymentBinding);
   const queued = timestamp(run.createdAt);
@@ -292,7 +356,7 @@ function deploymentRun(
   );
   // The Git deployment can already be ready when the virtual task is queued.
   check(created <= deploymentCreatedAt && deploymentCreatedAt <= eventAt && eventAt <= ended);
-  check(jobStart <= defined && defined <= queued && queued <= ended && ended <= jobEnd);
+  check(defined <= queued && queued <= ended && ended <= jobEnd);
   return { run, ended };
 }
 
@@ -317,7 +381,7 @@ function execution(
   const scheduled = row(inv.jobDefinitionsCreated);
   fields(scheduled, { names: ['Turborepo'], source: 'turbo-json' });
   const job = page(one(tree.jobs), ['definition', 'run', 'tasks']);
-  const { task, browser, deployment } = taskGraph(job.tasks);
+  const { task, deepsec, prompt, browser, deployment } = taskGraph(job.tasks);
   const jd = row(job.definition),
     td = row(task.definition),
     jr = row(job.run),
@@ -372,6 +436,16 @@ function execution(
     ended = timestamp(terminal.completedAt);
     events.push(ended);
   }
+  const jobStart = timestamp(row(jr.started).startedAt);
+  const security = gateRun(
+    deepsec,
+    'deepsec',
+    child,
+    jobStart,
+    result === 'succeeded' ? ended : null,
+  );
+  const classification = gateRun(prompt, 'prompt', child, jobStart, security.end);
+  const gateFailed = security.failed || classification.failed;
   const run = 'run' in browser ? row(browser.run) : null;
   const browserFailed =
     result === 'succeeded' &&
@@ -381,7 +455,7 @@ function execution(
   // An interrupted command is reported as failed by the job and task, but
   // as canceled by the invocation. Never reinterpret an ordinary failure.
   const stopped = !pending && browserFailed && 'cancellation' in inv;
-  const overall = browserFailed ? 'failed' : result;
+  const overall = browserFailed || gateFailed ? 'failed' : result;
   let jobEnd = now;
   if (pending) {
     check(!('completed' in inv) && !('runConclusion' in inv) && !('completed' in jr));
@@ -429,8 +503,9 @@ function execution(
   events.push(now);
   check(events.every((t, i) => !i || t >= events[i - 1]));
 
-  const jobStart = timestamp(row(jr.started).startedAt);
-  const deployed = deploymentRun(deployment, child, preview, created, jobStart, jobEnd);
+  check(security.last <= jobEnd && classification.last <= jobEnd);
+  if (!pending && overall === 'succeeded') check(classification.end !== null);
+  const deployed = deploymentRun(deployment, child, preview, created, jobStart, jobEnd, gateFailed);
   const definition = row(browser.definition);
   const identity = { ...child, taskDefinitionId: webkitId };
   const defined = timestamp(definition.createdAt);
@@ -441,15 +516,18 @@ function execution(
       createdAt: defined,
       name: '//#ci:webkit',
       packageDirectory: '',
-      dependencyTaskDefinitionIds: [taskDefinitionId, deploymentId],
+      dependencyTaskDefinitionIds: [taskDefinitionId, deepsecId, promptId, deploymentId],
       operation: { kind: 'command', command: 'turbo run //#ci:webkit' },
     }),
   );
-  const taskRuns = [tr, deployed.run];
+  const taskRuns = [tr];
+  if (deployed.run) taskRuns.push(deployed.run);
+  if (security.run) taskRuns.push(security.run);
+  if (classification.run) taskRuns.push(classification.run);
   let browserStarted: number | null = null;
   let browserEnded: number | null = null;
   if (!run) {
-    check(pending || result === 'failed' || result === 'canceled');
+    check(pending || gateFailed || result === 'failed' || result === 'canceled');
   } else {
     taskRuns.push(run);
     fields(run, { ...identity, attempt: 1 });
@@ -464,14 +542,14 @@ function execution(
     if ('started' in run) {
       browserStarted = timestamp(row(run.started).startedAt);
       check(queued <= browserStarted && browserStarted <= jobEnd);
-      check(result === 'succeeded');
+      check(classification.end !== null && classification.end <= queued);
     }
     if ('completed' in run) {
       const terminal = row(run.completed);
       browserEnded = timestamp(terminal.completedAt);
       check((browserStarted ?? queued) <= browserEnded && browserEnded <= jobEnd);
       const outcome = row(terminal.conclusion).result;
-      if (result === 'succeeded') {
+      if (classification.end !== null) {
         check(browserStarted !== null && outcome === overall);
         if (outcome === 'succeeded') check(same(terminal.conclusion, { result: 'succeeded' }));
       } else check(outcome === 'skipped' || outcome === 'canceled');
@@ -485,6 +563,8 @@ function execution(
     started,
     ended,
     browserFailed,
+    gateFailed,
+    deepsecEnded: security.end,
     stopped,
     canceling,
     prerequisitesEnded: Math.max(ended, deployed.ended),
@@ -882,7 +962,7 @@ export async function inspectCi(approved: CiApproval, ports: CiPorts) {
       await confirm();
       return { ...identity, state: 'blocked', reason: 'execution canceled' } as const;
     }
-    if (run.browserFailed) {
+    if (run.browserFailed || run.gateFailed) {
       // A corroborated downstream failure is not a checks prerequisite outage.
       await replay();
       await confirm();
@@ -913,9 +993,10 @@ export async function inspectCi(approved: CiApproval, ports: CiPorts) {
     check((await confirm()) < expires);
     if (!run.terminal)
       return { ...identity, state: 'pending', reason: 'execution running' } as const;
-    check(run.browserStarted !== null);
+    check(run.browserStarted !== null && run.deepsecEnded !== null);
     return {
       ...identity,
+      deepsecEnded: run.deepsecEnded,
       prerequisitesEnded: run.prerequisitesEnded,
       browserStarted: run.browserStarted,
       state: 'passed',

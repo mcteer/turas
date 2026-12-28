@@ -5,11 +5,11 @@ import { isDeepStrictEqual } from 'node:util';
 // inventory. Keep worker cases separate: only their stage has the offline pins.
 const core = {
   acceptance: 46,
-  aggregate: 6,
+  aggregate: 7,
   baseline: 4,
   catchup: 5,
-  'ci-dependencies': 7,
-  ci: 164,
+  'ci-dependencies': 9,
+  ci: 171,
   decision: 46,
   'deepsec-integration': 3,
   deepsec: 13,
@@ -30,7 +30,7 @@ const core = {
   storage: 7,
   't042-cutover': 7,
 };
-const workers = { 'worker-calibration': 4, 'worker-review': 4, worker: 6 };
+const workers = { 'worker-calibration': 4, 'worker-review': 5, worker: 6 };
 
 function verify(text: string, suites: Record<string, number>) {
   const passed = Object.entries(suites).map(([name, n]) => [`ops/review/tests/${name}.test.ts`, n]);

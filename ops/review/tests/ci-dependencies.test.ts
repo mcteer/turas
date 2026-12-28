@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -15,7 +16,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 
-const lock = '4d6c3a2c887d9d52dbb4eb7b439ebf9719cf40d9adb304fca871c0e5031bdf56';
+// Compare the runtime pins with the shipped bytes, not a second copy of the pin.
+const lock = createHash('sha256')
+  .update(readFileSync(new URL('../../../package-lock.json', import.meta.url)))
+  .digest('hex');
 // Exercise the reviewed scripts in an empty disposable checkout. All Linux package,
 // download and platform operations are synthetic; no real install or network fallback.
 function bootstrap(t: TestContext) {
@@ -59,6 +63,7 @@ timeout(){
     '.tools/bin/node .tools/bin/npm --version') echo 11.21.3 ;;
     '.tools/bin/node .tools/bin/npm ci '*) mkdir -p .cache-npm node_modules; touch .cache-npm/frozen ;;
     '.tools/bin/node node_modules/turbo/bin/turbo --version') echo 2.11.17 ;;
+    '.tools/bin/node -e '*) printf 'synthetic-nonce\n' > .tools/ci-scan-nonce ;;
     *) return 99 ;;
   esac
 }
@@ -96,6 +101,7 @@ test('Amazon Linux retains a frozen npm cache and checked local Turbo without in
   assert.equal(f.run(), 0);
   assert.equal(readFileSync(f.file('.cache-npm/reusable'), 'utf8'), 'warm');
   assert.ok(existsSync(f.file('node_modules')) && existsSync(f.file('.cache-npm/frozen')));
+  assert.ok(existsSync(f.file('.tools/ci-scan-nonce')));
   assert.match(
     f.calls(),
     /e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 \.tools\/node.tar.xz/,
@@ -218,21 +224,37 @@ test('WebKit installation failures do not pass', (t) => {
   );
 });
 
-test('native WebKit depends on both isolated checks and the automatic Preview', () => {
+test('native WebKit requires ordered checks and the automatic Preview', () => {
   const load = (file: string) =>
     JSON.parse(readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8'));
   const { scripts } = load('package.json');
   assert.equal(scripts['ci:checks'], '.tools/bin/node scripts/baseline/ci-request.ts');
   assert.equal(scripts['ci:webkit'], '.tools/bin/node scripts/baseline/ci-browser.ts');
-  for (const hook of ['preci:checks', 'postci:checks', 'preci:webkit', 'postci:webkit'])
-    assert.equal(scripts[hook], undefined);
+  assert.equal(scripts['ci:deepsec'], 'node scripts/baseline/ci-deepsec.ts');
+  assert.equal(scripts['ci:prompt'], 'node scripts/baseline/ci-prompt.ts');
+  for (const task of ['ci:checks', 'ci:deepsec', 'ci:prompt', 'ci:webkit']) {
+    assert.equal(scripts[`pre${task}`], undefined);
+    assert.equal(scripts[`post${task}`], undefined);
+  }
   assert.deepEqual(load('turbo.json'), {
     $schema: './node_modules/turbo/schema.json',
+    globalDependencies: ['.tools/ci-scan-nonce'],
     tasks: {
       deployment: {},
+      'ci:deepsec': {
+        cache: true,
+        dependsOn: ['ci:checks'],
+        tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'],
+        env: ['AI_GATEWAY_API_KEY'],
+      },
+      'ci:prompt': {
+        cache: false,
+        dependsOn: ['ci:checks', 'ci:deepsec'],
+        tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'],
+      },
       'ci:webkit': {
         cache: false,
-        dependsOn: ['ci:checks', '//#deployment'],
+        dependsOn: ['ci:checks', 'ci:deepsec', 'ci:prompt', '//#deployment'],
         tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:deployments'],
         passThroughEnv: ['VERCEL_DEPLOYMENT_URLS', 'VERCEL_DEPLOYMENT_TARGETS'],
       },

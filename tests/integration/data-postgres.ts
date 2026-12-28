@@ -138,7 +138,7 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
   AND ($1 = 'migrator' OR NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('customer_data')
     AND (has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') OR has_function_privilege(f.oid,'EXECUTE') <>
       (f.proname='current_run' OR ($1='verifier' AND f.proname IN ('probe_keys','probe_proposal')) OR
-       ($1='fixture' AND f.proname IN ('change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment')) OR ($1='service' AND f.proname IN ('account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('lease_due','recover_uncertain','apply_delivery','destination'))))))
+       ($1='fixture' AND f.proname IN ('change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('lease_due','recover_uncertain','apply_delivery','destination'))))))
   AND ($1 = 'migrator' OR NOT EXISTS (
     SELECT FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(priv)
     WHERE c.relnamespace = to_regnamespace('customer_data') AND c.relkind = 'r' AND (
@@ -629,7 +629,7 @@ async function exerciseAccounts(run: DataRun) {
         expiry,
         afterCommit,
         afterRollback,
-        queries: service.payloads() - authorized.queries - 1,
+        queries: service.payloads() - authorized.queries - 2,
         releases: releases - authorized.releases - 1,
       };
       ensure(boundary === service.payloads());
@@ -773,6 +773,28 @@ async function exercise(run: DataRun) {
         run.run,
       ]);
       ensure(result.rowCount === 1);
+      // A fixture session must not switch its writable scope to the retained
+      // control run by changing the caller-settable transaction GUC.
+      await client.query('SAVEPOINT control_run_denial');
+      try {
+        await client.query("SELECT set_config('turas.run',$1,true)", [
+          '00000000-0000-0000-0000-000000000000',
+        ]);
+        await client
+          .query(
+            "INSERT INTO customer_data.workspace(id,name,state) VALUES($1,'Control escape','active')",
+            [randomUUID()],
+          )
+          .then(
+            () => {
+              throw Error('fixture could write into control run');
+            },
+            (error) => ensure(error.code === '42501'),
+          );
+      } finally {
+        await client.query('ROLLBACK TO SAVEPOINT control_run_denial');
+        await client.query('RELEASE SAVEPOINT control_run_denial');
+      }
       await seedAccounts(client);
     }),
   );
@@ -1887,6 +1909,19 @@ async function exerciseRecords(run: DataRun) {
   };
 }
 async function settleRecords(run: DataRun) {
+  let refused = false;
+  try {
+    await consumerCall(run, (write) =>
+      write((client) =>
+        client.query(
+          "SELECT * FROM customer_data.lease_due('unrecognized',now()+interval '10 seconds',1)",
+        ),
+      ),
+    );
+  } catch (error) {
+    refused = error instanceof Error && error.message.includes('invalid lease');
+  }
+  ensure(refused);
   for (const recipient of ['posture-refresh', 'draft-refresh'] as const)
     await connect(run, 'consumer', async (client) => {
       const consume: Writer = (work, guard) =>
@@ -1987,7 +2022,7 @@ async function posture(
         guard,
       );
     const answers: (Posture | null)[] = [];
-    await readAssessment(read, t.alder, assessmentId(n), asOf, (r) => {
+    await readAssessment(read, identity, t.alder, assessmentId(n), asOf, (r) => {
       answers.push(r);
     });
     ensure(answers.length === 1);
@@ -3464,7 +3499,7 @@ async function primaryReview(run: DataRun, fx: ReviewFixture, d: Started) {
   const { actor, command } = d;
   let auditRejected = false;
   const failed = await stage(124, () =>
-    serviceCall(run, (w) =>
+    fixtureCall(run, (w) =>
       reviewRequirement(
         (fn, guard) =>
           w(async (tx) => {
@@ -3507,7 +3542,19 @@ async function primaryReview(run: DataRun, fx: ReviewFixture, d: Started) {
       'incomplete' && !lost.loseAck,
   );
   const { profile, conversation } = customerCallers(run, actor);
-  const accepted = await profile('reviewRequirement', command);
+  // Service callers can set custom GUCs, but they cannot activate the
+  // fixture-only audit fault hook on the production commit path.
+  const accepted = await serviceCall(run, (w) =>
+    reviewRequirement(
+      (fn, guard) =>
+        w(async (tx) => {
+          await tx.query("SET LOCAL turas.fail_audit='on'");
+          return fn(tx);
+        }, guard),
+      actor,
+      command,
+    ),
+  );
   ensure(accepted.status === 'accepted' && accepted.decisionId && accepted.receipt);
   const replay = await conversation({
     intent: 'reviewRequirement',

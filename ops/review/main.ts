@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { hasSecurityFailure } from '../../scripts/baseline/reviews.ts';
 import { type Bundle, type Detached, verifyBaseline } from './baseline.ts';
 import { type CiApproval, type CiPorts, inspectCi } from './ci.ts';
+import { type PromptWorker, promptWorker } from './evaluate-work.ts';
 import { type Delivery, deliverIssue, type IssuePorts } from './issues.ts';
 import { managedAttemptBudget, priorManagedSettled } from './managed.ts';
 import { type ReadinessPorts, reconcileReadiness } from './readiness.ts';
@@ -72,7 +73,10 @@ export type OperatorPorts = Omit<
   baseline(subject: string, signal: AbortSignal): Promise<{ bundle: Bundle; detached: Detached }>;
 };
 
-type WakePorts = Omit<ReadinessPorts, 'now'> & {
+type WakePorts = (
+  | Omit<ReadinessPorts, 'now'>
+  | (Omit<ReadinessPorts, 'now' | 'evaluate' | 'recover' | 'valid'> & { worker: PromptWorker })
+) & {
   // Host-owned schedule and provider backoff, never a timestamp from a webhook.
   wake(signal: AbortSignal): Promise<{
     candidateId: string;
@@ -156,11 +160,16 @@ export function operator(
         if (!(await admitted())) return stopped('idle');
         // Check the protected wake again during timeline revalidation. A disabled
         // schedule must also stop a tick that is already running.
+        const evaluation =
+          'worker' in p
+            ? promptWorker(candidate, attemptId(pin), p.worker, (signal) => p.grant(signal))
+            : p;
         return await reconcileReadiness(
           candidate,
           records,
           {
             ...p,
+            ...evaluation,
             now,
             async current(readSignal) {
               if (!(await admitted())) throw Error('Inactive review');

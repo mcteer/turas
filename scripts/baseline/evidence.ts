@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { evidenceId, ids, relativePath, revisionPattern, type Work } from './ledger.ts';
@@ -56,6 +56,16 @@ export function observation(work: Work, command: string, status: Status) {
 export type Observation = ReturnType<typeof observation>;
 export const fingerprint = (value: string) =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+/** Compare fixed-size digest bytes after validating both inputs. */
+export function sameFingerprint(a: unknown, b: unknown): boolean {
+  return (
+    typeof a === 'string' &&
+    typeof b === 'string' &&
+    fingerprint(a) &&
+    fingerprint(b) &&
+    timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'))
+  );
+}
 const fields = new Set(Object.keys(observation('BASE01', 'inventory', 'not run')));
 export function validate(o: Observation) {
   if (

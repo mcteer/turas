@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promptDecision } from '../decision.ts';
-import { currentEvaluation, type EvaluationPorts, evaluateWork } from '../evaluate-work.ts';
+import { type EvaluationPorts, promptWorker } from '../evaluate-work.ts';
+import { readPrivate } from '../host/store.ts';
 import { reconcileReadiness } from '../readiness.ts';
 import { candidateId, initializeRecords, judgeRoutes, openRecords } from '../records.ts';
 
@@ -189,10 +190,46 @@ for (const revoke of ['none', 'judge', 'checkpoint', 'generation'])
         },
       },
     };
-    const receipts = new Map<string, Awaited<ReturnType<typeof evaluateWork>>>();
-    let previous: unknown;
+    let allowed = false;
+    let draft = false;
+    let opened = 0;
     const run = () =>
       reconcileReadiness(candidate, records, {
+        ...promptWorker(
+          candidate,
+          hash('attempt'),
+          {
+            root,
+            now: () => 100000,
+            async prerequisites(subject, attempt) {
+              assert.equal(subject, id);
+              assert.equal(attempt, hash('attempt'));
+              return {
+                core: hash('verified core'),
+                preview: hash('verified Preview'),
+                withdrawn: [],
+                deepsec: {
+                  version: 2,
+                  candidate: id,
+                  attempt,
+                  projection: candidate.projection,
+                  policy: candidate.policy,
+                  issued: 10,
+                  expires: 200000,
+                  reference: hash('result'),
+                  issuer: 'vercel-labs-deepsec',
+                  status: allowed ? 'pass' : 'fail',
+                },
+              };
+            },
+            async resolve(work) {
+              opened++;
+              stage = work.arm;
+              return { ...ports, records: openRecords(...files) };
+            },
+          },
+          async () => ({ candidateId: id, scope: 'assessments', limit: 2, expires: 200000 }),
+        ),
         now: () => 100000,
         current: async () => ({
           repository: candidate.repository,
@@ -200,10 +237,16 @@ for (const revoke of ['none', 'judge', 'checkpoint', 'generation'])
           head: candidate.head,
           base: candidate.base,
           open: true,
-          draft: false,
+          draft,
         }),
         timeline: async () => ({
-          events: [{ event: 'ready_for_review', id: 1, created_at: new Date(1000).toISOString() }],
+          events: [
+            {
+              event: draft ? 'convert_to_draft' : 'ready_for_review',
+              id: 1,
+              created_at: new Date(1000).toISOString(),
+            },
+          ],
           next: null,
         }),
         classification: async () => ({
@@ -228,37 +271,14 @@ for (const revoke of ['none', 'judge', 'checkpoint', 'generation'])
             },
           ],
         }),
-        grant: async () => ({ candidateId: id, scope: 'assessments', limit: 2, expires: 200000 }),
-        valid: async (ref, work) => {
-          const result = receipts.get(ref);
-          return result &&
-            currentEvaluation(work, ref, structuredClone(result), {
-              ...ports,
-              records: openRecords(...files),
-            })
-            ? 'current'
-            : 'withdrawn';
-        },
-        async recover(work, guard, signal) {
-          const result = await evaluateWork(
-            work,
-            { ...ports, records: openRecords(...files) },
-            guard,
-            signal,
-            previous,
-            true,
-          );
-          receipts.set(result.receipt, result);
-          return result.receipt;
-        },
-        async evaluate(work, guard, signal) {
-          stage = work.arm;
-          const result = await evaluateWork(work, ports, guard, signal, previous);
-          if (result.control) previous = result.control;
-          receipts.set(result.receipt, result);
-          return result.receipt;
-        },
       });
+    assert.equal((await run()).state, 'blocked');
+    assert.equal(opened, 0);
+    allowed = true;
+    draft = true;
+    assert.equal((await run()).state, 'pending');
+    assert.equal(opened, 0);
+    draft = false;
     // A blocked run alone cannot distinguish the intended billing interruption
     // from an earlier failure. Report only synthetic milestones and exit status.
     const trace = tracingChannel('child_process.spawn');
@@ -271,9 +291,7 @@ for (const revoke of ['none', 'judge', 'checkpoint', 'generation'])
     try {
       const first = await run();
       if (first.state !== 'blocked' || count.judge !== 1)
-        t.diagnostic(
-          JSON.stringify({ stage, count, checkpoints: saved.size, receipts: receipts.size, exits }),
-        );
+        t.diagnostic(JSON.stringify({ stage, count, checkpoints: saved.size, opened, exits }));
       assert.equal(first.state, 'blocked');
       assert.equal(count.judge, 1);
     } finally {
@@ -307,7 +325,13 @@ for (const revoke of ['none', 'judge', 'checkpoint', 'generation'])
       records.remaining(grant.scope),
       grant.limit - count.model - count.reflect - count.judge,
     );
-    const assessment = receipts.get(result.receipts[1])?.assessment;
+    const assessment = JSON.parse(
+      readPrivate(join(root, `evaluation-${result.receipts[1]}.json`)),
+    ).assessment;
+    allowed = false;
+    assert.equal((await run()).state, 'blocked');
+    assert.deepEqual(count, before);
+    allowed = true;
     assert(assessment?.eligible);
     assert.equal(assessment.revision, hash(edit));
     const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -355,3 +379,71 @@ for (const revoke of ['none', 'judge', 'checkpoint', 'generation'])
     );
     assert.deepEqual(count, before);
   });
+
+test('prompt work rejects absent, stale, revoked and swapped inputs before reservation', async () => {
+  const candidate = {
+    repository: 'fixture/application',
+    pr: 1,
+    base: '1'.repeat(40),
+    head: '2'.repeat(40),
+    tree: '3'.repeat(40),
+    inventory: hash('inventory'),
+    projection: hash('public'),
+    policy: hash('policy'),
+    generation: 1,
+  };
+  const subject = candidateId(candidate),
+    attempt = hash('attempt');
+  const pass = {
+    version: 2 as const,
+    candidate: subject,
+    attempt,
+    projection: candidate.projection,
+    policy: candidate.policy,
+    issued: 10,
+    expires: 200,
+    reference: hash('result'),
+    issuer: 'vercel-labs-deepsec' as const,
+    status: 'pass' as const,
+  };
+  const proof: Awaited<ReturnType<import('../evaluate-work.ts').PromptWorker['prerequisites']>> = {
+    core: hash('core'),
+    preview: hash('preview'),
+    withdrawn: [],
+    deepsec: pass,
+  };
+  let grants = 0;
+  const worker = promptWorker(
+    candidate,
+    attempt,
+    {
+      root: '/unused',
+      now: () => 100,
+      prerequisites: async () => proof,
+      resolve: async () => assert.fail('no model work'),
+    },
+    async () => {
+      grants++;
+      return null;
+    },
+  );
+  const check = () => worker.grant(AbortSignal.timeout(1000));
+  for (const value of [
+    undefined,
+    { ...pass, expires: 100 },
+    { ...pass, attempt: hash('other') },
+    { ...pass, policy: hash('other') },
+  ]) {
+    proof.deepsec = value;
+    await assert.rejects(check());
+  }
+  proof.deepsec = pass;
+  proof.withdrawn = [pass.reference];
+  await assert.rejects(check());
+  assert.equal(grants, 0);
+  proof.withdrawn = [];
+  await check();
+  proof.preview = hash('swapped');
+  await assert.rejects(check());
+  assert.equal(grants, 1);
+});

@@ -15,15 +15,15 @@ import { localEvidence, stageBaseline } from '../assembly.ts';
 import { terminalCiPorts } from '../boundary.ts';
 import { hostCommand } from '../cli.ts';
 import { collectHostedEvidence, type HostedReview, runHostedReview } from '../operator.ts';
-import { issuedVerdict, joinChecks } from '../results.ts';
+import { joinChecks } from '../results.ts';
 import { stageInstalled } from '../stage.ts';
 import { publishPrivate, readPrivate } from '../store.ts';
 import { verifyGitPreview } from '../vercel-get.ts';
 import { makeStore } from './host-fixture.ts';
-import { nativeRequest, retainedResult } from './native-fixture.ts';
+import { nativeRequest } from './native-fixture.ts';
 
-function setup(t: TestContext, epoch?: number) {
-  const f = nativeFixture(1, nativeRequest().approved.ref, epoch);
+function setup(t: TestContext, epoch?: number, attempt = 1) {
+  const f = nativeFixture(attempt, nativeRequest().approved.ref, epoch);
   const { approved, boundary: audit } = f;
   const { candidate, ref } = approved;
   candidate.repository = 'mcteer/turas';
@@ -308,6 +308,63 @@ for (const failed of [false, true, 'revoked'] as const)
     },
   );
 
+function failNativeGate(f: ReturnType<typeof nativeFixture>) {
+  const runs = [f.invocation, ...f.history, f.job.run, f.deepsec.run, f.prompt.run, f.webkit.run];
+  const original = structuredClone(runs);
+  for (const inv of [f.invocation, ...f.history])
+    inv.completed.conclusion = inv.runConclusion.result = 'failed';
+  for (const run of [f.job.run, f.deepsec.run]) run.completed.conclusion.result = 'failed';
+  for (const run of [f.prompt.run, f.webkit.run]) {
+    Reflect.deleteProperty(run, 'started');
+    run.completed.conclusion.result = 'skipped';
+  }
+  return () => {
+    for (const [index, run] of runs.entries()) Object.assign(run, original[index]);
+  };
+}
+
+test('a successful retry cannot reuse the failed attempt’s review or browser result', async (t) => {
+  const first = setup(t);
+  failNativeGate(first.f);
+  assert.equal((await first.read()).state, 'failed');
+
+  const { f, deps, pulls } = setup(t, undefined, 2);
+  const previous = f.history[0];
+  previous.runConclusion.result = previous.completed.conclusion = 'failed';
+  const { candidate, ports, bundle } = controlledReview(f);
+  const collect = () =>
+    collectHostedEvidence({
+      approved: f.approved,
+      generation: candidate.generation,
+      sources: deps,
+      records: deps.records,
+      provider: { ...ports.ci, pulls: async () => pulls },
+      review: ports.review,
+    });
+  const retry = await collect();
+  assert.ok(retry && bundle.deepsec);
+  const rows = retry.observations;
+  assert.deepEqual(
+    rows.map((row) => row.command),
+    ['ci:gate', 'deepsec', 'prompt-diff', 'hosted'],
+  );
+  assert.ok(rows.every((row) => row.run === attemptId(f.approved)));
+  assert.deepEqual(rows[0].artifacts, [
+    createHash('sha256').update(JSON.stringify(bundle)).digest('hex'),
+  ]);
+
+  bundle.deepsec.attempt = attemptId(first.f.approved);
+  assert.equal(await collect(), null);
+  bundle.deepsec.attempt = attemptId(f.approved);
+  f.webkit.run.invocationAttempt = 1;
+  assert.equal(await collect(), null);
+  f.webkit.run.invocationAttempt = 2;
+  assert.deepEqual(
+    (await collect())?.observations.map((row) => row.artifacts),
+    rows.map((row) => row.artifacts),
+  );
+});
+
 test('terminal joins issued check outputs with the real provider adapter; stale, mismatched and withdrawn inputs fail', async (t) => {
   const { deps, f, pulls, audit, deployment, live, verifyPreview } = setup(t);
   const { ports, bundle, approval } = controlledReview(f);
@@ -316,9 +373,7 @@ test('terminal joins issued check outputs with the real provider adapter; stale,
   const { root } = makeStore(t);
   const { deepsec, prompt } = bundle;
   assert.ok(deepsec && prompt);
-  const report = retainedResult(deepsec);
-  bundle.deepsec = report.outcome.issued.verdict;
-  const { candidate, attempt, projection, policy, reference, expires } = bundle.deepsec;
+  const { attempt, reference } = deepsec;
   const request = createHash('sha256').update(JSON.stringify(grant)).digest('hex');
   const observation = {
     request,
@@ -361,15 +416,13 @@ test('terminal joins issued check outputs with the real provider adapter; stale,
   put('observation', { ...observation, withdrawn: [prompt.reference] });
   await assert.rejects(joinResults, (e: Error) => e.name !== 'CheckFailed');
   put('prompt', {});
-  put('observation', observation);
-  put('deepsec', retainedResult({ ...deepsec, status: 'fail' }));
+  // A confirmed failed task must not disappear behind absent Preview metadata.
+  const restore = failNativeGate(f);
   put('observation', { ...observation, browser: undefined });
   await assert.rejects(joinResults, { name: 'CheckFailed' });
-  put('observation', { ...observation, browser: undefined, expires: f.now });
+  restore();
   await assert.rejects(joinResults, (e: Error) => e.name !== 'CheckFailed');
   put('observation', observation);
-  await assert.rejects(joinResults, { name: 'CheckFailed' });
-  put('deepsec', report);
   await assert.rejects(joinResults);
   put('prompt', { decision: prompt, changed: null });
   // Successful checks and a ready Preview cannot authenticate a running task.
@@ -395,12 +448,12 @@ test('terminal joins issued check outputs with the real provider adapter; stale,
   assert.deepEqual(body.bundle, bundle);
   assert.equal(body.input, approval.input);
   assert.equal((await joinResults()).read(), result.read());
-  put('deepsec', { ...report, scan: { ...report.scan, comment: 'substituted' } });
+  // A stale private file cannot override the authenticated provider task.
+  put('deepsec', { status: 'fail' });
+  assert.equal((await joinResults()).read(), result.read());
+  f.deepsec.run.invocationAttempt++;
   await assert.rejects(joinResults);
-  put('deepsec', { ...report, scan: { code: 1 } });
-  assert.throws(result.read);
-  await assert.rejects(joinResults);
-  put('deepsec', report);
+  f.deepsec.run.invocationAttempt--;
   put('observation', { ...observation, request: 'a'.repeat(64) });
   await assert.rejects(joinResults);
   put('observation', { ...observation, withdrawn: [reference] });
@@ -412,7 +465,6 @@ test('terminal joins issued check outputs with the real provider adapter; stale,
     inv.completed.conclusion = inv.runConclusion.result = 'failed';
   for (const run of [f.job.run, f.webkit.run]) run.completed.conclusion.result = 'failed';
   await assert.rejects(joinResults, { name: 'CheckFailed' });
-  assert.throws(() => issuedVerdict(report, { candidate, attempt, projection, policy }, expires));
 });
 
 test('BASE04 collection requires independent current records, not a completed baseline or App', async (t) => {
@@ -423,8 +475,6 @@ test('BASE04 collection requires independent current records, not a completed ba
   );
   const { ports, candidate, bundle, approval } = controlledReview(f);
   assert.ok(bundle.deepsec);
-  const report = retainedResult(bundle.deepsec);
-  bundle.deepsec = report.outcome.issued.verdict;
   approval.approvedDigest = createHash('sha256').update(JSON.stringify(bundle)).digest('hex');
   const host = {
     approved: f.approved,
@@ -666,7 +716,6 @@ test('BASE04 collection requires independent current records, not a completed ba
       );
     const { deepsec, prompt } = bundle;
     assert.ok(deepsec && prompt);
-    write('deepsec', report);
     write('prompt', { decision: prompt, changed: body.changed });
     write('observation', {
       request,
@@ -736,13 +785,12 @@ test('BASE04 collection requires independent current records, not a completed ba
       time = grant.approved.expires;
       assert.equal(await run(), 2, 'expired grant');
       time = f.now;
-      const reportPath = join(capturedStore.root, `deepsec-${body.attempt}.json`);
-      writeFileSync(reportPath, JSON.stringify(retainedResult({ ...deepsec, status: 'fail' })));
+      const restore = failNativeGate(f);
       assert.equal(await run(), 1, 'authenticated failed check');
       argv[4] = join(root, 'not-staged');
       assert.equal(await run(), 1, 'failure does not depend on a staged baseline');
       argv[4] = root;
-      writeFileSync(reportPath, JSON.stringify(report));
+      restore();
       live.readyState = 'ERROR';
       assert.equal(await run(), 2, 'unready Preview');
       live.readyState = 'READY';

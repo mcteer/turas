@@ -119,6 +119,43 @@ export function terminalReference(
 const blocked = { state: 'blocked' } as const;
 const failed = { state: 'failed' } as const;
 
+/** Project the authenticated task completion into the existing bundle. The
+ * attempt already binds the team, invocation and run; no private verdict file. */
+export function nativeSecurity(
+  binding: Pick<ReviewBundleV2, 'candidate' | 'attempt' | 'projection' | 'policy'>,
+  issued: number,
+  expires: number,
+): NonNullable<ReviewBundleV2['deepsec']> {
+  const { candidate, attempt, projection, policy } = binding;
+  const reference = createHash('sha256')
+    .update(
+      JSON.stringify([
+        'vercel-ci/v1',
+        candidate,
+        attempt,
+        projection,
+        policy,
+        '//#ci:deepsec',
+        1,
+        'succeeded',
+        issued,
+      ]),
+    )
+    .digest('hex');
+  return {
+    version: 2,
+    candidate,
+    attempt,
+    projection,
+    policy,
+    issued,
+    expires,
+    issuer: 'vercel-ci',
+    status: 'pass',
+    reference,
+  };
+}
+
 /** Do not qualify earlier browser runs using decisions issued afterwards. */
 export function orderedChecks(
   execution: Extract<Execution, { state: 'passed' }>,
@@ -127,6 +164,8 @@ export function orderedChecks(
   const { prerequisitesEnded, browserStarted } = execution;
   return (
     !!bundle.deepsec &&
+    Number.isSafeInteger(execution.deepsecEnded) &&
+    same(bundle.deepsec, nativeSecurity(bundle, execution.deepsecEnded, execution.expires)) &&
     !!bundle.prompt &&
     Number.isSafeInteger(prerequisitesEnded) &&
     Number.isSafeInteger(browserStarted) &&
