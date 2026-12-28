@@ -42,9 +42,11 @@ export function buildInput(path: string) {
 /** Paths that must be reviewed as instruction material even without a private coverage label. */
 export function knownPromptPath(path: string) {
   return (
-    /^agent\/.*\.md$/i.test(path) ||
+    // Every admitted agent file can carry tool descriptions or instructions,
+    // regardless of extension or basename. Do not let naming bypass review.
+    /^agent\//i.test(path) ||
     /template/i.test(path) ||
-    /(^|\/)(agents?|instructions?|skills?)(\.|$)/i.test(path.split('/').at(-1) ?? '')
+    /(^|\/)(agents?|instructions?|prompts?|skills?)(\/|\.|$)/i.test(path)
   );
 }
 // This exact hidden path is a required public control, never an application root.

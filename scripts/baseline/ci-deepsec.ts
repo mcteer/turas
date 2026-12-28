@@ -23,6 +23,10 @@ export const deepsecContextPath = 'scripts/baseline/deepsec-info.md';
 // Owner-approved build/test exception. The guarded migration cannot install on
 // Neon; remove this exception before enabling a production domain connection.
 export const rehearsalSqlException = 'tests/integration/migrations/002-customer.sql';
+// Freeze the exact owner-reviewed rehearsal migration while the AI exception
+// is active. Any future SQL edit blocks CI until this decision is revisited.
+export const rehearsalSqlDigest =
+  '2096d6b6342e35838d2f9eca4c2a41d5dcef6bc16576d038ef0565a2580292da';
 const gateway = 'https://ai-gateway.vercel.sh/v1';
 const keyVariable = 'AI_GATEWAY_API_KEY';
 const maxCommentBytes = 65_536;
@@ -287,6 +291,12 @@ export function deepsecScan(
   assert.equal(new Set(files.map(([path]) => path)).size, files.length);
   assert.equal(new Set(changed).size, changed.length);
   const all = new Set(files.map(([path]) => path));
+  if (all.has(rehearsalSqlException))
+    assert.equal(
+      files.find(([path]) => path === rehearsalSqlException)?.[1],
+      rehearsalSqlDigest,
+      'owner-excluded SQL changed; review the exception before scanning',
+    );
   const rehearsalExcluded =
     changed.includes(rehearsalSqlException) && all.has(rehearsalSqlException);
   const paths = changed.filter((path) => all.has(path) && path !== rehearsalSqlException);

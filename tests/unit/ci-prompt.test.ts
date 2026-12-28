@@ -12,6 +12,9 @@ test('the shared rule covers instruction paths, not only basenames', () => {
     'agent/templates.md',
     'agent/shared/context.md',
     'agent/templates/helpers.ts',
+    'agent/tools/search.ts',
+    'src/worker/prompt.ts',
+    'scripts/prompts/system.ts',
   ])
     assert.ok(knownPromptPath(path), path);
   for (const path of [
@@ -48,6 +51,13 @@ test('a prompt dependency requires the evaluation', () => {
   );
   assert.equal(classification.changed, true);
   assert.deepEqual(classification.dependencies, [['agent/shared/context.md', digest(2)]]);
+});
+
+test('an agent tool renamed without instruction keywords still requires evaluation', () => {
+  const path = 'agent/tools/search.ts';
+  const classification = classifyPrompts([[path, digest(2)]], [path]);
+  assert.equal(classification.changed, true);
+  assert.deepEqual(classification.dependencies, [[path, digest(2)]]);
 });
 
 test('dependencies are sorted and never duplicated', () => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +13,7 @@ import {
   launchCli,
   nativeDeepsecLine,
   partialScanReport,
+  rehearsalSqlDigest,
   rehearsalSqlException,
   retainedPartialFindings,
   revalidatedSummary,
@@ -369,7 +371,15 @@ test('changed-file review scans only selected inputs and verifies an empty selec
 });
 
 test('only the approved rehearsal SQL is excluded, and the verdict discloses it', () => {
-  const reviewed: [string, string][] = [...files, [rehearsalSqlException, digest(3)]];
+  const reviewed: [string, string][] = [...files, [rehearsalSqlException, rehearsalSqlDigest]];
+  const sql = readFileSync(new URL(`../../${rehearsalSqlException}`, import.meta.url));
+  assert.equal(createHash('sha256').update(sql).digest('hex'), rehearsalSqlDigest);
+  assert.throws(() =>
+    deepsecScan([...files, [rehearsalSqlException, digest(3)]], [rehearsalSqlException], () => ({
+      code: 0,
+      comment: 'no findings',
+    })),
+  );
   let calls = 0;
   const scan = deepsecScan(reviewed, [files[0][0], rehearsalSqlException], (paths) => {
     calls++;
