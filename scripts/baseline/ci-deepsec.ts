@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { inventoryForCi } from './ci-setup.ts';
 import { fingerprint } from './evidence.ts';
+import { buildInput } from './prepare.ts';
 
 // DeepSec is the independent security gate for this repository (FR-002). Vercel
 // CI runs it as its own task after checks, so a finding fails the attempt before
@@ -18,6 +19,7 @@ import { fingerprint } from './evidence.ts';
 export const deepsecProject = 'turas';
 export const deepsecAgent = 'pi';
 export const deepsecModel = 'zai/glm-5.2';
+export const deepsecContextPath = 'scripts/baseline/deepsec-info.md';
 const gateway = 'https://ai-gateway.vercel.sh/v1';
 const keyVariable = 'AI_GATEWAY_API_KEY';
 const maxCommentBytes = 65_536;
@@ -267,7 +269,9 @@ export function deepsecScan(
   files: [string, string][],
   launch: (paths: string[]) => DeepsecLaunch,
 ): DeepsecNative {
-  assert.ok(files.length > 0 && files.every(([, digest]) => fingerprint(digest)));
+  assert.ok(
+    files.length > 0 && files.every(([path, digest]) => buildInput(path) && fingerprint(digest)),
+  );
   assert.equal(new Set(files.map(([path]) => path)).size, files.length);
   const paths = files.map(([path]) => path);
   const { code, comment } = launch(paths);
@@ -293,6 +297,22 @@ export function nativeDeepsecLine(scan: DeepsecNative) {
   return line;
 }
 
+/** Give each isolated direct-mode scan the same reviewed project context. */
+export function stageDeepsecContext(sourceRoot: string, dataRoot: string) {
+  const context = readFileSync(join(sourceRoot, deepsecContextPath), 'utf8');
+  assert.ok(context.length > 0 && Buffer.byteLength(context) <= 14_000);
+  for (const heading of [
+    '## What this codebase does',
+    '## Auth shape',
+    '## Threat model',
+    '## Known false-positives',
+  ])
+    assert.ok(context.includes(heading));
+  const projectData = join(dataRoot, deepsecProject);
+  mkdirSync(projectData, { recursive: true, mode: 0o700 });
+  writeFileSync(join(projectData, 'INFO.md'), context, { flag: 'wx', mode: 0o600 });
+}
+
 export function launchCli(
   paths: string[],
   cli = 'node_modules/deepsec/dist/cli.mjs',
@@ -308,7 +328,17 @@ export function launchCli(
   writeFileSync(list, `${paths.join('\n')}\n`, { mode: 0o600 });
   writeFileSync(manifest, JSON.stringify(paths), { mode: 0o600 });
   try {
-    const env = { ...process.env, DEEPSEC_DATA_ROOT: data };
+    assert.ok(paths.includes(deepsecContextPath));
+    stageDeepsecContext(process.cwd(), data);
+    // The model-driven scanner can run tools. Give it only its own scratch home,
+    // a trusted executable path and the single Gateway credential it needs.
+    const env = {
+      NODE_ENV: 'production' as const,
+      PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+      HOME: directory,
+      DEEPSEC_DATA_ROOT: data,
+      [keyVariable]: key,
+    };
     const modelOptions = [
       '--project-id',
       deepsecProject,
@@ -331,7 +361,7 @@ export function launchCli(
       'medium',
       '--concurrency',
       String(concurrency),
-      // The scanner runs the same 102-file partition in parallel batches.
+      // The scanner runs the complete reviewed partition in parallel batches.
       // Leave time for revalidation inside Vercel's 900-second task window.
       ...(recovery
         ? ['--manifest', manifest]

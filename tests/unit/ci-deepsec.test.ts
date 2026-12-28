@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
   cliFailureCategory,
   type DeepsecLaunch,
+  deepsecContextPath,
   deepsecProject,
   deepsecScan,
   launchCli,
@@ -16,7 +17,18 @@ import {
   revalidationBudgetMs,
   scannerRecoveryMs,
   scanReportHasFindings,
+  stageDeepsecContext,
 } from '../../scripts/baseline/ci-deepsec.ts';
+
+test('each scan stages the reviewed context privately and refuses to overwrite it', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'deepsec-context-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  stageDeepsecContext(process.cwd(), root);
+  const staged = join(root, deepsecProject, 'INFO.md');
+  assert.equal(readFileSync(staged, 'utf8'), readFileSync(deepsecContextPath, 'utf8'));
+  assert.equal(statSync(staged).mode & 0o777, 0o600);
+  assert.throws(() => stageDeepsecContext(process.cwd(), root));
+});
 
 test('child failure classification never relays private diagnostics', () => {
   for (const [sample, expected] of [
@@ -112,14 +124,18 @@ test('a zero-exit scan with a partial report resumes missing entries once', () =
   const directory = mkdtempSync(join(tmpdir(), 'turas-deepsec-partial-'));
   const cli = join(directory, 'cli.mjs');
   const previousKey = process.env.AI_GATEWAY_API_KEY;
+  const previousUnrelated = Reflect.get(process.env, 'SYNTHETIC_UNRELATED_SECRET');
   writeFileSync(
     cli,
-    `import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+    `import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const root = process.env.DEEPSEC_DATA_ROOT;
+if (process.env.SYNTHETIC_UNRELATED_SECRET) process.exit(4);
 const statePath = join(root, 'state.json');
 const args = process.argv.slice(2);
 if (args[0] === 'process' && args.includes('--files-from')) {
+  const context = join(root, 'turas', 'INFO.md');
+  if (!existsSync(context) || !readFileSync(context, 'utf8').includes('## Auth shape')) process.exit(3);
   const paths = readFileSync(args[args.indexOf('--files-from') + 1], 'utf8').trim().split('\\n');
   mkdirSync(root, { recursive: true });
   writeFileSync(statePath, JSON.stringify({ paths, complete: false }));
@@ -147,17 +163,15 @@ process.exit(3);
   );
   try {
     process.env.AI_GATEWAY_API_KEY = 'synthetic-test-key';
-    assert.deepEqual(
-      launchCli(
-        files.map(([path]) => path),
-        cli,
-      ),
-      {
-        code: 0,
-        comment: 'no findings',
-      },
-    );
+    Object.assign(process.env, { SYNTHETIC_UNRELATED_SECRET: 'synthetic' });
+    assert.deepEqual(launchCli([...files.map(([path]) => path), deepsecContextPath], cli), {
+      code: 0,
+      comment: 'no findings',
+    });
   } finally {
+    if (previousUnrelated === undefined)
+      Reflect.deleteProperty(process.env, 'SYNTHETIC_UNRELATED_SECRET');
+    else Reflect.set(process.env, 'SYNTHETIC_UNRELATED_SECRET', previousUnrelated);
     if (previousKey === undefined) delete process.env.AI_GATEWAY_API_KEY;
     else process.env.AI_GATEWAY_API_KEY = previousKey;
     rmSync(directory, { recursive: true, force: true });
@@ -218,10 +232,7 @@ process.exit(3);
   );
   try {
     process.env.AI_GATEWAY_API_KEY = 'synthetic-test-key';
-    const result = launchCli(
-      files.map(([path]) => path),
-      cli,
-    );
+    const result = launchCli([...files.map(([path]) => path), deepsecContextPath], cli);
     assert.deepEqual(result, { code: 0, comment: '1 DeepSec findings cleared by revalidation' });
   } finally {
     if (previousKey === undefined) delete process.env.AI_GATEWAY_API_KEY;
@@ -261,6 +272,11 @@ test('a finding fails the gate', () => {
   const scan = run({ code: 1, comment: 'one finding' });
   assert.equal(scan.code, 1);
   assert.equal(scan.comment, 'one finding');
+});
+
+test('scanner rejects paths outside the reviewed application projection', () => {
+  for (const path of ['../.env.local', '/tmp/secret.ts', 'scripts/other.sh'])
+    assert.throws(() => deepsecScan([[path, digest(3)]], () => ({ code: 0, comment: '' })));
 });
 
 test('revalidation clears only explicit resolved verdicts', () => {

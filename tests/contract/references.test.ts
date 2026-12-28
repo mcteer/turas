@@ -1,11 +1,25 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { type Capture, compare, reviewed, stable } from '../../scripts/baseline/captures.ts';
-import { approve, correct, hash, type Proposal } from '../../scripts/baseline/corrections.ts';
+import {
+  approve,
+  correct,
+  decision,
+  hash,
+  type Proposal,
+} from '../../scripts/baseline/corrections.ts';
 import { serve } from '../../scripts/baseline/reference-server.ts';
 import { interactionBreakpoints, responsive } from '../browser/reference-states.ts';
 
@@ -63,6 +77,17 @@ test('exact independent source review cannot be reused on drift, wrong route or 
     { corrected: hash(corrected.replace('users', 'staffing')) },
   ])
     assert.throws(() => approve({ ...proposal, pairs: [{ ...pair, ...change }] }, approval));
+});
+
+test('private review reads only a validated regular file', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'review-decision-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(realpathSync(root), 'review.json');
+  const alias = join(realpathSync(root), 'alias.json');
+  writeFileSync(file, JSON.stringify(approval), { mode: 0o400 });
+  assert.deepEqual(decision(file), approval);
+  symlinkSync(file, alias);
+  assert.throws(() => decision(alias));
 });
 
 const original: Capture = {

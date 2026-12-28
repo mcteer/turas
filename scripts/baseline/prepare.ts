@@ -30,6 +30,9 @@ export function buildInput(path: string) {
   return (
     required.includes(path) ||
     path === 'turbo.json' ||
+    path === 'scripts/baseline/deepsec-info.md' ||
+    path === 'scripts/baseline/ci-bootstrap.sh' ||
+    path === 'scripts/baseline/ci-dependencies.sh' ||
     /^(src|tests|scripts)\/.+\.tsx?$/.test(path) ||
     path === 'tests/integration/migrations/001-baseline.sql' ||
     path === 'tests/integration/migrations/002-customer.sql'

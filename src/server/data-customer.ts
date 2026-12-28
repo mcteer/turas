@@ -778,6 +778,7 @@ export async function readAssessment(
 ) {
   if (
     !validId(customerId) ||
+    identity?.allowedAudience !== 'internal' ||
     !Array.isArray(identity?.customers) ||
     !identity.customers.some((customer) => customer.toLowerCase() === customerId.toLowerCase()) ||
     !validId(target) ||

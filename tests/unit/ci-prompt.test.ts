@@ -17,6 +17,7 @@ test('the shared rule covers instruction paths, not only basenames', () => {
   for (const path of [
     'src/worker/main.ts',
     'scripts/baseline/ci-prompt.ts',
+    'scripts/baseline/deepsec-info.md',
     'tests/unit/x.test.ts',
   ])
     assert.ok(!knownPromptPath(path), path);
@@ -28,6 +29,7 @@ test('a projection without prompt dependencies is unchanged', () => {
   const classification = classifyPrompts([
     ['src/worker/main.ts', digest(1)],
     ['scripts/baseline/ci-prompt.ts', digest(2)],
+    ['scripts/baseline/deepsec-info.md', digest(3)],
   ]);
   assert.equal(classification.changed, false);
   assert.deepEqual(classification.dependencies, []);

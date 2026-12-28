@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import {
   type BigIntStats,
   closeSync,
@@ -106,7 +106,13 @@ export function readFileBytes(root: string, binding: FileBinding): Buffer {
     checkIdentity(fstatSync(fd, { bigint: true }), binding);
     const bytes = Buffer.alloc(binding.byteCount);
     requireFile(readSync(fd, bytes, 0, bytes.length, 0) === bytes.length);
-    requireFile(createHash('sha256').update(bytes).digest('hex') === binding.digest);
+    requireFile(typeof binding.digest === 'string' && /^[a-f0-9]{64}$/.test(binding.digest));
+    requireFile(
+      timingSafeEqual(
+        createHash('sha256').update(bytes).digest(),
+        Buffer.from(binding.digest, 'hex'),
+      ),
+    );
     checkIdentity(fstatSync(fd, { bigint: true }), binding);
     checkedPath(root, binding);
     return bytes;

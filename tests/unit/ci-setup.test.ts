@@ -38,6 +38,7 @@ function checkout(root: string, extra: string[]) {
     'scripts/baseline/ci-request.ts',
     'scripts/baseline/check.ts',
     'scripts/baseline/ci-browser.ts',
+    'scripts/baseline/deepsec-info.md',
     'scripts/baseline/ci-webkit.ts',
     'src/app/page.tsx',
     'tests/unit/page.test.ts',
@@ -78,6 +79,18 @@ test('native staging separates public controls, generated bootstrap state and im
     writeFileSync(join(root, file), file);
   }
   const before = inventoryForCi(root);
+  for (const path of [
+    'scripts/baseline/deepsec-info.md',
+    'scripts/baseline/ci-bootstrap.sh',
+    'scripts/baseline/ci-dependencies.sh',
+  ])
+    assert.ok(
+      before.application.some(([name]) => name === path),
+      path,
+    );
+  rmSync(join(root, 'scripts/baseline/deepsec-info.md'));
+  assert.throws(() => inventoryForCi(root));
+  writeFileSync(join(root, 'scripts/baseline/deepsec-info.md'), 'scripts/baseline/deepsec-info.md');
   rmSync(join(root, 'node_modules'), { recursive: true });
   assert.deepEqual(inventoryForCi(root), before);
   stageApplication(root, app, before);

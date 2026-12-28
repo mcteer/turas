@@ -84,6 +84,34 @@ test('direct assessment read refuses a customer outside the server scope before 
   assert.deepEqual(results, [null]);
 });
 
+test('direct assessment read requires the internal audience before storage', async () => {
+  let opened = false;
+  const identity = {
+    workspace: randomUUID(),
+    principal: randomUUID(),
+    actor: randomUUID(),
+    access: 1,
+    policy: 1,
+    destination: 'profile' as const,
+    allowedAudience: 'delivery' as const,
+    customers: [first.customerId],
+  };
+  const results: unknown[] = [];
+  await readAssessment(
+    async () => {
+      opened = true;
+      throw Error('storage reached');
+    },
+    identity,
+    first.customerId,
+    first.scope.id,
+    null,
+    (value) => results.push(value),
+  );
+  assert.equal(opened, false);
+  assert.deepEqual(results, [null]);
+});
+
 test('readPosture accepts current and historical shapes but no missing or unknown fields', () => {
   assert.equal(validateRequest(request), true);
   assert.equal(

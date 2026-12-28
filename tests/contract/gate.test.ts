@@ -509,7 +509,7 @@ test('post-install exclusions never relax clean admission or follow output symli
 
 const dataFloors = {
   'tests/contract/data-access.test.ts': 35,
-  'tests/contract/data-customer.test.ts': 33,
+  'tests/contract/data-customer.test.ts': 34,
   'tests/contract/data-delivery.test.ts': 14,
   'tests/unit/data-measures.test.ts': 9,
   'tests/unit/data-rubric.test.ts': 18,
@@ -527,13 +527,13 @@ function coverageFixture() {
     'tests/contract/inventory.test.ts': 1,
     'tests/contract/postgres.test.ts': 13,
     'tests/contract/recovery.test.ts': 13,
-    'tests/contract/references.test.ts': 7,
+    'tests/contract/references.test.ts': 8,
     'tests/contract/scope.test.ts': 11,
     'tests/contract/storage-proof.test.ts': 3,
     'tests/contract/verify.test.ts': 9,
     'tests/contract/worker.test.ts': 7,
     'tests/unit/ci-browser.test.ts': 6,
-    'tests/unit/ci-deepsec.test.ts': 24,
+    'tests/unit/ci-deepsec.test.ts': 26,
     'tests/unit/ci-prompt.test.ts': 6,
     'tests/unit/ci-webkit.test.ts': 4,
     'tests/unit/ci-report.test.ts': 7,
@@ -544,7 +544,7 @@ function coverageFixture() {
     'tests/unit/sources.test.ts': 1,
     'tests/unit/web-boundary.test.ts': 2,
   });
-  const counts = { tests: 309, passed: 309, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
+  const counts = { tests: 313, passed: 313, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
   return { counts, passed };
 }
 
