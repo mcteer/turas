@@ -1102,7 +1102,8 @@ async function deliveryState(client: Client) {
       LEFT JOIN customer_data.sink_receipt s ON (s.workspace_id,s.customer_id,s.event_id,s.recipient)=(r.workspace_id,r.customer_id,r.event_id,r.recipient)
       WHERE e.subject_kind='assignment' AND ((r.outcome='applied') IS DISTINCT FROM (CASE r.recipient WHEN 'posture-refresh' THEN e.position IN (1,3,4) ELSE e.position IN (1,2) END)
         OR (d.state='done') IS DISTINCT FROM (r.outcome='applied') OR r.effect_ref IS DISTINCT FROM m.id
-        OR (s.id IS NOT NULL) IS DISTINCT FROM (r.recipient='draft-refresh' AND e.position IN (1,2)))) AS mismatches,
+        OR (s.id IS NOT NULL) IS DISTINCT FROM (r.recipient='draft-refresh' AND e.position IN (1,2))))
+      + (SELECT count(*)::int FROM customer_data.audit_event WHERE occurred_at IS DISTINCT FROM created_at) AS mismatches,
     (SELECT last_position FROM customer_data.consumer_cursor WHERE subject_kind='assignment' AND recipient='posture-refresh') AS "postureCursor",
     (SELECT last_position FROM customer_data.consumer_cursor WHERE subject_kind='assignment' AND recipient='draft-refresh') AS "draftCursor"`);
   return rows[0];

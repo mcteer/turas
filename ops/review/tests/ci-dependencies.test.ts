@@ -239,6 +239,7 @@ test('native WebKit requires ordered checks and the automatic Preview', () => {
   assert.deepEqual(load('turbo.json'), {
     $schema: './node_modules/turbo/schema.json',
     globalDependencies: ['.tools/ci-scan-nonce'],
+    remoteCache: { enabled: false },
     tasks: {
       deployment: {},
       'ci:deepsec': {
@@ -255,7 +256,7 @@ test('native WebKit requires ordered checks and the automatic Preview', () => {
       'ci:webkit': {
         cache: false,
         dependsOn: ['ci:checks', 'ci:deepsec', 'ci:prompt', '//#deployment'],
-        tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:deployments'],
+        tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:deployments', 'ci:oidc:token'],
         passThroughEnv: ['VERCEL_DEPLOYMENT_URLS', 'VERCEL_DEPLOYMENT_TARGETS'],
       },
       'ci:checks': { cache: false, tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'] },

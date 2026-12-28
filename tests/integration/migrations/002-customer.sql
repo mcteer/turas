@@ -330,7 +330,9 @@ CREATE TABLE customer_data.audit_event (
     action text NOT NULL CHECK (action IN ('changeAssignment','readReceipt','writeRecord','ingestEvidence','proposeEvidence','editProposal','reproposeEvidence','decideEvidence','issueAssessment','reviewRequirement')), scope_revision_id uuid,
     policy_revision customer_data.counter NOT NULL, decision text NOT NULL CHECK (decision IN ('success','denied','reuse','security')),
     reason_code text NOT NULL CHECK (reason_code IN ('accepted','unavailable','stale','key_reuse','replayed')),
-    occurred_at customer_data.instant NOT NULL DEFAULT clock_timestamp(), correlation_id uuid NOT NULL, operation_id uuid,
+    -- An audit event occurs when it is recorded; two independent defaults
+    -- allow a fabricated or inconsistent timeline for the same event.
+    occurred_at customer_data.instant GENERATED ALWAYS AS (created_at) STORED, correlation_id uuid NOT NULL, operation_id uuid,
     CHECK (scope_revision_id IS NULL), CHECK ((decision='success')=(operation_id IS NOT NULL)),
     UNIQUE (workspace_id,operation_id),
     FOREIGN KEY (workspace_id,actor_id) REFERENCES customer_data.membership(workspace_id,id),
