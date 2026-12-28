@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/turbo/schema.json",
   "globalDependencies": [".tools/ci-scan-nonce"],
-  "remoteCache": { "enabled": false },
+  "remoteCache": { "enabled": true },
   "tasks": {
     "ci:checks": {
       "cache": false,

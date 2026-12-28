@@ -56,7 +56,7 @@ const descriptor = {
   roles: ['fixture', 'service', 'consumer'],
 } as const;
 
-test('rehearsal-only domain DDL rejects other databases before creating its schema', () => {
+test('rehearsal DDL rejects other databases and keeps the assignment primitive private', () => {
   const sql = readFileSync(
     new URL('../integration/migrations/002-customer.sql', import.meta.url),
     'utf8',
@@ -72,6 +72,8 @@ test('rehearsal-only domain DDL rejects other databases before creating its sche
     '$rehearsal$;',
   ])
     assert.ok(guard.includes(expected), expected);
+  assert.match(sql, /ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
+  assert.doesNotMatch(sql, /GRANT EXECUTE ON FUNCTION customer_data\.change_assignment\b/);
 });
 
 test('DATA rejects a caller-supplied grant, npm parent, child route and target arguments', () => {

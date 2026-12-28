@@ -181,8 +181,8 @@ ALTER TABLE customer_data.customer_assignment ADD CONSTRAINT own_head
     REFERENCES customer_data.customer_assignment_revision(workspace_id,customer_id,parent_id,id) DEFERRABLE;
 CREATE INDEX assignment_windows ON customer_data.customer_assignment_revision(workspace_id,customer_id,parent_id,valid_from,valid_to);
 
--- Only the isolated issuer can seed/change assignments. Volatile PL/pgSQL issues
--- a fresh READ COMMITTED statement after waiting, including for a missing parent.
+-- Owner-only primitive. Volatile PL/pgSQL issues a fresh READ COMMITTED
+-- statement after waiting, including for a missing parent.
 CREATE FUNCTION customer_data.change_assignment(w uuid, actor uuid, member uuid, customer_key uuid,
     assignment_key uuid, expected uuid, starts timestamptz, ends timestamptz, revoke_now boolean)
 RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data
@@ -232,10 +232,31 @@ BEGIN
     UPDATE membership SET access_version=access_version+1 WHERE workspace_id=w AND id=member;
     RETURN next_id;
 END $$;
--- Only the isolated rehearsal's fixture role can call this primitive directly
--- to exercise lock and overlap behavior. Runtime service and consumer roles
--- have no grant; production writes enter through apply_assignment.
-GRANT EXECUTE ON FUNCTION customer_data.change_assignment TO turas_fixture;
+-- No non-owner login role can call this primitive directly. The checked
+-- apply_assignment path and narrow fixture wrapper are its only callers.
+
+-- DATA01 tests the primitive's lock and overlap behavior without creating
+-- production-style receipts or outbox effects. Limit this fixture capability
+-- to the fixed synthetic identities in the disposable rehearsal databases.
+CREATE FUNCTION customer_data.fixture_change_assignment(w uuid, actor uuid, member uuid, customer_key uuid,
+    assignment_key uuid, expected uuid, starts timestamptz, ends timestamptz, revoke_now boolean)
+RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+BEGIN
+    IF session_user <> 'turas_fixture'
+        OR current_database() NOT IN ('turas_a','turas_b')
+        OR NOT EXISTS (SELECT FROM probe p JOIN workspace x ON x.run_id=p.run_id
+            WHERE p.kind='exercise' AND p.run_id=current_run() AND x.id=w)
+        OR NOT (
+            (w='00000000-0000-4000-8000-000000000100' AND actor='00000000-0000-4000-8000-000000000101'
+                AND ((member='00000000-0000-4000-8000-000000000105' AND customer_key='00000000-0000-4000-8000-000000000001')
+                  OR (member='00000000-0000-4000-8000-000000000106' AND customer_key='00000000-0000-4000-8000-000000000120')))
+            OR (w='00000000-0000-4000-8000-000000000200' AND actor='00000000-0000-4000-8000-000000000201'
+                AND member='00000000-0000-4000-8000-000000000205' AND customer_key='00000000-0000-4000-8000-000000000001')
+        )
+    THEN RAISE EXCEPTION 'unavailable' USING ERRCODE='42501'; END IF;
+    RETURN change_assignment(w,actor,member,customer_key,assignment_key,expected,starts,ends,revoke_now);
+END $$;
+GRANT EXECUTE ON FUNCTION customer_data.fixture_change_assignment TO turas_fixture;
 
 -- The admitted backend supplies transaction-local opaque identity metadata. Lock
 -- before deriving any candidate choices. No grant or principal table is exposed.
@@ -502,8 +523,8 @@ BEGIN
     RETURN op;
 END $$;
 
--- Command authority is available only to the supervised issuer. The grant
--- writer repeats its checks on the same locks; callers cannot supply SQL.
+-- The checked command entry repeats membership checks on the same locks;
+-- callers cannot supply SQL. Only the isolated fixture role receives a grant.
 CREATE FUNCTION customer_data.apply_assignment(w uuid, who uuid, person uuid, version_no integer,
     k uuid, c uuid, target uuid, member uuid, expected uuid, starts timestamptz, ends timestamptz,
     revoking boolean, fingerprint text, trace uuid, deadline timestamptz)
