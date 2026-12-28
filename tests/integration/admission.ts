@@ -103,8 +103,8 @@ function checkTarget(t: Target, alias: 'a' | 'b') {
   ensure(outside(t.root) && outside(t.journal));
 }
 
-/** Validate the requested action against independently supplied facts, not a URL or a CLI flag. */
-export function admit(input: unknown, approval: unknown): void {
+/** Validate metadata only. Runtime authority comes from authenticate's root-owned descriptor. */
+function validateGrantMetadata(input: unknown, approval: unknown): void {
   const request = input as Request;
   const grant = approval as Grant;
   settings('storage', grant);
@@ -270,10 +270,10 @@ function credential(fd: number) {
 type Envelope = { request: Request; grant: Grant; credentialRoot: string };
 
 /** Validate metadata before opening any role material. This does not authenticate an owner. */
-export function admitEnvelope(value: unknown): asserts value is Envelope {
+export function validateEnvelopeMetadata(value: unknown): asserts value is Envelope {
   fields(value, ['request', 'grant', 'credentialRoot']);
   const { request, grant, credentialRoot } = value as Envelope;
-  admit(request, grant);
+  validateGrantMetadata(request, grant);
   const { A, B } = grant.aliases;
   ensure(
     outside(credentialRoot) && disjoint([credentialRoot, A.root, A.journal, B.root, B.journal]),
@@ -288,12 +288,12 @@ export function authenticate(
 ): Run {
   const raw = ownerRecord();
   const envelope: unknown = JSON.parse(raw.toString('utf8'));
-  admitEnvelope(envelope);
+  validateEnvelopeMetadata(envelope);
   const { request, grant, credentialRoot } = envelope;
   ensure(request.name === name && grant.uid === process.getuid?.());
   const check = () => {
     ensure(ownerRecord().equals(raw));
-    admitEnvelope(envelope);
+    validateEnvelopeMetadata(envelope);
     if (name === 'recovery-a') frozen(grant.manifest);
   };
   // Cleanup must still be from the retained, reviewed package, not a changed candidate.

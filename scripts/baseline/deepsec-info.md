@@ -8,6 +8,8 @@ Turas is a Next.js application under development. The repository includes a web 
 
 The application does not yet have a production user authentication provider or protected domain API route. Three username/password pairs in an ignored local environment file are for temporary build/test Basic Auth; their values are never part of the scanned source and they do not authenticate a production database session. The isolated integration adapter sets transaction-local `turas.*` PostgreSQL settings. A SQL client with the same database role can set custom settings too. The rehearsal migration defines separate migrator, fixture, service, consumer, verifier and cleanup roles with different grants. The fixture role has no direct execute grant on `change_assignment`. DATA01's lock tests use `fixture_change_assignment`, which admits only the fixed synthetic workspace, Admin, Partner and customer IDs on the disposable rehearsal databases; it produces no command receipts or outbox events. The production data adapter must derive tenant identity from a verified server account before it is enabled.
 
+The separate BASE04/05 storage adapter in `tests/integration/admission.ts` exposes a metadata shape validator for offline tests. It cannot authorize a storage operation. Its runtime `authenticate` entry first reads an exact root-owned, read-only descriptor from stdin, checks the grant's UID against the process UID and the reviewed package fingerprint, and only then opens role credentials. No application route calls this adapter.
+
 ## Threat model
 
 - An untrusted PR can change application code, SQL, tests and CI configuration. Its output and model generated markers cannot grant approval or alter GitHub's required Vercel-owned status.

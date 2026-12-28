@@ -3,11 +3,13 @@ import { fork, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { admit, admitEnvelope } from '../integration/admission.ts';
+import { validateEnvelopeMetadata } from '../integration/admission.ts';
 import { operations, type ProtectedCase } from '../integration/run.ts';
 import { offline } from './offline.ts';
 
 const zero = { connections: 0, writes: 0, files: 0 };
+const admit = (request: unknown, grant: unknown) =>
+  validateEnvelopeMetadata({ request, grant, credentialRoot: '/synthetic/credentials' });
 
 // Run the real command in a credential-free process without write or child-process privileges.
 function invoke(...args: string[]) {
@@ -262,9 +264,9 @@ test('OrbStack admits only the two distinct pinned local containers, never a mix
 test('supervisor envelope cannot alias either run root, journal or the package with credentials', () => {
   const { request, grant } = offline();
   const envelope = { request, grant, credentialRoot: '/synthetic/credentials' };
-  assert.doesNotThrow(() => admitEnvelope(envelope));
-  assert.throws(() => admitEnvelope({ ...envelope, operations: ['extension'] }));
-  assert.throws(() => admitEnvelope({ request, grant }));
+  assert.doesNotThrow(() => validateEnvelopeMetadata(envelope));
+  assert.throws(() => validateEnvelopeMetadata({ ...envelope, operations: ['extension'] }));
+  assert.throws(() => validateEnvelopeMetadata({ request, grant }));
   for (const credentialRoot of [
     process.cwd(),
     '/synthetic',
@@ -278,7 +280,7 @@ test('supervisor envelope cannot alias either run root, journal or the package w
       t.root.toUpperCase(),
     ]),
   ]) {
-    assert.throws(() => admitEnvelope({ ...envelope, credentialRoot }));
+    assert.throws(() => validateEnvelopeMetadata({ ...envelope, credentialRoot }));
   }
   for (const root of [
     grant.aliases.A.root,
@@ -287,7 +289,10 @@ test('supervisor envelope cannot alias either run root, journal or the package w
   ]) {
     const B = { ...grant.aliases.B, root };
     assert.throws(() =>
-      admitEnvelope({ ...envelope, grant: { ...grant, aliases: { ...grant.aliases, B } } }),
+      validateEnvelopeMetadata({
+        ...envelope,
+        grant: { ...grant, aliases: { ...grant.aliases, B } },
+      }),
     );
   }
 });
