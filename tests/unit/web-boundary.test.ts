@@ -90,6 +90,9 @@ test('empty App Router accepts only reviewed web entry points and type dependenc
   );
   assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
   for (const [original, weakened] of [
+    ['poweredByHeader: false', 'poweredByHeader: true'],
+    ['  poweredByHeader: false,\n', ''],
+    ['turbopack: { root: process.cwd() }', "turbopack: { root: '/tmp' }"],
     ["default-src 'self'", 'default-src *'],
     ['max-age=63072000', 'max-age=0'],
     ['Content-Security-Policy', 'Refresh'],
@@ -100,6 +103,13 @@ test('empty App Router accepts only reviewed web entry points and type dependenc
     put('next.config.ts', config.replace(original, weakened));
     assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
   }
+  put(
+    'next.config.ts',
+    config
+      .replace('    return [\n', '    const unused = [\n')
+      .replace('    ];\n  },', '    ];\n    return [];\n  },'),
+  );
+  assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
   put('next.config.ts', config);
   put('src/app/route.ts', 'export function GET(){}');
   assert.throws(() => verifyWeb(root));

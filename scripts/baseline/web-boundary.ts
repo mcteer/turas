@@ -21,6 +21,92 @@ export function verifyWeb(root: string) {
   const fail = (): never => {
     throw Error('unexpected entry or runtime dependency in baseline web graph');
   };
+  function ensure(condition: unknown): asserts condition {
+    if (!condition) fail();
+  }
+  // A property-name allowlist alone can accept an omitted setting or a valid
+  // header literal in dead code. Bind the values to the exported config and
+  // the return value of its sole headers method.
+  function inspectConfig(source: ts.SourceFile) {
+    if (source.statements.length !== 3) fail();
+    const [importNode, declarationNode, exportNode] = source.statements;
+    ensure(ts.isImportDeclaration(importNode));
+    if (
+      !importNode.importClause?.isTypeOnly ||
+      !ts.isStringLiteral(importNode.moduleSpecifier) ||
+      importNode.moduleSpecifier.text !== 'next'
+    )
+      fail();
+    ensure(ts.isVariableStatement(declarationNode));
+    if (declarationNode.declarationList.declarations.length !== 1) fail();
+    ensure(ts.isExportAssignment(exportNode));
+    if (
+      exportNode.isExportEquals ||
+      !ts.isIdentifier(exportNode.expression) ||
+      exportNode.expression.text !== 'config'
+    )
+      fail();
+    const declaration = declarationNode.declarationList.declarations[0];
+    ensure(declaration.initializer && ts.isObjectLiteralExpression(declaration.initializer));
+    if (!ts.isIdentifier(declaration.name) || declaration.name.text !== 'config') fail();
+    const config = declaration.initializer;
+    if (config.properties.length !== 3) fail();
+    const assignment = (object: ts.ObjectLiteralExpression, name: string) => {
+      const matches = object.properties.filter(
+        (item): item is ts.PropertyAssignment =>
+          ts.isPropertyAssignment(item) && item.name.getText(source) === name,
+      );
+      if (matches.length !== 1) fail();
+      return matches[0];
+    };
+    if (assignment(config, 'poweredByHeader').initializer.kind !== ts.SyntaxKind.FalseKeyword)
+      fail();
+    const turbo = assignment(config, 'turbopack').initializer;
+    ensure(ts.isObjectLiteralExpression(turbo));
+    if (turbo.properties.length !== 1) fail();
+    const root = assignment(turbo, 'root').initializer;
+    if (
+      !ts.isCallExpression(root) ||
+      root.expression.getText(source) !== 'process.cwd' ||
+      root.arguments.length !== 0
+    )
+      fail();
+    const methods = config.properties.filter(
+      (item): item is ts.MethodDeclaration =>
+        ts.isMethodDeclaration(item) && item.name.getText(source) === 'headers',
+    );
+    if (
+      methods.length !== 1 ||
+      !methods[0].modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) ||
+      methods[0].parameters.length !== 0 ||
+      methods[0].body?.statements.length !== 1
+    )
+      fail();
+    const body = methods[0].body;
+    ensure(body);
+    const statement = body.statements[0];
+    ensure(ts.isReturnStatement(statement) && statement.expression);
+    ensure(ts.isArrayLiteralExpression(statement.expression));
+    if (statement.expression.elements.length !== 1) fail();
+    const entry = statement.expression.elements[0];
+    ensure(ts.isObjectLiteralExpression(entry));
+    if (entry.properties.length !== 2) fail();
+    const pattern = assignment(entry, 'source').initializer;
+    if (!ts.isStringLiteral(pattern) || pattern.text !== '/:path*') fail();
+    const headers = assignment(entry, 'headers').initializer;
+    ensure(ts.isArrayLiteralExpression(headers));
+    if (headers.elements.length !== expectedHeaders.size) fail();
+    const seen = new Set<string>();
+    for (const header of headers.elements) {
+      ensure(ts.isObjectLiteralExpression(header));
+      if (header.properties.length !== 2) fail();
+      const key = assignment(header, 'key').initializer;
+      const value = assignment(header, 'value').initializer;
+      ensure(ts.isStringLiteral(key) && ts.isStringLiteral(value));
+      if (seen.has(key.text) || expectedHeaders.get(key.text) !== value.text) fail();
+      seen.add(key.text);
+    }
+  }
   // Next can load these from the project root without an import from app/.
   // The source inventory also rejects them, but this guard must stand alone.
   if (
@@ -67,6 +153,7 @@ export function verifyWeb(root: string) {
       ts.ScriptTarget.Latest,
       true,
     );
+    if (file === 'next.config.ts') inspectConfig(source);
     // The empty baseline permits only inert markup and reviewed header keys.
     // A built-page smoke check cannot stand in for source-level redirect denial.
     function inspect(node: ts.Node) {
