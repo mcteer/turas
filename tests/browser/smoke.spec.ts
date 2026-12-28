@@ -105,6 +105,10 @@ export async function assertEmptyPage(
     if (!violations.size) report?.('document');
     assert.equal(response?.status(), 200);
     assert.match(response.headers()['content-type'] ?? '', /^text\/html(?:;|$)/i);
+    assert.equal(
+      response.headers()['strict-transport-security'],
+      'max-age=63072000; includeSubDomains',
+    );
     assert.ok((await page.title()).trim(), 'document title required');
     assert.ok(
       (await page.locator('html').getAttribute('lang'))?.trim(),
