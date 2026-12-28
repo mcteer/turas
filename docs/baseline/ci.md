@@ -4,7 +4,7 @@ Vercel CI runs the repository checks and publishes `Vercel CI` to GitHub. `main`
 
 ## Execution
 
-1. `//#ci:checks` runs lint, typecheck, mandatory tests and the existing security checks without a deployment dependency. A Git Preview may build the same commit in parallel.
+1. `//#ci:checks` runs lint, typecheck, mandatory tests and the existing security checks without a deployment dependency. The bootstrap nonce and disabled remote cache require a fresh execution on each attempt; dependent tasks may reuse that successful result inside the attempt. A Git Preview may build the same commit in parallel.
 2. `//#ci:deepsec` follows passing checks and scans the complete reviewed application partition using `zai/glm-5.2`. A clean exit requires complete coverage and revalidation of retained findings. Unresolved, uncertain, unavailable or failed scans block. A successful task may be reused by dependent tasks within the same attempt; a new attempt scans again. Do not change the model, suppress findings or switch executors as a recovery tactic.
 
    Each isolated scan stages the versioned [project context](../../scripts/baseline/deepsec-info.md) as DeepSec's `INFO.md`. It states the actual auth and Neon boundaries and grants no preapproved false-positive exemption. The exact reviewed CI shell scripts enter the scanner input as well as the fingerprint, and the scanner child receives only its scratch home, executable path and Gateway credential. Review changes to this context or file admission as CI security-control changes. Model output can still vary; inspect the private report in an isolated reproduction when a finding needs diagnosis, and require a fresh full scan after a code correction.
