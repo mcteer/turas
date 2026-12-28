@@ -44,10 +44,12 @@ test('empty App Router accepts only reviewed web entry points and type dependenc
     'instrumentation-client.ts',
     'next.config.mjs',
   ]) {
+    // Each file is a negative fixture: the root guard must reject the name
+    // before its inert export can become a Next entry point.
     const path = join(root, alternate);
     if (['app', 'pages', 'public'].includes(alternate)) mkdirSync(path);
     else writeFileSync(path, 'export default {}');
-    assert.throws(() => verifyWeb(root));
+    assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
     rmSync(path, { recursive: true });
   }
   for (const source of [

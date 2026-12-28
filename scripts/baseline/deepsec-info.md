@@ -10,6 +10,8 @@ The application does not yet have a production user authentication provider or p
 
 The separate BASE04/05 storage adapter in `tests/integration/admission.ts` exposes a metadata shape validator for offline tests. It cannot authorize a storage operation. Its runtime `authenticate` entry first reads an exact root-owned, read-only descriptor from stdin, checks the grant's UID against the process UID and the reviewed package fingerprint, and only then opens role credentials. No application route calls this adapter.
 
+The empty App Router guard in `scripts/baseline/web-boundary.ts` rejects alternate root and `src` entry names before parsing the allowed web files. `tests/unit/web-boundary.test.ts` creates alternate files with inert exports, asserts each is rejected, then removes it; those writes are negative test fixtures, not registered Next entry points. The built app is also checked for unexpected content and traffic by WebKit.
+
 ## Threat model
 
 - An untrusted PR can change application code, SQL, tests and CI configuration. Its output and model generated markers cannot grant approval or alter GitHub's required Vercel-owned status.
