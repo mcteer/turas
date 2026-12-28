@@ -38,7 +38,6 @@ function checkout(root: string, extra: string[]) {
     'scripts/baseline/ci-request.ts',
     'scripts/baseline/check.ts',
     'scripts/baseline/ci-browser.ts',
-    'scripts/baseline/ci-attest.ts',
     'scripts/baseline/ci-webkit.ts',
     'src/app/page.tsx',
     'tests/unit/page.test.ts',

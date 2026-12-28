@@ -22,7 +22,7 @@
     "ci:webkit": {
       "cache": false,
       "dependsOn": ["ci:checks", "ci:deepsec", "ci:prompt", "//#deployment"],
-      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:deployments", "ci:oidc:token"],
+      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:deployments"],
       "passThroughEnv": ["VERCEL_DEPLOYMENT_URLS", "VERCEL_DEPLOYMENT_TARGETS"]
     }
   }
