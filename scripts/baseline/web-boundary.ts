@@ -53,7 +53,76 @@ export function verifyWeb(root: string) {
       ts.ScriptTarget.Latest,
       true,
     );
+    // The empty baseline permits only inert markup and reviewed header keys.
+    // A built-page smoke check cannot stand in for source-level redirect denial.
     function inspect(node: ts.Node) {
+      if (
+        (ts.isJsxOpeningElement(node) ||
+          ts.isJsxClosingElement(node) ||
+          ts.isJsxSelfClosingElement(node)) &&
+        !['html', 'body', 'main'].includes(node.tagName.getText(source))
+      )
+        fail();
+      if (ts.isJsxAttribute(node)) {
+        const parent = node.parent.parent;
+        if (
+          !ts.isJsxOpeningElement(parent) ||
+          parent.tagName.getText(source) !== 'html' ||
+          node.name.getText(source) !== 'lang' ||
+          !node.initializer ||
+          !ts.isStringLiteral(node.initializer) ||
+          node.initializer.text !== 'en'
+        )
+          fail();
+      }
+      if (ts.isJsxSpreadAttribute(node) || (ts.isJsxText(node) && node.text.trim())) fail();
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      )
+        fail();
+      if (
+        ts.isJsxExpression(node) &&
+        !(
+          file === 'src/app/layout.tsx' &&
+          node.expression &&
+          ts.isIdentifier(node.expression) &&
+          node.expression.text === 'children' &&
+          ts.isJsxElement(node.parent) &&
+          node.parent.openingElement.tagName.getText(source) === 'body'
+        )
+      )
+        fail();
+      if (file === 'next.config.ts') {
+        if (
+          ts.isMethodDeclaration(node) &&
+          (!ts.isIdentifier(node.name) || node.name.text !== 'headers')
+        )
+          fail();
+        if (ts.isSpreadAssignment(node) || ts.isComputedPropertyName(node)) fail();
+        if (ts.isPropertyAssignment(node)) {
+          const name = node.name.getText(source);
+          if (
+            !['poweredByHeader', 'turbopack', 'root', 'source', 'headers', 'key', 'value'].includes(
+              name,
+            )
+          )
+            fail();
+          if (
+            name === 'key' &&
+            (!ts.isStringLiteral(node.initializer) ||
+              ![
+                'Content-Security-Policy',
+                'Strict-Transport-Security',
+                'Referrer-Policy',
+                'Permissions-Policy',
+                'X-Content-Type-Options',
+              ].includes(node.initializer.text))
+          )
+            fail();
+        }
+      }
       if (ts.isImportDeclaration(node)) {
         if (
           !node.importClause?.isTypeOnly ||
@@ -73,9 +142,25 @@ export function verifyWeb(root: string) {
         fail();
       if (
         ts.isIdentifier(node) &&
-        ['require', 'eval', 'globalThis', 'window', 'fetch', 'document', 'Function'].includes(
-          node.text,
-        )
+        [
+          'require',
+          'eval',
+          'globalThis',
+          'window',
+          'location',
+          'navigator',
+          'self',
+          'top',
+          'parent',
+          'frames',
+          'fetch',
+          'document',
+          'Function',
+          'XMLHttpRequest',
+          'WebSocket',
+          'EventSource',
+          'Image',
+        ].includes(node.text)
       )
         fail();
       if (

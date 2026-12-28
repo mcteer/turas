@@ -65,6 +65,36 @@ test('empty App Router accepts only reviewed web entry points and type dependenc
     assert.throws(() => verifyWeb(root));
   }
   put(page, empty);
+  for (const content of [
+    `export default function Home(){return <meta httpEquiv="refresh" content="0;url=https://example.test"/>}`,
+    `export default function Home(){return <main><a href="https://example.test">leave</a></main>}`,
+    `export default function Home(){return <form action="https://example.test"/>}`,
+    `export default function Home(){return <main>unexpected text</main>}`,
+    `export default function Home(){location.href='https://example.test';return <main/>}`,
+  ]) {
+    put(page, content);
+    assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+  }
+  put(page, empty);
+  put(
+    'next.config.ts',
+    `import type { NextConfig } from 'next';const config:NextConfig={async redirects(){return [{source:'/',destination:'https://example.test',permanent:false}]}};export default config;`,
+  );
+  assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+  put(
+    'next.config.ts',
+    `import type { NextConfig } from 'next';const config:NextConfig={};config.redirects=async()=>[];export default config;`,
+  );
+  assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+  put(
+    'next.config.ts',
+    `import type { NextConfig } from 'next';const config:NextConfig={async headers(){return [{source:'/:path*',headers:[{key:'Refresh',value:'0;url=https://example.test'}]}]}};export default config;`,
+  );
+  assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+  put(
+    'next.config.ts',
+    `import type { NextConfig } from 'next';const config: NextConfig={};export default config;`,
+  );
   put('src/app/route.ts', 'export function GET(){}');
   assert.throws(() => verifyWeb(root));
 });
