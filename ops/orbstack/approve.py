@@ -24,6 +24,9 @@ REQUIRED = {'package.json', 'package-lock.json', 'next.config.ts', 'biome.json',
 CONFIG = REQUIRED | {'turbo.json'}
 MIGRATIONS = {'tests/integration/migrations/001-baseline.sql',
               'tests/integration/migrations/002-customer.sql'}
+CI_INPUTS = {'scripts/baseline/ci-bootstrap.sh',
+             'scripts/baseline/ci-dependencies.sh',
+             'scripts/baseline/deepsec-info.md'}
 
 
 def sha(value):
@@ -37,7 +40,7 @@ def source(path):
                 re.match(r'(credentials?|secrets?|tokens?|id_rsa|id_ed25519)(\.|$)', p, re.I)
                 for p in parts) or path.lower().startswith('src/agent/')):
         return False
-    if path in CONFIG | MIGRATIONS:
+    if path in CONFIG | MIGRATIONS | CI_INPUTS:
         return True
     if parts[0] == 'agent':
         return len(parts) > 1 and path.endswith(('.md', '.ts'))

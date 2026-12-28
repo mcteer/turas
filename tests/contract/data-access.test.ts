@@ -74,6 +74,14 @@ test('rehearsal DDL rejects other databases and keeps the assignment primitive p
     assert.ok(guard.includes(expected), expected);
   assert.match(sql, /ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
   assert.doesNotMatch(sql, /GRANT EXECUTE ON FUNCTION customer_data\.change_assignment\b/);
+  const binding = sql.slice(
+    sql.indexOf('CREATE FUNCTION customer_data.account_bindings'),
+    sql.indexOf('GRANT EXECUTE ON FUNCTION customer_data.account_bindings'),
+  );
+  assert.match(
+    binding,
+    /IF current_database\(\) NOT IN \('turas_a','turas_b','turas_rollback'\) THEN RETURN; END IF;/,
+  );
 });
 
 test('DATA rejects a caller-supplied grant, npm parent, child route and target arguments', () => {

@@ -7,11 +7,17 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from approve import exact_input, private_record
+from approve import exact_input, private_record, source
 from approve_handoff import clean_check
 
 
 class IndependentPreflight(unittest.TestCase):
+    def test_ci_inputs_are_part_of_the_reviewed_package(self):
+        for name in ('scripts/baseline/ci-bootstrap.sh',
+                     'scripts/baseline/ci-dependencies.sh',
+                     'scripts/baseline/deepsec-info.md'):
+            self.assertTrue(source(name), name)
+
     def test_handoff_clean_check_rejects_missing_or_skipped_stage(self):
         with TemporaryDirectory() as root:
             path = Path(root) / 'check.txt'

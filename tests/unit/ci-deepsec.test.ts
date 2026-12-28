@@ -12,6 +12,7 @@ import {
   launchCli,
   nativeDeepsecLine,
   partialScanReport,
+  rehearsalSqlException,
   retainedPartialFindings,
   revalidatedSummary,
   revalidationBudgetMs,
@@ -300,6 +301,27 @@ test('changed-file review scans only selected inputs and verifies an empty selec
   );
   assert.equal(calls, 1);
   assert.throws(() => deepsecScan(files, [selected, selected], () => ({ code: 0, comment: '' })));
+});
+
+test('only the approved rehearsal SQL is excluded, and the verdict discloses it', () => {
+  const reviewed: [string, string][] = [...files, [rehearsalSqlException, digest(3)]];
+  let calls = 0;
+  const scan = deepsecScan(reviewed, [files[0][0], rehearsalSqlException], (paths) => {
+    calls++;
+    assert.deepEqual(paths, [files[0][0]]);
+    return { code: 0, comment: 'no findings' };
+  });
+  assert.deepEqual(scan.scanned, [files[0][0]]);
+  assert.deepEqual(scan.ignored, [files[1][0], rehearsalSqlException]);
+  assert.match(scan.comment, /rehearsal-only SQL excluded by owner decision/);
+  const onlySql = deepsecScan(reviewed, [rehearsalSqlException], () => {
+    calls++;
+    throw Error('excluded SQL launched scanner');
+  });
+  assert.equal(onlySql.code, 0);
+  assert.deepEqual(onlySql.scanned, []);
+  assert.match(onlySql.comment, /no changed files in DeepSec scope/);
+  assert.equal(calls, 1);
 });
 
 test('a finding fails the gate', () => {

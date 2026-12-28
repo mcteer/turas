@@ -15,11 +15,14 @@ import { buildInput } from './prepare.ts';
 //
 // The scan is bound to changed files within the same public projection the
 // check task pins. Every selected file is investigated (`--no-ignore`); the
-// native record accounts for unchanged projection files without scanning them.
+// native record accounts for unchanged and owner-excluded projection files.
 export const deepsecProject = 'turas';
 export const deepsecAgent = 'pi';
 export const deepsecModel = 'zai/glm-5.2';
 export const deepsecContextPath = 'scripts/baseline/deepsec-info.md';
+// Owner-approved build/test exception. The guarded migration cannot install on
+// Neon; remove this exception before enabling a production domain connection.
+export const rehearsalSqlException = 'tests/integration/migrations/002-customer.sql';
 const gateway = 'https://ai-gateway.vercel.sh/v1';
 const keyVariable = 'AI_GATEWAY_API_KEY';
 const maxCommentBytes = 65_536;
@@ -276,12 +279,16 @@ export function deepsecScan(
   assert.equal(new Set(files.map(([path]) => path)).size, files.length);
   assert.equal(new Set(changed).size, changed.length);
   const all = new Set(files.map(([path]) => path));
-  const paths = changed.filter((path) => all.has(path));
+  const rehearsalExcluded =
+    changed.includes(rehearsalSqlException) && all.has(rehearsalSqlException);
+  const paths = changed.filter((path) => all.has(path) && path !== rehearsalSqlException);
   const selected = new Set(paths);
   const ignored = files.map(([path]) => path).filter((path) => !selected.has(path));
-  const { code, comment } = paths.length
+  const result = paths.length
     ? launch(paths)
-    : { code: 0, comment: 'no changed application files' };
+    : { code: 0, comment: 'no changed files in DeepSec scope' };
+  const { code } = result;
+  const comment = `${result.comment}${rehearsalExcluded ? '; rehearsal-only SQL excluded by owner decision' : ''}`;
   // Exit 0 is clean, 1 is a finding; anything else is an unobserved run.
   assert.ok(code === 0 || code === 1, `deepsec exit ${String(code)}`);
   assert.ok(typeof comment === 'string' && !hasControlChars(comment) && !absolute.test(comment));
