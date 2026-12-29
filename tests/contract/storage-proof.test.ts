@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { digest } from '../../scripts/baseline/evidence.ts';
-import { assertPackage, sourceEntries } from '../../scripts/baseline/prepare.ts';
+import { assertNpmLauncher, assertPackage, sourceEntries } from '../../scripts/baseline/prepare.ts';
 import { compareStarts, finalize, reviewedInputs } from '../../scripts/baseline/proofs.ts';
 import {
   assertFrozen,
@@ -92,11 +92,10 @@ test('the active storage graph resolves from the clean package without a target'
     reviewedInputs.migration,
   );
   const approved = digest(sourceEntries('.', true));
-  assertPackage(approved, true);
-  if (process.env.npm_execpath) assertPackage(approved, false);
-  else assert.throws(() => assertPackage(approved, false));
-  assert.throws(() => assertPackage('f'.repeat(64), true));
-  assert.throws(() => assertPackage('f'.repeat(64), false));
+  assertPackage(approved);
+  if (process.env.npm_execpath) assertNpmLauncher();
+  else assert.throws(() => assertNpmLauncher());
+  assert.throws(() => assertPackage('f'.repeat(64)));
   const snapshot = storageManifest();
   assert.match(snapshot.digest, /^[a-f0-9]{64}$/);
   assertFrozen(snapshot);

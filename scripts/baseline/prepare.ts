@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { digest } from './evidence.ts';
+import { digest, sameFingerprint } from './evidence.ts';
 
 const required = [
   'package.json',
@@ -10,15 +10,71 @@ const required = [
   'biome.json',
   'tsconfig.json',
 ];
-const roots = ['src', 'tests', 'scripts'];
+const roots = ['src', 'tests', 'scripts', 'agent'];
+function sourcePart(name: string) {
+  return (
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name) &&
+    !name.endsWith('.') &&
+    !/\.(pem|key|p12|pfx)$/i.test(name) &&
+    !/^(credentials?|secrets?|tokens?|id_rsa|id_ed25519)(\.|$)/i.test(name) &&
+    !/^(design-references|private|specs|docs|dist|build|coverage|node_modules|test-results|playwright-report|input\.sha256)$/i.test(
+      name,
+    )
+  );
+}
+
 // The full-source review and the staged package must project the same files.
 export function buildInput(path: string) {
+  if (!path.split('/').every(sourcePart) || /^src\/agent\//i.test(path)) return false;
+  if (path.startsWith('agent/')) return /\.(md|ts)$/.test(path);
   return (
     required.includes(path) ||
     path === 'turbo.json' ||
+    path === 'scripts/baseline/deepsec-info.md' ||
+    path === 'scripts/baseline/ci-bootstrap.sh' ||
+    path === 'scripts/baseline/ci-dependencies.sh' ||
     /^(src|tests|scripts)\/.+\.tsx?$/.test(path) ||
     path === 'tests/integration/migrations/001-baseline.sql' ||
     path === 'tests/integration/migrations/002-customer.sql'
+  );
+}
+
+/** Paths that must be reviewed as instruction material even without a private coverage label. */
+export function knownPromptPath(path: string) {
+  return (
+    path === 'scripts/baseline/deepsec-info.md' ||
+    // Every admitted agent file can carry tool descriptions or instructions,
+    // regardless of extension or basename. Do not let naming bypass review.
+    /^agent\//i.test(path) ||
+    /template/i.test(path) ||
+    /(^|\/)(agents?|instructions?|prompts?|skills?)(\/|\.|$)/i.test(path) ||
+    // Runtime instruction filenames often use word separators. The exact CI
+    // classifier source and test files are not effective prompt dependencies.
+    ((path.startsWith('src/') || path.startsWith('scripts/')) &&
+      path !== 'scripts/baseline/ci-prompt.ts' &&
+      /[-_](agents?|instructions?|prompts?|skills?)(?=[-_.]|$)/i.test(path))
+  );
+}
+// This exact hidden path is a required public control, never an application root.
+export const dependabotControl = '.github/dependabot.yml';
+export const setupInputs = Object.freeze([
+  dependabotControl,
+  'vercel.json',
+  'scripts/baseline/ci-bootstrap.sh',
+  'scripts/baseline/ci-dependencies.sh',
+]);
+// Keep the publisher and the hosted launcher on one public path contract.
+export function publicInput(path: string) {
+  if (path === '.gitignore') return true;
+  // Operator documentation (public, read-only Markdown); the directory is
+  // allowed in the guest walk but is not a source-projection input.
+  if (/^docs\/[a-z0-9._/-]+\.md$/.test(path)) return true;
+  return (
+    setupInputs.includes(path) ||
+    (path.split('/').every(sourcePart) &&
+      (buildInput(path) ||
+        /^ops\/(review|orbstack)\/.+\.(ts|py|sh)$/.test(path) ||
+        /^ops\/review\/(package(-lock)?\.json|evaluation\/requirements\.lock)$/.test(path)))
   );
 }
 // Only post-install checks may ignore generated roots. Initial admission always
@@ -32,6 +88,8 @@ export function sourceEntries(root: string, installed = false) {
       if (relative && !roots.includes(relative.split('/')[0])) throw Error('unexpected directory');
       const files = readdirSync(path);
       if (!files.length) throw Error('empty directory');
+      if (new Set(files.map((name) => name.toLowerCase())).size !== files.length)
+        throw Error('aliased input');
       for (const name of files) {
         if (
           installed &&
@@ -47,11 +105,7 @@ export function sourceEntries(root: string, installed = false) {
             throw Error('unexpected output');
           continue;
         }
-        if (
-          !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name) ||
-          /^(credentials?|secrets?|tokens?)(\.|$)/i.test(name)
-        )
-          throw Error('unapproved path');
+        if (!sourcePart(name)) throw Error('unapproved path');
         walk(relative ? `${relative}/${name}` : name);
       }
       return;
@@ -84,18 +138,22 @@ export function prepare(
   )
     throw Error('runner: require isolation, pinned tools and unused run ID');
   const value = inputs(root);
-  if (value !== review.digest) throw Error('reviewer: input drift');
+  if (!sameFingerprint(value, review.digest)) throw Error('reviewer: input drift');
   used.add(review.run);
   return value;
 }
 
-/** Bind protected admission to the complete reviewed tree, independently of storage-only drift.
- * The child is launched directly by the admitted parent without an npm environment. */
-export function assertPackage(expected: string, child: boolean) {
+/** Bind every protected process to the complete reviewed tree, independently of storage-only drift. */
+export function assertPackage(expected: string) {
   if (realpathSync(join(import.meta.dirname, '../..')) !== realpathSync(process.cwd()))
     throw Error('storage launcher outside reviewed package');
-  if (digest(sourceEntries(process.cwd(), true)) !== expected) throw Error('unapproved package');
-  if (child) return;
+  if (!sameFingerprint(digest(sourceEntries(process.cwd(), true)), expected))
+    throw Error('unapproved package');
+}
+
+/** The parent entry point requires the installed npm launcher. Worker children
+ * are spawned directly by that admitted parent and have no npm environment. */
+export function assertNpmLauncher() {
   const launcher = process.env.npm_execpath;
   const pinned = realpathSync(join(dirname(process.execPath), 'npm'));
   if (!launcher || realpathSync(launcher) !== pinned) throw Error('untrusted package launcher');

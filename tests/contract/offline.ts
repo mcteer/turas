@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readScoped } from '../../src/server/operation.ts';
-import { admit, verifySession } from '../integration/admission.ts';
+import { validateEnvelopeMetadata, verifySession } from '../integration/admission.ts';
 import { type CleanupAdapter, cleanup } from '../integration/cleanup.ts';
 import { jobFor } from '../integration/fixtures.ts';
 import { initialize } from '../integration/migrate.ts';
@@ -15,6 +15,9 @@ import {
   type Target,
 } from '../integration/run.ts';
 import type { JobStore } from '../integration/worker.ts';
+
+const admit = (request: unknown, grant: unknown) =>
+  validateEnvelopeMetadata({ request, grant, credentialRoot: '/synthetic/credentials' });
 
 // No pg client, filesystem adapter, external authority or real proof can originate here.
 function fixedTarget(id: string): Target {

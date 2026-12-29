@@ -3,7 +3,7 @@ import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { join, posix } from 'node:path';
 import ts from 'typescript';
-import { digest } from './evidence.ts';
+import { digest, sameFingerprint } from './evidence.ts';
 import type { Manifest } from './proofs.ts';
 
 const baseline = 'tests/integration/migrations/001-baseline.sql';
@@ -186,7 +186,7 @@ export function assertMigration(approved: Manifest, bytes: Uint8Array, root = pr
   if (
     !bytes?.byteLength ||
     approved?.version !== 1 ||
-    approved.digest !== snapshot(root, { path: baseline, bytes }).digest
+    !sameFingerprint(approved.digest, snapshot(root, { path: baseline, bytes }).digest)
   )
     throw Error('unreviewed migration');
 }
@@ -195,12 +195,12 @@ export function assertDataMigration(approved: Manifest, bytes: Uint8Array, root 
   if (
     !bytes?.byteLength ||
     approved?.version !== 1 ||
-    approved.digest !== snapshot(root, { path: customer, bytes }).digest
+    !sameFingerprint(approved.digest, snapshot(root, { path: customer, bytes }).digest)
   )
     throw Error('unreviewed customer migration');
 }
 export function assertFrozen(approved: Manifest, root = process.cwd()) {
-  if (approved?.version !== 1 || approved.digest !== storageManifest(root).digest)
+  if (approved?.version !== 1 || !sameFingerprint(approved.digest, storageManifest(root).digest))
     throw Error('storage inputs changed; stop and obtain independent review');
 }
 

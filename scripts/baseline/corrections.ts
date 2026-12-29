@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
+  closeSync,
+  constants,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -10,6 +14,7 @@ import {
 } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { report } from './command.ts';
+import { sameFingerprint } from './evidence.ts';
 import { collect, inventory } from './inventory.ts';
 import { bytes } from './sources.ts';
 
@@ -66,18 +71,25 @@ export function correct(file: string, html: string) {
 
 /** The private runner supplies reviewer-owned files. A file mode is not proof of identity. */
 export function decision(path: string) {
-  const stat = lstatSync(path);
-  assert.ok(
-    stat.isFile() &&
-      stat.nlink === 1 &&
-      (stat.mode & 0o777) === 0o400 &&
-      stat.size < 4_000_000 &&
-      realpathSync(path) === resolve(path),
-  );
-  return JSON.parse(readFileSync(path, 'utf8'));
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const stat = fstatSync(fd);
+    assert.ok(
+      stat.isFile() &&
+        stat.nlink === 1 &&
+        (stat.mode & 0o777) === 0o400 &&
+        stat.size < 4_000_000 &&
+        realpathSync(path) === resolve(path),
+    );
+    return JSON.parse(readFileSync(fd, 'utf8'));
+  } finally {
+    closeSync(fd);
+  }
 }
 export function approve(value: unknown, review?: Approval) {
-  assert.ok(review && review.version === 1 && review.digest === hash(JSON.stringify(value)));
+  assert.ok(
+    review && review.version === 1 && sameFingerprint(review.digest, hash(JSON.stringify(value))),
+  );
   validateReviewer(review);
 }
 export function validateReviewer(review: Omit<Approval, 'digest'>) {

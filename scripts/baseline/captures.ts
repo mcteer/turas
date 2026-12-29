@@ -151,7 +151,9 @@ export async function pixels(
       const output = document.createElement('canvas');
       output.width = width;
       output.height = height;
-      output.getContext('2d')?.putImageData(first, 0, 0);
+      const outputContext = output.getContext('2d');
+      if (!outputContext) throw Error('canvas unavailable');
+      outputContext.putImageData(first, 0, 0);
       return {
         pixels,
         bounds: pixels ? [x0, y0, x1, y1] : [],

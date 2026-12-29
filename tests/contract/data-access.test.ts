@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { Writer as RecordWriter } from '../../src/server/data-command.ts';
@@ -54,6 +55,34 @@ const descriptor = {
   operation: 'exercise',
   roles: ['fixture', 'service', 'consumer'],
 } as const;
+
+test('rehearsal DDL rejects other databases and keeps the assignment primitive private', () => {
+  const sql = readFileSync(
+    new URL('../integration/migrations/002-customer.sql', import.meta.url),
+    'utf8',
+  );
+  const firstDdl = sql.indexOf('CREATE SCHEMA customer_data');
+  const guard = sql.slice(0, firstDdl);
+  assert.ok(firstDdl > 0 && guard.includes('DO $rehearsal$'));
+  for (const expected of [
+    "current_database() NOT IN ('turas_a','turas_b','turas_rollback')",
+    "current_user <> 'turas_migrator'",
+    "current_setting('server_version_num')::integer / 10000 <> 18",
+    "RAISE EXCEPTION 'rehearsal migration only' USING ERRCODE = '42501'",
+    '$rehearsal$;',
+  ])
+    assert.ok(guard.includes(expected), expected);
+  assert.match(sql, /ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
+  assert.doesNotMatch(sql, /GRANT EXECUTE ON FUNCTION customer_data\.change_assignment\b/);
+  const binding = sql.slice(
+    sql.indexOf('CREATE FUNCTION customer_data.account_bindings'),
+    sql.indexOf('GRANT EXECUTE ON FUNCTION customer_data.account_bindings'),
+  );
+  assert.match(
+    binding,
+    /IF current_database\(\) NOT IN \('turas_a','turas_b','turas_rollback'\) THEN RETURN; END IF;/,
+  );
+});
 
 test('DATA rejects a caller-supplied grant, npm parent, child route and target arguments', () => {
   const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -195,7 +224,7 @@ const exerciseAccess = {
   overlap: { sessions: 2, committed: 1, rejected: 1 },
   future: { sessions: 2, committed: 1, rejected: 1 },
   adjacent: { sessions: 2, committed: 2, rejected: 0 },
-  authorized: { queries: 1, releases: 1 },
+  authorized: { queries: 2, releases: 1 },
   denied: {
     mixed: 1,
     crossWorkspace: 1,
@@ -856,6 +885,8 @@ function accountFixture(patch: Partial<AccountAccess> = {}) {
   let payloads = 0;
   let clock = 150;
   let locked = false;
+  let row: { id: string; name: string; delivery: string; internal: string } = internal;
+  let revokeOnSecondLoad = false;
   const service = accountService({
     async locked(identity, query, work) {
       assert.equal(identity.workspace, workspace);
@@ -866,13 +897,14 @@ function accountFixture(patch: Partial<AccountAccess> = {}) {
           now: () => clock,
           async load(_ids, fields) {
             payloads++;
+            if (revokeOnSecondLoad && payloads === 2) authority.active = false;
             assert.deepEqual(
               fields,
               query.audience === 'internal'
                 ? ['id', 'name', 'delivery', 'internal']
                 : ['id', 'name', 'delivery'],
             );
-            return [internal];
+            return [row];
           },
         });
       } finally {
@@ -899,8 +931,40 @@ function accountFixture(patch: Partial<AccountAccess> = {}) {
     setTime(value: number) {
       clock = value;
     },
+    setRow(value: typeof row) {
+      row = value;
+    },
+    revokeDuringSecondLoad() {
+      revokeOnSecondLoad = true;
+    },
   };
 }
+
+test('delayed account handoff discards content changed after the first load', async () => {
+  for (const changed of [
+    { ...internal, name: 'Changed' },
+    { ...internal, delivery: 'Changed delivery' },
+    { ...internal, internal: 'Changed private note' },
+  ]) {
+    const f = accountFixture({ role: 'User', audience: 'internal' });
+    const result = await f.service.read(
+      f.session,
+      { ...request, audience: 'internal' },
+      async () => {
+        assert.equal(f.payloads(), 1);
+        f.setRow(changed);
+      },
+    );
+    assert.deepEqual(result, unavailable);
+  }
+});
+
+test('delayed account handoff rechecks authority after the final load', async () => {
+  const f = accountFixture();
+  f.revokeDuringSecondLoad();
+  assert.deepEqual(await f.service.read(f.session, request), unavailable);
+  assert.equal(f.payloads(), 2);
+});
 
 test('account projections apply the server role and requested audience, never raw rows', async () => {
   for (const role of ['Admin', 'User', 'Partner'] as const) {
@@ -911,14 +975,30 @@ test('account projections apply the server role and requested audience, never ra
       result,
       role === 'Partner' ? unavailable : { status: 'complete', items: [internal] },
     );
-    assert.equal(f.payloads(), role === 'Partner' ? 0 : 1);
+    assert.equal(f.payloads(), role === 'Partner' ? 0 : 2);
   }
   const f = accountFixture();
   assert.deepEqual(await f.service.read(f.session, request), {
     status: 'complete',
     items: [delivery],
   });
-  assert.equal(f.payloads(), 1);
+  assert.equal(f.payloads(), 2);
+});
+
+test('customer UUID selection accepts canonical case without widening scope', async () => {
+  const f = accountFixture();
+  f.authority.customer = alder.toUpperCase();
+  assert.deepEqual(await f.service.read(f.session, { ...request, ids: [alder.toUpperCase()] }), {
+    status: 'complete',
+    items: [delivery],
+  });
+  assert.equal(f.payloads(), 2);
+  const stored = accountFixture();
+  stored.setRow({ ...internal, id: alder.toUpperCase() });
+  assert.deepEqual(await stored.service.read(stored.session, request), {
+    status: 'complete',
+    items: [delivery],
+  });
 });
 
 test('adapter bindings cannot expand the trusted audience or customer list', async () => {
@@ -980,6 +1060,16 @@ test('explicit mixed groups, absent IDs, forged sessions and destination changes
   assert.equal(f.payloads(), 0);
 });
 
+test('a name request cannot return a different permitted customer', async () => {
+  const f = accountFixture();
+  const { ids: _ids, ...named } = request;
+  assert.deepEqual(await f.service.read(f.session, { ...named, name: 'Birch' }), unavailable);
+  assert.deepEqual(await f.service.read(f.session, { ...named, name: ' alder ' }), {
+    status: 'complete',
+    items: [delivery],
+  });
+});
+
 test('only ambiguity among permitted names can trigger a distinguishing question', async () => {
   const f = accountFixture();
   const service = accountService({
@@ -1035,7 +1125,7 @@ test('authorized delivery sends exactly once while the final authorization lock 
   );
   assert.equal(f.locked(), false);
   assert.deepEqual(events, ['fetched', 'sent']);
-  assert.equal(f.payloads(), 1);
+  assert.equal(f.payloads(), 2);
 });
 
 test('delayed handoff rechecks the original grant and discards a previously authorized buffer', async () => {

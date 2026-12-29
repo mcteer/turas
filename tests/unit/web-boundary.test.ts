@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,10 +10,8 @@ test('empty App Router accepts only reviewed web entry points and type dependenc
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'src/app'), { recursive: true });
   const put = (file: string, text: string) => writeFileSync(join(root, file), text);
-  put(
-    'next.config.ts',
-    `import type { NextConfig } from 'next';const config: NextConfig={};export default config;`,
-  );
+  const config = readFileSync(new URL('../../next.config.ts', import.meta.url), 'utf8');
+  put('next.config.ts', config);
   put(
     'src/app/layout.tsx',
     `import type { ReactNode } from 'react';export default function Layout({children}:{children:ReactNode}){return <body>{children}</body>}`,
@@ -34,6 +32,24 @@ test('empty App Router accepts only reviewed web entry points and type dependenc
     assert.throws(() => verifyWeb(root));
     rmSync(path, { recursive: true });
   }
+  for (const alternate of [
+    'app',
+    'pages',
+    'public',
+    'middleware.ts',
+    'proxy.ts',
+    'instrumentation.ts',
+    'instrumentation-client.ts',
+    'next.config.mjs',
+  ]) {
+    // Each file is a negative fixture: the root guard must reject the name
+    // before its inert export can become a Next entry point.
+    const path = join(root, alternate);
+    if (['app', 'pages', 'public'].includes(alternate)) mkdirSync(path);
+    else writeFileSync(path, 'export default {}');
+    assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+    rmSync(path, { recursive: true });
+  }
   for (const source of [
     `import '../server/helper.ts'`,
     `export * from '../server/data.ts'`,
@@ -47,6 +63,87 @@ test('empty App Router accepts only reviewed web entry points and type dependenc
     assert.throws(() => verifyWeb(root));
   }
   put(page, empty);
+  for (const content of [
+    `export default function Home(){return <meta httpEquiv="refresh" content="0;url=https://example.test"/>}`,
+    `export default function Home(){return <main><a href="https://example.test">leave</a></main>}`,
+    `export default function Home(){return <form action="https://example.test"/>}`,
+    `export default function Home(){return <main>unexpected text</main>}`,
+    `export default function Home(){location.href='https://example.test';return <main/>}`,
+  ]) {
+    put(page, content);
+    assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+  }
+  put(page, empty);
+  put(
+    'next.config.ts',
+    `import type { NextConfig } from 'next';const config:NextConfig={async redirects(){return [{source:'/',destination:'https://example.test',permanent:false}]}};export default config;`,
+  );
+  assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+  put(
+    'next.config.ts',
+    `import type { NextConfig } from 'next';const config:NextConfig={};config.redirects=async()=>[];export default config;`,
+  );
+  assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+  put(
+    'next.config.ts',
+    `import type { NextConfig } from 'next';const config:NextConfig={async headers(){return [{source:'/:path*',headers:[{key:'Refresh',value:'0;url=https://example.test'}]}]}};export default config;`,
+  );
+  assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+  for (const [original, weakened] of [
+    ['poweredByHeader: false', 'poweredByHeader: true'],
+    ['  poweredByHeader: false,\n', ''],
+    ['turbopack: { root: process.cwd() }', "turbopack: { root: '/tmp' }"],
+    ["default-src 'self'", 'default-src *'],
+    ['max-age=63072000', 'max-age=0'],
+    ['Content-Security-Policy', 'Refresh'],
+    ["source: '/:path*'", "source: '/open'"],
+    ["{ key: 'X-Content-Type-Options', value: 'nosniff' },", ''],
+  ]) {
+    assert.ok(config.includes(original));
+    put('next.config.ts', config.replace(original, weakened));
+    assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+  }
+  put(
+    'next.config.ts',
+    config
+      .replace('    return [\n', '    const unused = [\n')
+      .replace('    ];\n  },', '    ];\n    return [];\n  },'),
+  );
+  assert.throws(() => verifyWeb(root), /unexpected entry or runtime dependency/);
+  put('next.config.ts', config);
   put('src/app/route.ts', 'export function GET(){}');
+  assert.throws(() => verifyWeb(root));
+});
+
+test('eve has one root outside Next, with no runtime or type edge into the web graph', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'web-eve-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const path of ['src/app', 'agent/skills/example'])
+    mkdirSync(join(root, path), { recursive: true });
+  for (const file of ['src/app/layout.tsx', 'src/app/page.tsx'])
+    writeFileSync(join(root, file), 'export default {}');
+  writeFileSync(
+    join(root, 'next.config.ts'),
+    readFileSync(new URL('../../next.config.ts', import.meta.url)),
+  );
+  writeFileSync(join(root, 'agent/instructions.md'), 'Synthetic only.');
+  writeFileSync(join(root, 'agent/skills/example/SKILL.md'), 'Synthetic skill.');
+  verifyWeb(root);
+  for (const edge of [
+    "import '../../agent/tools/x'",
+    "import type { X } from '../../agent/tools/x'",
+    "import 'eve'",
+  ]) {
+    writeFileSync(join(root, 'src/app/page.tsx'), edge);
+    assert.throws(() => verifyWeb(root));
+  }
+  writeFileSync(join(root, 'src/app/page.tsx'), 'export default {}');
+  mkdirSync(join(root, 'src/agent'));
+  assert.throws(() => verifyWeb(root));
+  rmSync(join(root, 'src/agent'), { recursive: true });
+  writeFileSync(join(root, 'agent/skills/example/package.json'), '{}');
+  assert.throws(() => verifyWeb(root));
+  rmSync(join(root, 'agent/skills/example/package.json'));
+  writeFileSync(join(root, 'agent/package.json'), '{}');
   assert.throws(() => verifyWeb(root));
 });

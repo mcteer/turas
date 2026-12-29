@@ -1,0 +1,52 @@
+#!/bin/bash
+# Run only from the native WebKit task, never during early checks.
+set -euo pipefail
+exec </dev/null >/dev/null 2>&1
+umask 077
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+[[ $# == 0 ]] || exit 2
+for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD; do
+  [[ -z ${!key+x} ]] || exit 2
+done
+echo '10a85aca1a41d51565007acf4a86a8c7fbc9583ddee2ca7963806e097fce5e11  package-lock.json' | sha256sum -c -
+# Match the browser's default Linux cache without forwarding deployment credentials.
+[[ -z ${PLAYWRIGHT_BROWSERS_PATH+x} ]] || exit 2
+clean=(/usr/bin/env -i PATH="$PATH")
+if [[ -n ${HOME:-} ]]; then clean+=(HOME="$HOME"); fi
+if [[ -n ${XDG_CACHE_HOME:-} ]]; then clean+=(XDG_CACHE_HOME="$XDG_CACHE_HOME"); fi
+if [[ -n ${NODE_EXTRA_CA_CERTS:-} ]]; then clean+=(NODE_EXTRA_CA_CERTS="$NODE_EXTRA_CA_CERTS"); fi
+timeout -k 5 10 "${clean[@]}" .tools/bin/node -e '
+  const assert = require("node:assert/strict");
+  assert.equal(process.versions.node, "24.24.0");
+  assert.equal(require("./node_modules/playwright/package.json").version, "1.66.1");
+  const { browsers } = require("./node_modules/playwright-core/browsers.json");
+  const webkit = browsers.find(b => b.name === "webkit");
+  assert.equal(webkit.browserVersion, "27.2");
+  assert.equal(webkit.revision, "2413");
+  assert.equal(browsers.find(b => b.name === "ffmpeg").revision, "1013");
+'
+# Skip apt only when Playwright confirms that all required packages are installed.
+# Keep raw installer output private. Return only bounded diagnostic categories.
+cli=("${clean[@]}" .tools/bin/node node_modules/playwright/cli.js)
+install_step() {
+  local seconds=$1 failure=$2
+  shift 2
+  local codes
+  timeout -k 5 "$seconds" "${cli[@]}" "$@" 2>&1 | /usr/bin/awk '
+    /[Cc]ertificate|UNABLE_TO_VERIFY/ { code=34 }
+    /[Tt]imed out|[Tt]imeout|Could not connect|Temporary failure resolving/ { code=35 }
+    /Unable to locate package|no installation candidate/ { code=36 }
+    /403 Forbidden|407 Proxy/ { code=37 }
+    END { exit code+0 }' && return 0
+  codes=("${PIPESTATUS[@]}")
+  # Match diagnostics only after a failed installer. A successful install may
+  # mention certificates, timeouts or packages in ordinary progress output.
+  if [[ ${codes[0]} == 0 ]]; then return 0; fi
+  if [[ ${codes[0]} == 124 ]]; then exit $((failure + 10)); fi
+  if (( codes[1] >= 34 && codes[1] <= 37 )); then exit "${codes[1]}"; fi
+  exit "$failure"
+}
+if ! timeout -k 5 20 "${cli[@]}" install-deps --dry-run webkit; then
+  install_step 360 31 install-deps webkit
+fi
+install_step 180 32 install webkit

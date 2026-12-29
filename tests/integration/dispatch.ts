@@ -1,4 +1,5 @@
 import { type Exit, report } from '../../scripts/baseline/command.ts';
+import { assertNpmLauncher } from '../../scripts/baseline/prepare.ts';
 import { authenticate } from './admission.ts';
 import { operations, type ProtectedCase, type Run } from './run.ts';
 
@@ -14,6 +15,7 @@ export async function dispatch(args: string[]): Promise<Exit> {
   if (!Object.hasOwn(operations, name)) return 2;
   let run: Run;
   try {
+    assertNpmLauncher();
     const { assertFrozen } = await import('../../scripts/baseline/storage-manifest.ts');
     run = authenticate(name as ProtectedCase, assertFrozen);
   } catch {

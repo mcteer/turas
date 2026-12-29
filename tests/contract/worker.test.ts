@@ -129,7 +129,13 @@ for (const reason of ['shutdown', 'deadline']) {
     assert.equal(signal.aborted, true);
     // The worker must return even if the job ignores cancellation.
     assert.deepEqual(await attempt, { status: 'incomplete' });
-    pending.resolve();
+    if (reason === 'shutdown') {
+      // A cancellation-aware job can reject after runWorker has returned.
+      pending.reject(new Error('late private failure'));
+    } else {
+      pending.resolve();
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
     assert.deepEqual(await runWorker(handle), { status: 'refused' });
   });
 }

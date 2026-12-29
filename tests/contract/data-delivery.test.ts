@@ -403,6 +403,16 @@ function reviewStream(history: CustomerEventV1[] = [accepted], initial = 2) {
   return { writer, binding, cursor, effects, receipts };
 }
 
+test('the stored outbox rejects a structurally valid tampered lease event', async () => {
+  const { writer, effects, receipts } = reviewStream();
+  const changed = { ...accepted, operationId: id(95) };
+  assert.equal(validEvent(changed), true);
+  assert.equal(validEvent(changed, accepted), false);
+  assert.equal(await deliverLocal(writer, job('posture-refresh', changed)), 'refused');
+  assert.deepEqual(effects, []);
+  assert.deepEqual(receipts, []);
+});
+
 for (const eligible of [0, 1, 2]) {
   test(`review: ${eligible} eligible recipients, one terminal receipt each despite loss and regrant`, async () => {
     const { writer, binding, effects, receipts } = reviewStream();
