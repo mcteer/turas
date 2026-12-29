@@ -246,7 +246,7 @@ def supervise(package, tools, out, review=None, view=None):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         expires = consume(review, proof, out, [*roots, out])
-        rehearse(out, proof, blob, bootstrap, expires, view)
+        rehearse(out, proof, blob, bootstrap, expires, (package, *view) if view else None)
     finally:
         os.close(lock)
 
@@ -600,7 +600,7 @@ def rehearse(out, proof, blob, bootstrap, expires, view=None):
                 targets.append(instance.target)
                 if view and alias != 'rollback':
                     from view import observe
-                    with observe(instance, package, *view):
+                    with observe(instance, *view):
                         instance.run(records)
                 else:
                     instance.run(records)
