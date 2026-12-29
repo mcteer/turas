@@ -210,7 +210,7 @@ For a v1 refusal probe run the corresponding command without redirection; requir
 | ID | Accountable owner | Required proof or remedy |
 | --- | --- | --- |
 | BASE01 | maintainer | Reconcile the approved inventory, authority and preservation record. |
-| BASE02 | application | Repeat clean startup, empty WebKit page, idle worker and safe setting refusal. |
+| BASE02 | application | Repeat clean startup, general-only shell and unavailable customer routes in WebKit, idle worker and safe setting refusal. |
 | BASE03 | design | Resolve source or calibration drift; review all comparisons, layout checks and PDF separately. |
 | BASE04 | operator | Require the offline aggregate, deliberate failure and recovery, denials, distinct real pair, recovery and both cleanups. Keep release-only reviews outstanding separately. |
 | BASE05 | reviewer | Require both prior branches, the independent complete repeat, protected read and denials, separate cleanup and independent review. |

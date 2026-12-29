@@ -1,6 +1,6 @@
 'use client';
 import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ViewAdapter } from '../../src/view/contracts';
 import { Shell as SharedShell } from '../../src/view/shell';
 import type { Navigation } from '../../src/view/sidebar';
@@ -21,9 +21,9 @@ const read: ViewAdapter = async (request, signal) => {
 export function Shell() {
   const path = usePathname();
   const [active, setActive] = useState<Navigation['active']>();
-  const [settings, setSettings] = useState(false);
+  const settings = useRef<HTMLDialogElement>(null);
   const [threads, setThreads] = useState([
-    { id: 'first', title: 'Synthetic account brief', archived: false },
+    { id: 'first', title: 'Rollback basics', archived: false },
   ]);
   const [current, open] = useState<string>();
   return (
@@ -43,16 +43,16 @@ export function Shell() {
           current,
           archive: (id, archived) =>
             setThreads((all) => all.map((t) => (t.id === id ? { ...t, archived } : t))),
-          settings: () => setSettings(true),
+          settings: () => settings.current?.showModal(),
         }}
       />
-      {settings && (
-        <dialog open aria-label="Account">
-          <button type="button" onClick={() => setSettings(false)}>
-            Close
-          </button>
-        </dialog>
-      )}
+      <dialog ref={settings} aria-label="Account">
+        <h2>Account Settings</h2>
+        <p>Synthetic user · User</p>
+        <button type="button" onClick={() => settings.current?.close()}>
+          Close
+        </button>
+      </dialog>
     </>
   );
 }

@@ -31,6 +31,9 @@ function describe(result: ViewResult) {
 
 export function useConversation(adapter?: ViewAdapter) {
   const [messages, show] = useState<{ id: number; question: string; answer: string }[]>([]);
+  // The list holds only session-local routing data. A reopened brief must be read again.
+  const [threads, list] = useState<{ id: string; title: string; archived: boolean }[]>([]);
+  const [selected, select] = useState<string>();
   const [busy, waiting] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const chat = useRef('');
@@ -39,6 +42,8 @@ export function useConversation(adapter?: ViewAdapter) {
     const clear = () => {
       pending.current?.abort();
       pending.current = null;
+      list([]);
+      select(undefined);
       show([]);
       waiting(false);
     };
@@ -53,6 +58,7 @@ export function useConversation(adapter?: ViewAdapter) {
     pending.current = null;
     waiting(false);
     show([]);
+    select(undefined);
     chat.current = '';
     if (adapter && location.hash.startsWith('#chat-'))
       history.replaceState(history.state, '', location.pathname + location.search);
@@ -94,7 +100,25 @@ export function useConversation(adapter?: ViewAdapter) {
         },
         signal,
       );
-      if (!signal.aborted) show([{ id, question, answer: describe(result) }]);
+      if (signal.aborted) return;
+      const key = chat.current;
+      if ('delivery' in result || ('profile' in result && result.profile)) {
+        select(key);
+        list((rows) =>
+          [
+            { id: key, title: 'Workload brief', archived: false },
+            ...rows.filter((row) => row.id !== key),
+          ].slice(0, 20),
+        );
+      } else {
+        select(undefined);
+        list((rows) =>
+          result.status === 'unavailable' ? [] : rows.filter((row) => row.id !== key),
+        );
+      }
+      show([
+        { id, question: result.status === 'unavailable' ? '' : question, answer: describe(result) },
+      ]);
     } catch {
       if (!current.signal.aborted)
         show([{ id, question: '', answer: 'Current evidence is unavailable.' }]);
@@ -105,5 +129,15 @@ export function useConversation(adapter?: ViewAdapter) {
       }
     }
   }
-  return { ask, reset, messages, busy };
+  function reopen(id: string) {
+    if (!threads.some((t) => t.id === id)) return;
+    reset();
+    history.replaceState(history.state, '', '#chat-' + id);
+    void ask('What proof is still missing?');
+  }
+  function archive(id: string, archived: boolean) {
+    list((rows) => rows.map((row) => (row.id === id ? { ...row, archived } : row)));
+    if (id === selected) reset();
+  }
+  return { ask, reset, messages, busy, threads, selected, reopen, archive };
 }

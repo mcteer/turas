@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright-core';
 
-import { converse } from './conversation.spec.ts';
+import { converse, homeConversation } from './conversation.spec.ts';
 import { milestones } from './milestones.spec.ts';
 export async function profiles(
   page: Page,
@@ -11,6 +11,8 @@ export async function profiles(
   step('directory');
   await page.goto('http://127.0.0.1:3000/customer-profiles');
   const search = page.getByRole('searchbox', { name: 'Search Customers' });
+  await page.getByRole('button', { name: 'Watch 0' }).click();
+  await page.getByRole('button', { name: 'Clear Filters' }).click();
   await search.fill('absent');
   await page.getByText('No customers match these filters.').waitFor();
   await page.getByRole('button', { name: 'Clear Filters' }).click();
@@ -63,4 +65,6 @@ export async function profiles(
   await page.goto('http://127.0.0.1:3000/customer-profile-details?selection=unknown');
   await page.getByText('Customer Profiles unavailable.').waitFor();
   assert.doesNotMatch(await page.locator('body').innerText(), /Alder/);
+  step('home');
+  await homeConversation(page);
 }

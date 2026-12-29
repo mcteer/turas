@@ -28,3 +28,48 @@ export async function converse(page: Page, accepted: boolean, step: (id: string)
   assert.doesNotMatch(await log.innerText(), /S2\.|Alder/);
   await ask('What proof is still missing?', /Which customer and workload/);
 }
+
+export async function homeConversation(page: Page) {
+  await page.goto('http://127.0.0.1:3000/');
+  const editor = page.getByRole('textbox', { name: 'Message Turi' });
+  const log = page.getByRole('log');
+  const reset = page.getByRole('button', { name: 'New Chat', exact: true });
+  const ask = async () => {
+    await editor.fill('What about Alder Procurement?');
+    await editor.press('Enter');
+  };
+  await ask();
+  await log.getByText(/2 → 1 days/).waitFor();
+  await reset.click();
+  assert.equal(await log.innerText(), '');
+  await page.getByRole('button', { name: 'Workload brief', exact: true }).click();
+  await log.getByText(/S2.monitor/).waitFor();
+  await reset.click();
+  // Hold a late reply until after reset. It must not restore a subject or an answer.
+  const gate = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<void>();
+  const done = Promise.withResolvers<void>();
+  await page.route(
+    '**/view',
+    async (route) => {
+      const response = await route.fetch();
+      pending.resolve();
+      await gate.promise;
+      try {
+        await route.fulfill({ response });
+      } finally {
+        done.resolve();
+      }
+    },
+    { times: 1 },
+  );
+  await ask();
+  await pending.promise;
+  await reset.click();
+  gate.resolve();
+  await done.promise;
+  await editor.fill('What proof is still missing?');
+  await editor.press('Enter');
+  await log.getByText(/Which customer and workload/).waitFor();
+  assert.doesNotMatch(await log.innerText(), /Alder|S2\./);
+}

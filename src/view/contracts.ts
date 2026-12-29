@@ -21,11 +21,12 @@ export type DeliveryFact = {
   observedAt: string;
   proofNeeded: string;
 };
+export type Tile = { selection: string; group: string; label: string; customer: string };
 export type ViewResult =
   | { status: 'invalid' | 'unavailable' | 'needs_detail' | 'blocked' }
   | {
       status: 'complete' | 'partial';
-      items: readonly { selection: string; label: string }[];
+      items: readonly Tile[];
       cursor?: string;
     }
   | { status: 'complete' | 'partial'; delivery: readonly DeliveryFact[] }

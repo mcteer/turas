@@ -307,7 +307,7 @@ def observe(instance, package, linux, approved):
                 step = docker('exec', browser, 'sh', '-c',
                               'test ! -f /tmp/view-step || head -c 20 /tmp/view-step')
                 known = {'directory', 'tabs', 'milestone', 'second', 'review', 'reload',
-                         'switch', 'chat', 'follow', 'subject', 'return'}
+                         'switch', 'chat', 'follow', 'subject', 'return', 'home'}
                 save(root / 'failure.json', dict(simulated=True, run=run,
                      stage=step if step in known else 'startup'))
                 raise

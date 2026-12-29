@@ -6,6 +6,7 @@ import { directory, type Scope } from '../../src/server/view-directory.ts';
 function subject(label: string): Scope {
   return {
     label,
+    customer: label,
     customerId: randomUUID(),
     scope: { id: randomUUID(), revisionId: randomUUID() },
     track: 'business',
@@ -105,4 +106,21 @@ test('missing assessment withholds maturity and claims even if other data is pre
     profile: null,
   });
   assert.deepEqual(projectProfile(delivery, alder, 'internal', period), { status: 'unavailable' });
+});
+
+test('workload groups are opaque, stable across pages and never join by display name', () => {
+  const other = { ...subject('Alder Operations'), customer: 'Alder', customerId: alder.customerId };
+  const namesake = subject('Alder');
+  const list = directory(1);
+  const input = { ...access, subjects: [alder, other, namesake] };
+  const rows = [];
+  let cursor: string | undefined;
+  do {
+    const page = list.page(input, cursor);
+    assert.ok(page);
+    rows.push(...page.items);
+    cursor = page.cursor;
+  } while (cursor);
+  assert.equal(new Set(rows.map((r) => r.group)).size, 2);
+  assert.ok(!JSON.stringify(rows).includes(alder.customerId));
 });

@@ -1,9 +1,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { type Profile, tabs, type ViewAdapter, type ViewResult } from './contracts';
+import { type Profile, type Tile, tabs, type ViewAdapter, type ViewResult } from './contracts';
 import { Milestones } from './milestones';
 
-type Tile = { selection: string; label: string };
 type Tab = (typeof tabs)[number];
 type Screen = { items: Tile[]; selected?: Tile; result?: ViewResult; tab: Tab };
 const directory = '/customer-profiles';
@@ -50,16 +49,35 @@ async function read(
 
 function Directory({ items }: { items: Tile[] }) {
   const [query, change] = useState('');
-  const visible = items.filter((i) => i.label.toLowerCase().includes(query.trim().toLowerCase()));
+  const [band, filter] = useState('All');
+  const matches = items.filter((i) =>
+    (i.customer + ' ' + i.label).toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const groups = Map.groupBy(matches, (item) => item.group);
+  // Health is not present in the approved fixture. Never derive it from a maturity or delivery result.
+  const visible = band === 'All' ? Array.from(groups.values()) : [];
   useEffect(() => {
     const prior = new URLSearchParams(location.search).get('return');
-    if (prior) document.getElementById(prior)?.focus();
-  }, []);
+    if (prior && items.some((item) => item.selection === prior))
+      document.getElementById(prior)?.focus();
+  }, [items]);
   return (
     <>
       <h1>Customer Profiles</h1>
       <div className="filters">
-        <strong>All · {visible.length}</strong>
+        <fieldset className="bands" aria-label="Customer Health">
+          {['All', 'Healthy', 'Watch', 'At Risk'].map((name) => (
+            <button
+              type="button"
+              key={name}
+              aria-pressed={band === name}
+              onClick={() => filter(name)}
+            >
+              {name}
+              <span>{name === 'All' ? groups.size : 0}</span>
+            </button>
+          ))}
+        </fieldset>
         <input
           type="search"
           autoComplete="off"
@@ -70,17 +88,41 @@ function Directory({ items }: { items: Tile[] }) {
         />
       </div>
       <div className="tiles">
-        {visible.map((item) => (
-          <a key={item.selection} id={item.selection} href={link(item, 'Overview')}>
-            <h2>{item.label}</h2>
-            <span>Review workload →</span>
-          </a>
+        {visible.map((workloads) => (
+          <section key={workloads[0].group}>
+            <div className="tileHeading">
+              <h2>{workloads[0].customer}</h2>
+              <small>Health unknown</small>
+            </div>
+            {workloads.map((item) => (
+              <a
+                key={item.selection}
+                id={item.selection}
+                href={link(item, 'Overview')}
+                onClick={() =>
+                  history.replaceState(
+                    history.state,
+                    '',
+                    directory + '?return=' + encodeURIComponent(item.selection),
+                  )
+                }
+              >
+                {item.label}
+              </a>
+            ))}
+          </section>
         ))}
       </div>
       {!visible.length && (
         <section>
           <p>No customers match these filters.</p>
-          <button type="button" onClick={() => change('')}>
+          <button
+            type="button"
+            onClick={() => {
+              change('');
+              filter('All');
+            }}
+          >
             Clear Filters
           </button>
         </section>
@@ -141,7 +183,7 @@ function Content({ profile: p, tab }: { profile: Profile; tab: Tab }) {
       );
     default:
       return (
-        <>
+        <div className="overview">
           <section>
             <h2>Customer Health</h2>
             <p>Not assessed</p>
@@ -160,9 +202,24 @@ function Content({ profile: p, tab }: { profile: Profile; tab: Tab }) {
                 {m.definition} · {m.baseline} → {m.observed} {m.unit} · {m.population}
               </p>
             ))}
-            <p>Next proof · {p.milestones.find((m) => m.next)?.next ?? 'Unknown'}</p>
           </section>
-        </>
+          <section>
+            <h2>Product Adoption</h2>
+            <p>{p.products.map((item) => item.name).join(', ') || 'No products recorded.'}</p>
+          </section>
+          <section>
+            <h2>Services Engagements</h2>
+            <p>{p.handoffs.map((item) => item.progress).join(', ') || 'No delivery recorded.'}</p>
+          </section>
+          <section>
+            <h2>Customer Sentiment</h2>
+            <p>No sentiment recorded for this workload.</p>
+          </section>
+          <section>
+            <h2>Next Milestone</h2>
+            <p>{p.milestones.find((m) => m.next)?.next ?? 'Unknown'}</p>
+          </section>
+        </div>
       );
   }
 }
@@ -232,7 +289,7 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
           <a href={directory + '?return=' + encodeURIComponent(selected.selection)}>
             Customer Profiles
           </a>
-          <h1>{selected.label}</h1>
+          <h1>{selected.customer}</h1>
           <label>
             Workload{' '}
             <select
@@ -242,11 +299,13 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
                 if (next) location.assign(link(next, tab));
               }}
             >
-              {items.map((item) => (
-                <option key={item.selection} value={item.selection}>
-                  {item.label}
-                </option>
-              ))}
+              {items
+                .filter((item) => item.group === selected.group)
+                .map((item) => (
+                  <option key={item.selection} value={item.selection}>
+                    {item.label}
+                  </option>
+                ))}
             </select>
           </label>
           <nav aria-label="Profile sections">

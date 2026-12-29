@@ -3,6 +3,7 @@ import { validId, validSubjects } from './data-policy.ts';
 
 export type Scope = {
   label: string;
+  customer: string;
   deliveryOnly?: true;
   customerId: string;
   scope: { id: string; revisionId: string };
@@ -49,7 +50,10 @@ export function directory(size = 20) {
       expires > Date.now() &&
       (audience === 'delivery' || audience === 'internal') &&
       subjects.length <= 20 &&
-      subjects.every((s) => s.label.trim() && s.label.length <= 180) &&
+      subjects.every(
+        (s) =>
+          s.label.trim() && s.label.length <= 180 && s.customer.trim() && s.customer.length <= 180,
+      ) &&
       (!subjects.length || validSubjects(subjects.map(subjectOf)));
     if (!valid) {
       generation = '';
@@ -75,9 +79,13 @@ export function directory(size = 20) {
       if (!refresh(access)) return null;
       const start = cursor === undefined ? 0 : entries.findIndex((e) => e.cursor === cursor);
       if (start < 0 || start % size !== 0) return null;
-      const items = entries
-        .slice(start, start + size)
-        .map(({ selection, subject }) => ({ selection, label: subject.label }));
+      const items = entries.slice(start, start + size).map(({ selection, subject }) => ({
+        selection,
+        label: subject.label,
+        customer: subject.customer,
+        group:
+          entries.find((e) => e.subject.customerId === subject.customerId)?.selection ?? selection,
+      }));
       const next = entries[start + size]?.cursor;
       return { status: 'complete' as const, items, ...(next ? { cursor: next } : {}) };
     },

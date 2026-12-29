@@ -111,11 +111,15 @@ if (import.meta.main) {
       await staffing.focus();
       await page.keyboard.press('Enter');
       await group.locator('[aria-current=page]').waitFor();
+      await page.locator('#chatAccount').click();
+      await page.getByRole('dialog', { name: 'Account' }).waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('#chatAccount:focus').waitFor();
       await page.getByRole('button', { name: 'Chat options' }).click();
       await page.getByRole('button', { name: 'Archive', exact: true }).click();
       assert.equal(await page.locator('#historyItems button').count(), 0);
       await page.getByRole('button', { name: 'Archived', exact: true }).click();
-      await page.getByRole('button', { name: 'Synthetic account brief' }).waitFor();
+      await page.getByRole('button', { name: 'Rollback basics' }).waitFor();
       await page.getByLabel('Search Chats').fill('absent');
       assert.equal(await page.locator('#historyItems button').count(), 0);
       await page.setViewportSize({ width: 390, height: 844 });

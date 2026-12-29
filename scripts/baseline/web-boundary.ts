@@ -10,17 +10,17 @@ const homeGraph = {
   'src/app/page.tsx': '5029699fea3e2cf5149d591ebb37cb77960c96d0377fd3e9f3ffffdcc36d3586',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': '0582815d75f0c517e0ab13b7bad11f9135f3091a0495999d9bd825505b43b1c4',
-  'src/view/contracts.ts': '5aa4e7e14963ad51c2595c28944fd8dd4293c86b448e3b08d342d13f94c38bd5',
-  'src/view/shell.tsx': '1880b3138102161df444e51f78f40c302ccb440342912e8e800f7df22890ffb9',
+  'src/view/contracts.ts': '28f42ec257b65de0bdfbd9acd7b956d82bf0a33a32a5428affb8332cb507f93a',
+  'src/view/shell.tsx': 'bedda66afff8b5e13e9d124b23bf7c480ad707caaaf99db5c61225278d0bf8bd',
   'src/view/sidebar.tsx': '65b5bffd10b89348e29ffbb2912cea6a71787c1bbac24758208a64581a044db7',
-  'src/app/profile.css': '263cc0ae9e2e293e81b35aae67a98abc804cffa96434065f1619693c91186614',
+  'src/app/profile.css': '05d727d35538dcac909614cff3b76523404546abd7a7fe08fb9cf95151b589ef',
   'src/app/customer-profiles/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/profile.tsx': '4fcbefd04f9914043cf01eee267182424ee9eb75b829d43e97b095431e570c45',
+  'src/view/profile.tsx': 'f0f821e107ca3dd1ee7a32d2af32d5aa459cdea3bb532f98b5ec3521b1f54d2c',
   'src/view/milestones.tsx': 'cf0727110527220955709410772398654d0d534c4fdcbe1b0894bbd2acc2db57',
-  'src/view/conversation.tsx': '5e01f18ca26fda366195a8d0228e4237da7fef454f5f7b5f61f958795322a119',
+  'src/view/conversation.tsx': 'bcdc6225af67479dadd6accd0f3d4b98651eb54058986ccc7325a971072c8416',
 };
 
 function verifyHome(root: string, fail: () => never) {

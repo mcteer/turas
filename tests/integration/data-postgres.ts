@@ -2469,7 +2469,12 @@ async function exerciseAssessments(
         };
         const fields = { subjects: [subject], period, mode: 'current', audience: 'internal' };
         const project = (row: CustomerResult) =>
-          projectProfile(row, { ...subject, label: 'Control' }, 'internal', period);
+          projectProfile(
+            row,
+            { ...subject, label: 'Control', customer: 'Alder' },
+            'internal',
+            period,
+          );
         const card = project(await profile('readPosture', { ...fields, projection: 'detail' }));
         const answer = project(
           await conversation({
@@ -4006,6 +4011,7 @@ async function heldResponses(
 }
 function viewScopes(actor: Issuer, f: Fixture): Access['subjects'] {
   return [f.engineering, f.procurement].map((pair, index) => ({
+    customer: 'Alder',
     label: index ? 'Alder Procurement' : 'Alder Engineering',
     // Assessment 11 is a group. Only the original Engineering scope proves rollback.
     ...(!index ? { deliveryOnly: true as const } : {}),

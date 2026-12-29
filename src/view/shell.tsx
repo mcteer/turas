@@ -178,7 +178,32 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
             />
           </label>
         </div>
-        {navigation && <Sidebar navigation={navigation} query={query} />}
+        {navigation && (
+          <Sidebar
+            navigation={{
+              ...navigation,
+              threads: [...conversation.threads, ...navigation.threads],
+              current: conversation.selected ?? navigation.current,
+              open(id) {
+                setMenu(false);
+                setDraft('');
+                if (profiles) toggle(true);
+                if (conversation.threads.some((t) => t.id === id)) conversation.reopen(id);
+                else {
+                  conversation.reset();
+                  navigation.open(id);
+                  void conversation.ask('What is a rollback?');
+                }
+              },
+              archive(id, archived) {
+                if (conversation.threads.some((t) => t.id === id))
+                  conversation.archive(id, archived);
+                else navigation.archive(id, archived);
+              },
+            }}
+            query={query}
+          />
+        )}
       </aside>
       {menu && (
         <button
