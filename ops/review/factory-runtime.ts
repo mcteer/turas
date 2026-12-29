@@ -21,6 +21,11 @@ import { initializeRecords, judgeRoutes, openRecords } from './records.ts';
 export class TrialFailure extends Error {
   constructor(
     stage:
+      | 'CI observation'
+      | 'CI recheck'
+      | 'Candidate binding'
+      | 'Prior reservation'
+      | 'Prior result'
       | 'Billing lookup'
       | 'Usage validation'
       | 'Writer output'
