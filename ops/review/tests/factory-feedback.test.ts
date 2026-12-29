@@ -104,10 +104,27 @@ test('the assigned production alias must resolve to this project and GitHub main
     await assert.rejects(read(patch));
 });
 test('production smoke reads just the approved root, refuses redirects, size and content drift', async () => {
-  const { smokeRoot } = await import('../factory-feedback.ts');
+  const { smokeRoot, inspectHome } = await import('../factory-feedback.ts');
   const signal = AbortSignal.timeout(5000);
   let calls = 0;
-  const html = '<html lang="en"><title>Turas</title><main></main></html>';
+  const html = `<html lang="en"><head><title>Turas</title><script src="/unused.js"></script></head><body><main><aside><button>Turas</button><button>New Chat</button></aside><header>New Chat<input name="appearance" value="light"><input name="appearance" value="dark"><input name="appearance" value="system"></header><h1>Turi</h1><textarea aria-label="Message Turi"></textarea><select><option>General</option></select><button disabled aria-label="Send Message"></button></main></body></html>`;
+  const { webkit } = await import('playwright');
+  const browser = await webkit.launch();
+  try {
+    const page = await browser.newPage({ offline: true, serviceWorkers: 'block' });
+    assert.equal(await page.evaluate(inspectHome, html), true);
+    for (const extra of [
+      '<a href="/private"></a>',
+      '<input type="hidden">',
+      '<span>Private</span>',
+    ])
+      assert.equal(
+        await page.evaluate(inspectHome, html.replace('</main>', extra + '</main>')),
+        false,
+      );
+  } finally {
+    await browser.close();
+  }
   async function probe(body: string, status = 200, type = 'text/html', redirected = false) {
     return smokeRoot(
       signal,

@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import { assertEmptyPage } from '../../tests/browser/smoke.spec.ts';
+import { assertHomePage } from '../../tests/browser/smoke.spec.ts';
 import { type Exit, report } from './command.ts';
 import { inspectAsset } from './security.ts';
 
@@ -84,7 +84,7 @@ async function checkServer(shutdown: AbortSignal) {
     await response.body?.cancel();
     if (response.status !== 200) throw Error('server not ready');
     console.log(`Server startup: ${Math.round(performance.now() - started)} ms`);
-    await assertEmptyPage(inspectAsset);
+    await assertHomePage(inspectAsset);
     if (server.exitCode !== null || server.signalCode !== null) throw Error('server exited');
   } finally {
     shutdown.removeEventListener('abort', stop);

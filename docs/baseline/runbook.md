@@ -30,7 +30,7 @@ npm run smoke
 npm run worker
 ```
 
-The tests include malformed/missing [owner settings](settings.md) and invalid job handles. Smoke owns loopback port 3000 and must release it. If occupied, stop and ask the listener owner; never reuse or kill it. Expect an empty `main`, title and language in WebKit, 404 for private routes, and an idle worker with a passing observation. For manual inspection only, use `npm run start` and stop it before smoke. Rehash the exact input list after execution and compare with the review, including the lock. Preserve failures and discard only disposable runner outputs; use a fresh run ID after changes. This local sequence is not hosted, storage, reference or independent handoff acceptance.
+The tests include malformed/missing [owner settings](settings.md) and invalid job handles. Smoke owns loopback port 3000 and must release it. If occupied, stop and ask the listener owner; never reuse or kill it. Expect the general-only Turi shell, private uncached HTML, fresh script and style nonce, theme and composer controls, title and language in WebKit, 404 for private routes, and an idle worker with a passing observation. For manual inspection only, use `npm run start` and stop it before smoke. Rehash the exact input list after execution and compare with the review, including the lock. Preserve failures and discard only disposable runner outputs; use a fresh run ID after changes. This local sequence is not hosted, storage, reference or independent handoff acceptance.
 
 ## Private reference comparison
 

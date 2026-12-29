@@ -192,6 +192,30 @@ export async function smokeRoot(
   }
 }
 
+// Serialized into an offline WebKit page. Never insert the response into the live DOM.
+export function inspectHome(text: string) {
+  const doc = new DOMParser().parseFromString(text, 'text/html');
+  const [main] = doc.querySelectorAll('main');
+  return (
+    doc.documentElement.lang === 'en' &&
+    doc.querySelectorAll('title').length === 1 &&
+    doc.title === 'Turas' &&
+    doc.querySelectorAll('main').length === 1 &&
+    !doc.querySelector(
+      'a, iframe, object, embed, [contenteditable], form[action], [formaction], main [hidden], main input:not([name="appearance"],[aria-label="Search Chats"]:disabled), main script, main style, main template, main img, #chatAccount, #sections, #historyItems',
+    ) &&
+    doc.querySelectorAll('textarea').length === 1 &&
+    [...main.querySelectorAll('input[name="appearance"]')]
+      .map((e) => e.getAttribute('value'))
+      .join(',') === 'light,dark,system' &&
+    main.querySelectorAll('h1').length === 1 &&
+    main.querySelector('h1')?.textContent === 'Turi' &&
+    main.querySelectorAll('textarea[aria-label="Message Turi"]').length === 1 &&
+    main.querySelectorAll('button[aria-label="Send Message"]:disabled').length === 1 &&
+    main.textContent?.replace(/\s/g, '') === 'TurasNewChatNewChatTuriGeneral'
+  );
+}
+
 /** The protected operator supplies the already verified main CI binding, and
  * separate live permission for this read. Parse in an offline, empty browser
  * context. Never navigate the browser to Production or execute response code. */
@@ -217,20 +241,7 @@ export async function productionReport(
         const page = await browser.newPage({ offline: true, serviceWorkers: 'block' });
         await page.route('**/*', (route) => route.abort());
         if (authorized() !== true) return null;
-        return await smokeRoot(signal, (html) =>
-          page.evaluate((text) => {
-            const doc = new DOMParser().parseFromString(text, 'text/html');
-            const [main] = doc.querySelectorAll('main');
-            return (
-              doc.documentElement.lang === 'en' &&
-              doc.querySelectorAll('title').length === 1 &&
-              doc.title === 'Turas' &&
-              doc.querySelectorAll('main').length === 1 &&
-              main.childElementCount === 0 &&
-              !main.textContent?.trim()
-            );
-          }, html),
-        );
+        return await smokeRoot(signal, (html) => page.evaluate(inspectHome, html));
       } finally {
         signal.removeEventListener('abort', abort);
         await browser.close();

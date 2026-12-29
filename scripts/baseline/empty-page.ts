@@ -29,7 +29,7 @@ export function registerSmokeSelector() {
 /** Only Next's clipped, empty announcement region may be visible outside main. */
 export async function assertNoUnexpectedContent(page: Page) {
   const unexpected = page
-    .locator('body *:visible:not(main)')
+    .locator('body *:visible:not(main, main *)')
     .locator('turasUnexpected=div#__next-route-announcer__[role="alert"]:empty');
   assert.equal(await unexpected.count(), 0);
 }
