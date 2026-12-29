@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
+import type { Publication } from './factory-status.ts';
 import { type Candidate, candidateId, judgeRoutes } from './records.ts';
-import { attemptId, nativeMergeStatus, strictReleaseChecks } from './release.ts';
 
 type Entry = { path: string; mode: string; bytes: string };
 export type CopyGrant = {
@@ -45,22 +45,13 @@ export function admitCopy(base: Entry[], head: Entry[], grant: CopyGrant) {
   return edited;
 }
 
-type Pin = { subject: string; attempt: string };
+type Pin = { subject: string; publication: Publication };
 export type PilotFacts = {
   candidate: Candidate;
-  run: Parameters<typeof attemptId>[0];
+  publication: Publication | null;
   base: string;
   head: string;
   policy: string;
-  protection: unknown;
-  prOnly: boolean;
-  bypass: boolean;
-  autoMerge: boolean;
-  nativeStatus: Parameters<typeof nativeMergeStatus>[0]['nativeStatus'];
-  preview: { head: string; target: string; webKit: string; projection: string } | null;
-  checks: string;
-  deepsec: string;
-  prompt: string;
   isolated: boolean;
   authorized: boolean;
   grantExpires: number;
@@ -89,25 +80,16 @@ export function pilotReady(pin: Pin, f: PilotFacts, now: number): boolean {
       c.head === f.head &&
       c.policy === f.policy &&
       candidateId(c) === pin.subject &&
-      attemptId(f.run) === pin.attempt &&
-      strictReleaseChecks(f.protection) &&
-      f.prOnly === true &&
-      f.bypass === false &&
-      f.autoMerge === false &&
-      nativeMergeStatus({ attempt: pin.attempt, nativeStatus: f.nativeStatus }, c, f.run) &&
-      isDeepStrictEqual(f.preview, {
-        head: c.head,
-        target: 'preview',
-        webKit: 'passed',
-        projection: c.projection,
-      }) &&
-      f.checks === 'passed' &&
-      f.deepsec === 'passed' &&
-      f.prompt === 'unchanged' &&
+      pin.publication.head === c.head &&
+      Number.isSafeInteger(pin.publication.statusId) &&
+      pin.publication.statusId > 0 &&
+      typeof pin.publication.invocationId === 'string' &&
+      /^[A-Za-z0-9_-]{1,160}$/.test(pin.publication.invocationId) &&
+      isDeepStrictEqual(pin.publication, f.publication) &&
       f.isolated === true &&
       f.retention === 'zero' &&
       !!j &&
-      j.attempt === pin.attempt &&
+      isDeepStrictEqual(j.publication, pin.publication) &&
       j.subject === pin.subject &&
       [j.model, f.writer].every((m) => typeof m === 'string' && /^[a-z0-9./_-]{1,128}$/.test(m)) &&
       judgeRoutes.some((route) => route.model === j.model) &&

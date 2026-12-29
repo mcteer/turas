@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { admitCopy, type PilotFacts, pilotReady } from '../factory.ts';
 import { candidateId } from '../records.ts';
-import { attemptId } from '../release.ts';
 
 const path = 'scripts/baseline/deployment-copy.ts';
 const original = "export const explanations = {\n  pending: 'Waiting.',\n} as const;\n";
@@ -38,34 +37,14 @@ const candidate = {
   policy: '6'.repeat(64),
   generation: 1,
 };
-const run = { teamId: 'team_example', invocationId: 'test', attempt: 2 };
-const pin = { subject: candidateId(candidate), attempt: attemptId(run) };
+const publication = { head: candidate.head, statusId: 42, invocationId: 'test' };
+const pin = { subject: candidateId(candidate), publication };
 const facts: PilotFacts = {
   candidate,
-  run,
+  publication,
   base: candidate.base,
   head: candidate.head,
   policy: candidate.policy,
-  protection: { strict: true, checks: [{ context: 'Vercel CI', app_id: 8329 }] },
-  prOnly: true,
-  bypass: false,
-  autoMerge: false,
-  nativeStatus: {
-    context: 'Vercel CI',
-    appId: 8329,
-    head: candidate.head,
-    invocationId: 'test',
-    state: 'success',
-  },
-  preview: {
-    head: candidate.head,
-    webKit: 'passed',
-    target: 'preview',
-    projection: candidate.projection,
-  },
-  checks: 'passed',
-  deepsec: 'passed',
-  prompt: 'unchanged',
   isolated: true,
   authorized: true,
   grantExpires: 200,
@@ -81,14 +60,12 @@ test('latest run, independent assessment and current base are all required', () 
   for (const change of [
     { head: candidate.base },
     { base: candidate.head },
-    { run: { ...run, attempt: 3 } },
+    { publication: { ...publication, statusId: 43 } },
     { policy: '0'.repeat(64) },
-    { nativeStatus: null },
+    { publication: null },
+    { publication: { ...publication, invocationId: 'other' } },
     { authorized: false },
-    { bypass: true },
-    { prompt: 'unknown' },
-    { deepsec: 'failed' },
-    { preview: null },
+    { judge: { ...facts.judge, publication: { ...publication, statusId: 43 } } },
     { judge: null },
     { judge: { ...facts.judge, model: 'generator' } },
     { judge: { ...facts.judge, security: 'unknown' } },
@@ -181,6 +158,26 @@ test('isolated rehearsal captures before cleanup, holds on cleanup loss and reje
     current: () => true,
     claim: () => null,
     open: async () => sandbox,
+    github: async (path: string) => {
+      const repo = { full_name: candidate.repository };
+      if (path === 'pulls/17')
+        return {
+          number: 17,
+          state: 'open',
+          base: { repo, sha: candidate.base, ref: 'main' },
+          head: { repo, sha: candidate.head },
+        };
+      return [
+        {
+          context: 'Vercel CI',
+          state: 'success',
+          id: 42,
+          creator: { login: 'vercel[bot]', type: 'Bot', id: 35613825 },
+          target_url: 'https://vercel.com/turas-6e414af3/~/ci/test',
+          url: `https://api.github.com/repos/mcteer/turas/statuses/${candidate.head}`,
+        },
+      ];
+    },
     assess: async () => {
       events.push('judge');
       return facts;
@@ -188,6 +185,7 @@ test('isolated rehearsal captures before cleanup, holds on cleanup loss and reje
   };
   assert.equal(await rehearse(c, grant, host), 'simulated');
   assert.deepEqual(events, ['run', 'capture', 'close', 'judge']);
+  assert.equal(await rehearse(c, grant, { ...host, github: async () => null }), 'hold');
   assert.equal(await rehearse(c, grant, { ...host, claim: () => c }), 'resume');
   assert.equal(
     await rehearse(c, grant, {

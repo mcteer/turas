@@ -156,7 +156,10 @@ function installer(t: TestContext) {
     case "$*" in
       *' .tools/bin/node -e '*) [[ ! -e bad-tool ]] ;;
       *' .tools/bin/node node_modules/playwright/cli.js install-deps --dry-run webkit') [[ -e ready ]] ;;
-      *' .tools/bin/node node_modules/playwright/cli.js install-deps webkit') [[ ! -e missing ]] ;;
+      *' .tools/bin/node node_modules/playwright/cli.js install-deps webkit')
+        if [[ -e timeout ]]; then return 124; fi
+        if [[ -e transient && ! -e retried ]]; then touch retried; echo 'Could not connect'; return 1; fi
+        [[ ! -e missing ]] ;;
       *' .tools/bin/node node_modules/playwright/cli.js install webkit') echo 'certificate cache updated' >&2; [[ ! -e failed ]] ;;
       *) return 99 ;;
     esac
@@ -211,6 +214,18 @@ test('missing system dependencies stop before browser download', (t) => {
   writeFileSync(f.file('missing'), '');
   assert.equal(f.run(), 31);
   assert.doesNotMatch(f.calls(), /install webkit/);
+});
+test('system dependency recovery is bounded and cannot mask a timeout', (t) => {
+  const ok = installer(t);
+  writeFileSync(ok.file('transient'), '');
+  assert.equal(ok.run(), 0);
+  assert.equal(ok.calls().match(/install-deps webkit/g)?.length, 2);
+  assert.match(ok.calls(), /install webkit/);
+  const stuck = installer(t);
+  writeFileSync(stuck.file('timeout'), '');
+  assert.equal(stuck.run(), 41);
+  assert.equal(stuck.calls().match(/install-deps webkit/g)?.length, 2);
+  assert.doesNotMatch(stuck.calls(), /install webkit/);
 });
 test('WebKit installation failures do not pass', (t) => {
   const f = installer(t);

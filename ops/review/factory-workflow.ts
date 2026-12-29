@@ -7,6 +7,7 @@ import {
   type PilotFacts,
   pilotReady,
 } from './factory.ts';
+import { observeCi } from './factory-status.ts';
 import { runRepair } from './main.ts';
 import type { DispatchLimits, openRecords } from './records.ts';
 import type { RepairAuthority } from './repairs.ts';
@@ -221,7 +222,8 @@ type Rehearsal = {
     capture(signal: AbortSignal): Promise<{ pin: Pin; base: Tree; head: Tree }>;
     close(signal: AbortSignal): Promise<boolean>;
   }>;
-  assess(pin: Pin, signal: AbortSignal): Promise<PilotFacts>;
+  github(path: string, signal: AbortSignal): Promise<unknown>;
+  assess(pin: Pin, signal: AbortSignal): Promise<Omit<PilotFacts, 'publication'>>;
 };
 /** Fixture orchestration only. No release or provider credentials. */
 export async function rehearse(input: Cycle, grant: CopyGrant, host: Rehearsal) {
@@ -242,12 +244,21 @@ export async function rehearse(input: Cycle, grant: CopyGrant, host: Rehearsal) 
       if (signal.aborted || !active()) return 'hold';
       const result = await box.capture(signal);
       if (!admitCopy(result.base, result.head, approved)) return 'hold';
-      pin = Object.freeze({ ...result.pin });
+      pin = Object.freeze({
+        ...result.pin,
+        publication: Object.freeze({ ...result.pin.publication }),
+      });
     } finally {
       retired = await box.close(AbortSignal.timeout(5000));
     }
     if (retired !== true || signal.aborted || !active()) return 'hold';
-    const facts = await host.assess(pin, signal);
+    const assessment = await host.assess(pin, signal);
+    if (signal.aborted || !active() || cycle.policy !== assessment.policy) return 'hold';
+    const publication = await observeCi(assessment.candidate, (path) => {
+      if (signal.aborted || !active()) throw Error('Unavailable');
+      return host.github(path, signal);
+    });
+    const facts = { ...assessment, publication };
     if (
       !signal.aborted &&
       active() &&
