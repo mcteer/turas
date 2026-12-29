@@ -164,3 +164,26 @@ export async function pixels(
   );
   return { ...result, image: save(Buffer.from(result.image, 'base64')) };
 }
+
+/** Validate each run's provenance separately. Only the host label may differ
+ * between runs. The original records remain intact for independent review. */
+export function verifyReplay(
+  approved: Comparison[],
+  actual: Comparison[],
+  reviewedHost: string,
+  currentHost: string,
+) {
+  function outputs(records: Comparison[], host: string) {
+    assert.ok(typeof host === 'string' && host.trim() && records.length);
+    return records.map(({ original, corrected, ...rest }) => {
+      assert.equal(original.platform, host);
+      assert.equal(corrected.platform, host);
+      return {
+        ...rest,
+        original: { ...original, platform: undefined },
+        corrected: { ...corrected, platform: undefined },
+      };
+    });
+  }
+  assert.deepEqual(outputs(actual, currentHost), outputs(approved, reviewedHost));
+}

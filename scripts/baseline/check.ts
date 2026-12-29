@@ -133,7 +133,7 @@ const minimum = {
   'tests/contract/inventory.test.ts': 1,
   'tests/contract/postgres.test.ts': 13,
   'tests/contract/recovery.test.ts': 14,
-  'tests/contract/references.test.ts': 8,
+  'tests/contract/references.test.ts': 9,
   'tests/contract/scope.test.ts': 11,
   'tests/contract/storage-proof.test.ts': 3,
   'tests/contract/verify.test.ts': 11,
