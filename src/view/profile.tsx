@@ -170,6 +170,7 @@ function Content({ profile: p, tab }: { profile: Profile; tab: Tab }) {
 export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: boolean }) {
   const [screen, set] = useState<Screen | null>();
 
+  const [currentTab, changeTab] = useState<Tab>();
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!adapter) return;
@@ -187,7 +188,8 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
     window.addEventListener('pageshow', resume);
     read(adapter, signal, detail).then(
       (value) => {
-        if (!controller.signal.aborted) set(signal.aborted ? null : value);
+        if (!controller.signal.aborted)
+          set(signal.aborted || (currentTab && value?.tab !== currentTab) ? null : value);
       },
       () => {
         if (!controller.signal.aborted) set(null);
@@ -198,7 +200,7 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
       window.removeEventListener('pagehide', clear);
       window.removeEventListener('pageshow', resume);
     };
-  }, [adapter, detail]);
+  }, [adapter, detail, currentTab]);
   if (!adapter || screen === null)
     return (
       <section className="profiles">
@@ -231,13 +233,32 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
             Customer Profiles
           </a>
           <h1>{selected.label}</h1>
+          <label>
+            Workload{' '}
+            <select
+              value={selected.selection}
+              onChange={(event) => {
+                const next = items.find((item) => item.selection === event.currentTarget.value);
+                if (next) location.assign(link(next, tab));
+              }}
+            >
+              {items.map((item) => (
+                <option key={item.selection} value={item.selection}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
           <nav aria-label="Profile sections">
             {tabs.map((name) => (
               <button
                 type="button"
                 aria-current={tab === name ? 'page' : undefined}
                 onClick={() => {
-                  location.replace(link(selected, name));
+                  if (name === tab) return;
+                  history.replaceState(history.state, '', link(selected, name) + location.hash);
+                  set(undefined);
+                  changeTab(name);
                 }}
                 key={name}
               >

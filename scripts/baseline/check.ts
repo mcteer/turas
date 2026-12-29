@@ -141,6 +141,7 @@ const minimum = {
   'tests/contract/view-posture.test.ts': 4,
   'tests/contract/view-host.test.ts': 1,
   'tests/contract/worker.test.ts': 7,
+  'tests/unit/view-turn.test.ts': 3,
   'tests/unit/ci-browser.test.ts': 6,
   'tests/unit/ci-deepsec.test.ts': 26,
   'tests/unit/ci-prompt.test.ts': 6,

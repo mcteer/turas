@@ -2,6 +2,7 @@
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import type { ViewAdapter } from './contracts';
+import { useConversation } from './conversation';
 import { Profiles } from './profile';
 import { type Navigation, Sidebar } from './sidebar';
 
@@ -83,32 +84,28 @@ function Appearance() {
   );
 }
 
-function general(text: string) {
-  if (/^what is (a )?rollback\??$/i.test(text))
-    return 'A rollback restores a previous working version after a change causes a problem.';
-  return 'General technical help is available here. Try asking “What is a rollback?”';
-}
-
 export function Shell({ navigation, adapter }: { navigation?: Navigation; adapter?: ViewAdapter }) {
   const path = usePathname();
   const profiles = path === '/customer-profiles' || path === '/customer-profile-details';
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState(false);
   const [draft, setDraft] = useState('');
-  const [messages, setMessages] = useState<{ id: number; question: string; answer: string }[]>([]);
-  const sequence = useRef(0);
+  const conversation = useConversation(adapter);
+  const { messages, busy } = conversation;
+  const [popup, toggle] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const closer = useRef<HTMLButtonElement>(null);
   const log = useRef<HTMLDivElement>(null);
   function reset() {
+    conversation.reset();
     if (profiles) {
       location.assign('/');
       return;
     }
     setDraft('');
     setQuery('');
-    setMessages([]);
+
     setMenu(false);
     requestAnimationFrame(() => editor.current?.focus());
   }
@@ -119,9 +116,8 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
   const overflow = Array.from(draft.trim()).length > 2000;
   function send() {
     const question = draft.trim();
-    if (!question || overflow) return;
-    const id = ++sequence.current;
-    setMessages((items) => [...items.slice(-19), { id, question, answer: general(question) }]);
+    if (!question || overflow || busy) return;
+    void conversation.ask(question);
     setDraft('');
     editor.current?.focus();
     requestAnimationFrame(() => log.current?.scrollTo(0, log.current.scrollHeight));
@@ -207,18 +203,35 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
         <span>{profiles ? 'Customer Profiles' : 'New Chat'}</span>
         <Appearance />
       </header>
-      {profiles ? (
+      {profiles && (
         <div className="profileViewport" inert={menu}>
           <Profiles detail={path === '/customer-profile-details'} adapter={adapter} />
         </div>
-      ) : (
+      )}
+      {profiles && (
+        <button
+          type="button"
+          className="bubble"
+          aria-label={popup ? 'Close Turi' : 'Open Turi'}
+          aria-expanded={popup}
+          inert={menu}
+          onClick={() => {
+            toggle(!popup);
+            if (!popup) requestAnimationFrame(() => editor.current?.focus());
+          }}
+        >
+          ✦
+        </button>
+      )}
+      {(!profiles || popup) && (
         <section
           inert={menu}
           id="turi"
           aria-label="Turi Chat"
-          className={messages.length ? 'chatting' : ''}
+          className={`${messages.length ? 'chatting' : ''} ${profiles ? 'floating' : ''}`}
         >
           <div ref={log} role="log" aria-label="Conversation">
+            {busy && <p>Checking current evidence…</p>}
             {messages.map(({ id, question, answer }) => (
               <article key={id}>
                 <p>{question}</p>
@@ -278,7 +291,7 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
                 </label>
                 <button
                   type="submit"
-                  disabled={!draft.trim() || overflow}
+                  disabled={!draft.trim() || overflow || busy}
                   aria-label="Send Message"
                 >
                   <Icon name="send" />

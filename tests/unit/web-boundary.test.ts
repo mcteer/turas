@@ -167,6 +167,7 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     'src/app/customer-profile-details/page.tsx',
     'src/view/profile.tsx',
     'src/view/milestones.tsx',
+    'src/view/conversation.tsx',
   ]) {
     writeFileSync(join(root, name), readFileSync(new URL(`../../${name}`, import.meta.url)));
   }

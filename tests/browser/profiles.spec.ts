@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright-core';
 
+import { converse } from './conversation.spec.ts';
 import { milestones } from './milestones.spec.ts';
 export async function profiles(page: Page, accepted: boolean) {
   await page.goto('http://127.0.0.1:3000/customer-profiles');
@@ -24,6 +25,10 @@ export async function profiles(page: Page, accepted: boolean) {
   await page.reload();
   await page.getByRole('heading', { name: 'Workload Maturity' }).waitFor();
   await milestones(page, accepted);
+  await page.getByLabel('Workload', { exact: true }).selectOption({ label: 'Alder Engineering' });
+  await page.getByText(/recovery-closed/).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /S2.monitor/);
+  await converse(page, accepted);
   await page.getByRole('link', { name: 'Customer Profiles', exact: true }).click();
   await tile.waitFor();
   await page.goto('http://127.0.0.1:3000/customer-profile-details?selection=unknown');

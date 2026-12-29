@@ -159,7 +159,7 @@ def prepare(package, approved, expires, app, browser):
     import subprocess
     bundle = subprocess.check_output(['tar', '--no-xattrs', '-cf', '-', 'node_modules/playwright-core',
                                       'tests/browser/view-run.ts', 'tests/browser/profiles.spec.ts',
-                                      'tests/browser/milestones.spec.ts'], cwd=package, timeout=30)
+                                      'tests/browser/milestones.spec.ts','tests/browser/conversation.spec.ts'], cwd=package, timeout=30)
     require(fingerprint(package) == approved and time.monotonic() < expires)
     docker('exec', '-i', browser, 'tar', '-C', '/tmp', '-xf', '-', data=bundle)
 

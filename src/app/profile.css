@@ -121,3 +121,30 @@
 .tiles a:hover {
   background: var(--hover);
 }
+.bubble {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 5;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  color: var(--inverse);
+  background: var(--fg);
+  border-radius: 50%;
+  font-size: 26px;
+  box-shadow: 0 6px 24px #0002;
+}
+#turi.floating {
+  position: fixed;
+  right: 16px;
+  bottom: 90px;
+  z-index: 4;
+  padding: 16px;
+  width: min(420px, calc(100vw - 32px));
+  height: min(550px, calc(100dvh - 106px));
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 22px;
+  box-shadow: 0 8px 36px #0003;
+}

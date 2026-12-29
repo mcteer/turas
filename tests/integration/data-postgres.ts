@@ -2842,6 +2842,7 @@ export function customerCallers(
         handle,
         { workspace, principal, actor, policy, access, expires, audience, subjects: scopes },
         profile,
+        store('conversation'),
         async (q, send) => {
           // List only prebound scopes, under the same lock as final customer release.
           executed.add(q);

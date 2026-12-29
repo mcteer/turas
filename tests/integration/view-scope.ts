@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
 import { requireCondition as ensure } from './run.ts';
 import { period, type viewStore } from './view-store.ts';
@@ -25,6 +27,17 @@ export async function inspectViews(
     });
     ensure(result.status === 'complete');
     const engineering = label === 'Alder Engineering';
+    const chat = randomUUID();
+    const ask = (text: string) =>
+      call({ version: 1, action: 'turn', turn: randomUUID(), text, chat });
+    const answer = await ask(
+      engineering
+        ? 'What about Alder Engineering?'
+        : 'What changed for Alder Procurement, who runs it and what proof is missing?',
+    );
+    ensure(isDeepStrictEqual(answer, result));
+    ensure(isDeepStrictEqual(await ask('What proof is still missing?'), result));
+    ensure((await ask('Compare Alder with Birch')).status === 'unavailable');
     if (delivery || engineering) {
       ensure(
         'delivery' in result &&

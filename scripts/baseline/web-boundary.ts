@@ -11,15 +11,16 @@ const homeGraph = {
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': '0582815d75f0c517e0ab13b7bad11f9135f3091a0495999d9bd825505b43b1c4',
   'src/view/contracts.ts': '5aa4e7e14963ad51c2595c28944fd8dd4293c86b448e3b08d342d13f94c38bd5',
-  'src/view/shell.tsx': 'b01aa8dfd0f56b1f66c32752d41ca5e6a9a7e6337a201b60f4c6a82a70320211',
+  'src/view/shell.tsx': '1880b3138102161df444e51f78f40c302ccb440342912e8e800f7df22890ffb9',
   'src/view/sidebar.tsx': '65b5bffd10b89348e29ffbb2912cea6a71787c1bbac24758208a64581a044db7',
-  'src/app/profile.css': '602205db7d9c64bff23f57bffc7f238772864bd7944e35a26b846d953120d42a',
+  'src/app/profile.css': '263cc0ae9e2e293e81b35aae67a98abc804cffa96434065f1619693c91186614',
   'src/app/customer-profiles/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/profile.tsx': '766d60e1f4db1847f701106d1c53c4a7408de38200e00f8e109d67d36e098f0a',
+  'src/view/profile.tsx': '4fcbefd04f9914043cf01eee267182424ee9eb75b829d43e97b095431e570c45',
   'src/view/milestones.tsx': 'cf0727110527220955709410772398654d0d534c4fdcbe1b0894bbd2acc2db57',
+  'src/view/conversation.tsx': '5e01f18ca26fda366195a8d0228e4237da7fef454f5f7b5f61f958795322a119',
 };
 
 function verifyHome(root: string, fail: () => never) {

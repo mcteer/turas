@@ -6,6 +6,7 @@ import {
 import { validateRequest } from '../../src/server/data-policy.ts';
 import { type Access, directory, subjectOf } from '../../src/server/view-directory.ts';
 import { projectProfile } from '../../src/server/view-profile.ts';
+import { scriptedTurns } from '../../src/server/view-turn.ts';
 import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
 
 export const period = { from: '2026-01-01T00:00:00Z', to: '2026-04-01T00:00:00Z' } as const;
@@ -17,11 +18,17 @@ export function viewStore(
   handle: object,
   identity: Access,
   profile: CustomerStore,
+  conversation: CustomerStore,
   lockDirectory: (q: CustomerRequest, send: () => void) => Promise<void>,
 ) {
   const access = structuredClone(identity);
   const list = directory();
   const card = customerService(profile);
+  const chat = customerService(conversation);
+  const dispatch = scriptedTurns((label) => {
+    const candidates = list.page(access)?.items.filter((item) => item.label === label);
+    return candidates?.length === 1 ? candidates[0].selection : undefined;
+  });
   return async (request: ViewRequest, send: Release, signal: AbortSignal) => {
     let sent = false;
     function release(result: ViewResult) {
@@ -46,25 +53,28 @@ export function viewStore(
           release(list.page(access, request.cursor) ?? { status: 'unavailable' }),
         );
     }
-    if (request.action === 'profile') {
-      const scope = list.resolve(access, request.selection);
-      if (scope) {
-        const audience = scope.deliveryOnly ? 'delivery' : access.audience;
-        await card.readPosture(
-          handle,
-          {
-            version: 1,
-            action: 'readPosture',
-            mode: 'current',
-            period: request.period,
-            subjects: [subjectOf(scope)],
-            audience,
-            projection: 'detail',
-          },
-          (result) => release(projectProfile(result, scope, audience, request.period)),
-        );
-      }
+    async function posture(selection: string, sendResult: Release) {
+      const scope = list.resolve(access, selection);
+      if (!scope) return sendResult({ status: 'unavailable' });
+      const audience = scope.deliveryOnly ? 'delivery' : access.audience;
+      const isChat = request.action === 'turn';
+      const range = request.action === 'profile' ? request.period : period;
+      await (isChat ? chat : card).readPosture(
+        handle,
+        {
+          version: 1,
+          action: 'readPosture',
+          mode: 'current',
+          period: range,
+          subjects: [subjectOf(scope)],
+          audience,
+          projection: isChat ? 'brief' : 'detail',
+        },
+        (result) => sendResult(projectProfile(result, scope, audience, range)),
+      );
     }
+    if (request.action === 'profile') await posture(request.selection, release);
+    if (request.action === 'turn') await dispatch(request, posture, release, signal);
     if (!sent) release({ status: 'unavailable' });
   };
 }
