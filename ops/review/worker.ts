@@ -21,8 +21,8 @@ export type WorkerJob =
   | { kind: 'calibrate'; route: unknown; cases: unknown; seed: number };
 type Exchange = (request: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
 const limit = 2 * 1024 * 1024;
-const runtimeDigest = '7007fec40d96286ba120013b38fdd5f64198a8686dd0c296936c72cbac0c7406';
-const installedDigest = '222be61e84d2c7b6d698e3eb47a8f1a824b3064f79119fc3c75a43650a586194';
+const runtimeDigest = 'f726dfd7afb7d85374fe43edd84e567dd9f1c864d6532b317601412191625ed6';
+const installedDigest = '312748eae9d29ac3400b8198e32c29d9db9117e9d0b107c26e95ef7616462765';
 const lockDigest = '8be2f41b9521923e7504a285aa3ddb2c93e4772ee22842163666543a590f29aa';
 const denied = () => Error('Evaluation worker unavailable');
 function check(ok: unknown): asserts ok {

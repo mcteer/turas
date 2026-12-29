@@ -18,6 +18,7 @@ const core = {
   'factory-feedback': 5,
   'factory-recovery': 4,
   'factory-status': 4,
+  'factory-trial': 6,
   factory: 5,
   gateway: 12,
   inventory: 30,
