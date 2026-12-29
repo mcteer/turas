@@ -62,7 +62,7 @@ if (import.meta.main) {
       reviewedLock,
     );
     for (const [file] of files) {
-      if (file.startsWith('src/app/') || file === 'next.config.ts')
+      if (file.startsWith('src/app/') || file.startsWith('src/view/') || file === 'next.config.ts')
         inspectAsset(readFileSync(file));
     }
     remedy = 'maintainer: verify synthetic destination and role denials';

@@ -524,7 +524,7 @@ function coverageFixture() {
     ...regressionFloors,
     'tests/contract/commands.test.ts': 1,
     'tests/contract/denials.test.ts': 12,
-    'tests/contract/gate.test.ts': 39,
+    'tests/contract/gate.test.ts': 40,
     'tests/contract/handoff-storage.test.ts': 7,
     'tests/contract/handoff.test.ts': 7,
     'tests/contract/inventory.test.ts': 1,
@@ -534,6 +534,8 @@ function coverageFixture() {
     'tests/contract/scope.test.ts': 11,
     'tests/contract/storage-proof.test.ts': 3,
     'tests/contract/verify.test.ts': 11,
+    'tests/contract/view.test.ts': 4,
+    'tests/contract/view-host.test.ts': 1,
     'tests/contract/worker.test.ts': 7,
     'tests/unit/ci-browser.test.ts': 6,
     'tests/unit/ci-deepsec.test.ts': 26,
@@ -545,7 +547,7 @@ function coverageFixture() {
     'tests/unit/evidence.test.ts': 4,
     'tests/unit/settings.test.ts': 2,
     'tests/unit/sources.test.ts': 1,
-    'tests/unit/web-boundary.test.ts': 2,
+    'tests/unit/web-boundary.test.ts': 3,
   });
   const tests = passed.reduce((sum, [, count]) => sum + count, 0);
   const counts = { tests, passed: tests, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
@@ -571,7 +573,7 @@ for (const [file, floor] of Object.entries(regressionFloors)) {
 test('the pinned Node summary must be complete, unique and consistent', async () => {
   const { testSummary } = await import('../../scripts/baseline/check.ts');
   const { counts, passed } = coverageFixture();
-  assert.equal(passed.length, 30);
+  assert.equal(passed.length, 32);
   const summary = JSON.stringify({ counts, passed, deliberate: false });
   assert.deepEqual(testSummary(summary), {
     tests: counts.tests,
@@ -954,4 +956,20 @@ test('shared eve Markdown cannot be reclassified as ordinary source', async () =
   const { reviews } = await import('../../scripts/baseline/reviews.ts');
   const exempt = review([], [['agent/shared/context.md', hash('instruction'), 'source']], false);
   assert.equal(reviews(exempt, trust(exempt), now), 2);
+});
+
+test('stylesheet admission is exact for both CI and the package', async () => {
+  const { buildInput, publicInput } = await import('../../scripts/baseline/prepare.ts');
+  for (const admits of [buildInput, publicInput]) {
+    for (const path of ['src/app/shell.css', 'src/app/profile.css'])
+      assert.equal(admits(path), true);
+    for (const path of [
+      'src/app/other.css',
+      'src/app/Shell.css',
+      'src/app/shell.css.map',
+      'src/view/profile.css',
+      'src/app/../app/shell.css',
+    ])
+      assert.equal(admits(path), false);
+  }
 });
