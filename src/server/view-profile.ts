@@ -105,7 +105,8 @@ function internal(row: Internal, subject: Scope, period: Profile['period']): Pro
       text: text(d.text),
       historicalRule: d.original_rule ? text(d.original_rule) : null,
     })),
-    products: row.products.map(({ data: d }) => ({
+    products: row.products.map(({ id, data: d }) => ({
+      revision: id,
       name: text(d.reported_name),
       kind: text(d.kind),
       version: d.reported_version ? text(d.reported_version) : null,

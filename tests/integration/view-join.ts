@@ -1,0 +1,82 @@
+import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { DataRun } from './data-run.ts';
+import { requireCondition as ensure } from './run.ts';
+import { withViewHost } from './view-host.ts';
+import type { viewStore } from './view-store.ts';
+
+// The supervisor places this one-run marker in the database container only.
+// An ordinary DATA invocation never listens for browser requests.
+export async function joinBrowser(
+  run: DataRun,
+  read: ReturnType<typeof viewStore>,
+  phase: 'before' | 'after',
+) {
+  const intent = '/private/view-run';
+  if (!existsSync(intent)) return;
+  const bound = (path: string) => {
+    const stat = lstatSync(path);
+    ensure(
+      stat.isFile() &&
+        stat.nlink === 1 &&
+        stat.uid === 0 &&
+        (stat.mode & 0o777) === 0o444 &&
+        stat.size === 36 &&
+        readFileSync(path, 'utf8') === run.run,
+    );
+  };
+  bound(intent);
+  run.check();
+  await withViewHost(
+    read,
+    async () => {
+      const deadline = Date.now() + 20000;
+      writeFileSync('/private/journal/view-' + phase, run.run, { flag: 'wx', mode: 0o400 });
+      const ack = '/private/view-' + phase;
+      while (!existsSync(ack)) {
+        ensure(Date.now() < deadline);
+        await delay(50);
+      }
+      bound(ack);
+      run.check();
+    },
+    (req, res) => {
+      // Only anonymous fixed-origin presentation GETs. No request headers or cookies forwarded.
+      const path = req.url ?? '';
+      if (
+        !/^\/(?:customer-profiles|customer-profile-details|_next\/static\/[\w./%-]+)?(?:\?[^#]*)?$/.test(
+          path,
+        )
+      ) {
+        res.writeHead(404).end();
+        return;
+      }
+      const get = request(
+        { host: '127.0.0.1', port: 3001, method: 'GET', path, timeout: 5000 },
+        (reply) => {
+          if (reply.statusCode !== 200) {
+            reply.resume();
+            res.writeHead(502).end();
+            return;
+          }
+          for (const name of [
+            'content-type',
+            'content-security-policy',
+            'x-content-type-options',
+            'referrer-policy',
+          ]) {
+            const value = reply.headers[name];
+            if (value) res.setHeader(name, value);
+          }
+          reply.pipe(res);
+        },
+      );
+      get.on('error', () => res.destroy());
+      get.on('timeout', () => get.destroy());
+      res.on('close', () => get.destroy());
+      get.end();
+    },
+    3000,
+  );
+}

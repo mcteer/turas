@@ -95,6 +95,7 @@ import { type CrashJob, interrupt } from './data-worker.ts';
 import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
+import { joinBrowser } from './view-join.ts';
 import { inspectViews } from './view-scope.ts';
 import { viewStore } from './view-store.ts';
 
@@ -3974,12 +3975,11 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   const denied = await stage(123, () => deniedReviews(run, fx, main));
   const actor = main.actor;
   const before = await stage(128, () => comparePosture(run, actor, f));
-  const inspect = (accepted: boolean) =>
-    inspectViews(
-      customerCallers(run, actor, undefined, f).views(viewScopes(actor, f), 'internal'),
-      false,
-      accepted,
-    );
+  const read = customerCallers(run, actor, undefined, f).views(viewScopes(actor, f), 'internal');
+  async function inspect(accepted: boolean) {
+    await inspectViews(read, false, accepted);
+    await joinBrowser(run, read, accepted ? 'after' : 'before');
+  }
   await stage(142, () => inspect(false));
   const snapshot = reviewItems(before[0])[0].assessment;
   const primary = await stage(127, () => primaryReview(run, fx, main));

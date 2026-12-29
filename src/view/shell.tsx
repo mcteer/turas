@@ -1,5 +1,8 @@
 'use client';
+import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import type { ViewAdapter } from './contracts';
+import { Profiles } from './profile';
 import { type Navigation, Sidebar } from './sidebar';
 
 const icons = {
@@ -86,7 +89,9 @@ function general(text: string) {
   return 'General technical help is available here. Try asking “What is a rollback?”';
 }
 
-export function Shell({ navigation }: { navigation?: Navigation }) {
+export function Shell({ navigation, adapter }: { navigation?: Navigation; adapter?: ViewAdapter }) {
+  const path = usePathname();
+  const profiles = path === '/customer-profiles' || path === '/customer-profile-details';
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState(false);
   const [draft, setDraft] = useState('');
@@ -97,6 +102,10 @@ export function Shell({ navigation }: { navigation?: Navigation }) {
   const closer = useRef<HTMLButtonElement>(null);
   const log = useRef<HTMLDivElement>(null);
   function reset() {
+    if (profiles) {
+      location.assign('/');
+      return;
+    }
     setDraft('');
     setQuery('');
     setMessages([]);
@@ -195,80 +204,90 @@ export function Shell({ navigation }: { navigation?: Navigation }) {
         >
           <Icon name="menu" />
         </button>
-        <span>New Chat</span>
+        <span>{profiles ? 'Customer Profiles' : 'New Chat'}</span>
         <Appearance />
       </header>
-      <section
-        inert={menu}
-        id="turi"
-        aria-label="Turi Chat"
-        className={messages.length ? 'chatting' : ''}
-      >
-        <div ref={log} role="log" aria-label="Conversation">
-          {messages.map(({ id, question, answer }) => (
-            <article key={id}>
-              <p>{question}</p>
-              <strong>Turi</strong>
-              <p>{answer}</p>
-            </article>
-          ))}
+      {profiles ? (
+        <div className="profileViewport" inert={menu}>
+          <Profiles detail={path === '/customer-profile-details'} adapter={adapter} />
         </div>
-        <div className="stack">
-          {!messages.length && (
-            <h1>
-              <svg
-                aria-hidden="true"
-                width="40"
-                height="40"
-                viewBox="0 0 44 44"
-                fill="currentColor"
-              >
-                <path d="M19 4C21 16 24 19 36 21C24 23 21 27 19 39C17 27 14 23 2 21C14 19 17 16 19 4Z" />
-                <path d="M34 1Q35 8 42 9Q35 10 34 17Q33 10 26 9Q33 8 34 1Z" opacity=".65" />
-              </svg>
-              Turi
-            </h1>
-          )}
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              send();
-            }}
-          >
-            <textarea
-              ref={editor}
-              rows={1}
-              aria-invalid={overflow}
-              value={draft}
-              aria-label="Message Turi"
-              placeholder="Message Turi…"
-              autoComplete="off"
-              onChange={(event) => setDraft(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  send();
-                }
+      ) : (
+        <section
+          inert={menu}
+          id="turi"
+          aria-label="Turi Chat"
+          className={messages.length ? 'chatting' : ''}
+        >
+          <div ref={log} role="log" aria-label="Conversation">
+            {messages.map(({ id, question, answer }) => (
+              <article key={id}>
+                <p>{question}</p>
+                <strong>Turi</strong>
+                <p>{answer}</p>
+              </article>
+            ))}
+          </div>
+          <div className="stack">
+            {!messages.length && (
+              <h1>
+                <svg
+                  aria-hidden="true"
+                  width="40"
+                  height="40"
+                  viewBox="0 0 44 44"
+                  fill="currentColor"
+                >
+                  <path d="M19 4C21 16 24 19 36 21C24 23 21 27 19 39C17 27 14 23 2 21C14 19 17 16 19 4Z" />
+                  <path d="M34 1Q35 8 42 9Q35 10 34 17Q33 10 26 9Q33 8 34 1Z" opacity=".65" />
+                </svg>
+                Turi
+              </h1>
+            )}
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                send();
               }}
-            />
-            {overflow && <p role="alert">Use 2,000 characters or fewer.</p>}
-            <div className="compose">
-              <button aria-label="Add Context" type="button" disabled>
-                <Icon name="plus" />
-              </button>
-              <label>
-                <select aria-label="Choose Chat Context" disabled>
-                  <option>General</option>
-                </select>
-                <Icon name="down" />
-              </label>
-              <button type="submit" disabled={!draft.trim() || overflow} aria-label="Send Message">
-                <Icon name="send" />
-              </button>
-            </div>
-          </form>
-        </div>
-      </section>
+            >
+              <textarea
+                ref={editor}
+                rows={1}
+                aria-invalid={overflow}
+                value={draft}
+                aria-label="Message Turi"
+                placeholder="Message Turi…"
+                autoComplete="off"
+                onChange={(event) => setDraft(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    send();
+                  }
+                }}
+              />
+              {overflow && <p role="alert">Use 2,000 characters or fewer.</p>}
+              <div className="compose">
+                <button aria-label="Add Context" type="button" disabled>
+                  <Icon name="plus" />
+                </button>
+                <label>
+                  <select aria-label="Choose Chat Context" disabled>
+                    <option>General</option>
+                  </select>
+                  <Icon name="down" />
+                </label>
+                <button
+                  type="submit"
+                  disabled={!draft.trim() || overflow}
+                  aria-label="Send Message"
+                >
+                  <Icon name="send" />
+                </button>
+              </div>
+            </form>
+          </div>
+        </section>
+      )}
     </main>
   );
 }

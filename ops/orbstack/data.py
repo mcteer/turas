@@ -230,7 +230,7 @@ def consume(path, proof, out, forbidden):
     return expires
 
 
-def supervise(package, tools, out, review=None):
+def supervise(package, tools, out, review=None, view=None):
     roots = [HERE.parents[1], package, tools]
     require(all(p.is_absolute() and p.resolve() == p for p in [package, tools, out])
             and not any(out.is_relative_to(p) for p in roots), 'external canonical paths required')
@@ -246,7 +246,7 @@ def supervise(package, tools, out, review=None):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         expires = consume(review, proof, out, [*roots, out])
-        rehearse(out, proof, blob, bootstrap, expires)
+        rehearse(out, proof, blob, bootstrap, expires, view)
     finally:
         os.close(lock)
 
@@ -588,7 +588,7 @@ class Instance:
         record(self.out / (self.alias + '.retired.json'), dict(evidence, retired=True))
 
 
-def rehearse(out, proof, blob, bootstrap, expires):
+def rehearse(out, proof, blob, bootstrap, expires, view=None):
     candidate = dict(run=str(uuid.uuid4()), input=proof['input'], storage=proof['storage'], sql=proof['sql'])
     targets, records = [], []
     expected = dict(candidate, targets=targets)
@@ -598,7 +598,12 @@ def rehearse(out, proof, blob, bootstrap, expires):
             try:
                 instance.provision(blob, bootstrap, targets)
                 targets.append(instance.target)
-                instance.run(records)
+                if view and alias != 'rollback':
+                    from view import observe
+                    with observe(instance, package, *view):
+                        instance.run(records)
+                else:
+                    instance.run(records)
                 if alias == 'b':
                     instance.oracle(expected, records)
             finally:

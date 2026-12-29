@@ -15,6 +15,7 @@ export async function withViewHost<T>(
   read: Read,
   exercise: (origin: string) => Promise<T>,
   page?: RequestListener,
+  port: 0 | 3000 = 0,
 ) {
   const host = '127.0.0.1';
   let authority = '';
@@ -73,7 +74,7 @@ export async function withViewHost<T>(
       clearTimeout(timeout);
     }
   });
-  server.listen(0, host);
+  server.listen(port, host);
   await once(server, 'listening');
   authority = `${host}:${(server.address() as AddressInfo).port}`;
   try {

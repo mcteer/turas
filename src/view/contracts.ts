@@ -61,5 +61,5 @@ export type Profile = {
   }[];
   handoffs: { progress: string; test: string; accepted: string; independent: boolean }[];
   timeline: { date: string; text: string; historicalRule: string | null }[];
-  products: { name: string; kind: string; version: string | null }[];
+  products: { revision: string; name: string; kind: string; version: string | null }[];
 };
