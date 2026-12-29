@@ -4,37 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ViewAdapter } from './contracts';
 import { useConversation } from './conversation';
 import { Profiles } from './profile';
-import { type Navigation, Sidebar } from './sidebar';
-
-const icons = {
-  plus: 'M12 5v14M5 12h14',
-  search: 'M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2 6 6 6',
-  light:
-    'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
-  dark: 'M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z',
-  system: 'M3 4h18v13H3zM12 17v4m-4 0h8',
-  send: 'M12 20V4m-7 7 7-7 7 7',
-  menu: 'M3 6h18M3 12h18M3 18h18',
-  close: 'M5 5l14 14M5 19 19 5',
-  down: 'm6 9 6 6 6-6',
-};
-function Icon({ name }: { name: keyof typeof icons }) {
-  return (
-    <svg
-      aria-hidden="true"
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d={icons[name]} />
-    </svg>
-  );
-}
+import { Icon, type Navigation, Sidebar } from './sidebar';
 
 const modes = ['light', 'dark', 'system'] as const;
 type Mode = (typeof modes)[number];
@@ -225,7 +195,17 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
         >
           <Icon name="menu" />
         </button>
-        <span>{profiles ? 'Customer Profiles' : 'New Chat'}</span>
+        <span>
+          {profiles && navigation ? (
+            <>
+              Delivery / <strong>Customer Profiles</strong>
+            </>
+          ) : profiles ? (
+            'Customer Profiles'
+          ) : (
+            'New Chat'
+          )}
+        </span>
         <Appearance />
       </header>
       {profiles && (

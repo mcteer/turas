@@ -252,7 +252,7 @@ fieldset.bands {
   min-width: 0;
 }
 .customerSearch input {
-  width: clamp(190px, 22cqw, 260px);
+  width: min(25cqw, 260px);
 }
 .customerSearch select {
   width: 150px;
@@ -300,4 +300,19 @@ fieldset.bands {
   .customerSearch select {
     width: 122px;
   }
+}
+.customerSearch svg {
+  pointer-events: none;
+  color: var(--muted);
+  width: 16px;
+  margin-right: -26px;
+  transform: translateX(11px);
+  z-index: 1;
+}
+.filters .customerSearch input,
+.filters .customerSearch select {
+  padding-left: 35px;
+}
+.tiles section {
+  min-height: 135px;
 }

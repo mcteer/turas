@@ -9,16 +9,16 @@ const homeGraph = {
   'src/proxy.ts': '4f177c796053f4d023f2d798cac9adc6ca70f38ea57ac3aaff469f2514b0942e',
   'src/app/page.tsx': '5029699fea3e2cf5149d591ebb37cb77960c96d0377fd3e9f3ffffdcc36d3586',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
-  'src/app/shell.css': '0582815d75f0c517e0ab13b7bad11f9135f3091a0495999d9bd825505b43b1c4',
+  'src/app/shell.css': 'c4e50edc9053a1de2eaba62cd7696beecd2a6fff8f83816b1c20cf9b50ae5208',
   'src/view/contracts.ts': '06596d3bd0233c644b26b5c667978bf2d723576eba0f5aedfcb879e17b84427d',
-  'src/view/shell.tsx': 'bedda66afff8b5e13e9d124b23bf7c480ad707caaaf99db5c61225278d0bf8bd',
-  'src/view/sidebar.tsx': '65b5bffd10b89348e29ffbb2912cea6a71787c1bbac24758208a64581a044db7',
-  'src/app/profile.css': 'c3c4444bac850a6dd8e37853b8303554068a8ecf50e9e3144ea51c6b5a37654c',
+  'src/view/shell.tsx': '804cc7ec1e608a94edd1b7cdea5c2dbf222903cdfae89efb1fe8ab3162b11c58',
+  'src/view/sidebar.tsx': '203ccb923fecc86ca350bd5c34533d9090c0e9fce6c15e6225a1fdf49184c7c2',
+  'src/app/profile.css': 'a19893700b0cd50bfd4533dd3d2e969339e8979cdac5c3dbc8256f6d949871c2',
   'src/app/customer-profiles/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/profile.tsx': '05f4abbc81533dc8b777a99fefb604a35f44d2b0e2d9b589f48c7f19bdf235da',
+  'src/view/profile.tsx': 'e3e63478b63df1b779a144adb52074bb19f54020fe680ba8be4163dfea79c8a7',
   'src/view/milestones.tsx': '0a63a1488cca62c872d91abbacf865b488f18e2e0934161217725917b34f5660',
   'src/view/conversation.tsx': 'bcdc6225af67479dadd6accd0f3d4b98651eb54058986ccc7325a971072c8416',
 };
