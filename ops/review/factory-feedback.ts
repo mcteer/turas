@@ -196,6 +196,8 @@ export async function smokeRoot(
 export function inspectHome(text: string) {
   const doc = new DOMParser().parseFromString(text, 'text/html');
   const [main] = doc.querySelectorAll('main');
+  const body = doc.body.cloneNode(true) as HTMLElement;
+  for (const element of body.querySelectorAll('script,style')) element.remove();
   return (
     doc.documentElement.lang === 'en' &&
     doc.querySelectorAll('title').length === 1 &&
@@ -212,6 +214,7 @@ export function inspectHome(text: string) {
     main.querySelector('h1')?.textContent === 'Turi' &&
     main.querySelectorAll('textarea[aria-label="Message Turi"]').length === 1 &&
     main.querySelectorAll('button[aria-label="Send Message"]:disabled').length === 1 &&
+    body.textContent === main.textContent &&
     main.textContent?.replace(/\s/g, '') === 'TurasNewChatNewChatTuriGeneral'
   );
 }

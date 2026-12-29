@@ -210,6 +210,8 @@ test('page scripts cannot hide unexpected visible elements from the smoke check'
   const result = await f.run();
   assert.equal(result?.state, 'failed');
   assert.equal(result?.cleanup, true);
+  f.pin('/', html.replace('</body>', 'private</body>'));
+  assert.equal((await f.run())?.state, 'failed');
   for (const extra of [
     '<input type="hidden" value="private">',
     '<span hidden>Customer</span>',

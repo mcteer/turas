@@ -111,17 +111,20 @@ export async function assertHomePage(
       response.headers()['strict-transport-security'],
       'max-age=63072000; includeSubDomains',
     );
-    const policy = response.headers()['content-security-policy'];
-    assert.match(
-      policy,
-      /^default-src 'self'; script-src 'self' 'nonce-([A-Za-z0-9+/]{48})'; style-src 'self' 'nonce-\1'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'$/,
-    );
-    assert.match(response.headers()['cache-control'], /no-store/);
+    function nonce(headers: Record<string, string>) {
+      const match =
+        /^default-src 'self'; script-src 'self' 'nonce-([A-Za-z0-9+/]{48})'; style-src 'self' 'nonce-\1'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'$/.exec(
+          headers['content-security-policy'],
+        );
+      assert.ok(match, 'unexpected shell CSP');
+      assert.match(headers['cache-control'], /(?:^|,)\s*no-store\s*(?:,|$)/i);
+      return match[1];
+    }
+    const firstNonce = nonce(response.headers());
     const second = await context.request.get(origin + '/', { maxRedirects: 0, timeout: 10000 });
     assert.equal(second.status(), 200);
     inspectAsset(await second.body());
-    assert.match(second.headers()['content-security-policy'], /nonce-[A-Za-z0-9+/]{48}/);
-    assert.notEqual(second.headers()['content-security-policy'], policy);
+    assert.notEqual(nonce(second.headers()), firstNonce);
     assert.equal(response.headers()['referrer-policy'], 'strict-origin-when-cross-origin');
     assert.equal(
       response.headers()['permissions-policy'],

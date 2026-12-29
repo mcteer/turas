@@ -101,11 +101,11 @@ export function Shell({ navigation }: { navigation?: Navigation }) {
     setQuery('');
     setMessages([]);
     setMenu(false);
-    editor.current?.focus();
+    requestAnimationFrame(() => editor.current?.focus());
   }
   function dismiss() {
     setMenu(false);
-    opener.current?.focus();
+    requestAnimationFrame(() => opener.current?.focus());
   }
   const overflow = Array.from(draft.trim()).length > 2000;
   function send() {
@@ -123,11 +123,19 @@ export function Shell({ navigation }: { navigation?: Navigation }) {
     function key(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         setMenu(false);
-        opener.current?.focus();
+        requestAnimationFrame(() => opener.current?.focus());
       }
     }
+    const desktop = matchMedia('(min-width: 841px)');
+    const resize = () => {
+      if (desktop.matches) setMenu(false);
+    };
+    desktop.addEventListener('change', resize);
     document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
+    return () => {
+      desktop.removeEventListener('change', resize);
+      document.removeEventListener('keydown', key);
+    };
   }, [menu]);
   return (
     <main className="shell" data-drawer={menu ? 'open' : 'closed'}>
@@ -176,7 +184,7 @@ export function Shell({ navigation }: { navigation?: Navigation }) {
           onClick={dismiss}
         />
       )}
-      <header>
+      <header inert={menu}>
         <button
           type="button"
           aria-label="Open Menu"
@@ -190,7 +198,12 @@ export function Shell({ navigation }: { navigation?: Navigation }) {
         <span>New Chat</span>
         <Appearance />
       </header>
-      <section id="turi" aria-label="Turi Chat" className={messages.length ? 'chatting' : ''}>
+      <section
+        inert={menu}
+        id="turi"
+        aria-label="Turi Chat"
+        className={messages.length ? 'chatting' : ''}
+      >
         <div ref={log} role="log" aria-label="Conversation">
           {messages.map(({ id, question, answer }) => (
             <article key={id}>

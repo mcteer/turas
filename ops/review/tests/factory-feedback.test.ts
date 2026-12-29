@@ -113,6 +113,10 @@ test('production smoke reads just the approved root, refuses redirects, size and
   try {
     const page = await browser.newPage({ offline: true, serviceWorkers: 'block' });
     assert.equal(await page.evaluate(inspectHome, html), true);
+    assert.equal(
+      await page.evaluate(inspectHome, html.replace('</body>', 'private</body>')),
+      false,
+    );
     for (const extra of [
       '<a href="/private"></a>',
       '<input type="hidden">',

@@ -19,6 +19,7 @@ test('security excludes private, synthetic secret and test artifacts without pri
     `${framework}:src/server/operation.ts`,
     'node_modules/next/src/server/data-command.ts',
     'private-marker',
+    'Synthetic account brief',
     'TURAS_TEST_SECRET_MARKER',
     'design-references/visual-mocks/home.html',
     'tests/integration/dispatch.ts',
