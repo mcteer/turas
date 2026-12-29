@@ -18,6 +18,12 @@ class IndependentPreflight(unittest.TestCase):
                      'scripts/baseline/deepsec-info.md'):
             self.assertTrue(source(name), name)
 
+    def test_only_reviewed_app_styles_are_exported(self):
+        for name in ('src/app/shell.css', 'src/app/profile.css'):
+            self.assertTrue(source(name), name)
+        for name in ('src/app/global.css', 'src/view/shell.css', 'tests/profile.css'):
+            self.assertFalse(source(name), name)
+
     def test_handoff_clean_check_rejects_missing_or_skipped_stage(self):
         with TemporaryDirectory() as root:
             path = Path(root) / 'check.txt'
