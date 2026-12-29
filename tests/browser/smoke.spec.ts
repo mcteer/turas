@@ -154,6 +154,12 @@ export async function assertHomePage(
         maxRedirects: 0,
       });
     assert.equal((await submit({ action: 'logout' }, 'https://example.invalid')).status(), 403);
+    const unexpectedDestination = await context.request.post(origin + '/session?extra=1', {
+      form: { action: 'logout' },
+      headers: { origin },
+      maxRedirects: 0,
+    });
+    assert.equal(unexpectedDestination.status(), 400);
     const invalid = await submit({ username: 'unknown', password: 'incorrect' });
     assert.equal(invalid.status(), 303);
     assert.equal(new URL(invalid.headers().location, origin).href, origin + '/login?error=1');

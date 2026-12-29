@@ -17,14 +17,18 @@ function finish(location: string, local: boolean, ticket?: string) {
   return response;
 }
 
-// Bound expensive derivations even when a server receives a burst. This
-// process-local guard is independent of any upstream per-address rules.
+// Vercel Firewall enforces 10 POST /session requests per IP per 60 seconds
+// before dispatch to any function. Verify the live project rule at release
+// (docs/baseline/runbook.md). These counters only bound work on this instance.
 const attempts: number[] = [];
 let active = 0;
 
 // Only the native same-origin form is accepted. Bound the body before parsing.
 export async function POST(request: Request) {
   const reject = (status: number) => new Response(null, { status, headers: noStore });
+  // Keep the accepted form destination aligned with the exact edge rule.
+  const url = new URL(request.url);
+  if (url.pathname !== '/session' || url.search) return reject(400);
   const host = request.headers.get('host');
   const local = !process.env.VERCEL && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host ?? '');
   if (!host || request.headers.get('origin') !== (local ? 'http://' : 'https://') + host)

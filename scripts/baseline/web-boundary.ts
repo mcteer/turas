@@ -7,7 +7,7 @@ import ts from 'typescript';
 // complete web graph. Keep the inert BASE02 graph for rollback qualification.
 const homeGraph = {
   'src/app/login/page.tsx': '205c90451c07c7f6aeccdd6de9c624cc73a11a7280086dd15ec40136b63eb27d',
-  'src/app/session/route.ts': '75aa16b68e1f157fc106c47ea74d46e6fd8de2f3e0eca6e29987f58e1cddb3c1',
+  'src/app/session/route.ts': 'bd2e066877be15a0340ccae5ef905e88e14141f0773d45deebf72b5939ee9446',
   'src/view/password.tsx': '7df6036d1bda7a44958b0b57a190164097abb312a0d6c0ba2a137554ee3a4503',
   'src/view/appearance.tsx': 'a5a7eddbda66d3ccb9cbc31e6ede50979733bb14225d46fb2414f5d7106b9c1d',
   'src/access.ts': '37d2177931064dec8494d97746e9eb1fac9748f9899073ecfbba668efc08952e',
