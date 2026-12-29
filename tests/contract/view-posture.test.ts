@@ -109,10 +109,15 @@ test('missing assessment withholds maturity and claims even if other data is pre
 });
 
 test('workload groups are opaque, stable across pages and never join by display name', () => {
-  const other = { ...subject('Alder Operations'), customer: 'Alder', customerId: alder.customerId };
+  const first = { ...alder, customerId: 'abcdefff-1111-4222-8333-111111111111' };
+  const other = {
+    ...subject('Alder Operations'),
+    customer: 'Alder',
+    customerId: first.customerId.toUpperCase(),
+  };
   const namesake = subject('Alder');
   const list = directory(1);
-  const input = { ...access, subjects: [alder, other, namesake] };
+  const input = { ...access, subjects: [first, other, namesake] };
   const rows = [];
   let cursor: string | undefined;
   do {
@@ -122,7 +127,7 @@ test('workload groups are opaque, stable across pages and never join by display 
     cursor = page.cursor;
   } while (cursor);
   assert.equal(new Set(rows.map((r) => r.group)).size, 2);
-  assert.ok(!JSON.stringify(rows).includes(alder.customerId));
+  assert.ok(!JSON.stringify(rows).toLowerCase().includes(first.customerId));
 });
 
 test('health boundaries use only reported scores, independently of verified stages', async () => {

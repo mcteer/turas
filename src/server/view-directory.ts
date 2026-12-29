@@ -29,7 +29,7 @@ export function subjectOf({ customerId, scope, track }: Scope) {
 export function directory(size = 20) {
   if (!Number.isInteger(size) || size < 1 || size > 20) throw RangeError('directory page size');
   let generation = '';
-  let entries: { selection: string; cursor: string; subject: Scope }[] = [];
+  let entries: { group: string; selection: string; cursor: string; subject: Scope }[] = [];
   function refresh(access: Access) {
     const {
       workspace,
@@ -65,11 +65,19 @@ export function directory(size = 20) {
     );
     const next = JSON.stringify([workspace, principal, actor, policy, revision, audience, ordered]);
     if (next !== generation) {
-      entries = ordered.map((subject) => ({
-        selection: randomUUID(),
-        cursor: randomUUID(),
-        subject: structuredClone(subject),
-      }));
+      // Match the case-insensitive UUID identity used by validSubjects and PostgreSQL.
+      const groups = new Map<string, string>();
+      entries = ordered.map((subject) => {
+        const key = subject.customerId.toLowerCase();
+        const group = groups.get(key) ?? randomUUID();
+        groups.set(key, group);
+        return {
+          group,
+          selection: randomUUID(),
+          cursor: randomUUID(),
+          subject: structuredClone(subject),
+        };
+      });
       generation = next;
     }
     return true;
@@ -79,12 +87,11 @@ export function directory(size = 20) {
       if (!refresh(access)) return null;
       const start = cursor === undefined ? 0 : entries.findIndex((e) => e.cursor === cursor);
       if (start < 0 || start % size !== 0) return null;
-      const items = entries.slice(start, start + size).map(({ selection, subject }) => ({
+      const items = entries.slice(start, start + size).map(({ selection, subject, group }) => ({
         selection,
         label: subject.label,
         customer: subject.customer,
-        group:
-          entries.find((e) => e.subject.customerId === subject.customerId)?.selection ?? selection,
+        group,
       }));
       const next = entries[start + size]?.cursor;
       return { status: 'complete' as const, items, ...(next ? { cursor: next } : {}) };
