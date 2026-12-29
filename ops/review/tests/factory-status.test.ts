@@ -72,7 +72,7 @@ test('hold on withdrawal, inaccessible GitHub or a moving PR', async () => {
   assert.equal(await observeCi({ ...pin, head: 'main' }, read([status])), null);
 });
 
-import { productionCi } from '../factory-status.ts';
+import { productionCi, workflowCi } from '../factory-status.ts';
 
 test('only a Production workload can request a scoped app token and read one repository', async () => {
   const env = {
@@ -107,6 +107,43 @@ test('only a Production workload can request a scoped app token and read one rep
   assert.equal(await productionCi(pin, { ...env, VERCEL_ENV: 'preview' }, signal, send), null);
   assert.equal(calls.length, 0);
   assert.equal((await productionCi(pin, env, signal, send))?.statusId, 42);
+  assert.equal(calls.length, 5);
+  calls.length = 0;
+  let reads = 0;
+  const identity = () => {
+    reads++;
+    return 'synthetic-request';
+  };
+  assert.equal(await workflowCi(pin, 'preview', env.connector, signal, identity, send), null);
+  assert.equal(reads, 0);
+  assert.equal(
+    await workflowCi(
+      pin,
+      'production',
+      env.connector,
+      signal,
+      () => {
+        throw Error('Missing context');
+      },
+      send,
+    ),
+    null,
+  );
+  assert.equal(calls.length, 0);
+  const observed = await workflowCi(
+    pin,
+    'production',
+    env.connector,
+    signal,
+    identity,
+    async (url, init) => {
+      if (url.includes('/connect/'))
+        assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-request');
+      return send(url, init);
+    },
+  );
+  assert.equal(reads, 1);
+  assert.equal(observed?.statusId, 42);
   assert.equal(calls.length, 5);
   assert.equal(
     await productionCi(pin, env, signal, async (url, init) =>

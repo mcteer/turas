@@ -1,7 +1,8 @@
+import { getVercelOidcTokenSync } from '@vercel/oidc';
 import { getWorkflowMetadata } from 'workflow';
 import { getHookByToken, getRun, start } from 'workflow/api';
 import { judge, TrialFailure, write } from '../factory-runtime.ts';
-import { productionCi } from '../factory-status.ts';
+import { workflowCi } from '../factory-status.ts';
 import { digest, keyFor, operation, type Request } from '../factory-trial.ts';
 
 // The deployment packager binds these constants from the reviewed checkout.
@@ -42,10 +43,14 @@ export async function submit(input: unknown) {
 
 async function previous<T>(deployment: string, cycle: number, action: string) {
   const key = digest([deployment, digest(['turas-004', cycle, action])]);
-  const hook = await getHookByToken(key);
+  const hook = await getHookByToken(key).catch(() => {
+    throw new TrialFailure('Prior reservation');
+  });
   const run = getRun<T>(hook.runId);
   if ((await run.status) !== 'completed') throw Error('Incomplete operation');
-  return run.returnValue;
+  return run.returnValue.catch(() => {
+    throw new TrialFailure('Prior result');
+  });
 }
 type Receipt = {
   grant: string;
@@ -85,22 +90,21 @@ async function runOperation(input: Request, id: string) {
     return { grant, work: await write(g, { copy, report: source.report }) };
   if (job.action === 'review') {
     const prior = await previous<Written>(deployment, g.cycle, 'write');
-    if (prior.grant !== grant || prior.work.copy !== job.copy) throw Error('Candidate mismatch');
+    if (prior.grant !== grant || prior.work.copy !== job.copy)
+      throw new TrialFailure('Candidate binding');
     const pin = { base: g.base, head: job.head, pr: job.pr };
     const observe = () =>
-      productionCi(
+      workflowCi(
         pin,
-        {
-          VERCEL_ENV: process.env.VERCEL_ENV,
-          VERCEL_OIDC_TOKEN: process.env.VERCEL_OIDC_TOKEN,
-          connector: 'scl_qOm1tE5cfot4EiealhHDIQ',
-        },
+        process.env.VERCEL_ENV,
+        'scl_qOm1tE5cfot4EiealhHDIQ',
         AbortSignal.timeout(15000),
+        getVercelOidcTokenSync,
       );
     const publication = await observe();
-    if (!publication) throw Error('CI unavailable');
+    if (!publication) throw new TrialFailure('CI observation');
     const review = await judge(g, prior.work, { pin, tree: job.tree, publication });
-    if (digest(publication) !== digest(await observe())) throw Error('Publication changed');
+    if (digest(publication) !== digest(await observe())) throw new TrialFailure('CI recheck');
     return { grant, review, publication, pin, tree: job.tree };
   }
   const prior = await previous<Reviewed>(deployment, g.cycle, 'review');
