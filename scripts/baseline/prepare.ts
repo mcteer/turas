@@ -46,7 +46,12 @@ export function knownPromptPath(path: string) {
     // regardless of extension or basename. Do not let naming bypass review.
     /^agent\//i.test(path) ||
     /template/i.test(path) ||
-    /(^|\/)(agents?|instructions?|prompts?|skills?)(\/|\.|$)/i.test(path)
+    /(^|\/)(agents?|instructions?|prompts?|skills?)(\/|\.|$)/i.test(path) ||
+    // Runtime instruction filenames often use word separators. The exact CI
+    // classifier source and test files are not effective prompt dependencies.
+    ((path.startsWith('src/') || path.startsWith('scripts/')) &&
+      path !== 'scripts/baseline/ci-prompt.ts' &&
+      /[-_](agents?|instructions?|prompts?|skills?)(?=[-_.]|$)/i.test(path))
   );
 }
 // This exact hidden path is a required public control, never an application root.
