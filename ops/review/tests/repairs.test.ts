@@ -319,3 +319,75 @@ test('a failed verification without an explicit routine retry decision cannot ad
   assert.equal(await f.run(), 'blocked');
   assert.equal(f.calls.length, 3);
 });
+
+test('delivery repair shares the original cycle ceiling with report delivery across restart', async (t) => {
+  const { repairCycle, deliverReference } = await import('../factory-workflow.ts');
+  const f = fixture(t);
+  f.pin.expires = 60000;
+  const limits = { cycle: digest('pilot'), deadline: 50000, calls: 3, cost: 6, perDispatch: 2 };
+  const run = () => repairCycle(f.pin, limits, f.host());
+  f.live.lose = 'correct';
+  assert.equal(await run(), 'uncertain');
+  f.live.lose = '';
+  assert.equal(
+    await repairCycle(f.pin, { ...limits, cycle: digest('replacement') }, f.host()),
+    'blocked',
+  );
+  assert.equal(await run(), 'rechecked');
+  assert.equal(await run(), 'rechecked');
+  assert.equal(f.calls.length, 3);
+  const input = {
+    cycle: limits.cycle,
+    deadline: limits.deadline,
+    owner: digest('owner'),
+    destination: digest('destination'),
+    deployment: digest('deployment'),
+    observation: digest('observation'),
+    audience: digest('audience'),
+  };
+  let sent = false;
+  const port = {
+    records: f.records(),
+    now: () => 10,
+    active: () => true,
+    limits,
+    dispatch: async () => {
+      sent = true;
+    },
+    lookup: async () => null,
+    backoff: async () => {},
+  };
+  assert.equal(await deliverReference(input, port), 'hold');
+  assert.equal(
+    await deliverReference(input, { ...port, limits: { ...limits, calls: 6, cost: 12 } }),
+    'hold',
+  );
+  assert(!sent);
+});
+test('repair stops on revoked, expired or insufficient authority before another dispatch', async (t) => {
+  const { repairCycle } = await import('../factory-workflow.ts');
+  for (const change of [
+    { deadline: 10 },
+    { calls: 0 },
+    { cost: 1 },
+    { calls: NaN },
+    { perDispatch: 0 },
+  ]) {
+    const f = fixture(t);
+    const limits = {
+      cycle: digest('pilot'),
+      deadline: 90,
+      calls: 3,
+      cost: 6,
+      perDispatch: 2,
+      ...change,
+    };
+    await repairCycle(f.pin, limits, f.host());
+    assert.deepEqual(f.calls, []);
+  }
+  const f = fixture(t);
+  const limits = { cycle: digest('pilot'), deadline: 90, calls: 3, cost: 6, perDispatch: 2 };
+  f.records().withdraw(limits.cycle);
+  await repairCycle(f.pin, limits, f.host());
+  assert.deepEqual(f.calls, []);
+});

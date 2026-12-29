@@ -166,3 +166,66 @@ export async function verifyGitPreview(
     throw Error('Vercel Preview unavailable');
   }
 }
+
+/** Resolve the actual production alias through the authenticated team API.
+ * Independently match the immutable deployment, Git origin and protected revision. */
+export async function productionAssignment(
+  scope: { teamId: string; projectId: string },
+  binding: { deployment: string; project: string; revision: string },
+  signal: AbortSignal,
+  send: typeof cli = cli,
+) {
+  try {
+    const { teamId, projectId } = scope;
+    const { revision, project, deployment } = binding;
+    assert.match(teamId, /^team_[\w-]{1,128}$/);
+    assert.match(projectId, /^prj_[\w-]{1,128}$/);
+    assert.match(deployment, /^dpl_[\w-]{1,128}$/);
+    assert.match(revision, /^[a-f0-9]{40}$/);
+    assert.equal(projectId, project);
+    const alias = 'www.turas.dev';
+    const row = await scopedGet(teamId, `/v13/deployments/${alias}`, signal, send);
+    signal.throwIfAborted();
+    assert(
+      row.id === deployment &&
+        row.projectId === project &&
+        row.ownerId === teamId &&
+        row.name === 'turas' &&
+        (!('teamId' in row) || row.teamId === teamId) &&
+        (!('team' in row) || row.team.id === teamId) &&
+        (!('project' in row) || row.project.id === project) &&
+        row.target === 'production' &&
+        row.readyState === 'READY' &&
+        !('customEnvironment' in row) &&
+        !('customEnvironmentId' in row) &&
+        row.aliasAssigned === true &&
+        row.aliasError === null &&
+        Array.isArray(row.alias) &&
+        row.alias.includes(alias),
+    );
+    const { gitSource: git, meta } = row;
+    assert(
+      git.type === 'github' &&
+        git.repoId === 1504831682 &&
+        git.ref === 'main' &&
+        git.sha === revision &&
+        meta.githubCommitSha === revision &&
+        meta.githubCommitRef === 'main' &&
+        meta.githubRepoId === '1504831682' &&
+        meta.githubOrg === 'mcteer' &&
+        meta.githubRepo === 'turas',
+    );
+    return {
+      project,
+      revision,
+      deployment,
+      ready: true,
+      assigned: true,
+      target: 'production',
+      main: true,
+      observedAt: Date.now(),
+    };
+  } catch {
+    throw Error('Production assignment unavailable');
+  }
+}

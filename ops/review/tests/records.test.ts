@@ -1132,3 +1132,27 @@ test('current batch pins latest proofs together, including withdrawal during a l
   );
   assert(!open().currentBatch(id, keys, 150, () => true));
 });
+
+test('delivery allocation debits calls and cost atomically and enforces withdrawal across restarts', (t) => {
+  const { open } = fixture(t);
+  const cycle = 'a'.repeat(64),
+    operation = 'b'.repeat(64),
+    other = 'c'.repeat(64),
+    grant = 'd'.repeat(64);
+  const limits = { cycle, calls: 3, cost: 5, perDispatch: 3, deadline: 100 };
+  const spend = (id: string, now = 1) => open().allocateDispatch(limits, id, [grant], () => now);
+  assert.throws(() => spend(operation, 100));
+  spend(operation);
+  assert.throws(() => spend(operation));
+  assert.throws(() => spend(other));
+  assert.equal(open().remaining(`dispatch.${cycle}.calls`), 2);
+  assert.equal(open().remaining(`dispatch.${cycle}.cost`), 2);
+  assert.throws(() =>
+    open().allocateDispatch({ ...limits, perDispatch: 1 }, other, [grant], () => 2),
+  );
+  open().withdraw(grant);
+  assert.throws(() =>
+    open().allocateDispatch({ ...limits, cycle: other }, other, [grant], () => 2),
+  );
+  assert.equal(open().effect(other, 'dispatch.calls'), undefined);
+});
