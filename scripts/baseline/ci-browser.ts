@@ -71,6 +71,8 @@ if (import.meta.main) {
           },
           async launch(origin) {
             stage = 'WebKit';
+            // Match the installer before assertHomePage imports Playwright.
+            process.env.PLAYWRIGHT_BROWSERS_PATH = '0';
             await testPreview(origin, (detail) => {
               stage = `WebKit ${detail}`;
             });

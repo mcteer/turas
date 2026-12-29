@@ -183,7 +183,11 @@ function installer(t: TestContext) {
 
 test('the separate WebKit installer uses the reviewed CLI without forwarding credentials', (t) => {
   const f = installer(t);
-  assert.equal(f.run(), 0);
+  assert.equal(f.run([], { HOME: 'ambient-home', XDG_CACHE_HOME: 'ambient-cache' }), 0);
+  assert.doesNotMatch(f.calls(), /ambient-home|ambient-cache/);
+  assert.match(f.calls(), /PLAYWRIGHT_BROWSERS_PATH=0 /);
+  mkdirSync(f.file('node_modules/playwright-core/.local-browsers'), { recursive: true });
+  assert.notEqual(f.run(), 0);
   assert.match(
     f.calls(),
     /install-deps --dry-run webkit[\s\S]*install-deps webkit[\s\S]*install webkit/,
