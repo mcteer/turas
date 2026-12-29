@@ -1,6 +1,6 @@
 import { getWorkflowMetadata } from 'workflow';
 import { getHookByToken, getRun, start } from 'workflow/api';
-import { judge, write } from '../factory-runtime.ts';
+import { judge, TrialFailure, write } from '../factory-runtime.ts';
 import { productionCi } from '../factory-status.ts';
 import { digest, keyFor, operation, type Request } from '../factory-trial.ts';
 
@@ -62,7 +62,8 @@ async function execute(input: Request, id: string) {
   // Never serialize provider exceptions, request bodies or authentication material.
   try {
     return await runOperation(input, id);
-  } catch {
+  } catch (error) {
+    if (error instanceof TrialFailure) throw Error(`${error.message} withheld`);
     throw Error('Delivery operation withheld');
   }
 }

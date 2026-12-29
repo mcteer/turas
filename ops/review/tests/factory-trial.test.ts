@@ -119,3 +119,46 @@ test('reconstruct the previous debit and deny expiry between reservations', () =
   let now = 198;
   assert.throws(() => reserve(g, 'judge', () => ++now));
 });
+
+test('wait for delayed billing without repeating generation or retrying denial', async () => {
+  const { readUsage } = await import('../factory-runtime.ts');
+  const signal = new AbortController();
+  let calls = 0;
+  const read = async () => new Response(null, { status: ++calls === 3 ? 200 : 404 });
+  const wait = async () => {};
+  assert.equal((await readUsage(read, signal.signal, wait)).status, 200);
+  assert.equal(calls, 3);
+  calls = 0;
+  assert.equal(
+    (
+      await readUsage(
+        async () => {
+          calls++;
+          return new Response(null, { status: 403 });
+        },
+        signal.signal,
+        wait,
+      )
+    ).status,
+    403,
+  );
+  assert.equal(calls, 1);
+  calls = 0;
+  assert.equal(
+    (
+      await readUsage(
+        async () => {
+          calls++;
+          return new Response(null, { status: 404 });
+        },
+        signal.signal,
+        wait,
+      )
+    ).status,
+    404,
+  );
+  assert.equal(calls, 6);
+  calls = 0;
+  await assert.rejects(readUsage(read, signal.signal, async () => signal.abort()));
+  assert.equal(calls, 1);
+});
