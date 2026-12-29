@@ -113,14 +113,14 @@ def private_record(path, limit=4096):
         return json.load(f)
 
 
-def verify(repo, revision, package, tools, preflight):
+def verify_archive(repo, revision, package, tools, actual):
+    """Check the shared staged inputs without granting either protocol."""
     expected = exact_input(repo, revision, package)
     if sha(checked_file(tools / 'bin/node')) != NODE_SHA256:
         raise ValueError('unverified Linux Node binary')
     npm = json.loads(checked_file(tools / 'lib/node_modules/npm/package.json'))
     if (npm.get('name'), npm.get('version')) != ('npm', '11.21.3'):
         raise ValueError('unverified npm version')
-    actual = private_record(preflight)
     runner = Path(__file__).resolve().with_name('run.py')
     bootstrap = runner.with_name('bootstrap.sh')
     required = {'input', 'storage', 'image', 'archive', 'supervisor'}
@@ -150,6 +150,11 @@ def verify(repo, revision, package, tools, preflight):
               'supervisor': sha(checked_file(runner) + checked_file(bootstrap))}
     if any(actual[key] != value for key, value in checks.items()):
         raise ValueError('preflight differs from independently checked inputs')
+
+
+def verify(repo, revision, package, tools, preflight):
+    actual = private_record(preflight)
+    verify_archive(repo, revision, package, tools, actual)
     return {'reviewer': 'automated_base04', 'approved': True, 'review': actual,
             'revision': revision, 'method': 'git-and-offline-archive-v1'}
 

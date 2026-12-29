@@ -247,3 +247,16 @@ The remaining two-task collector, private store and v2 commands describe histori
 After interruption, freeze dispatch and keep the reservation. Use authenticated terminal readback for recovery and settlement, not publication. If still uncertain and expressly permitted, request cancellation once; recheck authenticated records until terminal proof is available within the approved bounds. Even before PR and invocation, recovery or cancellation is possible with a separate unexpired recovery grant bound to operation, execution and team, explicitly permitting cancellation when needed. Verify the original binding and receipt. For native attempt grants with unavailable cost, bind the precise attempt in the recovery grant and supply a distinct authenticated shutdown digest with `cost: null`. Never substitute zero. Priced grants still require actual cost. If ownership, cleanup, terminal state or required evidence remains uncertain, keep the hold and escalate to the responsible owner; do not redispatch or discard the journal. On control drift stop the route, preserve existing protections and restore only independently approved settings under separate authority.
 
 **Retired Sandbox route:** keep its original grants, operation IDs, receipts, cleanup and failure records for audit and recovery of historical attempts only. Never restart that executor or restore a challenge relay as fallback. If native ordering, isolation or authentication cannot be verified, stop the affected route and withhold merge. Keep ordinary authorized isolated Git Previews independent of the pre-browser checks. Restore reviewed protections only under separate authority, then requalify on fresh evidence.
+
+## DATA-v1 isolated qualification
+
+Use only the trusted operator checkout and an independently reviewed regular Git export. Run the offline supervisor tests first. Use an existing private 0700 registry outside the repository for PREFLIGHT, APPROVAL and RESULTS. Each must be a new absolute sibling path. The trusted automation runs admission separately from the installation and database processes. Authenticate the review channel before consuming its record. Never load a candidate's reviewer.
+
+```sh
+python3 -B ops/orbstack/data.py PACKAGE TOOLS PREFLIGHT
+python3 -B ops/orbstack/data_review.py admit REPO REVISION PACKAGE TOOLS PREFLIGHT/preflight.json APPROVAL
+python3 -B ops/orbstack/data.py PACKAGE TOOLS RESULTS --review APPROVAL
+python3 -B ops/orbstack/data_review.py reconcile RESULTS PREFLIGHT/preflight.json
+```
+
+Stop on any failed step. Admission verifies Git bytes and archive, compares an independent Linux staging result and issues a single-use DATA review. BASE grants cannot substitute. Expect separate forced rollback, two fresh runs with refused reapplication, six suites, 14 distinct grants, quiescence, oracle and confirmed retirement. The final command reconciles existing evidence without restarting any target. Preserve the journal after interruption and reconcile ownership and effects before any retry. Keep all fixture roles out of shared environments.
