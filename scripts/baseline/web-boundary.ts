@@ -10,7 +10,7 @@ const homeGraph = {
   'src/app/page.tsx': '13c68665f080c5a0aff7dba27acd1e9a096b279f845b27e492118aa2bdaf90ae',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': '0582815d75f0c517e0ab13b7bad11f9135f3091a0495999d9bd825505b43b1c4',
-  'src/view/contracts.ts': '8726cd60bd00cd2191c23b714aedd3bbe4a7ad0abdf0ae311ce43c6159874272',
+  'src/view/contracts.ts': '1b86ddacdf33068546df52b744e97f7f86012815cac1b51ddc65b2d13d5e963c',
   'src/view/shell.tsx': '891a2f53d3e1b3fbe8b4e6b82327d5c7d51dfef7e64e7c56d2105de06916b8a5',
   'src/view/sidebar.tsx': '65b5bffd10b89348e29ffbb2912cea6a71787c1bbac24758208a64581a044db7',
 };

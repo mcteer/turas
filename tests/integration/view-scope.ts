@@ -1,0 +1,72 @@
+import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
+import { requireCondition as ensure } from './run.ts';
+import { period, type viewStore } from './view-store.ts';
+
+export async function inspectViews(
+  read: ReturnType<typeof viewStore>,
+  delivery: boolean,
+  accepted = false,
+) {
+  const call = async (request: ViewRequest) => {
+    const replies: ViewResult[] = [];
+    await read(request, (r) => replies.push(r), AbortSignal.timeout(10000));
+    ensure(replies.length === 1);
+    return replies[0];
+  };
+  const page = await call({ version: 1, action: 'directory' });
+  ensure('items' in page && page.items.length === 2 && !page.cursor);
+  for (const { label, selection } of page.items) {
+    const result = await call({
+      version: 1,
+      action: 'profile',
+      period,
+      tab: 'Maturity',
+      selection,
+    });
+    ensure(result.status === 'complete');
+    const engineering = label === 'Alder Engineering';
+    if (delivery || engineering) {
+      ensure(
+        'delivery' in result &&
+          result.delivery.length === 1 &&
+          result.delivery[0].status === (engineering ? 'recovery-closed' : 'recovery-open'),
+      );
+      if (engineering) ensure(result.delivery[0].proofNeeded === 'Rollback');
+      continue;
+    }
+    ensure('profile' in result && result.profile);
+    const profile = result.profile;
+    ensure(profile.operators.includes('Rin') && profile.dimensions.length === 7);
+    const recovery = profile.milestones.find((m) => m.code === 'S2.recovery');
+    const monitor = profile.milestones.find((m) => m.code === 'S2.monitor');
+    ensure(
+      monitor?.next === 'Demonstrate S2.monitor' &&
+        recovery &&
+        (recovery.result === 'passed') === accepted,
+    );
+    if (accepted) ensure(recovery.proof.length === 3);
+    ensure(
+      profile.measures.some(
+        (m) =>
+          m.definition === 'Elapsed per approval' &&
+          m.baseline === '2' &&
+          m.observed === '1' &&
+          m.unit === 'days',
+      ),
+    );
+    ensure(
+      profile.measures.some(
+        (m) =>
+          m.definition === 'Reviewer effort' &&
+          m.baseline === '20' &&
+          m.observed === '20' &&
+          m.unit === 'minutes',
+      ),
+    );
+    ensure(
+      profile.timeline.some(
+        (t) => t.text === 'Scale' && t.historicalRule === 'Legacy pipeline rule',
+      ),
+    );
+  }
+}

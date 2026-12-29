@@ -54,6 +54,7 @@ import {
   ruleDigest,
   type Track,
 } from '../../src/server/data-rubric.ts';
+import type { Access } from '../../src/server/view-directory.ts';
 import {
   deliverLocal,
   deliverOrdered,
@@ -94,6 +95,8 @@ import { type CrashJob, interrupt } from './data-worker.ts';
 import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
+import { inspectViews } from './view-scope.ts';
+import { viewStore } from './view-store.ts';
 
 type Facts = {
   host: string;
@@ -2829,7 +2832,25 @@ export function customerCallers(
       });
     },
   });
-  return controlledCallers(store('profile'), store('conversation'), handle);
+  const profile = store('profile');
+  return {
+    ...controlledCallers(profile, store('conversation'), handle),
+    views(scopes: Access['subjects'], audience: Access['audience']) {
+      const { workspace, principal, actor, policy, access, expires } = a;
+      return viewStore(
+        handle,
+        { workspace, principal, actor, policy, access, expires, audience, subjects: scopes },
+        profile,
+        async (q, send) => {
+          // List only prebound scopes, under the same lock as final customer release.
+          executed.add(q);
+          await profile.locked(handle, q, async (frame) => {
+            if (frame && Date.now() < frame.binding.expires) send();
+          });
+        },
+      );
+    },
+  };
 }
 
 /** Frozen controlled-caller inputs: profile selection versus a parsed conversational turn. */
@@ -3793,6 +3814,7 @@ async function deliveryPosture(run: DataRun, admin: Issuer, f: Fixture) {
     projection: 'brief',
   };
   const calls = customerCallers(run, partner, undefined, f);
+  await inspectViews(calls.views(viewScopes(partner, f), 'delivery'), true);
   const result = await calls.profile('readPosture', fields);
   ensure(
     result.status === 'complete' &&
@@ -3928,6 +3950,16 @@ async function heldResponses(
     receiptLeaks,
   };
 }
+function viewScopes(actor: Issuer, f: Fixture): Access['subjects'] {
+  return [f.engineering, f.procurement].map((pair, index) => ({
+    label: index ? 'Alder Procurement' : 'Alder Engineering',
+    // Assessment 11 is a group. Only the original Engineering scope proves rollback.
+    ...(!index ? { deliveryOnly: true as const } : {}),
+    customerId: actor.customerId,
+    scope: { id: pair.scopeId, revisionId: pair.scopeRevisionId },
+    track: index ? 'business' : 'engineering',
+  }));
+}
 async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<ReviewObservation> {
   const fx = reviewFixture(run, admin, f);
   await fixtureCall(run, async (w) => {
@@ -3942,9 +3974,17 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   const denied = await stage(123, () => deniedReviews(run, fx, main));
   const actor = main.actor;
   const before = await stage(128, () => comparePosture(run, actor, f));
+  const inspect = (accepted: boolean) =>
+    inspectViews(
+      customerCallers(run, actor, undefined, f).views(viewScopes(actor, f), 'internal'),
+      false,
+      accepted,
+    );
+  await stage(142, () => inspect(false));
   const snapshot = reviewItems(before[0])[0].assessment;
   const primary = await stage(127, () => primaryReview(run, fx, main));
   const after = await stage(128, () => comparePosture(run, actor, f));
+  await stage(143, () => inspect(true));
   const a = after.map((r) => reviewItems(r)[0]);
   const b = before.map((r) => reviewItems(r)[0]);
   for (const [i, r] of after.entries())

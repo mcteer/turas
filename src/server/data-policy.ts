@@ -158,6 +158,11 @@ export function validateRequest(value: unknown) {
     Date.parse(period.from) >= Date.parse(period.to)
   )
     return false;
+  return validSubjects(subjects);
+}
+
+export function validSubjects(subjects: readonly unknown[]) {
+  if (!subjects.length || subjects.length > 20) return false;
   const seen = new Set<string>();
   for (const s of subjects) {
     if (

@@ -29,5 +29,37 @@ export type ViewResult =
       cursor?: string;
     }
   | { status: 'complete' | 'partial'; delivery: readonly DeliveryFact[] }
+  | { status: 'complete' | 'partial'; profile: Profile | null }
   | { status: 'complete'; general: string };
 export type ViewAdapter = (request: ViewRequest, signal: AbortSignal) => Promise<ViewResult>;
+
+export type Profile = {
+  label: string;
+  track: 'engineering' | 'business';
+  revision: string;
+  decidedAt: string;
+  period: { from: string; to: string };
+  stage: number | null;
+  dimensions: { key: string; score: number | null; basis: string }[];
+  milestones: {
+    code: string;
+    result: string;
+    reason: string | null;
+    next: string | null;
+    proof: { revision: string; locator: string; relation: string }[];
+  }[];
+  operators: string[];
+  measures: {
+    definition: string;
+    population: string;
+    unit: string;
+    baseline: string;
+    observed: string;
+    from: string;
+    to: string;
+    revision: string;
+  }[];
+  handoffs: { progress: string; test: string; accepted: string; independent: boolean }[];
+  timeline: { date: string; text: string; historicalRule: string | null }[];
+  products: { name: string; kind: string; version: string | null }[];
+};

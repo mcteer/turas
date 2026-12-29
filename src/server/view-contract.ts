@@ -65,7 +65,10 @@ export function parseDelivery(value: unknown): DeliveryFact[] | null {
   const facts: DeliveryFact[] = [];
   for (const item of value) {
     if (!shape(item, ['status', 'observedAt', 'proofNeeded'])) return null;
-    const { status, observedAt, proofNeeded } = item;
+    const { status, proofNeeded } = item;
+    // The PostgreSQL delivery projection serializes UTC timestamptz as +00:00.
+    const observedAt =
+      typeof item.observedAt === 'string' ? item.observedAt.replace(/\+00:00$/, 'Z') : null;
     if (
       (status !== 'recovery-open' && status !== 'recovery-closed') ||
       !instant(observedAt) ||
