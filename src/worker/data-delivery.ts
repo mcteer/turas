@@ -33,7 +33,8 @@ export type CustomerEventV1 = Readonly<{
 }>;
 export type Recipient = 'posture-refresh' | 'draft-refresh';
 export type Lease = { event: CustomerEventV1; recipient: Recipient; lease: string; until: number };
-export function validEvent(value: unknown, stored: unknown): value is CustomerEventV1 {
+/** Compare with stored only when it came from an independent outbox read. */
+export function validEvent(value: unknown, stored?: unknown): value is CustomerEventV1 {
   if (
     !validateEnvelope(value) ||
     !shape(value, [
@@ -67,7 +68,7 @@ export function validEvent(value: unknown, stored: unknown): value is CustomerEv
     typeof value.type === 'string' &&
     Object.hasOwn(subjects, value.type) &&
     value.subjectKind === subjects[value.type as keyof typeof subjects] &&
-    isDeepStrictEqual(value, stored)
+    (stored === undefined || isDeepStrictEqual(value, stored))
   );
 }
 export type Fence = {
@@ -135,11 +136,13 @@ export async function recoverUncertain(
 export async function deliverLocal(writer: Writer, lease: Lease, shutdown?: AbortSignal) {
   const { event, recipient, lease: token } = structuredClone(lease);
   if (
-    !validEvent(event, lease.event) ||
+    !validEvent(event) ||
     !validId(token) ||
     !['posture-refresh', 'draft-refresh'].includes(recipient)
   )
     return 'refused';
+  // The lease is not an independent event source. apply_delivery compares the
+  // payload with the stored outbox envelope under the database transaction.
   let pending: Promise<string> | undefined;
   const attempt = await runWorker(
     createRunHandle(async (signal) => {
@@ -215,11 +218,12 @@ export async function destinationStep(
   if (step === 'unknown') return 'pause';
   const { event, recipient, lease: token } = structuredClone(lease);
   if (
-    !validEvent(event, lease.event) ||
+    !validEvent(event) ||
     !validId(token) ||
     !['posture-refresh', 'draft-refresh'].includes(recipient)
   )
     return 'refused';
+  // destination performs the same stored-envelope comparison before effects.
   return writer(async (client) => {
     const { rows } = await client.query(
       'SELECT customer_data.destination($1,$2,$3,$4,$5,$6) AS outcome',
