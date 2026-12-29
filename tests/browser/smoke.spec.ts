@@ -31,6 +31,7 @@ export async function assertHomePage(
   inspectAsset: (body: Buffer) => void,
   origin = localOrigin,
   report?: (stage: string) => void,
+  localCredentials: string[] = [],
 ) {
   const { webkit } = await import('playwright');
   const { assertNoUnexpectedContent, registerSmokeSelector } = await import(
@@ -44,6 +45,69 @@ export async function assertHomePage(
     report?.('context');
     const context = await browser.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: false });
     context.setDefaultTimeout(10_000);
+    const local = origin === localOrigin;
+    assert.equal(localCredentials.length, local ? 3 : 0);
+    report?.('anonymous challenge');
+    for (const path of ['/', '/customer-profiles', '/customer-profile-details']) {
+      for (const authorization of [
+        undefined,
+        'Basic ' + Buffer.from('unknown:invalid').toString('base64'),
+      ]) {
+        const reply = await context.request.get(origin + path, {
+          headers: authorization ? { authorization } : {},
+          maxRedirects: 0,
+          timeout: 10000,
+        });
+        assert.equal(reply.status(), 401);
+        assert.equal(reply.headers()['www-authenticate'], 'Basic realm="Turas", charset="UTF-8"');
+        assert.match(reply.headers()['cache-control'], /no-store/);
+        assert.equal(reply.headers()['set-cookie'], undefined);
+        assert.match(reply.headers()['content-type'], /^text\/plain(?:;|$)/i);
+        assert.equal(
+          reply.headers()['content-security-policy'],
+          "default-src 'none'; frame-ancestors 'none'",
+        );
+        assert.equal(await reply.text(), 'Authentication required.');
+      }
+    }
+    report?.('excluded routes');
+    for (const path of excluded) {
+      const result: import('playwright').APIResponse = await context.request.get(origin + path, {
+        maxRedirects: 0,
+        timeout: 5000,
+      });
+      assert.equal(result.status(), 404, `unexpected route: ${path}`);
+      inspectAsset(await result.body());
+    }
+    for (const authorization of localCredentials.slice(1)) {
+      const reply = await context.request.get(origin + '/', {
+        headers: { authorization },
+        maxRedirects: 0,
+      });
+      assert.equal(reply.status(), 200);
+      inspectAsset(await reply.body());
+    }
+    if (!local) {
+      // Hosted PRs never receive an account. Inspect the exact Preview in WebKit.
+      const page = await context.newPage();
+      await page.route('**/*', async (route) => {
+        const request = route.request();
+        if (
+          request.url() !== origin + '/' ||
+          request.method() !== 'GET' ||
+          request.resourceType() !== 'document'
+        )
+          return route.abort();
+        const response = await route.fetch({ maxRedirects: 0 });
+        await route.fulfill({ response });
+      });
+      const response = await page.goto(origin + '/');
+      assert.equal(response?.status(), 401);
+      assert.equal(await page.locator('body').innerText(), 'Authentication required.');
+      await context.close();
+      return;
+    }
+    const authorization = localCredentials[0];
     // Expose fixed categories only, never page messages, paths or response content.
     const violations = new Set<string>();
     function violation(reason: string) {
@@ -79,7 +143,14 @@ export async function assertHomePage(
       // Inspect the bytes actually served. Never follow redirects around the origin check.
       let reason = 'fetch';
       try {
-        const response = await route.fetch({ maxRedirects: 0, timeout: 10_000 });
+        const response = await route.fetch({
+          maxRedirects: 0,
+          timeout: 10_000,
+          headers:
+            request.resourceType() === 'document'
+              ? { ...request.headers(), authorization }
+              : request.headers(),
+        });
         reason = 'asset status';
         assert.equal(response.status(), 200);
         reason = 'asset inspection';
@@ -122,7 +193,11 @@ export async function assertHomePage(
       return match[1];
     }
     const firstNonce = nonce(response.headers());
-    const second = await context.request.get(origin + '/', { maxRedirects: 0, timeout: 10000 });
+    const second = await context.request.get(origin + '/', {
+      headers: { authorization },
+      maxRedirects: 0,
+      timeout: 10000,
+    });
     assert.equal(second.status(), 200);
     inspectAsset(await second.body());
     const secondNonce = nonce(second.headers());
@@ -184,12 +259,6 @@ export async function assertHomePage(
         .getByRole('log')
         .getByText(/General technical help/)
         .waitFor();
-    }
-    if (!violations.size) report?.('excluded routes');
-    for (const path of excluded) {
-      const result = await context.request.get(origin + path, { maxRedirects: 0, timeout: 5000 });
-      assert.equal(result.status(), 404, `unexpected route: ${path}`);
-      inspectAsset(await result.body());
     }
     await context.close();
     assert.equal(violations.size, 0, 'unexpected traffic, asset or page error');

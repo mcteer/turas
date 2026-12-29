@@ -159,6 +159,7 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     'src/app/layout.tsx',
     'src/view/contracts.ts',
     'src/proxy.ts',
+    'src/access.ts',
     'src/app/shell.css',
     'src/view/shell.tsx',
     'src/view/sidebar.tsx',
@@ -185,6 +186,7 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
   }
   for (const [file, change] of [
     ['src/proxy.ts', '/* unreviewed policy */'],
+    ['src/access.ts', '/* unreviewed auth change */'],
     ['src/app/shell.css', '@import url(https://example.invalid);'],
     ['src/view/shell.tsx', 'fetch("https://example.invalid")'],
   ]) {

@@ -42,7 +42,8 @@ export async function joinBrowser(
       run.check();
     },
     (req, res) => {
-      // Only anonymous fixed-origin presentation GETs. No request headers or cookies forwarded.
+      // Fixed loopback only. The disposable run ID is a synthetic fixture.
+      // Never forward browser credentials or cookies.
       const path = req.url ?? '';
       if (
         !/^\/(?:customer-profiles|customer-profile-details|_next\/static\/[\w./%-]+)?(?:\?[^#]*)?$/.test(
@@ -53,7 +54,16 @@ export async function joinBrowser(
         return;
       }
       const get = request(
-        { host: '127.0.0.1', port: 3001, method: 'GET', path, timeout: 5000 },
+        {
+          host: '127.0.0.1',
+          port: 3001,
+          method: 'GET',
+          path,
+          timeout: 5000,
+          headers: {
+            authorization: 'Basic ' + Buffer.from('reader:' + run.run).toString('base64'),
+          },
+        },
         (reply) => {
           if (reply.statusCode !== 200) {
             reply.resume();

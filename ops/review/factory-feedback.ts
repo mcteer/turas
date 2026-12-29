@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { BrowserType } from 'playwright';
+
 import { deploymentReport } from '../../scripts/baseline/deployment-report.ts';
 import { productionAssignment } from './host/vercel-get.ts';
 
@@ -146,14 +146,10 @@ type RootRead = (
   options: RequestInit,
 ) => Promise<Pick<Response, 'status' | 'body' | 'url' | 'redirected' | 'headers'>>;
 
-/** Only a bounded anonymous GET can supply HTML. Never retry or follow a redirect. */
-export async function smokeRoot(
-  signal: AbortSignal,
-  inspect: (html: string) => Promise<boolean>,
-  read: RootRead = fetch,
-) {
+/** Only the exact anonymous challenge can pass. Never retry or follow a redirect. */
+export async function smokeRoot(signal: AbortSignal, read: RootRead = fetch) {
   const root = 'https://www.turas.dev/';
-  const max = 1024 * 1024;
+
   signal.throwIfAborted();
   const response = await read(root, {
     method: 'GET',
@@ -165,28 +161,24 @@ export async function smokeRoot(
   if (!stream) return false;
   try {
     if (
-      response.status !== 200 ||
+      response.status !== 401 ||
       response.redirected !== false ||
       response.url !== root ||
-      !/^text\/html(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')
+      response.headers.has('set-cookie') ||
+      response.headers.get('www-authenticate') !== 'Basic realm="Turas", charset="UTF-8"' ||
+      !/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') ?? '') ||
+      !/^text\/plain(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')
     )
       return false;
-    const bytes = new Uint8Array(max);
+    const expected = Buffer.from('Authentication required.');
     let used = 0;
     for (;;) {
       signal.throwIfAborted();
       const { done, value } = await stream.read();
-      if (done) break;
-      if (used + value.length > max) return false;
-      bytes.set(value, used);
+      if (done) return used === expected.length;
+      if (!expected.subarray(used, used + value.length).equals(value)) return false;
       used += value.length;
     }
-    signal.throwIfAborted();
-    const ok = await inspect(
-      new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, used)),
-    );
-    signal.throwIfAborted();
-    return ok === true;
   } finally {
     await stream.cancel().catch(() => undefined);
   }
@@ -220,13 +212,11 @@ export function inspectHome(text: string) {
 }
 
 /** The protected operator supplies the already verified main CI binding, and
- * separate live permission for this read. Parse in an offline, empty browser
- * context. Never navigate the browser to Production or execute response code. */
+ * separate live permission for this read. Never execute response code or send credentials. */
 export async function productionReport(
   source: Binding,
   scope: { teamId: string; projectId: string },
   authorized: () => boolean,
-  webkit: Pick<BrowserType, 'launch'>,
 ) {
   const binding = Object.freeze({ ...source });
   const project = Object.freeze({ ...scope });
@@ -234,21 +224,8 @@ export async function productionReport(
     authorized,
     current: (signal) => productionAssignment(project, binding, signal),
     async smoke(signal) {
-      const browser = await webkit.launch({ headless: true, timeout: 5000 });
-      const abort = () => {
-        void browser.close().catch(() => undefined);
-      };
-      signal.addEventListener('abort', abort, { once: true });
-      try {
-        signal.throwIfAborted();
-        const page = await browser.newPage({ offline: true, serviceWorkers: 'block' });
-        await page.route('**/*', (route) => route.abort());
-        if (authorized() !== true) return null;
-        return await smokeRoot(signal, (html) => page.evaluate(inspectHome, html));
-      } finally {
-        signal.removeEventListener('abort', abort);
-        await browser.close();
-      }
+      if (authorized() !== true) return null;
+      return smokeRoot(signal);
     },
   });
 }

@@ -129,10 +129,17 @@ test('production smoke reads just the approved root, refuses redirects, size and
   } finally {
     await browser.close();
   }
-  async function probe(body: string, status = 200, type = 'text/html', redirected = false) {
+  async function probe(
+    body: string,
+    status = 401,
+    type = 'text/plain',
+    redirected = false,
+    challenge = 'Basic realm="Turas", charset="UTF-8"',
+    cache = 'private, no-store',
+  ) {
     return smokeRoot(
       signal,
-      async (value) => value === html,
+
       async (url, options) => {
         calls++;
         assert.equal(url, 'https://www.turas.dev/');
@@ -142,22 +149,30 @@ test('production smoke reads just the approved root, refuses redirects, size and
           credentials: 'omit',
           signal,
         });
-        const response = new Response(body, { status, headers: { 'Content-Type': type } });
+        const response = new Response(body, {
+          status,
+          headers: { 'Content-Type': type, 'WWW-Authenticate': challenge, 'Cache-Control': cache },
+        });
         return { status, headers: response.headers, body: response.body, url, redirected };
       },
     );
   }
-  assert.equal(await probe(html), true);
+  const denial = 'Authentication required.';
+  assert.equal(await probe(denial), true);
   assert.equal(calls, 1);
   for (const result of [
-    await probe(html, 302),
-    await probe(html, 200, 'text/plain'),
-    await probe(html, 200, 'text/html', true),
+    await probe(html, 200, 'text/html'),
+    await probe(denial, 302),
+    await probe(denial, 401, 'text/html'),
+    await probe(denial, 401, 'text/plain', true),
+    await probe(denial, 401, 'text/plain', false, 'Bearer'),
+    await probe(denial, 401, 'text/plain', false, undefined, 'public'),
     await probe('x'.repeat(1048577)),
-    await probe(`${html}wrong`),
+    await probe(denial + 'extra'),
+    await probe(''),
   ])
     assert.equal(result, false);
-  assert.equal(calls, 6);
+  assert.equal(calls, 10);
 });
 test('shared delivery telemetry contains aggregates only and never a report reference', async () => {
   const { telemetry } = await import('../factory-feedback.ts');

@@ -6,8 +6,9 @@ import ts from 'typescript';
 // A new client entry or change to its dependencies requires review of the
 // complete web graph. Keep the inert BASE02 graph for rollback qualification.
 const homeGraph = {
-  'src/proxy.ts': '4f177c796053f4d023f2d798cac9adc6ca70f38ea57ac3aaff469f2514b0942e',
-  'src/app/page.tsx': '5029699fea3e2cf5149d591ebb37cb77960c96d0377fd3e9f3ffffdcc36d3586',
+  'src/access.ts': '019a884bff15094a215a58580fa34591fec82340d66e7708586bb6485138f13d',
+  'src/proxy.ts': '9d3b1be37451911de72834ca4b44c742550ee4bc492649cdc2ce760636929e0e',
+  'src/app/page.tsx': '6633e8b72d3406854655ba8151608d46ab78d2640d539a15fd096bfe500cf356',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'c4e50edc9053a1de2eaba62cd7696beecd2a6fff8f83816b1c20cf9b50ae5208',
   'src/view/contracts.ts': '06596d3bd0233c644b26b5c667978bf2d723576eba0f5aedfcb879e17b84427d',
@@ -194,11 +195,14 @@ export function verifyWeb(root: string) {
   // Next also discovers Pages Router, proxy and instrumentation files outside app/.
   if (
     !lstatSync(src).isDirectory() ||
-    readdirSync(src).some((name) => !['app', 'server', 'worker', 'view', 'proxy.ts'].includes(name))
+    readdirSync(src).some(
+      (name) => !['app', 'server', 'worker', 'view', 'proxy.ts', 'access.ts'].includes(name),
+    )
   )
     fail();
   const interactive = readdirSync(src).includes('proxy.ts');
   if (interactive) verifyHome(root, fail);
+  else if (readdirSync(src).includes('access.ts')) fail();
   // The shared data contract is inert. Any runtime change needs a fresh review.
   if (!interactive && readdirSync(src).includes('view')) {
     const view = join(src, 'view');

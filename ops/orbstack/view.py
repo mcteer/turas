@@ -255,7 +255,9 @@ def observe(instance, package, linux, approved):
     save(root / 'intent.json', dict(owner=owner, run=run, package=approved))
     with participant(instance, owner, True) as browser, participant(instance, owner, False) as app:
         prepare(linux, approved, time.monotonic() + 100, app, browser)
-        docker('exec', '-d', '-u', 'node', '-w', '/app', app, 'node',
+        # Use the disposable run ID only for the isolated presentation fixture.
+        docker('exec', '-d', '-u', 'node', '-w', '/app', '-e', 'VIEW_RUN=' + run, app, 'node',
+               '--import', './tests/browser/view-access.ts',
                'node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', '3001')
         instance.live()
         def mark(name):
