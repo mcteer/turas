@@ -38,11 +38,13 @@ export async function exercise(suites: readonly Suite[], required: readonly stri
           blocked = true;
           await socket.close();
         });
+        context.on('page', (tab) => {
+          tab.on('pageerror', () => {
+            blocked = true;
+          });
+        });
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
-        page.on('pageerror', () => {
-          blocked = true;
-        });
         await suite.run(page);
         assert.equal(blocked, false);
       } finally {
