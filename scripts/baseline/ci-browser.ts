@@ -52,7 +52,8 @@ if (import.meta.main) {
             stage = 'prerequisites';
             const setup = spawnSync('/bin/bash', ['-p', 'scripts/baseline/ci-dependencies.sh'], {
               stdio: 'ignore',
-              timeout: 600000,
+              // Allow the bounded package retry, browser download and kill grace periods.
+              timeout: 1100000,
               killSignal: 'SIGKILL',
             });
             const failures: Record<number, string> = {

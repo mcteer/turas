@@ -8,7 +8,7 @@ const core = {
   aggregate: 7,
   baseline: 4,
   catchup: 5,
-  'ci-dependencies': 9,
+  'ci-dependencies': 10,
   ci: 171,
   decision: 46,
   'deepsec-integration': 3,

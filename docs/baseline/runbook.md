@@ -73,7 +73,7 @@ node --test --test-concurrency=1 --test-reporter=./scripts/baseline/check.ts \
   ops/review/tests/worker.test.ts >workers.json
 ```
 
-Only after **both** exits are zero, run the trusted [coverage verifier](../../ops/review/coverage.ts) on those unchanged files. Require 678 core tests in 29 files and 15 worker tests in three files (693 total), no skips, substitutions, cancellations or todos. In the locked Python environment also run the controlled evaluation tests. Retire the private worker stage and verify cleanup.
+Only after **both** exits are zero, run the trusted [coverage verifier](../../ops/review/coverage.ts) on those unchanged files. Require 679 core tests in 29 files and 15 worker tests in three files (694 total), no skips, substitutions, cancellations or todos. In the locked Python environment also run the controlled evaluation tests. Retire the private worker stage and verify cleanup.
 
 ```sh
 node ops/review/coverage.ts 3<core.json 4<workers.json

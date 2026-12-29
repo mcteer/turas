@@ -42,11 +42,19 @@ install_step() {
   # Match diagnostics only after a failed installer. A successful install may
   # mention certificates, timeouts or packages in ordinary progress output.
   if [[ ${codes[0]} == 0 ]]; then return 0; fi
-  if [[ ${codes[0]} == 124 ]]; then exit $((failure + 10)); fi
-  if (( codes[1] >= 34 && codes[1] <= 37 )); then exit "${codes[1]}"; fi
-  exit "$failure"
+  if [[ ${codes[0]} == 124 ]]; then return $((failure + 10)); fi
+  if (( codes[1] >= 34 && codes[1] <= 37 )); then return "${codes[1]}"; fi
+  return "$failure"
 }
 if ! timeout -k 5 20 "${cli[@]}" install-deps --dry-run webkit; then
-  install_step 360 31 install-deps webkit
+  # A slow mirror can exhaust the first window. Retry only a timeout or
+  # transient transport error, with a shorter window for remaining packages.
+  install_step 540 31 install-deps webkit || {
+    status=$?
+    case "$status" in
+      35|41) sleep 2; install_step 300 31 install-deps webkit ;;
+      *) exit "$status" ;;
+    esac
+  }
 fi
 install_step 180 32 install webkit
