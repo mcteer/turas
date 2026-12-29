@@ -421,3 +421,19 @@ fieldset label:has(:checked) {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
+header strong {
+  color: var(--fg);
+  font-weight: 500;
+  margin-left: 8px;
+}
+.scroll svg,
+#chatAccount svg {
+  color: var(--muted);
+}
+#chatAccount svg {
+  margin-left: auto;
+}
+.thread button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -10,6 +10,21 @@ export async function profiles(
 ) {
   step('directory');
   await page.goto('http://127.0.0.1:3000/customer-profiles');
+  await page.getByRole('heading', { name: 'Customer Profiles', exact: true }).waitFor();
+  assert.equal(
+    await page.locator('header span').first().textContent(),
+    'Delivery / Customer Profiles',
+  );
+  assert.equal(await page.locator('.sideGroup button svg[aria-hidden=true]').count(), 2);
+  assert.equal(await page.locator('#chatAccount svg[aria-hidden=true]').count(), 1);
+  assert.equal(
+    await page
+      .getByRole('button', { name: 'Rollback basics' })
+      .locator('svg[aria-hidden=true]')
+      .count(),
+    1,
+  );
+  assert.equal(await page.locator('.customerSearch svg[aria-hidden=true]').count(), 2);
   const search = page.getByRole('searchbox', { name: 'Search Customers' });
   await page.getByRole('button', { name: 'Watch 0' }).click();
   await page.getByRole('button', { name: 'Clear Filters' }).click();

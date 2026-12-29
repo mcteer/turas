@@ -84,3 +84,30 @@ test('cancelled reads do not release or seed later context', async () => {
     new AbortController().signal,
   );
 });
+test('a stale retry cannot replace a newer subject or revive context after general help', async () => {
+  const { ask, seen } = session();
+  const first = turn('What about Alder Procurement?');
+  await ask(first);
+  await ask(turn('What about Alder Engineering?'));
+  await ask(first);
+  await ask(turn(follow));
+  assert.deepEqual(seen, [hint, other, hint, other]);
+  await ask(turn(technical));
+  await ask(first);
+  assert.equal((await ask(turn(follow)))?.status, 'needs_detail');
+});
+test('UUID case variants identify the same chat and turn for retry and conflict checks', async () => {
+  const { ask, seen } = session();
+  const first = { ...turn(follow), hint, turn: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' };
+  await ask(first);
+  const retry = {
+    ...first,
+    chat: chat.toUpperCase(),
+    turn: first.turn.toUpperCase(),
+    hint: hint.toUpperCase(),
+  };
+  assert.equal((await ask({ ...retry, text: technical }))?.status, 'blocked');
+  await ask(retry);
+  await ask({ ...turn(follow), chat: retry.chat });
+  assert.deepEqual(seen, [hint, hint, hint]);
+});

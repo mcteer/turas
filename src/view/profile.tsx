@@ -9,6 +9,7 @@ import {
   type ViewResult,
 } from './contracts';
 import { Milestones, stages } from './milestones';
+import { Icon } from './sidebar';
 
 type Tab = (typeof tabs)[number];
 type Screen = { items: Tile[]; selected?: Tile; result?: ViewResult; tab: Tab };
@@ -98,6 +99,7 @@ function Directory({ items }: { items: Tile[] }) {
           ))}
         </fieldset>
         <div className="customerSearch">
+          <Icon name="search" />
           <input
             type="search"
             autoComplete="off"
@@ -106,6 +108,7 @@ function Directory({ items }: { items: Tile[] }) {
             value={query}
             onChange={(e) => change(e.currentTarget.value)}
           />
+          <Icon name="sort" />
           <select
             aria-label="Sort Customers"
             value={sort}
