@@ -265,7 +265,7 @@ def observe(instance, package, linux, approved):
         mark('run')
         stop = Event()
 
-        def run_browser():
+        def exercise_browser():
             end = time.monotonic() + 160
             for phase in ('before', 'after'):
                 while not stop.wait(.15) and time.monotonic() < end:
@@ -277,12 +277,40 @@ def observe(instance, package, linux, approved):
                     raise ValueError('incomplete browser exercise')
                 instance.live()
                 started = time.monotonic()
-                result = docker('exec', '-w', '/tmp', browser, 'node',
-                                'tests/browser/view-run.ts', phase, timeout=18)
-                check_results([phase], json.loads(result))
+                if phase == 'before':
+                    docker('exec', '-d', '-w', '/tmp', browser, 'sh', '-ec',
+                           'node tests/browser/view-run.ts review && touch view-ok || touch view-failed')
+                else:
+                    docker('exec', browser, 'touch', '/tmp/view-continue')
+                flag = '/tmp/view-ready' if phase == 'before' else '/tmp/view-ok'
+                while not stop.wait(.15) and time.monotonic() - started < 28:
+                    state = docker('exec', browser, 'sh', '-ec',
+                                   'if test -f /tmp/view-failed; then echo failed; '
+                                   'elif test -f "$1"; then echo ready; fi', 'watch', flag)
+                    if state == 'ready':
+                        break
+                    if state == 'failed':
+                        raise ValueError('browser exercise failed')
+                else:
+                    raise ValueError('browser deadline')
+                if phase == 'after':
+                    result = docker('exec', browser, 'head', '-c', '256', '/tmp/view-result')
+                    check_results(['review'], json.loads(result))
                 save(root / (phase + '.json'), dict(run=run, phase=phase, version=1, simulated=True,
                      seconds=time.monotonic()-started, passed=True))
                 mark(phase)
+
+        def run_browser():
+            try:
+                exercise_browser()
+            except Exception:
+                step = docker('exec', browser, 'sh', '-c',
+                              'test ! -f /tmp/view-step || head -c 20 /tmp/view-step')
+                known = {'directory', 'tabs', 'milestone', 'second', 'review', 'reload',
+                         'switch', 'chat', 'follow', 'subject', 'return'}
+                save(root / 'failure.json', dict(simulated=True, run=run,
+                     stage=step if step in known else 'startup'))
+                raise
 
         with ThreadPoolExecutor(max_workers=1) as pool:
             result = pool.submit(run_browser)

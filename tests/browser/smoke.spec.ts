@@ -54,12 +54,13 @@ export async function assertHomePage(
       violation('socket');
       await socket.close();
     });
+    let documentPath = '/';
     await context.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
       const allowed =
         request.resourceType() === 'document'
-          ? url.href === `${origin}/`
+          ? url.href === origin + documentPath
           : url.pathname.startsWith('/_next/static/') &&
             ['script', 'stylesheet', 'font'].includes(request.resourceType());
       if (!allowed || url.origin !== origin || request.method() !== 'GET') {
@@ -124,7 +125,8 @@ export async function assertHomePage(
     const second = await context.request.get(origin + '/', { maxRedirects: 0, timeout: 10000 });
     assert.equal(second.status(), 200);
     inspectAsset(await second.body());
-    assert.notEqual(nonce(second.headers()), firstNonce);
+    const secondNonce = nonce(second.headers());
+    assert.notEqual(secondNonce, firstNonce);
     assert.equal(response.headers()['referrer-policy'], 'strict-origin-when-cross-origin');
     assert.equal(
       response.headers()['permissions-policy'],
@@ -138,6 +140,51 @@ export async function assertHomePage(
     );
     await interact(page);
     await assertNoUnexpectedContent(page);
+    const nonces = new Set([firstNonce, secondNonce]);
+    for (const path of ['/customer-profiles', '/customer-profile-details']) {
+      documentPath = path;
+      const profile = await page.goto(origin + path);
+      assert.equal(profile?.status(), 200);
+      for (const key of [
+        'strict-transport-security',
+        'referrer-policy',
+        'permissions-policy',
+        'x-content-type-options',
+        'content-type',
+      ])
+        assert.equal(profile.headers()[key], response.headers()[key]);
+      const value = nonce(profile.headers());
+      assert.ok(!nonces.has(value));
+      nonces.add(value);
+      const main = page.getByRole('main');
+      assert.equal(await main.count(), 1);
+      assert.equal(
+        (await main.textContent())?.replace(/\s/g, ''),
+        'TurasNewChatCustomerProfilesCustomerProfilesunavailable.ChatHome✦',
+      );
+      assert.equal(await main.locator('a').count(), 1);
+      assert.equal(await main.getByRole('link', { name: 'Chat Home' }).getAttribute('href'), '/');
+      assert.equal(
+        await page
+          .locator(
+            '#sections button,#historyItems button,#chatAccount,[data-customer],iframe,embed,object',
+          )
+          .count(),
+        0,
+      );
+      assert.equal(
+        (await page.locator('body').innerText()).replace(/\s/g, ''),
+        (await main.innerText()).replace(/\s/g, ''),
+      );
+      await page.getByRole('button', { name: 'Open Turi' }).click();
+      const input = page.getByRole('textbox', { name: 'Message Turi' });
+      await input.fill('What proof is still missing?');
+      await input.press('Enter');
+      await page
+        .getByRole('log')
+        .getByText(/General technical help/)
+        .waitFor();
+    }
     if (!violations.size) report?.('excluded routes');
     for (const path of excluded) {
       const result = await context.request.get(origin + path, { maxRedirects: 0, timeout: 5000 });

@@ -50,3 +50,27 @@ class AdmissionTests(unittest.TestCase):
             raise InterruptedError()
         self.assertEqual(calls[-2],('rm','a'*64))
         self.assertIn('id='+'a'*64,calls[-1])
+
+
+class JoinedEvidence(unittest.TestCase):
+    def test_incomplete_mixed_and_sensitive_records_are_refused(self):
+        from view_join import phases
+        run, owner, digest = '4'*32, '1'*32, '2'*64
+        records = dict(intent=dict(run=run, owner=owner, package=digest),
+                       retired=dict(owner=owner, run=run, retired=True))
+        for phase in ('before', 'after'):
+            records[phase] = dict(run=run, phase=phase, version=1, simulated=True,
+                                  seconds=2.3, passed=True)
+        owners = set()
+        self.assertEqual(phases(records, run, digest, owners), [2.3, 2.3])
+        with self.assertRaises(ValueError):
+            phases(records, run, digest, owners)
+        for field in records:
+            with self.assertRaises(ValueError):
+                phases({k:v for k,v in records.items() if k != field}, run, digest, set())
+        for field, change in [('intent', dict(package='3'*64)), ('retired', dict(retired=False)),
+                              ('before', dict(run='5'*32)), ('after', dict(phase='before')),
+                              ('before', dict(simulated=False)), ('after', dict(version=True)),
+                              ('after', dict(seconds=float('nan'))), ('before', dict(text='private'))]:
+            with self.subTest(field=field, change=change), self.assertRaises(ValueError):
+                phases({**records, field:dict(records[field], **change)}, run, digest, set())

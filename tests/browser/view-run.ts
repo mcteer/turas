@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { existsSync, writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Page } from 'playwright-core';
 
 type Suite = { id: string; run(page: Page): Promise<void> };
@@ -56,14 +58,25 @@ export async function exercise(suites: readonly Suite[], required: readonly stri
 
 if (import.meta.main) {
   if (process.argv.length === 3) {
-    const phase = process.argv[2];
-    assert.ok(phase === 'before' || phase === 'after');
+    assert.equal(process.argv[2], 'review');
     const { profiles } = await import('./profiles.spec.ts');
-    console.log(
-      JSON.stringify(
-        await exercise([{ id: phase, run: (page) => profiles(page, phase === 'after') }], [phase]),
-      ),
+    function step(id: string) {
+      writeFileSync('/tmp/view-step', id);
+    }
+    async function review() {
+      step('review');
+      writeFileSync('/tmp/view-ready', 'before', { flag: 'wx' });
+      const deadline = Date.now() + 30000;
+      while (!existsSync('/tmp/view-continue')) {
+        assert.ok(Date.now() < deadline);
+        await delay(50);
+      }
+    }
+    const result = await exercise(
+      [{ id: 'review', run: (page) => profiles(page, review, step) }],
+      ['review'],
     );
+    writeFileSync('/tmp/view-result', JSON.stringify(result), { flag: 'wx' });
     process.exit(0);
   }
   assert.equal(process.argv.length, 2);

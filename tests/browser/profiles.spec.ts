@@ -3,7 +3,12 @@ import type { Page } from 'playwright-core';
 
 import { converse } from './conversation.spec.ts';
 import { milestones } from './milestones.spec.ts';
-export async function profiles(page: Page, accepted: boolean) {
+export async function profiles(
+  page: Page,
+  review: () => Promise<void>,
+  step: (id: string) => void,
+) {
+  step('directory');
   await page.goto('http://127.0.0.1:3000/customer-profiles');
   const search = page.getByRole('searchbox', { name: 'Search Customers' });
   await search.fill('absent');
@@ -12,6 +17,7 @@ export async function profiles(page: Page, accepted: boolean) {
   const tile = page.getByRole('link', { name: /Alder Procurement/ });
   await tile.click();
   assert.doesNotMatch(page.url(), /Alder|Procurement/i);
+  step('tabs');
   for (const name of ['Products', 'Engagements', 'Sentiment', 'Timeline', 'Overview', 'Maturity']) {
     const button = page.getByRole('button', { name, exact: true });
     await button.click();
@@ -24,11 +30,32 @@ export async function profiles(page: Page, accepted: boolean) {
   }
   await page.reload();
   await page.getByRole('heading', { name: 'Workload Maturity' }).waitFor();
-  await milestones(page, accepted);
+  step('milestone');
+  await milestones(page, false);
+  const second = await page.context().newPage();
+  second.setDefaultTimeout(5000);
+  try {
+    step('second');
+    await second.goto(page.url());
+    await milestones(second, false);
+    step('chat');
+    await converse(second, false, step);
+    await review();
+    step('reload');
+    for (const tab of [page, second]) {
+      await tab.reload();
+      await milestones(tab, true);
+    }
+  } finally {
+    await second.close();
+  }
+  step('switch');
   await page.getByLabel('Workload', { exact: true }).selectOption({ label: 'Alder Engineering' });
   await page.getByText(/recovery-closed/).waitFor();
   assert.doesNotMatch(await page.locator('body').innerText(), /S2.monitor/);
-  await converse(page, accepted);
+  step('chat');
+  await converse(page, true, step);
+  step('return');
   await page.getByRole('link', { name: 'Customer Profiles', exact: true }).click();
   await tile.waitFor();
   await page.goto('http://127.0.0.1:3000/customer-profile-details?selection=unknown');

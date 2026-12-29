@@ -31,7 +31,7 @@ export async function joinBrowser(
   await withViewHost(
     read,
     async () => {
-      const deadline = Date.now() + 20000;
+      const deadline = Date.now() + 30000;
       writeFileSync('/private/journal/view-' + phase, run.run, { flag: 'wx', mode: 0o400 });
       const ack = '/private/view-' + phase;
       while (!existsSync(ack)) {
