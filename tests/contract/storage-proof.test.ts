@@ -123,7 +123,8 @@ test('freeze includes transitive code, policy, tools, seeds, SQL, dispatcher and
     ['tests/integration/dispatch.ts', `import './storage.ts';import('./handoff.ts' as string)`],
     ['tests/integration/storage.ts', `import './policy.ts'`],
     ['tests/integration/policy.ts', `import '../../src/server/rules.ts'`],
-    ['src/server/rules.ts', 'export {}'],
+    ['src/server/rules.ts', "import '../view/contracts.ts'"],
+    ['src/view/contracts.ts', 'export {}'],
     ['tests/integration/migrations/001-baseline.sql', 'select 1'],
     ['tests/integration/migrations/002-customer.sql', 'select 2'],
     ...[
@@ -149,6 +150,10 @@ test('freeze includes transitive code, policy, tools, seeds, SQL, dispatcher and
   ])
     put(`node_modules/${name}/package.json`, JSON.stringify({ name, version }));
   const frozen = storageManifest(root);
+  put('src/view/contracts.ts', "import './runtime.ts'");
+  put('src/view/runtime.ts', 'export {}');
+  assert.throws(() => storageManifest(root), /unapproved storage dependency/);
+  put('src/view/contracts.ts', 'export {}');
   for (const name of ['pg', 'typescript']) {
     const file = `node_modules/${name}/package.json`;
     const original = readFileSync(join(root, file), 'utf8');

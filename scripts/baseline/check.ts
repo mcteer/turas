@@ -127,7 +127,7 @@ const minimum = {
   'tests/contract/data-customer.test.ts': 34,
   'tests/contract/data-delivery.test.ts': 14,
   'tests/contract/denials.test.ts': 12,
-  'tests/contract/gate.test.ts': 39,
+  'tests/contract/gate.test.ts': 40,
   'tests/contract/handoff.test.ts': 7,
   'tests/contract/handoff-storage.test.ts': 7,
   'tests/contract/inventory.test.ts': 1,
@@ -137,6 +137,8 @@ const minimum = {
   'tests/contract/scope.test.ts': 11,
   'tests/contract/storage-proof.test.ts': 3,
   'tests/contract/verify.test.ts': 11,
+  'tests/contract/view.test.ts': 4,
+  'tests/contract/view-host.test.ts': 1,
   'tests/contract/worker.test.ts': 7,
   'tests/unit/ci-browser.test.ts': 6,
   'tests/unit/ci-deepsec.test.ts': 26,
@@ -151,7 +153,7 @@ const minimum = {
   'tests/unit/evidence.test.ts': 4,
   'tests/unit/settings.test.ts': 2,
   'tests/unit/sources.test.ts': 1,
-  'tests/unit/web-boundary.test.ts': 2,
+  'tests/unit/web-boundary.test.ts': 3,
 };
 export function testSummary(output: string) {
   return coverage(output).summary;

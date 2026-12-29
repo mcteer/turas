@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -137,9 +138,21 @@ export function verifyWeb(root: string) {
   // Next also discovers Pages Router, proxy and instrumentation files outside app/.
   if (
     !lstatSync(src).isDirectory() ||
-    readdirSync(src).some((name) => !['app', 'server', 'worker'].includes(name))
+    readdirSync(src).some((name) => !['app', 'server', 'worker', 'view'].includes(name))
   )
     fail();
+  // The shared data contract is inert. Any runtime change needs a fresh review.
+  if (readdirSync(src).includes('view')) {
+    const view = join(src, 'view');
+    if (!lstatSync(view).isDirectory() || readdirSync(view).join() !== 'contracts.ts') fail();
+    const file = join(view, 'contracts.ts');
+    if (
+      !lstatSync(file).isFile() ||
+      createHash('sha256').update(readFileSync(file)).digest('hex') !==
+        '8726cd60bd00cd2191c23b714aedd3bbe4a7ad0abdf0ae311ce43c6159874272'
+    )
+      fail();
+  }
   if (!lstatSync(app).isDirectory() || readdirSync(app).sort().join() !== 'layout.tsx,page.tsx')
     fail();
   for (const file of ['next.config.ts', 'src/app/layout.tsx', 'src/app/page.tsx']) {

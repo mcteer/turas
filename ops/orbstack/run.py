@@ -72,6 +72,7 @@ def application_files(package):
     outputs = {'node_modules', '.next', '.turbo', 'next-env.d.ts'}
     migrations = {'tests/integration/migrations/001-baseline.sql',
                   'tests/integration/migrations/002-customer.sql'}
+    styles = {'src/app/shell.css', 'src/app/profile.css'}
     ci_inputs = {'scripts/baseline/ci-bootstrap.sh',
                  'scripts/baseline/ci-dependencies.sh',
                  'scripts/baseline/deepsec-info.md'}
@@ -100,7 +101,7 @@ def application_files(package):
                 yield from walk(path)
                 continue
             extensions = ('.md', '.ts') if relative.startswith('agent/') else ('.ts', '.tsx')
-            if not relative.endswith(extensions) and relative not in migrations | ci_inputs:
+            if not relative.endswith(extensions) and relative not in migrations | ci_inputs | styles:
                 raise ValueError('unexpected source')
             yield relative
 

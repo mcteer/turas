@@ -147,3 +147,35 @@ test('eve has one root outside Next, with no runtime or type edge into the web g
   writeFileSync(join(root, 'agent/package.json'), '{}');
   assert.throws(() => verifyWeb(root));
 });
+
+test('view contract cannot open another runtime edge or hidden entry', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'view-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const name of ['app', 'view']) mkdirSync(join(root, 'src', name), { recursive: true });
+  for (const name of [
+    'next.config.ts',
+    'src/app/page.tsx',
+    'src/app/layout.tsx',
+    'src/view/contracts.ts',
+  ]) {
+    writeFileSync(join(root, name), readFileSync(new URL(`../../${name}`, import.meta.url)));
+  }
+  verifyWeb(root);
+  for (const name of ['src/view/extra.ts', 'src/view/route.ts', 'src/app/unapproved.css']) {
+    const path = join(root, name);
+    writeFileSync(path, '');
+    assert.throws(() => verifyWeb(root));
+    rmSync(path);
+  }
+  const path = join(root, 'src/view/contracts.ts');
+  const allowed = readFileSync(path, 'utf8');
+  for (const code of [
+    "import '../server/data-policy.ts'",
+    "fetch('https://example.invalid')",
+    'process.env',
+    "export * from '../../tests/integration/view-host.ts'",
+  ]) {
+    writeFileSync(path, `${allowed}\n${code}`);
+    assert.throws(() => verifyWeb(root));
+  }
+});

@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { parseDelivery, parseRequest } from '../../src/server/view-contract.ts';
+
+const id = 'bb998877-1111-4222-8333-111111111111';
+const turn = { version: 1, action: 'turn', chat: id, turn: id, text: ' What is a rollback? ' };
+const profile = {
+  version: 1,
+  action: 'profile',
+  selection: id,
+  tab: 'Maturity',
+  period: { from: '2026-01-01T00:00:00Z', to: '2026-12-01T00:00:00Z' },
+};
+test('typed reads accept a bounded cursor and authorized selection shape', () => {
+  assert.ok(parseRequest({ version: 1, action: 'directory' }));
+  assert.ok(parseRequest({ version: 1, action: 'directory', cursor: id }));
+  assert.deepEqual(parseRequest(profile), profile);
+  assert.deepEqual(parseRequest(turn), { ...turn, text: turn.text.trim() });
+});
+test('client fields cannot expand authority or select a write', () => {
+  for (const key of ['role', 'scope', 'audience', 'workspace', 'actor', 'destination', 'access'])
+    assert.equal(parseRequest({ ...profile, [key]: id }), null);
+  for (const bad of [
+    { ...turn, action: 'reviewRequirement' },
+    { ...profile, selection: 'Alder' },
+    { ...profile, tab: 'invalid' },
+    { ...profile, version: 2 },
+    { ...profile, period: { ...profile.period, from: profile.period.to } },
+    { ...turn, hint: 'wrong' },
+    null,
+    [],
+  ])
+    assert.equal(parseRequest(bad), null);
+});
+test('turn bounds count unicode characters and reject oversized or empty input', () => {
+  assert.ok(parseRequest({ ...turn, text: '😀'.repeat(2000) }));
+  for (const text of ['   ', 'x'.repeat(2001), `${' '.repeat(65536)}x`])
+    assert.equal(parseRequest({ ...turn, text }), null);
+});
+test('delivery projection rejects extras, invalid facts and oversized pages', () => {
+  const fact = {
+    status: 'recovery-open',
+    observedAt: profile.period.from,
+    proofNeeded: 'exercise',
+  };
+  assert.deepEqual(parseDelivery([fact]), [fact]);
+  for (const bad of [
+    [{ ...fact, internal: 'hidden' }],
+    [{ ...fact, status: 'granted' }],
+    [{ ...fact, observedAt: 'yesterday' }],
+    Array(101).fill(fact),
+    [null],
+    {},
+  ])
+    assert.equal(parseDelivery(bad), null);
+});

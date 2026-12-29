@@ -85,6 +85,7 @@ function snapshot(root: string, migration?: { path: string; bytes: Uint8Array })
     if (entries.has(file)) return;
     if (
       !roots.includes(file) &&
+      file !== 'src/view/contracts.ts' &&
       !/^(?:src\/(?:server|worker)|tests\/(?:integration|contract)|scripts\/baseline)\/[a-zA-Z0-9_.-]+\.ts$/.test(
         file,
       )
