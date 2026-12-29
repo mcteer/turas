@@ -55,6 +55,7 @@ import {
   type Track,
 } from '../../src/server/data-rubric.ts';
 import type { Access } from '../../src/server/view-directory.ts';
+import { projectProfile } from '../../src/server/view-profile.ts';
 import {
   deliverLocal,
   deliverOrdered,
@@ -96,7 +97,7 @@ import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 import { joinBrowser } from './view-join.ts';
-import { inspectViews } from './view-scope.ts';
+import { inspectViews, matchingEvidence, partnerReplay } from './view-scope.ts';
 import { viewStore } from './view-store.ts';
 
 type Facts = {
@@ -2439,6 +2440,52 @@ async function exerciseAssessments(
   const link = { revisionId: engineering.original.approvedRevision, generation: 1 };
   const portfolio = await group(3, link);
   for (let n = 11; n <= 22; n++) await group(n, [14, 20, 21].includes(n) ? link : null);
+  // Read the paired controls before conflict and expiry drills invalidate their sources.
+  await stage(116, async () => {
+    const { profile, conversation } = customerCallers(run, admin);
+    const period = { from: '2026-01-01T00:00:00Z', to: '2026-04-01T00:00:00Z' };
+    const pairs = [
+      [22, 1, null, 1],
+      [15, 1, null, 1],
+      [16, 11, 1, 2],
+      [17, 12, 2, 3],
+      [18, 13, 3, 4],
+      [19, 2, 4, 5],
+      [20, 14, 3, 6],
+      [21, 3, 6, 7],
+    ] as const;
+    for (const [negative, positive, prior, next] of pairs) {
+      for (const [n, expected] of [
+        [negative, prior],
+        [positive, next],
+      ] as const) {
+        // The Procurement assessment independently proves first value.
+        const current = n === 1 ? narrow : controls.get(n);
+        ensure(current);
+        const subject = {
+          customerId: c,
+          scope: { id: current.scopeId, revisionId: current.scopeRevisionId },
+          track: current.track,
+        };
+        const fields = { subjects: [subject], period, mode: 'current', audience: 'internal' };
+        const project = (row: CustomerResult) =>
+          projectProfile(row, { ...subject, label: 'Control' }, 'internal', period);
+        const card = project(await profile('readPosture', { ...fields, projection: 'detail' }));
+        const answer = project(
+          await conversation({
+            intent: 'readPosture',
+            slots: Object.entries({ ...fields, projection: 'brief' }),
+          }),
+        );
+        ensure(
+          matchingEvidence(card, answer) &&
+            'profile' in card &&
+            card.profile?.stage === expected &&
+            card.profile.revision === current.approvedRevision,
+        );
+      }
+    }
+  });
   return fixture(83, async (write, client) => {
     const fx = recordFixture(write, admin);
     const conflict = await stage(82, () =>
@@ -3865,6 +3912,9 @@ async function deliveryPosture(run: DataRun, admin: Issuer, f: Fixture) {
     );
   }
   ensure(denied.payloads === 0);
+  const replay = await partnerReplay(limited.views(viewScopes(partner, f), 'delivery'));
+  const allowedPayloads = denied.payloads;
+  ensure(allowedPayloads > 0);
   const hold = { payloads: 0, revoke: true, status: '' };
   const held = customerCallers(run, partner, hold, f);
   ensure(concealed(await held.profile('readPosture', fields)) && hold.status === 'complete');
@@ -3876,6 +3926,8 @@ async function deliveryPosture(run: DataRun, admin: Issuer, f: Fixture) {
       ) &&
       hold.payloads === before,
   );
+  await replay();
+  ensure(denied.payloads === allowedPayloads);
   const access = await membershipState(run, partner, true);
   ensure(access === partner.access + 2 && concealed(await calls.profile('readPosture', fields)));
 }

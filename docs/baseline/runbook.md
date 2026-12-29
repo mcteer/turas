@@ -273,3 +273,18 @@ python3 -B ops/orbstack/data_review.py reconcile RESULTS PREFLIGHT/preflight.jso
 ```
 
 Stop on any failed step. Admission verifies Git bytes and archive, compares an independent Linux staging result and issues a single-use DATA review. BASE grants cannot substitute. Expect separate forced rollback, two fresh runs with refused reapplication, six suites, 14 distinct grants, quiescence, oracle and confirmed retirement. The final command reconciles existing evidence without restarting any target. Preserve the journal after interruption and reconcile ownership and effects before any retry. Keep all fixture roles out of shared environments.
+
+## Isolated customer browser rehearsal
+
+The hosted app offers general help. Direct visits to either customer route must return the unavailable shell with a fresh nonce and no customer request. Preview WebKit also checks the assets, response headers, private 404s and general chat. Do not configure a hosted fixture or database binding.
+
+For the synthetic exercise, follow DATA-v1 through admission. Use a separate Linux ARM64 copy of the exact application export with the reviewed lock and offline dependencies. Approve its digest independently. Keep the approved operator, checkout, installed packages and private journal separate. Use the pinned Playwright and Node images in the existing isolated OrbStack context. Run these commands from the trusted operator copy, using absolute paths and fresh private output directories.
+
+```sh
+python3 -B ops/orbstack/view.py LINUX
+python3 -B ops/orbstack/view.py LINUX --approved SHA256 --registry REGISTRY
+python3 -B ops/orbstack/view_join.py PACKAGE TOOLS RESULTS APPROVAL LINUX SHA256
+python3 -B ops/orbstack/data_review.py reconcile RESULTS PREFLIGHT/preflight.json
+```
+
+The joined command replaces the ordinary post-admission DATA invocation. It verifies source equality before substituting the test composition root in an isolated container. Two tabs straddle the interrupted review. Require DATA reconciliation, unique retired browser owners for both targets, four passing phase records and a matching private view.json. Check one changed finding, one decision and recipient effects of two, zero and one across the three delivery cases. Scripted answers incur no model calls. Keep failure records private. Reconcile exact targets and owner labels before retrying with a fresh admission. Never publish ports or enable the test adapter in a deployment.

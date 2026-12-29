@@ -537,6 +537,7 @@ function coverageFixture() {
     'tests/contract/verify.test.ts': 11,
     'tests/contract/view.test.ts': 4,
     'tests/contract/view-posture.test.ts': 4,
+    'tests/contract/view-parity.test.ts': 1,
     'tests/contract/view-host.test.ts': 1,
     'tests/contract/worker.test.ts': 7,
     'tests/unit/view-turn.test.ts': 3,
@@ -576,7 +577,7 @@ for (const [file, floor] of Object.entries(regressionFloors)) {
 test('the pinned Node summary must be complete, unique and consistent', async () => {
   const { testSummary } = await import('../../scripts/baseline/check.ts');
   const { counts, passed } = coverageFixture();
-  assert.equal(passed.length, 34);
+  assert.equal(passed.length, 35);
   const summary = JSON.stringify({ counts, passed, deliberate: false });
   assert.deepEqual(testSummary(summary), {
     tests: counts.tests,

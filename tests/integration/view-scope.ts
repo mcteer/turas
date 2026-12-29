@@ -4,6 +4,14 @@ import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
 import { requireCondition as ensure } from './run.ts';
 import { period, type viewStore } from './view-store.ts';
 
+export function matchingEvidence(card: ViewResult, answer: ViewResult) {
+  return (
+    card.status === 'complete' &&
+    (('profile' in card && !!card.profile) || ('delivery' in card && card.delivery.length > 0)) &&
+    isDeepStrictEqual(card, answer)
+  );
+}
+
 export async function inspectViews(
   read: ReturnType<typeof viewStore>,
   delivery: boolean,
@@ -35,8 +43,8 @@ export async function inspectViews(
         ? 'What about Alder Engineering?'
         : 'What changed for Alder Procurement, who runs it and what proof is missing?',
     );
-    ensure(isDeepStrictEqual(answer, result));
-    ensure(isDeepStrictEqual(await ask('What proof is still missing?'), result));
+    ensure(matchingEvidence(result, answer));
+    ensure(matchingEvidence(result, await ask('What proof is still missing?')));
     ensure((await ask('Compare Alder with Birch')).status === 'unavailable');
     if (delivery || engineering) {
       ensure(
@@ -82,4 +90,30 @@ export async function inspectViews(
       ),
     );
   }
+}
+
+// Retain only the request and its opaque identifiers across the revocation barrier.
+export async function partnerReplay(read: ReturnType<typeof viewStore>) {
+  const request = {
+    version: 1,
+    action: 'turn',
+    chat: randomUUID(),
+    turn: randomUUID(),
+    text: 'What about Alder Engineering?',
+  } as const;
+  const call = async (input: ViewRequest) => {
+    const replies: ViewResult[] = [];
+    await read(input, (value) => replies.push(value), AbortSignal.timeout(10000));
+    ensure(replies.length === 1);
+    return replies[0];
+  };
+  const initial = await call(request);
+  ensure('delivery' in initial && initial.delivery[0]?.proofNeeded === 'Rollback');
+  return async () => {
+    for (const input of [request, { version: 1, action: 'directory' } as const]) {
+      ensure(isDeepStrictEqual(await call(input), { status: 'unavailable' }));
+    }
+    const general = await call({ ...request, text: 'What is a rollback?', turn: randomUUID() });
+    ensure('general' in general && !JSON.stringify(general).includes('Alder'));
+  };
 }

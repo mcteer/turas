@@ -50,7 +50,9 @@ export async function profiles(
     await second.close();
   }
   step('switch');
-  await page.getByLabel('Workload', { exact: true }).selectOption({ label: 'Alder Engineering' });
+  await page
+    .getByRole('combobox', { name: 'Workload', exact: true })
+    .selectOption({ label: 'Alder Engineering' });
   await page.getByText(/recovery-closed/).waitFor();
   assert.doesNotMatch(await page.locator('body').innerText(), /S2.monitor/);
   step('chat');
