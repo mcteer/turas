@@ -153,7 +153,7 @@ REVIEW_STAGES = {
     129: 'loss-before', 130: 'loss-between', 131: 'dispute', 132: 'reproposal',
     133: 'conflict', 134: 'replacement', 135: 'access', 136: 'verification',
     137: 'cleanup-check', 138: 'withdrawal', 139: 'expiry', 140: 'scope-change', 141: 'delivery-posture',
-    142: 'view-before', 143: 'view-after',
+    114: 'view-before', 115: 'view-after',
 }
 HEX = re.compile('[a-f0-9]{64}')
 

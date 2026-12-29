@@ -3981,11 +3981,11 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     await inspectViews(read, false, accepted);
     await joinBrowser(run, read, accepted ? 'after' : 'before');
   }
-  await stage(142, () => inspect(false));
+  await stage(114, () => inspect(false));
   const snapshot = reviewItems(before[0])[0].assessment;
   const primary = await stage(127, () => primaryReview(run, fx, main));
   const after = await stage(128, () => comparePosture(run, actor, f));
-  await stage(143, () => inspect(true));
+  await stage(115, () => inspect(true));
   const a = after.map((r) => reviewItems(r)[0]);
   const b = before.map((r) => reviewItems(r)[0]);
   for (const [i, r] of after.entries())
