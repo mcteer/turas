@@ -22,6 +22,7 @@ function fixture(t: TestContext) {
   };
   const sends: string[] = [];
   const port: Inbox = {
+    limits: { cycle: job.cycle, deadline: 5000, calls: 2, cost: 2, perDispatch: 1 },
     records: openRecords(...files),
     now: () => 100,
     active: () => true,
@@ -73,4 +74,16 @@ test('unknown state never retries, fenced absence permits just one retry with fr
   port.lookup = async (key) => ({ key, count: 1, receipt: '1'.repeat(64) });
   assert.equal(await deliverReference(job, port), 'confirmed');
   assert.equal(port.records.effect(job.cycle, 'retry')?.state, 'confirmed');
+});
+
+test('unknown delivery is escalated, and reauthorization after backoff prevents a resend', async (t) => {
+  const { job, port, sends } = fixture(t);
+  assert.equal(await deliverReference(job, port), 'uncertain');
+  assert.equal(port.records.effect(job.cycle, 'escalation')?.state, 'confirmed');
+  port.lookup = async (key) => ({ key, count: 0, fence: job.owner });
+  port.backoff = async () => {
+    port.records.withdraw(job.cycle);
+  };
+  assert.equal(await deliverReference(job, port), 'hold');
+  assert.equal(sends.length, 1);
 });

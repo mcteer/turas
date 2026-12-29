@@ -60,6 +60,8 @@ export type RepairStep = Readonly<
  * verification must echo its `candidateId` as `subject` with the fresh attempt.
  * No untrusted report text or model instruction enters this channel. */
 export type RoutineRepair = {
+  // Optional cycle reservation for delivery work. Existing private jobs retain their original identity.
+  allocation?: { binding: string; reserve(step: RepairStep): void };
   current(signal: AbortSignal): Promise<Assignment | null>;
   dispatch(step: RepairStep, signal: AbortSignal): Promise<void>;
   readback(step: RepairStep, signal: AbortSignal): Promise<Record<string, unknown> | null>;
@@ -307,7 +309,19 @@ async function routineRepair(
     failed: true,
   });
   if (pin.privateHandoff !== 'operator') assert.deepEqual(pin.privateHandoff, job);
-  const plan = hash(['routine-v1', owner, subject, attempt, reference, policy, reviewer, limit]);
+  const original = hash([
+    'routine-v1',
+    owner,
+    subject,
+    attempt,
+    reference,
+    policy,
+    reviewer,
+    limit,
+  ]);
+  const allocation = routine.allocation;
+  if (allocation) assert(digest(allocation.binding));
+  const plan = allocation ? hash(['delivery', original, allocation.binding]) : original;
   const delivery = `repair.${attempt}.${reference}`;
   const active = new Set([subject, attempt, reference, policy, plan, delivery]);
   const live = async () => {
@@ -337,6 +351,7 @@ async function routineRepair(
     await live();
     const prior = db.effect(stream, slot);
     if (!prior) {
+      allocation?.reserve(step);
       db.reserve(stream, slot, 0);
       try {
         await routine.dispatch(step, signal);

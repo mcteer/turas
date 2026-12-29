@@ -7,7 +7,81 @@ import {
   type PilotFacts,
   pilotReady,
 } from './factory.ts';
-import type { openRecords } from './records.ts';
+import { runRepair } from './main.ts';
+import type { DispatchLimits, openRecords } from './records.ts';
+import type { RepairAuthority } from './repairs.ts';
+
+const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+/** Reuse the private repair coordinator's ownership, fresh regression and independent
+ * review checks. A receiver can reconcile an existing reservation without a new spend. */
+export async function repairCycle(
+  authority: RepairAuthority,
+  input: DispatchLimits,
+  host: Parameters<typeof runRepair>[1],
+  cancel?: AbortSignal,
+) {
+  const limits = Object.freeze({ ...input });
+  const { routine, records } = host;
+  const { cycle, deadline, calls, cost, perDispatch } = limits;
+  const left = deadline - host.now();
+  if (
+    !routine ||
+    ![deadline, calls, cost, perDispatch].every((n) => Number.isSafeInteger(n) && n > 0) ||
+    perDispatch > cost ||
+    authority.kind !== 'private' ||
+    authority.writer !== 'coding-agent' ||
+    !digest(cycle) ||
+    !Number.isSafeInteger(left) ||
+    left <= 0 ||
+    deadline > authority.expires
+  )
+    return 'blocked';
+  const timeout = AbortSignal.timeout(Math.min(left, 120000));
+  const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
+  const active = () => !signal.aborted && host.now() < deadline && records.available(cycle);
+  const binding = hash([
+    'delivery',
+    cycle,
+    limits.calls,
+    limits.cost,
+    limits.perDispatch,
+    deadline,
+  ]);
+  try {
+    if (!active()) return 'blocked';
+    return await runRepair(
+      authority,
+      {
+        ...host,
+        current: async (s) => (active() ? host.current(s) : null),
+        routine: {
+          allocation: {
+            binding,
+            reserve(step) {
+              records.allocateDispatch(
+                limits,
+                step.operation,
+                [authority.grant, authority.finding, step.reference],
+                () => host.now(),
+              );
+            },
+          },
+          current: (s) => routine.current(s),
+          readback: (step, s) => routine.readback(step, s),
+          async dispatch(step, s) {
+            s.throwIfAborted();
+            if (!active()) throw Error('Unavailable');
+            await routine.dispatch(step, s);
+          },
+        },
+      },
+      signal,
+    );
+  } catch {
+    return 'blocked';
+  }
+}
 
 type Delivery = {
   cycle: string;
@@ -23,6 +97,7 @@ type Lookup = { key: string; count: number; receipt?: string; fence?: string };
  * dispatch must atomically enforce that scope and any absence fence at the destination,
  * with one unique key per operation. No delivery payload or deployment authority. */
 export type Inbox = {
+  limits: DispatchLimits;
   records: ReturnType<typeof openRecords>;
   now(): number;
   active(job: Readonly<Delivery>): boolean;
@@ -49,9 +124,17 @@ export async function deliverReference(input: Delivery, host: Inbox, cancel?: Ab
       deadline,
     });
     const db = host.records;
-    const key = createHash('sha256')
-      .update(JSON.stringify(['report', ...fields, deadline]))
-      .digest('hex');
+    const limits = Object.freeze({ ...host.limits });
+    if (limits.cycle !== cycle || limits.deadline !== deadline) return 'hold';
+    const key = hash(['report', ...fields, deadline]);
+    function uncertain() {
+      if (!db.effect(cycle, 'escalation')) {
+        const receipt = hash(['escalation', key]);
+        db.reserve(cycle, 'escalation', 0);
+        db.confirm(cycle, 'escalation', receipt, 0, (r) => r === receipt);
+      }
+      return 'uncertain' as const;
+    }
     const remaining = deadline - host.now();
     if (!Number.isSafeInteger(remaining) || remaining <= 0) return 'hold';
     const timeout = AbortSignal.timeout(Math.min(remaining, 10000));
@@ -61,6 +144,7 @@ export async function deliverReference(input: Delivery, host: Inbox, cancel?: Ab
         signal.aborted ||
         !(host.now() < deadline) ||
         host.active(job) !== true ||
+        !db.available(key) ||
         !fields.every((ref) => db.available(ref))
       )
         throw Error('Unavailable');
@@ -73,6 +157,7 @@ export async function deliverReference(input: Delivery, host: Inbox, cancel?: Ab
     if (db.effect(cycle, 'reportScope')?.receipt !== key) return 'hold';
     async function send(slot: string, fence: string | null) {
       check();
+      db.allocateDispatch(limits, hash([key, slot]), fields, () => host.now());
       db.reserve(cycle, slot, 0);
       check();
       try {
@@ -83,7 +168,7 @@ export async function deliverReference(input: Delivery, host: Inbox, cancel?: Ab
       return true;
     }
     const existing = db.effect(cycle, 'report');
-    if (!existing && !(await send('report', null))) return 'uncertain';
+    if (!existing && !(await send('report', null))) return uncertain();
     check();
     let result = await host.lookup(key, signal).catch(() => null);
     check();
@@ -95,12 +180,12 @@ export async function deliverReference(input: Delivery, host: Inbox, cancel?: Ab
     ) {
       if (!existing || existing.state === 'confirmed' || db.effect(cycle, 'retry')) return 'hold';
       await host.backoff(signal);
-      if (!(await send('retry', result.fence))) return 'uncertain';
+      if (!(await send('retry', result.fence))) return uncertain();
       check();
       result = await host.lookup(key, signal).catch(() => null);
       check();
     }
-    if (!result) return 'uncertain';
+    if (!result) return uncertain();
     const { receipt } = result;
     if (
       result.key !== key ||
@@ -115,9 +200,7 @@ export async function deliverReference(input: Delivery, host: Inbox, cancel?: Ab
     if (prior?.state !== 'confirmed') db.confirm(cycle, 'report', receipt, 0, (r) => r === receipt);
     // The retry slot records consumption of the one retry, never a second inbox receipt.
     if (db.effect(cycle, 'retry')?.state === 'uncertain') {
-      const settled = createHash('sha256')
-        .update(JSON.stringify(['retry', key, receipt]))
-        .digest('hex');
+      const settled = hash(['retry', key, receipt]);
       db.confirm(cycle, 'retry', settled, 0, (r) => r === settled);
     }
     return 'confirmed';

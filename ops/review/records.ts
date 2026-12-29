@@ -28,6 +28,14 @@ export type Candidate = {
   generation: number;
 };
 export type Proof = { issuer: string; reference: string; issued: number; expires: number };
+// A dispatch ceiling is reserved in full even if its acknowledgement is lost.
+export type DispatchLimits = {
+  cycle: string;
+  deadline: number;
+  calls: number;
+  cost: number;
+  perDispatch: number;
+};
 // Omission preserves the historical price ceiling. Only native CI can count attempts.
 export type Budget = { scope: string; limit: number; unit?: 'attempts' };
 export const judgeRoutes = [
@@ -748,6 +756,40 @@ export function openRecords(path: string, checkpoint: string) {
           // context. Any withdrawal makes their eligibility ambiguous.
           (!e.counted || (e.shutdown ? active(e.shutdown) : state.withdrawn.length === 0)),
       );
+    },
+    /** Debit the full approved ceiling before dispatch, including on lost acknowledgement.
+     * These receipts confirm allocation only. Provider usage and destination receipts remain separate.
+     * validate() reconciles both scopes under the same lock as withdrawal. */
+    allocateDispatch(limits: DispatchLimits, operation: string, refs: string[], now: () => number) {
+      const { cycle, deadline, calls, cost, perDispatch } = limits;
+      update((s) => {
+        const at = now();
+        requireValid(
+          [cycle, operation, ...refs].every((ref) => hex(ref) && !s.withdrawn.includes(ref)) &&
+            [deadline, calls, cost, perDispatch].every((n) => count(n) && n > 0) &&
+            count(at) &&
+            at < deadline,
+        );
+        const scope = key(cycle, 'dispatchLimits');
+        const receipt = digest(JSON.stringify([cycle, deadline, calls, cost, perDispatch]));
+        if (!s.effects[scope])
+          s.effects[scope] = { state: 'confirmed', receipt, reserved: 0, cost: 0 };
+        requireValid(s.effects[scope].receipt === receipt && !s.withdrawn.includes(receipt));
+        for (const [name, limit, amount] of [
+          ['calls', calls, 1],
+          ['cost', cost, perDispatch],
+        ] as const) {
+          const slot = key(operation, `dispatch.${name}`);
+          requireValid(!s.effects[slot]);
+          s.effects[slot] = {
+            state: 'confirmed',
+            receipt: digest(JSON.stringify([cycle, slot])),
+            reserved: amount,
+            cost: amount,
+            budget: { scope: `dispatch.${cycle}.${name}`, limit },
+          };
+        }
+      });
     },
     remaining(scope: string) {
       const b = balances(snapshot().state).get(scope);

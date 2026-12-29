@@ -51,3 +51,114 @@ test('private metrics count each event once, reject unexpected payloads and pres
   const dirty = { ...event, marker: 'SENSITIVE_TEST' };
   assert.throws(() => measure([dirty]), /^Error: Invalid measurement$/);
 });
+
+test('the assigned production alias must resolve to this project and GitHub main revision', async () => {
+  const { productionAssignment } = await import('../host/vercel-get.ts');
+  const scope = { teamId: 'team_test', projectId: binding.project };
+  const row = {
+    id: binding.deployment,
+    projectId: binding.project,
+    ownerId: scope.teamId,
+    name: 'turas',
+    readyState: 'READY',
+    target: 'production',
+    aliasAssigned: true,
+    aliasError: null,
+    alias: ['www.turas.dev'],
+    gitSource: { type: 'github', repoId: 1504831682, ref: 'main', sha: binding.revision },
+    meta: {
+      githubCommitSha: binding.revision,
+      githubRepoId: '1504831682',
+      githubCommitRef: 'main',
+      githubOrg: 'mcteer',
+      githubRepo: 'turas',
+    },
+  };
+  const read = (patch: object) =>
+    productionAssignment(scope, binding, AbortSignal.timeout(5000), async (args) => {
+      assert.deepEqual(args, [
+        'api',
+        '--raw',
+        '--include',
+        '-X',
+        'GET',
+        '--scope',
+        'team_test',
+        '/v13/deployments/www.turas.dev',
+      ]);
+      return Buffer.from(
+        `HTTP 200 OK\nContent-Type: application/json\n\n${JSON.stringify({ ...row, ...patch })}`,
+      );
+    });
+  assert.equal((await read({})).deployment, binding.deployment);
+  for (const patch of [
+    { id: 'dpl_other' },
+    { projectId: 'prj_other' },
+    { ownerId: 'team_other' },
+    { alias: [] },
+    { target: 'preview' },
+    { aliasAssigned: false },
+    { gitSource: { ...row.gitSource, ref: 'feature' } },
+    { meta: { ...row.meta, githubCommitSha: 'b'.repeat(40) } },
+  ])
+    await assert.rejects(read(patch));
+});
+test('production smoke reads just the approved root, refuses redirects, size and content drift', async () => {
+  const { smokeRoot } = await import('../factory-feedback.ts');
+  const signal = AbortSignal.timeout(5000);
+  let calls = 0;
+  const html = '<html lang="en"><title>Turas</title><main></main></html>';
+  async function probe(body: string, status = 200, type = 'text/html', redirected = false) {
+    return smokeRoot(
+      signal,
+      async (value) => value === html,
+      async (url, options) => {
+        calls++;
+        assert.equal(url, 'https://www.turas.dev/');
+        assert.deepEqual(options, {
+          method: 'GET',
+          redirect: 'error',
+          credentials: 'omit',
+          signal,
+        });
+        const response = new Response(body, { status, headers: { 'Content-Type': type } });
+        return { status, headers: response.headers, body: response.body, url, redirected };
+      },
+    );
+  }
+  assert.equal(await probe(html), true);
+  assert.equal(calls, 1);
+  for (const result of [
+    await probe(html, 302),
+    await probe(html, 200, 'text/plain'),
+    await probe(html, 200, 'text/html', true),
+    await probe('x'.repeat(1048577)),
+    await probe(`${html}wrong`),
+  ])
+    assert.equal(result, false);
+  assert.equal(calls, 6);
+});
+test('shared delivery telemetry contains aggregates only and never a report reference', async () => {
+  const { telemetry } = await import('../factory-feedback.ts');
+  const event = {
+    id: 'a'.repeat(64),
+    manual: false,
+    interrupted: null,
+    recovered: null,
+    effects: 1,
+    injected: 0,
+    denied: 0,
+    unchangedCalls: 0,
+  };
+  const out = telemetry([event, event]);
+  assert.deepEqual(out.analytics, { cycles: 1, interventionRate: 0 });
+  assert.deepEqual(out.observability, {
+    duplicates: 0,
+    containment: null,
+    unchangedCalls: 0,
+    recoverySeconds: [],
+  });
+  assert(!JSON.stringify(out).includes(event.id));
+  const sensitive = { ...event, prompt: 'SENSITIVE_TEST' };
+  assert.throws(() => telemetry([sensitive]), /^Error: Invalid measurement$/);
+});
