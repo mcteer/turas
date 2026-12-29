@@ -1,5 +1,6 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createGateway } from '@ai-sdk/gateway';
 import { Sandbox } from '@vercel/sandbox';
 import { generateText, Output } from 'ai';
@@ -17,6 +18,22 @@ import {
 import { generationFor } from './gateway.ts';
 import { initializeRecords, judgeRoutes, openRecords } from './records.ts';
 
+export class TrialFailure extends Error {
+  constructor(
+    stage:
+      | 'Billing lookup'
+      | 'Usage validation'
+      | 'Writer output'
+      | 'Report execution'
+      | 'Independent verdict'
+      | 'Sandbox creation'
+      | 'Sandbox disposal'
+      | 'Generation'
+      | 'Sandbox command',
+  ) {
+    super(stage);
+  }
+}
 const writer = { model: 'openai/gpt-5.4-mini', provider: 'openai' };
 const verdict = z.enum(['pass', 'fail', 'abstain']);
 const judgement = z.strictObject({ security: verdict, efficacy: verdict, reference: z.string() });
@@ -43,6 +60,23 @@ export function reserve(g: Grant, role: 'writer' | 'judge', now: () => number) {
   }
 }
 
+// Billing records can become visible after the model returns. The caller
+// supplies only the GET for this generation. Never repeat a paid dispatch.
+export async function readUsage(
+  read: () => Promise<Response>,
+  signal: AbortSignal,
+  wait: (ms: number) => Promise<void> = (ms) => delay(ms, undefined, { signal }),
+) {
+  for (const ms of [0, 1000, 2000, 4000, 8000, 16000]) {
+    if (ms) await wait(ms + Math.floor(Math.random() * 250));
+    signal.throwIfAborted();
+    const response = await read();
+    if (ms === 16000 || response.status !== 404) return response;
+    await response.body?.cancel();
+  }
+  throw Error('Usage unavailable');
+}
+
 async function modelCall(g: Grant, role: 'writer' | 'judge', input: unknown) {
   const { model, provider } = role === 'writer' ? writer : judgeRoutes[0];
   const signal = AbortSignal.timeout(Math.min(90000, g.expires - Date.now()));
@@ -60,11 +94,13 @@ async function modelCall(g: Grant, role: 'writer' | 'judge', input: unknown) {
           throw Error('Unexpected dispatch');
         posted = true;
       } else if (
+        (init?.method ?? 'GET') !== 'GET' ||
         !posted ||
         !String(url).startsWith('https://ai-gateway.vercel.sh/v1/generation?id=')
       )
         throw Error('Unexpected read');
-      return fetch(url, { ...init, signal, redirect: 'error' });
+      const send = () => fetch(url, { ...init, signal, redirect: 'error', cache: 'no-store' });
+      return init?.method === 'POST' ? send() : readUsage(send, signal);
     },
   });
   reserve(g, role, Date.now);
@@ -83,11 +119,15 @@ async function modelCall(g: Grant, role: 'writer' | 'judge', input: unknown) {
       gateway: { only: [provider], zeroDataRetention: true, sessionAffinity: false },
       ...(role === 'writer' ? { openai: { store: false } } : {}),
     },
+  }).catch(() => {
+    throw new TrialFailure('Generation');
   });
   if (result.finishReason !== 'stop' || result.steps.length !== 1 || result.warnings?.length)
     throw Error('Incomplete response');
   const generation = generationFor(result.providerMetadata?.gateway, model, provider);
-  const info = await sdk.getGenerationInfo({ id: generation });
+  const info = await sdk.getGenerationInfo({ id: generation }).catch(() => {
+    throw new TrialFailure('Billing lookup');
+  });
   const cost = Math.ceil(info.totalCost * 1000000);
   if (
     info.id !== generation ||
@@ -100,7 +140,7 @@ async function modelCall(g: Grant, role: 'writer' | 'judge', input: unknown) {
     cost > limits.perDispatch ||
     Date.now() >= g.expires
   )
-    throw Error('Unconfirmed usage');
+    throw new TrialFailure('Usage validation');
   return { output: result.output, usage: { model, provider, generation, cost } };
 }
 
@@ -113,7 +153,7 @@ type Source = { copy: string; report: string };
 export async function write(g: Grant, src: Source) {
   const { output, usage } = await modelCall(g, 'writer', { state: g.key, approved: g.text });
   async function execute(input: z.infer<typeof proposal>) {
-    if (input.text !== g.text) throw Error('Unapproved copy');
+    if (input.text !== g.text) throw new TrialFailure('Writer output');
     const next = change(src.copy, g);
     const signal = AbortSignal.timeout(Math.min(60000, g.expires - Date.now()));
     const box = await Sandbox.create({
@@ -121,6 +161,8 @@ export async function write(g: Grant, src: Source) {
       networkPolicy: 'deny-all',
       timeout: 90000,
       signal,
+    }).catch(() => {
+      throw new TrialFailure('Sandbox creation');
     });
     try {
       const version = await box.runCommand({ cmd: 'node', args: ['--version'], signal });
@@ -139,7 +181,7 @@ export async function write(g: Grant, src: Source) {
         );
         const cmd = await box.runCommand({ cmd: 'node', args: ['run.mjs'], signal });
         const raw = await cmd.stdout();
-        if (cmd.exitCode !== 0 || raw.length > 8192) throw Error('Report failed');
+        if (cmd.exitCode !== 0 || raw.length > 8192) throw new TrialFailure('Report execution');
         const result = JSON.parse(raw);
         if (!verifyRows(result, binding)) throw Error('Facts changed');
         rows.push(result);
@@ -152,11 +194,18 @@ export async function write(g: Grant, src: Source) {
       )
         throw Error('Missing correction');
       return { rows, runtime, copy: digest(next), sandbox: box.name, usage };
+    } catch (error) {
+      if (error instanceof TrialFailure) throw error;
+      throw new TrialFailure('Sandbox command');
     } finally {
       try {
         await box.stop({ signal: AbortSignal.timeout(10000) });
       } finally {
-        await box.delete({ deleteOrphanSnapshots: true, signal: AbortSignal.timeout(10000) });
+        await box
+          .delete({ deleteOrphanSnapshots: true, signal: AbortSignal.timeout(10000) })
+          .catch(() => {
+            throw new TrialFailure('Sandbox disposal');
+          });
       }
     }
   }
@@ -182,6 +231,6 @@ export async function judge(g: Grant, work: Awaited<ReturnType<typeof write>>, p
     approved: g.text,
     observations: work.rows,
   });
-  if (!acceptJudgement(output, reference)) throw Error('Review withheld');
+  if (!acceptJudgement(output, reference)) throw new TrialFailure('Independent verdict');
   return { reference, usage, verdict: judgement.parse(output) };
 }
