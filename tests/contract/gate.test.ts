@@ -20,6 +20,8 @@ test('security excludes private, synthetic secret and test artifacts without pri
     'node_modules/next/src/server/data-command.ts',
     'private-marker',
     'Synthetic account brief',
+    'Synthetic user',
+    'Rollback basics',
     'TURAS_TEST_SECRET_MARKER',
     'design-references/visual-mocks/home.html',
     'tests/integration/dispatch.ts',
@@ -536,8 +538,11 @@ function coverageFixture() {
     'tests/contract/storage-proof.test.ts': 3,
     'tests/contract/verify.test.ts': 11,
     'tests/contract/view.test.ts': 4,
+    'tests/contract/view-posture.test.ts': 6,
+    'tests/contract/view-parity.test.ts': 1,
     'tests/contract/view-host.test.ts': 1,
     'tests/contract/worker.test.ts': 7,
+    'tests/unit/view-turn.test.ts': 3,
     'tests/unit/ci-browser.test.ts': 6,
     'tests/unit/ci-deepsec.test.ts': 26,
     'tests/unit/ci-prompt.test.ts': 6,
@@ -574,7 +579,7 @@ for (const [file, floor] of Object.entries(regressionFloors)) {
 test('the pinned Node summary must be complete, unique and consistent', async () => {
   const { testSummary } = await import('../../scripts/baseline/check.ts');
   const { counts, passed } = coverageFixture();
-  assert.equal(passed.length, 32);
+  assert.equal(passed.length, 35);
   const summary = JSON.stringify({ counts, passed, deliberate: false });
   assert.deepEqual(testSummary(summary), {
     tests: counts.tests,

@@ -7,20 +7,37 @@ import ts from 'typescript';
 // complete web graph. Keep the inert BASE02 graph for rollback qualification.
 const homeGraph = {
   'src/proxy.ts': '4f177c796053f4d023f2d798cac9adc6ca70f38ea57ac3aaff469f2514b0942e',
-  'src/app/page.tsx': '13c68665f080c5a0aff7dba27acd1e9a096b279f845b27e492118aa2bdaf90ae',
+  'src/app/page.tsx': '5029699fea3e2cf5149d591ebb37cb77960c96d0377fd3e9f3ffffdcc36d3586',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': '0582815d75f0c517e0ab13b7bad11f9135f3091a0495999d9bd825505b43b1c4',
-  'src/view/contracts.ts': '8726cd60bd00cd2191c23b714aedd3bbe4a7ad0abdf0ae311ce43c6159874272',
-  'src/view/shell.tsx': '891a2f53d3e1b3fbe8b4e6b82327d5c7d51dfef7e64e7c56d2105de06916b8a5',
+  'src/view/contracts.ts': '06596d3bd0233c644b26b5c667978bf2d723576eba0f5aedfcb879e17b84427d',
+  'src/view/shell.tsx': 'bedda66afff8b5e13e9d124b23bf7c480ad707caaaf99db5c61225278d0bf8bd',
   'src/view/sidebar.tsx': '65b5bffd10b89348e29ffbb2912cea6a71787c1bbac24758208a64581a044db7',
+  'src/app/profile.css': 'c3c4444bac850a6dd8e37853b8303554068a8ecf50e9e3144ea51c6b5a37654c',
+  'src/app/customer-profiles/page.tsx':
+    '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
+  'src/app/customer-profile-details/page.tsx':
+    '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
+  'src/view/profile.tsx': '05f4abbc81533dc8b777a99fefb604a35f44d2b0e2d9b589f48c7f19bdf235da',
+  'src/view/milestones.tsx': '0a63a1488cca62c872d91abbacf865b488f18e2e0934161217725917b34f5660',
+  'src/view/conversation.tsx': 'bcdc6225af67479dadd6accd0f3d4b98651eb54058986ccc7325a971072c8416',
 };
 
 function verifyHome(root: string, fail: () => never) {
-  for (const directory of ['src/app', 'src/view']) {
+  for (const directory of [
+    'src/app',
+    'src/view',
+    'src/app/customer-profiles',
+    'src/app/customer-profile-details',
+  ]) {
     const dir = join(root, directory);
-    const expected = Object.keys(homeGraph)
-      .filter((file) => file.startsWith(`${directory}/`))
-      .sort();
+    const expected = [
+      ...new Set(
+        Object.keys(homeGraph)
+          .filter((file) => file.startsWith(`${directory}/`))
+          .map((file) => directory + '/' + file.slice(directory.length + 1).split('/')[0]),
+      ),
+    ].sort();
     if (
       !lstatSync(dir).isDirectory() ||
       JSON.stringify(

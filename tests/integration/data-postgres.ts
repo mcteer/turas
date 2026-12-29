@@ -54,6 +54,8 @@ import {
   ruleDigest,
   type Track,
 } from '../../src/server/data-rubric.ts';
+import type { Access } from '../../src/server/view-directory.ts';
+import { projectProfile } from '../../src/server/view-profile.ts';
 import {
   deliverLocal,
   deliverOrdered,
@@ -94,6 +96,9 @@ import { type CrashJob, interrupt } from './data-worker.ts';
 import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
+import { joinBrowser } from './view-join.ts';
+import { inspectDenied, inspectViews, matchingEvidence, partnerReplay } from './view-scope.ts';
+import { viewStore } from './view-store.ts';
 
 type Facts = {
   host: string;
@@ -2435,6 +2440,57 @@ async function exerciseAssessments(
   const link = { revisionId: engineering.original.approvedRevision, generation: 1 };
   const portfolio = await group(3, link);
   for (let n = 11; n <= 22; n++) await group(n, [14, 20, 21].includes(n) ? link : null);
+  // Read the paired controls before conflict and expiry drills invalidate their sources.
+  await stage(116, async () => {
+    const { profile, conversation } = customerCallers(run, admin);
+    const period = { from: '2026-01-01T00:00:00Z', to: '2026-04-01T00:00:00Z' };
+    const pairs = [
+      [22, 1, null, 1],
+      [15, 1, null, 1],
+      [16, 11, 1, 2],
+      [17, 12, 2, 3],
+      [18, 13, 3, 4],
+      [19, 2, 4, 5],
+      [20, 14, 3, 6],
+      [21, 3, 6, 7],
+    ] as const;
+    for (const [negative, positive, prior, next] of pairs) {
+      for (const [n, expected] of [
+        [negative, prior],
+        [positive, next],
+      ] as const) {
+        // The Procurement assessment independently proves first value.
+        const current = n === 1 ? narrow : controls.get(n);
+        ensure(current);
+        const subject = {
+          customerId: c,
+          scope: { id: current.scopeId, revisionId: current.scopeRevisionId },
+          track: current.track,
+        };
+        const fields = { subjects: [subject], period, mode: 'current', audience: 'internal' };
+        const project = (row: CustomerResult) =>
+          projectProfile(
+            row,
+            { ...subject, label: 'Control', customer: 'Alder' },
+            'internal',
+            period,
+          );
+        const card = project(await profile('readPosture', { ...fields, projection: 'detail' }));
+        const answer = project(
+          await conversation({
+            intent: 'readPosture',
+            slots: Object.entries({ ...fields, projection: 'brief' }),
+          }),
+        );
+        ensure(
+          matchingEvidence(card, answer) &&
+            'profile' in card &&
+            card.profile?.stage === expected &&
+            card.profile.revision === current.approvedRevision,
+        );
+      }
+    }
+  });
   return fixture(83, async (write, client) => {
     const fx = recordFixture(write, admin);
     const conflict = await stage(82, () =>
@@ -2829,7 +2885,26 @@ export function customerCallers(
       });
     },
   });
-  return controlledCallers(store('profile'), store('conversation'), handle);
+  const profile = store('profile');
+  return {
+    ...controlledCallers(profile, store('conversation'), handle),
+    views(scopes: Access['subjects'], audience: Access['audience']) {
+      const { workspace, principal, actor, policy, access, expires } = a;
+      return viewStore(
+        handle,
+        { workspace, principal, actor, policy, access, expires, audience, subjects: scopes },
+        profile,
+        store('conversation'),
+        async (q, send) => {
+          // List only prebound scopes, under the same lock as final customer release.
+          executed.add(q);
+          await profile.locked(handle, q, async (frame) => {
+            if (frame && Date.now() < frame.binding.expires) send();
+          });
+        },
+      );
+    },
+  };
 }
 
 /** Frozen controlled-caller inputs: profile selection versus a parsed conversational turn. */
@@ -3793,6 +3868,7 @@ async function deliveryPosture(run: DataRun, admin: Issuer, f: Fixture) {
     projection: 'brief',
   };
   const calls = customerCallers(run, partner, undefined, f);
+  await inspectViews(calls.views(viewScopes(partner, f), 'delivery'), true);
   const result = await calls.profile('readPosture', fields);
   ensure(
     result.status === 'complete' &&
@@ -3828,6 +3904,13 @@ async function deliveryPosture(run: DataRun, admin: Issuer, f: Fixture) {
     );
   }
   const denied = { payloads: 0 };
+  for (const who of [
+    { ...partner, ...t.unassigned, access: 2 },
+    { ...partner, workspace: tenants[1].workspace },
+  ]) {
+    const unavailable = customerCallers(run, who, denied, f);
+    await inspectDenied(unavailable.views(viewScopes(who, f), 'delivery'));
+  }
   const limited = customerCallers(run, partner, denied, f);
   for (const request of [
     { ...fields, audience: 'internal' },
@@ -3841,6 +3924,9 @@ async function deliveryPosture(run: DataRun, admin: Issuer, f: Fixture) {
     );
   }
   ensure(denied.payloads === 0);
+  const replay = await partnerReplay(limited.views(viewScopes(partner, f), 'delivery'));
+  const allowedPayloads = denied.payloads;
+  ensure(allowedPayloads > 0);
   const hold = { payloads: 0, revoke: true, status: '' };
   const held = customerCallers(run, partner, hold, f);
   ensure(concealed(await held.profile('readPosture', fields)) && hold.status === 'complete');
@@ -3852,6 +3938,8 @@ async function deliveryPosture(run: DataRun, admin: Issuer, f: Fixture) {
       ) &&
       hold.payloads === before,
   );
+  await replay();
+  ensure(denied.payloads === allowedPayloads);
   const access = await membershipState(run, partner, true);
   ensure(access === partner.access + 2 && concealed(await calls.profile('readPosture', fields)));
 }
@@ -3928,6 +4016,17 @@ async function heldResponses(
     receiptLeaks,
   };
 }
+function viewScopes(actor: Issuer, f: Fixture): Access['subjects'] {
+  return [f.engineering, f.procurement].map((pair, index) => ({
+    customer: 'Alder',
+    label: index ? 'Alder Procurement' : 'Alder Engineering',
+    // Assessment 11 is a group. Only the original Engineering scope proves rollback.
+    ...(!index ? { deliveryOnly: true as const } : {}),
+    customerId: actor.customerId,
+    scope: { id: pair.scopeId, revisionId: pair.scopeRevisionId },
+    track: index ? 'business' : 'engineering',
+  }));
+}
 async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<ReviewObservation> {
   const fx = reviewFixture(run, admin, f);
   await fixtureCall(run, async (w) => {
@@ -3942,9 +4041,16 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   const denied = await stage(123, () => deniedReviews(run, fx, main));
   const actor = main.actor;
   const before = await stage(128, () => comparePosture(run, actor, f));
+  const read = customerCallers(run, actor, undefined, f).views(viewScopes(actor, f), 'internal');
+  async function inspect(accepted: boolean) {
+    await inspectViews(read, false, accepted);
+    await joinBrowser(run, read, accepted ? 'after' : 'before');
+  }
+  await stage(114, () => inspect(false));
   const snapshot = reviewItems(before[0])[0].assessment;
   const primary = await stage(127, () => primaryReview(run, fx, main));
   const after = await stage(128, () => comparePosture(run, actor, f));
+  await stage(115, () => inspect(true));
   const a = after.map((r) => reviewItems(r)[0]);
   const b = before.map((r) => reviewItems(r)[0]);
   for (const [i, r] of after.entries())

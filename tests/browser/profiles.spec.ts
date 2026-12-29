@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import type { Page } from 'playwright-core';
+
+import { converse, homeConversation } from './conversation.spec.ts';
+import { milestones } from './milestones.spec.ts';
+export async function profiles(
+  page: Page,
+  review: () => Promise<void>,
+  step: (id: string) => void,
+) {
+  step('directory');
+  await page.goto('http://127.0.0.1:3000/customer-profiles');
+  const search = page.getByRole('searchbox', { name: 'Search Customers' });
+  await page.getByRole('button', { name: 'Watch 0' }).click();
+  await page.getByRole('button', { name: 'Clear Filters' }).click();
+  await search.fill('absent');
+  await page.getByText('No customers match these filters.').waitFor();
+  await page.getByRole('button', { name: 'Clear Filters' }).click();
+  const tile = page.getByRole('link', { name: /Alder Procurement/ });
+  await tile.click();
+  assert.doesNotMatch(page.url(), /Alder|Procurement/i);
+  step('tabs');
+  for (const name of ['Products', 'Engagements', 'Sentiment', 'Timeline', 'Overview', 'Maturity']) {
+    const button = page.getByRole('button', { name, exact: true });
+    await button.click();
+    await page
+      .locator('button[aria-current=page]')
+      .getByText(name, { exact: true })
+      .or(page.locator('button[aria-current=page]').filter({ hasText: name }))
+      .first()
+      .waitFor();
+  }
+  await page.reload();
+  await page.getByRole('heading', { name: 'Workload Maturity' }).waitFor();
+  step('milestone');
+  await milestones(page, false);
+  const second = await page.context().newPage();
+  second.setDefaultTimeout(5000);
+  try {
+    step('second');
+    await second.goto(page.url());
+    await milestones(second, false);
+    step('chat');
+    await converse(second, false, step);
+    await review();
+    step('reload');
+    for (const tab of [page, second]) {
+      await tab.reload();
+      await milestones(tab, true);
+    }
+  } finally {
+    await second.close();
+  }
+  step('switch');
+  await page
+    .getByRole('combobox', { name: 'Workload', exact: true })
+    .selectOption({ label: 'Alder Engineering' });
+  await page.getByText(/recovery-closed/).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /S2.monitor/);
+  step('chat');
+  await converse(page, true, step);
+  step('return');
+  await page.getByRole('link', { name: 'Customer Profiles', exact: true }).click();
+  await tile.waitFor();
+  await page.goto('http://127.0.0.1:3000/customer-profile-details?selection=unknown');
+  await page.getByText('Customer Profiles unavailable.').waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Alder/);
+  step('home');
+  await homeConversation(page);
+}

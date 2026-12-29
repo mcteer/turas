@@ -376,6 +376,14 @@ class DataSupervisor(unittest.TestCase):
         self.assertIn('foreign-volume', self.engine.volumes)
         self.assertNotIn(FOREIGN, self.engine.removed)
 
+    def test_browser_observes_only_fresh_pair_with_admitted_package(self):
+        from contextlib import nullcontext
+        view = (self.root / 'linux', 'a'*64)
+        with patch('view.observe', side_effect=lambda *args: nullcontext()) as observe:
+            self.data.supervise(self.package, self.tools, self.root / 'joined', self.approval(), view)
+        self.assertEqual([(call.args[0].alias, *call.args[1:]) for call in observe.call_args_list],
+                         [(key, self.package, *view) for key in ('a', 'b')])
+
     def invoke(self, review=None):
         out = self.root / str(uuid.uuid4())
         self.data.supervise(self.package, self.tools, out, review)

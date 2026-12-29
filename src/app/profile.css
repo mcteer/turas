@@ -1,0 +1,303 @@
+.profileViewport {
+  grid-area: 2 / 2;
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+}
+.profiles {
+  grid-area: 1 / 1;
+  overflow: auto;
+  min-width: 0;
+  padding: clamp(28px, 4.6vh, 60px) clamp(16px, 3.8vw, 66px) 100px;
+  container-type: inline-size;
+}
+.profiles h1 {
+  justify-content: flex-start;
+  font-size: clamp(26px, 3vw, 30px);
+  font-weight: 600;
+  margin: 0 0 26px;
+}
+.profiles h2,
+.profiles h3 {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 550;
+  letter-spacing: -0.03em;
+}
+.profiles h3 {
+  font-size: 0.96rem;
+}
+.profiles p,
+.profiles small,
+.profiles span {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.profiles a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.profiles button,
+.filters input {
+  border: 1px solid var(--edge);
+  padding: 9px 14px;
+  border-radius: 10px;
+  font-size: 0.9rem;
+}
+.filters,
+.profiles nav,
+.capability {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.filters,
+.capability {
+  justify-content: space-between;
+}
+.profiles nav {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.tiles,
+.journey {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 22px;
+}
+.profiles section,
+.profiles dialog {
+  background: var(--rail);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: clamp(18px, 2cqw, 24px);
+}
+.profiles > section {
+  margin-top: 20px;
+}
+.tileHeading,
+.bands {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tileHeading {
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.bands button {
+  height: 36px;
+  font-size: 0.86rem;
+  gap: 7px;
+  border: 0;
+  padding: 8px 10px;
+  color: var(--muted);
+}
+.bands button[aria-pressed="true"],
+.profiles nav [aria-current="page"] {
+  background: var(--hover);
+  color: var(--fg);
+}
+.tiles {
+  margin-top: 16px;
+  gap: clamp(14px, 1.65cqw, 22px);
+}
+.tiles a {
+  display: grid;
+  gap: 3px;
+  color: var(--fg);
+  font-weight: 500;
+  line-height: 1.4;
+  padding: 0;
+}
+.tiles a + a {
+  margin-top: 9px;
+}
+.tiles a:focus-visible,
+.tiles a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.overview {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 18px;
+  margin-top: 24px;
+}
+.overview section,
+.tiles section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profiles select {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--rail);
+  max-width: 70%;
+}
+.profiles label {
+  margin-bottom: 20px;
+}
+@container (max-width: 965px) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 760px) {
+  .overview {
+    grid-template-columns: 1fr;
+  }
+}
+@container (max-width: 650px) {
+  .tiles {
+    grid-template-columns: 1fr;
+  }
+  .filters input {
+    width: 100%;
+  }
+}
+.capability,
+.finding {
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.journey {
+  padding: 0;
+  list-style: none;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+}
+.journey button {
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  width: 100%;
+  height: 100%;
+}
+.journey small {
+  margin-top: auto;
+}
+.profiles dialog {
+  max-width: min(90vw, 540px);
+  max-height: 80dvh;
+}
+.profiles dialog::backdrop {
+  background: #0008;
+}
+.profiles .exit {
+  float: right;
+}
+.profiles nav button {
+  border-color: transparent;
+}
+.profiles button:hover,
+.tiles a:hover {
+  background: var(--hover);
+}
+.bubble {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 5;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  color: var(--inverse);
+  background: var(--fg);
+  border-radius: 50%;
+  font-size: 26px;
+  box-shadow: 0 6px 24px #0002;
+}
+#turi.floating {
+  position: fixed;
+  right: 16px;
+  bottom: 90px;
+  z-index: 4;
+  padding: 16px;
+  width: min(420px, calc(100vw - 32px));
+  height: min(550px, calc(100dvh - 106px));
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 22px;
+  box-shadow: 0 8px 36px #0003;
+}
+
+fieldset.bands {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.customerSearch,
+.tileHeading small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.customerSearch {
+  max-width: 100%;
+  gap: 10px;
+}
+.customerSearch input,
+.customerSearch select {
+  height: 36px;
+  font-size: 0.844rem;
+  border: 1px solid var(--edge);
+  background: var(--rail);
+  border-radius: 8px;
+  min-width: 0;
+}
+.customerSearch input {
+  width: clamp(190px, 22cqw, 260px);
+}
+.customerSearch select {
+  width: 150px;
+}
+.bands button span {
+  font-size: 0.8rem;
+}
+[data-health] {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+[data-health="Healthy"] {
+  background: #42d69f;
+}
+[data-health="Watch"] {
+  background: #ffbc4b;
+}
+[data-health="At Risk"] {
+  background: #ff7377;
+}
+[data-health="Health unknown"] {
+  display: none;
+}
+.tiles a span {
+  font-size: 0.8125rem;
+}
+.tiles strong {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.018em;
+}
+.tiles h2 {
+  font-size: 1.0625rem;
+}
+@container (max-width: 650px) {
+  .customerSearch {
+    order: -1;
+    width: 100%;
+  }
+  .customerSearch input {
+    flex: 1;
+  }
+  .customerSearch select {
+    width: 122px;
+  }
+}
