@@ -697,6 +697,9 @@ test('mandatory operator suites reject omissions, substitutions, duplicates and 
     deepsec: 13,
     evaluation: 33,
     export: 14,
+    'factory-feedback': 2,
+    'factory-recovery': 3,
+    factory: 5,
     gateway: 12,
     inventory: 30,
     issues: 22,
@@ -714,7 +717,8 @@ test('mandatory operator suites reject omissions, substitutions, duplicates and 
   });
   const workers = report({ 'worker-calibration': 4, 'worker-review': 5, worker: 6 });
   const check = (a = core, b = workers) => operatorCoverage(JSON.stringify(a), JSON.stringify(b));
-  assert.equal(check(), 672);
+  assert.equal(check(), 682);
+  assert.throws(() => check({ ...core, passed: [...core.passed].reverse() }, workers));
   for (const lane of [core, workers]) {
     const reject = (value: typeof core) =>
       assert.throws(() => (lane === core ? check(value, workers) : check(core, value)));

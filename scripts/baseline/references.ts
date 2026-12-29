@@ -23,6 +23,7 @@ import {
   fonts,
   isolated,
   locale,
+  platform,
   start,
   timezone,
 } from '../../tests/browser/references.config.ts';
@@ -41,6 +42,7 @@ import {
   images,
   pixels,
   reviewed,
+  verifyReplay,
 } from './captures.ts';
 import { report } from './command.ts';
 import { decision, hash, inputs, overlay, privateDirectory, root, vault } from './corrections.ts';
@@ -114,7 +116,7 @@ async function scenario(
       source,
       state: `${screen}/${trial}/${id}`,
       role,
-      platform: cal.platform,
+      platform,
       browser: cal.browser,
       viewport,
       dpr: 1,
@@ -306,7 +308,11 @@ async function matrix(sources: Sources, cal: Calibration, directory: string, bro
 }
 
 /** Only independent read-only review can authorize an exact prior capture set. */
-function verifyImages(previous: string, current: Awaited<ReturnType<typeof matrix>>) {
+function verifyImages(
+  previous: string,
+  reviewedHost: string,
+  current: Awaited<ReturnType<typeof matrix>>,
+) {
   const approval = decision(previous);
   assert.match(approval.run, /^[0-9a-f-]{36}$/);
   const directory = join(vault, approval.run);
@@ -315,7 +321,7 @@ function verifyImages(previous: string, current: Awaited<ReturnType<typeof matri
     readFileSync(join(directory, 'comparisons.json'), 'utf8'),
   );
   reviewed(records, approval);
-  assert.deepEqual(records, current.records);
+  verifyReplay(records, current.records, reviewedHost, platform);
   for (const name of ['paths', 'findings'] as const) {
     const text = readFileSync(join(directory, `${name}.json`), 'utf8');
     assert.equal(hash(text), approval[name]);
@@ -354,7 +360,7 @@ if (import.meta.main) {
       assert.ok(result.internal && result.customer && result.negativeControls);
       const previous = join(vault, 'baseline.json');
       executing = existsSync(previous);
-      verifyImages(previous, current);
+      verifyImages(previous, calibration.platform, current);
       report('BASE03', 'references', 0);
     } finally {
       await browser.close();

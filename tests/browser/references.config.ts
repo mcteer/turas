@@ -18,7 +18,7 @@ export async function start(calibration: Calibration) {
   const require = createRequire(import.meta.url);
   assert.equal(require('@playwright/test/package.json').version, '1.66.1');
   assert.equal(require('playwright/package.json').version, '1.66.1');
-  assert.equal(calibration.platform, platform);
+  assert.ok(typeof calibration.platform === 'string' && calibration.platform.trim());
   const revision = /\/webkit-(\d+)\//.exec(webkit.executablePath())?.[1];
   assert.equal(
     revision,

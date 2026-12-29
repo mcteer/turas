@@ -397,6 +397,34 @@ class DataSupervisor(unittest.TestCase):
         self.assertNotIn(MARKER, str(failure.exception))
         self.assertFalse(list(self.root.glob('*/result.json')))
 
+    def test_data_review_refuses_base_grant_and_reconciles_retirement(self):
+        import data_review
+        pre = self.invoke()
+        proof = json.loads((pre / 'preflight.json').read_bytes())
+        with self.assertRaises(ValueError):
+            data_review.validate_shape(self.attestation)
+        data_review.validate_shape(proof)
+        out = self.invoke(self.approval())
+        data_review.reconcile(out, proof)
+        (out / 'a.retired.json').unlink()
+        with self.assertRaises(FileNotFoundError):
+            data_review.reconcile(out, proof)
+
+    def test_data_review_rejects_missing_quiescence_and_reordered_records(self):
+        import data_review
+        approval = self.approval()
+        proof = json.loads(approval.read_bytes())['review']
+        out = self.invoke(approval)
+        (out / 'b-verify.json').rename(out / 'saved.json')
+        (out / 'b-verify.json').write_bytes((out / 'a-verify.json').read_bytes())
+        (out / 'b-verify.json').chmod(0o400)
+        with self.assertRaises(ValueError):
+            data_review.reconcile(out, proof)
+        (out / 'saved.json').replace(out / 'b-verify.json')
+        (out / 'a-exercise.quiescent.json').unlink()
+        with self.assertRaises(FileNotFoundError):
+            data_review.reconcile(out, proof)
+
     def test_preflight_binds_reviewed_inputs_without_provisioning(self):
         proof = json.loads((self.invoke() / 'preflight.json').read_bytes())
         self.assertEqual(proof['image'], IMAGE)

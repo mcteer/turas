@@ -245,3 +245,36 @@ test('dedicated loopback origin exposes only reviewed files and GET', async () =
   }
   await assert.rejects(fetch(server.origin));
 });
+
+test('replay preserves host provenance and requires identical output across platforms', async () => {
+  const { verifyReplay } = await import('../../scripts/baseline/captures.ts');
+  const baseline = compare(original, changed, difference);
+  const replay = compare(
+    { ...original, platform: 'linux' },
+    { ...changed, platform: 'linux' },
+    difference,
+  );
+  const check = (current: typeof replay) => verifyReplay([baseline], [current], 'mac', 'linux');
+  check(replay);
+  assert.equal(replay.original.platform, 'linux');
+  assert.equal(baseline.original.platform, 'mac');
+  assert.throws(() => verifyReplay([baseline], [replay], 'wrong', 'linux'));
+  assert.throws(() => verifyReplay([baseline], [replay], 'mac', 'wrong'));
+  assert.throws(() => verifyReplay([baseline], [], 'mac', 'linux'));
+  for (const patch of [
+    { browser: 'other' },
+    { font: 'fallback' },
+    { image: hash('drift') },
+    { actions: ['other'] },
+    { platform: 'mac' },
+  ]) {
+    assert.throws(() =>
+      check({
+        ...replay,
+        original: { ...replay.original, ...patch },
+        corrected: { ...replay.corrected, ...patch },
+      }),
+    );
+  }
+  assert.throws(() => check({ ...replay, diff: { ...difference, pixels: 1 } }));
+});
