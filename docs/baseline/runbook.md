@@ -34,7 +34,7 @@ For first review only, `node scripts/baseline/corrections.ts` creates a separate
 
 The detached v2 instructions describe archived qualification runs. Use [native checks](ci.md#execution) for current PRs. Requalify affected startup, reference, storage and handoff controls on material changes. Keep DATA-v1 and BASE approvals separate. A preflight does not run a database.
 
-For v2, freeze the private inventory, approved outgoing Git tree and application projection separately per the [ledger](ledger.md#v2-decision-and-attempt-records). The author and a distinct second contributor each use a new clean copy of the **same final revision and input**. Repeat startup, reference comparison, the six-step aggregate and the linked deliberate failure and correction below. Independently review the current launcher and collector first: do not reuse a helper that assumes `no-commit`, an obsolete path list or v1 output. Keep captures and refusal checks private. The maintainer verifies actual suite membership against the approved files and [application floors](../../scripts/baseline/check.ts) (276 mandatory cases across the current suites), not just a green total.
+For v2, freeze the private inventory, approved outgoing Git tree and application projection separately per the [ledger](ledger.md#v2-decision-and-attempt-records). The author and a distinct second contributor each use a new clean copy of the **same final revision and input**. Repeat startup, reference comparison, the six-step aggregate and the linked deliberate failure and correction below. Independently review the current launcher and collector first: do not reuse a helper that assumes `no-commit`, an obsolete path list or v1 output. Keep captures and refusal checks private. The maintainer verifies actual suite membership against the approved files and [application floors](../../scripts/baseline/check.ts), not just a green total.
 
 The storage operator obtains independent review of the final package for fresh BASE A/B, recovery A, both cleanups and separate retained-A handoff and retirement as below. Also obtain the **separate** DATA01–05 rehearsal (private qualification archive) with its own reviewed supervisor, rollback target, distinct fresh A/B, operation grants, verification and cleanup. Never share targets, permissions or receipts across the procedures. Record denials and verify retirement even after failure. No prior-package exception. Reconcile local results privately before collecting real hosted proof; this step alone cannot pass the default verifier.
 
@@ -49,7 +49,9 @@ node --test --test-reporter=./scripts/baseline/check.ts \
   ops/review/tests/ci-dependencies.test.ts ops/review/tests/ci.test.ts \
   ops/review/tests/decision.test.ts ops/review/tests/deepsec-integration.test.ts \
   ops/review/tests/deepsec.test.ts ops/review/tests/evaluation.test.ts \
-  ops/review/tests/export.test.ts ops/review/tests/gateway.test.ts \
+  ops/review/tests/export.test.ts ops/review/tests/factory-feedback.test.ts \
+  ops/review/tests/factory-recovery.test.ts ops/review/tests/factory.test.ts \
+  ops/review/tests/gateway.test.ts \
   ops/review/tests/inventory.test.ts \
   ops/review/tests/issues.test.ts ops/review/tests/main.test.ts \
   ops/review/tests/managed.test.ts \
@@ -68,7 +70,7 @@ node --test --test-concurrency=1 --test-reporter=./scripts/baseline/check.ts \
   ops/review/tests/worker.test.ts >workers.json
 ```
 
-Only after **both** exits are zero, run the trusted [coverage verifier](../../ops/review/coverage.ts) on those unchanged files. Require 657 core tests in 25 files and 15 worker tests in three files (672 total), no skips, substitutions, cancellations or todos. In the locked Python environment also run the controlled evaluation tests. Retire the private worker stage and verify cleanup.
+Only after **both** exits are zero, run the trusted [coverage verifier](../../ops/review/coverage.ts) on those unchanged files. Require 667 core tests in 28 files and 15 worker tests in three files (682 total), no skips, substitutions, cancellations or todos. In the locked Python environment also run the controlled evaluation tests. Retire the private worker stage and verify cleanup.
 
 ```sh
 node ops/review/coverage.ts 3<core.json 4<workers.json
