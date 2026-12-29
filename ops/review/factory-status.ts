@@ -152,3 +152,26 @@ export async function productionCi(
     return null;
   }
 }
+
+// In Functions the live workload token can exist only on the request. Read
+// it inside the step so credentials never cross a serialization boundary.
+export async function workflowCi(
+  pin: Revision,
+  environment: string | undefined,
+  connector: string,
+  signal: AbortSignal,
+  identity: () => string,
+  send: Send = fetch,
+) {
+  if (environment !== 'production' || signal.aborted) return null;
+  try {
+    return await productionCi(
+      pin,
+      { VERCEL_ENV: environment, VERCEL_OIDC_TOKEN: identity(), connector },
+      signal,
+      send,
+    );
+  } catch {
+    return null;
+  }
+}
