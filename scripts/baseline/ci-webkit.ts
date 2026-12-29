@@ -27,6 +27,14 @@ export function previewOrigin(urls: string, targets: string): string {
   return origin;
 }
 
+/** Validate the native Production dependency without launching a browser there. */
+export function productionOrigin(urls: string, targets: string): string {
+  if (rootValue(targets) !== 'production') throw Error('production required');
+  const origin = `https://${rootValue(urls)}`;
+  checkOrigin(origin);
+  return origin;
+}
+
 /** Use only the root Preview from the native deployment dependency. */
 export async function testPreview(origin: string, report?: (stage: string) => void): Promise<void> {
   checkOrigin(origin);

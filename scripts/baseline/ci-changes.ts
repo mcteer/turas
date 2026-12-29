@@ -45,9 +45,9 @@ function git(root: string, home: string, args: string[], timeout = 15_000) {
   return result.stdout as Buffer;
 }
 
-/** Resolve the changed paths from the canonical protected main merge base.
+/** Resolve the protected main identity and changed paths from the same Git read.
  * A missing base, shallow-history failure or dirty/untracked input blocks CI. */
-export function changedPathsForCi(root: string, application: [string, string][], fetchMain = true) {
+export function sourceForCi(root: string, application: [string, string][], fetchMain = true) {
   const home = mkdtempSync(join(tmpdir(), 'turas-ci-git-'));
   try {
     const head = git(root, home, ['rev-parse', '--verify', 'HEAD']).toString('utf8').trim();
@@ -87,10 +87,18 @@ export function changedPathsForCi(root: string, application: [string, string][],
     const from =
       base === head ? git(root, home, ['rev-parse', 'HEAD^']).toString('utf8').trim() : base;
     assert.match(from, sha);
-    return entries(
-      git(root, home, ['diff', '--name-only', '-z', '--find-renames', from, head, '--']),
-    );
+    return {
+      changedPaths: entries(
+        git(root, home, ['diff', '--name-only', '-z', '--find-renames', from, head, '--']),
+      ),
+      onProtectedMain: head === main,
+    };
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+}
+
+/** Select PR code against its merge base, or the new commit on protected main. */
+export function changedPathsForCi(root: string, application: [string, string][], fetchMain = true) {
+  return sourceForCi(root, application, fetchMain).changedPaths;
 }

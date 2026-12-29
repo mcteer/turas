@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { changedPathsForCi } from '../../scripts/baseline/ci-changes.ts';
+import { changedPathsForCi, sourceForCi } from '../../scripts/baseline/ci-changes.ts';
 
 test('PR file selection uses the main merge base and rejects dirty inputs', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'ci-changes-'));
@@ -46,6 +46,7 @@ test('PR file selection uses the main merge base and rejects dirty inputs', (t) 
     'src/app/page.tsx',
     'tests/unit/new.test.ts',
   ]);
+  assert.equal(sourceForCi(root, application, false).onProtectedMain, false);
   put('src/app/page.tsx', 'dirty');
   assert.throws(() => changedPathsForCi(root, application, false));
   git('checkout', '--', 'src/app/page.tsx');
@@ -55,6 +56,7 @@ test('PR file selection uses the main merge base and rejects dirty inputs', (t) 
   );
   rmSync(join(root, 'src/app/untracked.ts'));
   git('update-ref', 'refs/remotes/turas-ci/main', 'HEAD');
+  assert.equal(sourceForCi(root, application, false).onProtectedMain, true);
   assert.deepEqual(changedPathsForCi(root, application, false), [
     'README.md',
     'src/app/deleted.ts',
@@ -65,6 +67,7 @@ test('PR file selection uses the main merge base and rejects dirty inputs', (t) 
   put('README.md', 'docs only');
   git('add', '.');
   git('commit', '-qm', 'docs only');
+  assert.equal(sourceForCi(root, application, false).onProtectedMain, false);
   assert.deepEqual(changedPathsForCi(root, application, false), ['README.md']);
   git('update-ref', 'refs/remotes/turas-ci/main', 'HEAD');
   git('update-ref', '-d', 'refs/remotes/turas-ci/main');
