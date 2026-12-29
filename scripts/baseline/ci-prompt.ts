@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { changedPathsForCi } from './ci-changes.ts';
+import { deepsecContextDigest, deepsecContextPath } from './ci-deepsec.ts';
 import { inventoryForCi } from './ci-setup.ts';
 import { fingerprint } from './evidence.ts';
 import { knownPromptPath } from './prepare.ts';
@@ -14,10 +15,13 @@ import { knownPromptPath } from './prepare.ts';
 // worker issues, so an unevaluated change fails the attempt instead of silently
 // passing. That gate is deliberately coarse until the worker's evaluation is
 // wired to this task; revisit when a prompt file first lands in the projection.
+// DeepSec's own instruction context is recorded separately: the prerequisite
+// scan evaluates it with GLM 5.2, and its reviewed content digest is pinned.
 //
 export type PromptClassification = {
   version: 1;
   changed: boolean;
+  scannerContextChanged: boolean;
   /** Effective prompt dependencies, sorted by path with their digests. */
   dependencies: [string, string][];
 };
@@ -29,12 +33,20 @@ export function classifyPrompts(
 ): PromptClassification {
   assert.ok(files.every(([, digest]) => fingerprint(digest)));
   assert.equal(new Set(changedPaths).size, changedPaths.length);
+  const scannerContextChanged = changedPaths.includes(deepsecContextPath);
+  if (scannerContextChanged)
+    assert.equal(files.find(([path]) => path === deepsecContextPath)?.[1], deepsecContextDigest);
   const dependencies = files
     .filter(([path]) => knownPromptPath(path))
     .map(([path, digest]) => [path, digest] as [string, string])
     .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   assert.equal(new Set(dependencies.map(([path]) => path)).size, dependencies.length);
-  return { version: 1, changed: changedPaths.some(knownPromptPath), dependencies };
+  return {
+    version: 1,
+    changed: changedPaths.some((path) => path !== deepsecContextPath && knownPromptPath(path)),
+    scannerContextChanged,
+    dependencies,
+  };
 }
 
 /** Bounded machine output. Never relay a Git or model diagnostic. */

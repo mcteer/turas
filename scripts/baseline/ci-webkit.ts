@@ -12,16 +12,11 @@ function rootValue(map: string): string {
   return value;
 }
 
-// Vercel Git commit URL: <project>-<nine-character hash>-<scope>.vercel.app.
-// Shape cannot prove identity: the caller must separately bind the deployment.
+// This project and scope are fixed for Turas. The native deployment dependency
+// supplies the exact URL; reject another project's Preview-shaped hostname.
 function checkOrigin(origin: string) {
-  if (
-    !/^https:\/\/(?=[a-z0-9-]{1,63}\.)[a-z0-9][a-z0-9-]*-[a-z0-9]{9}-[a-z0-9-]*[a-z0-9]\.vercel\.app$/.test(
-      origin,
-    ) ||
-    origin.includes('-git-')
-  )
-    throw Error('invalid deployment origin');
+  const matched = /^https:\/\/turas-[a-z0-9]{9}-turas-6e414af3\.vercel\.app$/.exec(origin);
+  if (!matched || matched[0] !== origin) throw Error('invalid deployment origin');
 }
 
 /** Parse the provider's VERCEL_DEPLOYMENT_URLS and VERCEL_DEPLOYMENT_TARGETS. */

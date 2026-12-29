@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { deepsecContextDigest, deepsecContextPath } from '../../scripts/baseline/ci-deepsec.ts';
 import { classifyPrompts, nativePromptLine } from '../../scripts/baseline/ci-prompt.ts';
 import { knownPromptPath } from '../../scripts/baseline/prepare.ts';
 
@@ -18,12 +19,12 @@ test('the shared rule covers instruction paths, not only basenames', () => {
     'src/worker/customer_instructions.ts',
     'scripts/prompts/system.ts',
     'scripts/runtime/agent-skill.ts',
+    deepsecContextPath,
   ])
     assert.ok(knownPromptPath(path), path);
   for (const path of [
     'src/worker/main.ts',
     'scripts/baseline/ci-prompt.ts',
-    'scripts/baseline/deepsec-info.md',
     'tests/unit/x.test.ts',
     'tests/unit/system-prompt.test.ts',
   ])
@@ -31,7 +32,7 @@ test('the shared rule covers instruction paths, not only basenames', () => {
 });
 
 // A verified diff with no changed instruction path needs no model evaluation.
-test('a projection without prompt dependencies is unchanged', () => {
+test('unchanged scanner context is a known dependency without runtime evaluation', () => {
   const classification = classifyPrompts(
     [
       ['src/worker/main.ts', digest(1)],
@@ -41,8 +42,20 @@ test('a projection without prompt dependencies is unchanged', () => {
     ['src/worker/main.ts'],
   );
   assert.equal(classification.changed, false);
-  assert.deepEqual(classification.dependencies, []);
+  assert.deepEqual(classification.dependencies, [[deepsecContextPath, digest(3)]]);
+  assert.equal(classification.scannerContextChanged, false);
   assert.equal(classification.version, 1);
+});
+
+test('changed scanner context requires the reviewed digest and is recorded separately', () => {
+  const reviewed = classifyPrompts(
+    [[deepsecContextPath, deepsecContextDigest]],
+    [deepsecContextPath],
+  );
+  assert.equal(reviewed.changed, false);
+  assert.equal(reviewed.scannerContextChanged, true);
+  assert.deepEqual(reviewed.dependencies, [[deepsecContextPath, deepsecContextDigest]]);
+  assert.throws(() => classifyPrompts([[deepsecContextPath, digest(7)]], [deepsecContextPath]));
 });
 
 test('a prompt dependency requires the evaluation', () => {
@@ -59,6 +72,7 @@ test('a prompt dependency requires the evaluation', () => {
   assert.deepEqual(classifyPrompts([[renamed, digest(3)]], [renamed]), {
     version: 1,
     changed: true,
+    scannerContextChanged: false,
     dependencies: [[renamed, digest(3)]],
   });
 });

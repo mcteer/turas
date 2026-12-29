@@ -42,6 +42,7 @@ export function buildInput(path: string) {
 /** Paths that must be reviewed as instruction material even without a private coverage label. */
 export function knownPromptPath(path: string) {
   return (
+    path === 'scripts/baseline/deepsec-info.md' ||
     // Every admitted agent file can carry tool descriptions or instructions,
     // regardless of extension or basename. Do not let naming bypass review.
     /^agent\//i.test(path) ||

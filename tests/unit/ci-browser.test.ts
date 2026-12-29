@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { runPreview } from '../../scripts/baseline/ci-browser.ts';
 
 const projection = 'a'.repeat(64);
-const host = 'turas-123456789-example.vercel.app';
+const host = 'turas-123456789-turas-6e414af3.vercel.app';
 const map = (value: string) => JSON.stringify({ '//': value });
 function fixture() {
   const events: string[] = [];

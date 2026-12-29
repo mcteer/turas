@@ -3,7 +3,7 @@ import test from 'node:test';
 import { webkit } from 'playwright';
 import { previewOrigin, testPreview } from '../../scripts/baseline/ci-webkit.ts';
 
-const host = 'turas-a1b2c3d4e-example-team.vercel.app';
+const host = 'turas-a1b2c3d4e-turas-6e414af3.vercel.app';
 const root = (value: unknown) => JSON.stringify({ '//': value });
 const urls = root(host);
 const targets = root('preview');
@@ -33,6 +33,8 @@ test('rejects aliases, malformed DNS labels and URL components before launch', a
     'turas.vercel.app',
     'turas-git-abcdef123-team.vercel.app',
     'turas-abcdef12-team.vercel.app',
+    'other-a1b2c3d4e-turas-6e414af3.vercel.app',
+    'turas-a1b2c3d4e-other-team.vercel.app',
     `nested.${host}`,
     `-${host}`,
     `${'a'.repeat(64)}-${host}`,
