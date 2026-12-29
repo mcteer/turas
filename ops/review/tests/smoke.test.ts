@@ -17,7 +17,7 @@ const deployment = {
   build: hash('preview build'),
 };
 const script = '/_next/static/chunks/page.js';
-const html = `<html lang="en"><head><title>Turas</title><script src="${script}"></script></head><body><main><aside><button>Turas</button><button>New Chat</button></aside><header>New Chat<input name="appearance" value="light"><input name="appearance" value="dark"><input name="appearance" value="system"></header><h1>Turi</h1><textarea aria-label="Message Turi"></textarea><select><option>General</option></select><button disabled aria-label="Send Message"></button></main></body></html>`;
+const html = `<html lang="en"><head><title>Turas</title><script src="${script}"></script></head><body><main><aside><button>Turas</button><button>New Chat</button></aside><header>New Chat<input name="appearance" value="light"><input name="appearance" value="dark"><input name="appearance" value="system"><form method="post" class="logout" action="/session"><button type="submit" name="action" value="logout" aria-label="Sign out"></button></form></header><h1>Turi</h1><textarea aria-label="Message Turi"></textarea><select><option>General</option></select><button disabled aria-label="Send Message"></button></main></body></html>`;
 const js = `if (location.origin !== '${origin}' || document.cookie) throw Error('wrong context');`;
 
 // WebKit sees an immutable HTTPS origin, not an exception for HTTP/loopback.
