@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runPreview } from '../../scripts/baseline/ci-browser.ts';
+import { mainDeploymentResult, runPreview } from '../../scripts/baseline/ci-browser.ts';
 
 const projection = 'a'.repeat(64);
 const host = 'turas-123456789-turas-6e414af3.vercel.app';
@@ -36,6 +36,16 @@ test('a Production target cannot start setup or WebKit', async () => {
   const { events, inputs } = fixture();
   await assert.rejects(runPreview({ ...inputs, targets: map('production') }));
   assert.deepEqual(events, []);
+});
+test('a verified main commit records Production as not applicable to Preview WebKit', () => {
+  const { events, inputs } = fixture();
+  assert.equal(
+    mainDeploymentResult(inputs.urls, map('production'), projection),
+    `TURAS_WEBKIT_V1 not-applicable-main ${projection}`,
+  );
+  assert.deepEqual(events, []);
+  assert.throws(() => mainDeploymentResult(inputs.urls, inputs.targets, projection));
+  assert.throws(() => mainDeploymentResult(inputs.urls, map('production'), ''));
 });
 test('failed setup never reaches the browser', async () => {
   const { events, inputs } = fixture();

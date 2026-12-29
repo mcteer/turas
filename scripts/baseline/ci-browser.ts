@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { sourceForCi } from './ci-changes.ts';
 import { inventoryForCi } from './ci-setup.ts';
-import { previewOrigin, testPreview } from './ci-webkit.ts';
+import { previewOrigin, productionOrigin, testPreview } from './ci-webkit.ts';
 import { fingerprint } from './evidence.ts';
 
 /** Vercel schedules this task after checks and the same-commit deployment.
@@ -22,45 +23,61 @@ export async function runPreview(task: {
   return `TURAS_WEBKIT_V1 passed ${projection}`;
 }
 
+/** A protected main push has a Production dependency, so Preview WebKit is inapplicable.
+ * The caller must first independently prove HEAD equals the fetched protected main. */
+export function mainDeploymentResult(urls: string, targets: string, projection: string) {
+  productionOrigin(urls, targets);
+  assert.ok(fingerprint(projection));
+  return `TURAS_WEBKIT_V1 not-applicable-main ${projection}`;
+}
+
 if (import.meta.main) {
   let stage = 'deployment';
   try {
     assert.equal(process.versions.node, '24.24.0');
     assert.equal(process.argv.length, 2);
-    const result = await runPreview({
-      urls: process.env.VERCEL_DEPLOYMENT_URLS ?? '',
-      targets: process.env.VERCEL_DEPLOYMENT_TARGETS ?? '',
-      projection: () => inventoryForCi(process.cwd()).projection,
-      install() {
-        stage = 'prerequisites';
-        const setup = spawnSync('/bin/bash', ['-p', 'scripts/baseline/ci-dependencies.sh'], {
-          stdio: 'ignore',
-          timeout: 600000,
-          killSignal: 'SIGKILL',
-        });
-        const failures: Record<number, string> = {
-          31: 'system packages',
-          32: 'browser download',
-          34: 'certificate',
-          35: 'network timeout',
-          36: 'package unavailable',
-          37: 'network denied',
-          41: 'system package timeout',
-          42: 'browser download timeout',
-        };
-        if (setup.status !== 0) stage = failures[setup.status ?? -1] ?? stage;
-        assert.equal(setup.status, 0);
-      },
-      async launch(origin) {
-        stage = 'WebKit';
-        await testPreview(origin, (detail) => {
-          stage = `WebKit ${detail}`;
-        });
-      },
-    });
-    console.log(result);
+    const urls = process.env.VERCEL_DEPLOYMENT_URLS ?? '';
+    const targets = process.env.VERCEL_DEPLOYMENT_TARGETS ?? '';
+    const inventory = inventoryForCi(process.cwd());
+    const { onProtectedMain } = sourceForCi(process.cwd(), inventory.application);
+    if (onProtectedMain) {
+      console.log(mainDeploymentResult(urls, targets, inventory.projection));
+    } else
+      console.log(
+        await runPreview({
+          urls,
+          targets,
+          projection: () => inventoryForCi(process.cwd()).projection,
+          install() {
+            stage = 'prerequisites';
+            const setup = spawnSync('/bin/bash', ['-p', 'scripts/baseline/ci-dependencies.sh'], {
+              stdio: 'ignore',
+              timeout: 600000,
+              killSignal: 'SIGKILL',
+            });
+            const failures: Record<number, string> = {
+              31: 'system packages',
+              32: 'browser download',
+              34: 'certificate',
+              35: 'network timeout',
+              36: 'package unavailable',
+              37: 'network denied',
+              41: 'system package timeout',
+              42: 'browser download timeout',
+            };
+            if (setup.status !== 0) stage = failures[setup.status ?? -1] ?? stage;
+            assert.equal(setup.status, 0);
+          },
+          async launch(origin) {
+            stage = 'WebKit';
+            await testPreview(origin, (detail) => {
+              stage = `WebKit ${detail}`;
+            });
+          },
+        }),
+      );
   } catch {
-    console.error(`Preview check failed: ${stage}`);
+    console.error(`Deployment check failed: ${stage}`);
     process.exitCode = stage.startsWith('WebKit') ? 1 : 2;
   }
 }

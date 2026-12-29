@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { webkit } from 'playwright';
-import { previewOrigin, testPreview } from '../../scripts/baseline/ci-webkit.ts';
+import { previewOrigin, productionOrigin, testPreview } from '../../scripts/baseline/ci-webkit.ts';
 
 const host = 'turas-a1b2c3d4e-turas-6e414af3.vercel.app';
 const root = (value: unknown) => JSON.stringify({ '//': value });
@@ -10,6 +10,11 @@ const targets = root('preview');
 
 test('maps the sole Turbo root deployment hostname to its HTTPS origin', () => {
   assert.equal(previewOrigin(urls, targets), `https://${host}`);
+  assert.equal(productionOrigin(urls, root('production')), `https://${host}`);
+  assert.throws(() => productionOrigin(urls, targets));
+  assert.throws(() =>
+    productionOrigin(root('other-a1b2c3d4e-turas-6e414af3.vercel.app'), root('production')),
+  );
 });
 
 test('requires unambiguous root maps and the exact preview target', () => {
