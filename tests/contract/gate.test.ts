@@ -509,7 +509,8 @@ test('post-install exclusions never relax clean admission or follow output symli
   assert.throws(() => sourceEntries(root, true));
 });
 
-const dataFloors = {
+const regressionFloors = {
+  'tests/unit/deployment-copy.test.ts': 5,
   'tests/contract/data-access.test.ts': 36,
   'tests/contract/data-customer.test.ts': 34,
   'tests/contract/data-delivery.test.ts': 14,
@@ -520,10 +521,10 @@ const dataFloors = {
 // not a copy imported from the code that decides coverage.
 function coverageFixture() {
   const passed = Object.entries({
-    ...dataFloors,
+    ...regressionFloors,
     'tests/contract/commands.test.ts': 1,
     'tests/contract/denials.test.ts': 12,
-    'tests/contract/gate.test.ts': 37,
+    'tests/contract/gate.test.ts': 39,
     'tests/contract/handoff-storage.test.ts': 7,
     'tests/contract/handoff.test.ts': 7,
     'tests/contract/inventory.test.ts': 1,
@@ -551,7 +552,7 @@ function coverageFixture() {
   return { counts, passed };
 }
 
-for (const [file, floor] of Object.entries(dataFloors)) {
+for (const [file, floor] of Object.entries(regressionFloors)) {
   for (const remaining of [0, floor - 1]) {
     test(`coverage rejects ${remaining ? 'undercounted' : 'omitted'} ${file} despite unrelated passes`, async () => {
       const { testSummary } = await import('../../scripts/baseline/check.ts');
@@ -570,7 +571,7 @@ for (const [file, floor] of Object.entries(dataFloors)) {
 test('the pinned Node summary must be complete, unique and consistent', async () => {
   const { testSummary } = await import('../../scripts/baseline/check.ts');
   const { counts, passed } = coverageFixture();
-  assert.equal(passed.length, 29);
+  assert.equal(passed.length, 30);
   const summary = JSON.stringify({ counts, passed, deliberate: false });
   assert.deepEqual(testSummary(summary), {
     tests: counts.tests,

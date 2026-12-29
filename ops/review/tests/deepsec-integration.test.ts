@@ -15,7 +15,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { tools } from '../../../scripts/baseline/ci-summary.ts';
-import { hasSecurityFailure, reviewsV2 } from '../../../scripts/baseline/reviews.ts';
+import {
+  hasSecurityFailure,
+  reviewsV2,
+  routineReference,
+} from '../../../scripts/baseline/reviews.ts';
 import {
   DEEPSEC_ISSUER,
   type DeepsecBinding,
@@ -118,11 +122,18 @@ test('a clean DeepSec scan issues a passing verdict the gate accepts (exit 0)', 
   const out = issueDeepsec(deepsecInput(f.binding), scan(0));
   assert.equal(out.ok, true);
   if (!out.ok) return;
+  const routine = { policy: f.binding.policy, evaluation: sha('prompt') };
   const prompt = {
     ...f.binding,
     issuer: 'independent-review' as const,
     status: 'pass' as const,
-    reference: sha('prompt'),
+    routine,
+    reference: routineReference(
+      f.binding.candidate,
+      f.binding.attempt,
+      routine.policy,
+      routine.evaluation,
+    ),
     issued: 120,
     expires: 180,
   };

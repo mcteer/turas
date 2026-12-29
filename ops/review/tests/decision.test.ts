@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { tools } from '../../../scripts/baseline/ci-summary.ts';
-import { reviewsV2 } from '../../../scripts/baseline/reviews.ts';
+import { reviewsV2, routineReference } from '../../../scripts/baseline/reviews.ts';
 import { promptDecision, routineEvidence } from '../decision.ts';
 import { type Coverage, compareInventory, runtimeWording } from '../inventory.ts';
 import { candidateId } from '../records.ts';
@@ -85,7 +85,7 @@ function fixture() {
   return { binding, authority, decisions, resign, decide };
 }
 
-test('one human approval per changed use, including restored absence and removal fallback, binds the native aggregate', async () => {
+test('legacy approvals alone cannot replace the attempt-bound evaluation in the native aggregate', async () => {
   const f = fixture();
   const prompt = f.decide();
   assert.match(prompt.reference, /^[a-f0-9]{64}$/);
@@ -148,6 +148,20 @@ test('one human approval per changed use, including restored absence and removal
         summary: bundle.summary,
       }),
     });
+  assert.equal(reviewsV2(bundle, approval, 150), 2);
+  assert.equal((await aggregate()).state, 'blocked');
+  const routine = { policy: f.binding.policy, evaluation: prompt.reference };
+  bundle.prompt = {
+    ...prompt,
+    routine,
+    reference: routineReference(
+      f.binding.candidate,
+      f.binding.attempt,
+      routine.policy,
+      routine.evaluation,
+    ),
+  };
+  approval.approvedDigest = sha(JSON.stringify(bundle));
   assert.equal(reviewsV2(bundle, approval, 150), 0);
   const pass = await aggregate();
   assert.equal(pass.state, 'passed');

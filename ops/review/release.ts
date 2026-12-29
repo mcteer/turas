@@ -522,7 +522,11 @@ export function strictReleaseChecks(policy: unknown): boolean {
 
 /** GitHub identifies the invocation, not its retry. The private attempt digest
  * must therefore independently match the approved team, invocation and attempt. */
-export function nativeMergeStatus(live: Live, candidate: Candidate, approvedRun: Run) {
+export function nativeMergeStatus(
+  live: Pick<Live, 'attempt' | 'nativeStatus'>,
+  candidate: Candidate,
+  approvedRun: Run,
+) {
   const { invocationId } = approvedRun;
   return (
     typeof invocationId === 'string' &&
