@@ -66,6 +66,7 @@ if (import.meta.main) {
         file.startsWith('src/app/') ||
         file.startsWith('src/view/') ||
         file === 'src/proxy.ts' ||
+        file === 'src/access.ts' ||
         file === 'next.config.ts'
       )
         inspectAsset(readFileSync(file));

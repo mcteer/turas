@@ -276,7 +276,9 @@ Stop on any failed step. Admission verifies Git bytes and archive, compares an i
 
 ## Isolated customer browser rehearsal
 
-The hosted app offers general help. Direct visits to either customer route must return the unavailable shell with a fresh nonce and no customer request. Preview WebKit also checks the assets, response headers, private 404s and general chat. Do not configure a hosted fixture or database binding.
+All three pages require temporary Basic Auth. Production uses only the Sensitive TURAS_BUILD_ACCESS verifier bundle. Generate it in a trusted process with provision(localAccounts()) from src/access.ts using the ignored local account environment. Pipe it straight to the Vercel CLI over stdin. Never print it, use a command argument or provide it to Preview. Rotate by replacing the bundle and deploying again. Disable access by removing the bundle and redeploying the protected revision. Never restore an unauthenticated deployment. Retire this gate when the permanent identity provider replaces it. These logins grant no database roles.
+
+Anonymous Production smoke requires a 401 challenge with an exact response and no-store. Preview has no account bundle and must deny access and retain the excluded-route 404 checks. The clean local WebKit build uses generated credentials for signed-in checks of assets, response headers, private 404s, general chat and unavailable customer pages. Isolated VIEW uses only disposable synthetic credentials over loopback. Do not configure a hosted fixture or database binding.
 
 For the synthetic exercise, follow DATA-v1 through admission. Use a separate Linux ARM64 copy of the exact application export with the reviewed lock and offline dependencies. Approve its digest independently. Keep the approved operator, checkout, installed packages and private journal separate. Use the pinned Playwright and Node images in the existing isolated OrbStack context. Run these commands from the trusted operator copy, using absolute paths and fresh private output directories.
 
