@@ -93,7 +93,7 @@ export class GatewayResponseError extends Error {
 
 // Check the Gateway's actual attempt history, not just the requested route.
 // Additional timing and diagnostic fields are not returned to the caller.
-function generationFor(metadata: unknown, model: string, provider: string) {
+export function generationFor(metadata: unknown, model: string, provider: string) {
   const attempt = z.object({
     provider: z.literal(provider),
     credentialType: z.literal('system'),

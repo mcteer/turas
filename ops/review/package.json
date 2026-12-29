@@ -9,8 +9,14 @@
   },
   "packageManager": "npm@11.21.3",
   "dependencies": {
-    "@ai-sdk/gateway": "4.0.179",
-    "ai": "7.1.18",
+    "@ai-sdk/gateway": "4.0.182",
+    "@vercel/sandbox": "5.4.1",
+    "ai": "7.1.22",
+    "eve": "1.30.0",
+    "workflow": "5.13.2",
     "zod": "4.6.7"
+  },
+  "overrides": {
+    "minimatch@10": "11.0.30"
   }
 }

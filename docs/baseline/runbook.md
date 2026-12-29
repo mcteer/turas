@@ -6,6 +6,12 @@ The delivery workflow observes the newest GitHub `Vercel CI` status for the pinn
 
 The original spec 001 authorization covered local completion only. Its [independent clean run](#independent-clean-run), [protected handoff on retained A](#protected-handoff-on-retained-a) and local reconciliation are preserved below. A separate fx agent can act as the second contributor, distinct from author, operator and reviewer. The startup and reference sections describe what the launcher and reviewers must establish, not additional runs to splice into the proof.
 
+## Temporary delivery trials
+
+Use the merged, independently qualified operator checkout. After verifying the production commit and fetching main, run `node ops/review/factory-package.ts <merged-sha>`. The resulting private directory contains only the workflow, pinned operator package and two reviewed report sources. Install with `npm ci --ignore-scripts`. Build with the installed Workflow CLI using `build --target vercel-build-output-api`. Use only the approved protected, unpromoted deployment. Check its project, protection and absence of production aliases before starting a run. Remove the deployment and staging directory after the two trials or on withdrawal. Cancel active operations first. The package expires after one day.
+
+Use authenticated Workflow starts on that exact deployment. Submit the [strict request](../../ops/review/factory-trial.ts) to [submit](../../ops/review/workflows/delivery.ts), then inspect the returned child run. For review, pipe the original grant to `node ops/review/factory-candidate.ts <head-sha> <pr-number>` from the trusted checkout. Use its result unchanged. Require both independent verdicts and compare the latest status, PR base, head and tree again before the separately authorized merge. Bind delivery to the verified merged tree and the assigned deployment observation after smoke. For the interrupted second acknowledgement invoke `recover` with that delivery request. Never resend the effect. Unknown outcomes require private reconciliation.
+
 ## Offline startup
 
 Use a disposable macOS arm64 runner with the [reviewed toolchain](toolchain.md), matching Playwright WebKit and system fonts. The runner owner must prepare an integrity-checked npm cache and native binaries before disconnecting. No install scripts. Use a clean profile with telemetry disabled, empty npm configuration, no inherited application credentials and OS-enforced egress denial except loopback. Test denial against a reserved documentation address before startup. Never change a developer profile, set application environment variables, or start Next in the private checkout.
@@ -52,7 +58,7 @@ node --test --test-reporter=./scripts/baseline/check.ts \
   ops/review/tests/decision.test.ts ops/review/tests/deepsec-integration.test.ts \
   ops/review/tests/deepsec.test.ts ops/review/tests/evaluation.test.ts \
   ops/review/tests/export.test.ts ops/review/tests/factory-feedback.test.ts \
-  ops/review/tests/factory-recovery.test.ts ops/review/tests/factory-status.test.ts \
+  ops/review/tests/factory-recovery.test.ts ops/review/tests/factory-status.test.ts ops/review/tests/factory-trial.test.ts \
   ops/review/tests/factory.test.ts \
   ops/review/tests/gateway.test.ts \
   ops/review/tests/inventory.test.ts \
@@ -65,6 +71,8 @@ node --test --test-reporter=./scripts/baseline/check.ts \
   ops/review/tests/storage.test.ts ops/review/tests/t042-cutover.test.ts >core.json
 ```
 
+For the offline worker use the [CPython archive](https://github.com/astral-sh/python-build-standalone/releases/download/20260814/cpython-3.12.14%2B20260814-aarch64-apple-darwin-install_only_stripped.tar.gz) with SHA-256 `dd5b76ab11451a4a4367c17c61d944dded56b425396b07f102922a7ebef7d55f`. Copy only bin/python3.12, lib/libpython3.12.dylib and lib/python3.12 excluding site-packages and bytecode caches. Use the pristine archive before any installer rewrites local paths. Verify each of the 25 wheels against [the lock](../../ops/review/evaluation/requirements.lock) and extract their files directly into an empty site-packages, rejecting paths outside it, duplicate entries, .data and .pth files. These wheels require no install scripts. Generated entry points, cache timestamps, installer metadata and bytecode would change the pinned inventory. Use owner-only permissions for the runtime root, python3.12 library directory and site-packages. Preserve the independent source pin and verify both trees against [the worker constants](../../ops/review/worker.ts).
+
 Only in the private worker stage, with an empty environment and independently pinned offline runtime, inputs and dependencies (no public pin files):
 
 ```sh
@@ -73,7 +81,7 @@ node --test --test-concurrency=1 --test-reporter=./scripts/baseline/check.ts \
   ops/review/tests/worker.test.ts >workers.json
 ```
 
-Only after **both** exits are zero, run the trusted [coverage verifier](../../ops/review/coverage.ts) on those unchanged files. Require 679 core tests in 29 files and 15 worker tests in three files (694 total), no skips, substitutions, cancellations or todos. In the locked Python environment also run the controlled evaluation tests. Retire the private worker stage and verify cleanup.
+Only after **both** exits are zero, run the trusted [coverage verifier](../../ops/review/coverage.ts) on those unchanged files. Require 685 core tests in 30 files and 15 worker tests in three files (700 total), no skips, substitutions, cancellations or todos. In the locked Python environment also run the controlled evaluation tests. Retire the private worker stage and verify cleanup.
 
 ```sh
 node ops/review/coverage.ts 3<core.json 4<workers.json
