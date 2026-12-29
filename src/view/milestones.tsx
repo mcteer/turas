@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react';
 import type { Profile } from './contracts';
 
-const stages = [
+export const stages = [
   'First Value',
   'Production Confidence',
   'Repeatable Delivery',

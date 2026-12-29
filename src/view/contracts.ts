@@ -21,7 +21,20 @@ export type DeliveryFact = {
   observedAt: string;
   proofNeeded: string;
 };
-export type Tile = { selection: string; group: string; label: string; customer: string };
+// A score must be supplied by an authorized reader. Missing health is never a zero.
+export function healthBand(score?: number) {
+  if (score === undefined || !Number.isFinite(score) || score < 0 || score > 100)
+    return 'Health unknown';
+  return score >= 80 ? 'Healthy' : score >= 60 ? 'Watch' : 'At Risk';
+}
+export type Tile = {
+  health?: number;
+  stage?: number | null;
+  selection: string;
+  group: string;
+  label: string;
+  customer: string;
+};
 export type ViewResult =
   | { status: 'invalid' | 'unavailable' | 'needs_detail' | 'blocked' }
   | {
@@ -61,6 +74,6 @@ export type Profile = {
     revision: string;
   }[];
   handoffs: { progress: string; test: string; accepted: string; independent: boolean }[];
-  timeline: { date: string; text: string; historicalRule: string | null }[];
+  timeline: { kind: string; date: string; text: string; historicalRule: string | null }[];
   products: { revision: string; name: string; kind: string; version: string | null }[];
 };

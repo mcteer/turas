@@ -1,7 +1,14 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { type Profile, type Tile, tabs, type ViewAdapter, type ViewResult } from './contracts';
-import { Milestones } from './milestones';
+import {
+  healthBand,
+  type Profile,
+  type Tile,
+  tabs,
+  type ViewAdapter,
+  type ViewResult,
+} from './contracts';
+import { Milestones, stages } from './milestones';
 
 type Tab = (typeof tabs)[number];
 type Screen = { items: Tile[]; selected?: Tile; result?: ViewResult; tab: Tab };
@@ -54,8 +61,19 @@ function Directory({ items }: { items: Tile[] }) {
     (i.customer + ' ' + i.label).toLowerCase().includes(query.trim().toLowerCase()),
   );
   const groups = Map.groupBy(matches, (item) => item.group);
-  // Health is not present in the approved fixture. Never derive it from a maturity or delivery result.
-  const visible = band === 'All' ? Array.from(groups.values()) : [];
+  const [sort, order] = useState('name');
+  const all = Array.from(groups.values());
+  const byBand = (name: string) =>
+    all.filter(([item]) => name === 'All' || healthBand(item.health) === name);
+  const visible = byBand(band).sort(([a], [b]) => {
+    if (sort === 'health') {
+      const score = (item: Tile) =>
+        healthBand(item.health) === 'Health unknown' ? Infinity : item.health;
+      const delta = (score(a) ?? Infinity) - (score(b) ?? Infinity);
+      if (delta) return delta;
+    }
+    return a.customer.localeCompare(b.customer, 'en');
+  });
   useEffect(() => {
     const prior = new URLSearchParams(location.search).get('return');
     if (prior && items.some((item) => item.selection === prior))
@@ -73,26 +91,40 @@ function Directory({ items }: { items: Tile[] }) {
               aria-pressed={band === name}
               onClick={() => filter(name)}
             >
+              {name !== 'All' && <i aria-hidden="true" data-health={name} />}
               {name}
-              <span>{name === 'All' ? groups.size : 0}</span>
+              <span>{byBand(name).length}</span>
             </button>
           ))}
         </fieldset>
-        <input
-          type="search"
-          autoComplete="off"
-          placeholder="Search customers"
-          aria-label="Search Customers"
-          value={query}
-          onChange={(e) => change(e.currentTarget.value)}
-        />
+        <div className="customerSearch">
+          <input
+            type="search"
+            autoComplete="off"
+            placeholder="Search customers"
+            aria-label="Search Customers"
+            value={query}
+            onChange={(e) => change(e.currentTarget.value)}
+          />
+          <select
+            aria-label="Sort Customers"
+            value={sort}
+            onChange={(event) => order(event.currentTarget.value)}
+          >
+            <option value="name">Name A–Z</option>
+            <option value="health">Lowest Health</option>
+          </select>
+        </div>
       </div>
       <div className="tiles">
         {visible.map((workloads) => (
           <section key={workloads[0].group}>
             <div className="tileHeading">
               <h2>{workloads[0].customer}</h2>
-              <small>Health unknown</small>
+              <small>
+                <i aria-hidden="true" data-health={healthBand(workloads[0].health)} />
+                {healthBand(workloads[0].health)}
+              </small>
             </div>
             {workloads.map((item) => (
               <a
@@ -107,7 +139,15 @@ function Directory({ items }: { items: Tile[] }) {
                   )
                 }
               >
-                {item.label}
+                <span>
+                  {item.label}
+                  {item.stage && stages[item.stage - 1] ? ' · Stage ' + item.stage : ''}
+                </span>
+                {item.stage && stages[item.stage - 1] ? (
+                  <strong>{stages[item.stage - 1]}</strong>
+                ) : item.stage === null ? (
+                  <strong>No Verified Stage</strong>
+                ) : null}
               </a>
             ))}
           </section>
@@ -132,6 +172,12 @@ function Directory({ items }: { items: Tile[] }) {
 }
 
 function Content({ profile: p, tab }: { profile: Profile; tab: Tab }) {
+  function latest(kind: string, fallback: string) {
+    const value = p.timeline
+      .filter((row) => row.kind === kind)
+      .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))[0];
+    return value ? value.date.slice(0, 10) + ' · ' + value.text : fallback;
+  }
   switch (tab) {
     case 'Maturity':
       return <Milestones profile={p} />;
@@ -166,7 +212,7 @@ function Content({ profile: p, tab }: { profile: Profile; tab: Tab }) {
       return (
         <section>
           <h2>Sentiment</h2>
-          <p>No sentiment recorded for this period.</p>
+          <p>{latest('sentiment', 'No sentiment recorded for this period.')}</p>
         </section>
       );
     case 'Timeline':
@@ -186,7 +232,7 @@ function Content({ profile: p, tab }: { profile: Profile; tab: Tab }) {
         <div className="overview">
           <section>
             <h2>Customer Health</h2>
-            <p>Not assessed</p>
+            <p>{latest('health', 'Not assessed')}</p>
           </section>
           <section>
             <h2>Workload Maturity</h2>
@@ -213,7 +259,7 @@ function Content({ profile: p, tab }: { profile: Profile; tab: Tab }) {
           </section>
           <section>
             <h2>Customer Sentiment</h2>
-            <p>No sentiment recorded for this workload.</p>
+            <p>{latest('sentiment', 'No sentiment recorded for this workload.')}</p>
           </section>
           <section>
             <h2>Next Milestone</h2>

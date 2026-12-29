@@ -97,7 +97,7 @@ import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 import { joinBrowser } from './view-join.ts';
-import { inspectViews, matchingEvidence, partnerReplay } from './view-scope.ts';
+import { inspectDenied, inspectViews, matchingEvidence, partnerReplay } from './view-scope.ts';
 import { viewStore } from './view-store.ts';
 
 type Facts = {
@@ -3904,6 +3904,13 @@ async function deliveryPosture(run: DataRun, admin: Issuer, f: Fixture) {
     );
   }
   const denied = { payloads: 0 };
+  for (const who of [
+    { ...partner, ...t.unassigned, access: 2 },
+    { ...partner, workspace: tenants[1].workspace },
+  ]) {
+    const unavailable = customerCallers(run, who, denied, f);
+    await inspectDenied(unavailable.views(viewScopes(who, f), 'delivery'));
+  }
   const limited = customerCallers(run, partner, denied, f);
   for (const request of [
     { ...fields, audience: 'internal' },

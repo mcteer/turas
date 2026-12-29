@@ -90,6 +90,9 @@
   margin-bottom: 18px;
 }
 .bands button {
+  height: 36px;
+  font-size: 0.86rem;
+  gap: 7px;
   border: 0;
   padding: 8px 10px;
   color: var(--muted);
@@ -99,12 +102,20 @@
   background: var(--hover);
   color: var(--fg);
 }
+.tiles {
+  margin-top: 16px;
+  gap: clamp(14px, 1.65cqw, 22px);
+}
 .tiles a {
-  display: block;
+  display: grid;
+  gap: 3px;
   color: var(--fg);
   font-weight: 500;
   line-height: 1.4;
-  padding: 5px 0;
+  padding: 0;
+}
+.tiles a + a {
+  margin-top: 9px;
 }
 .tiles a:focus-visible,
 .tiles a:hover {
@@ -220,4 +231,73 @@ fieldset.bands {
   padding: 0;
   border: 0;
   min-width: 0;
+}
+.customerSearch,
+.tileHeading small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.customerSearch {
+  max-width: 100%;
+  gap: 10px;
+}
+.customerSearch input,
+.customerSearch select {
+  height: 36px;
+  font-size: 0.844rem;
+  border: 1px solid var(--edge);
+  background: var(--rail);
+  border-radius: 8px;
+  min-width: 0;
+}
+.customerSearch input {
+  width: clamp(190px, 22cqw, 260px);
+}
+.customerSearch select {
+  width: 150px;
+}
+.bands button span {
+  font-size: 0.8rem;
+}
+[data-health] {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+[data-health="Healthy"] {
+  background: #42d69f;
+}
+[data-health="Watch"] {
+  background: #ffbc4b;
+}
+[data-health="At Risk"] {
+  background: #ff7377;
+}
+[data-health="Health unknown"] {
+  display: none;
+}
+.tiles a span {
+  font-size: 0.8125rem;
+}
+.tiles strong {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.018em;
+}
+.tiles h2 {
+  font-size: 1.0625rem;
+}
+@container (max-width: 650px) {
+  .customerSearch {
+    order: -1;
+    width: 100%;
+  }
+  .customerSearch input {
+    flex: 1;
+  }
+  .customerSearch select {
+    width: 122px;
+  }
 }

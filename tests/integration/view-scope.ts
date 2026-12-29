@@ -117,3 +117,21 @@ export async function partnerReplay(read: ReturnType<typeof viewStore>) {
     ensure('general' in general && !JSON.stringify(general).includes('Alder'));
   };
 }
+
+export async function inspectDenied(read: ReturnType<typeof viewStore>) {
+  const turn = { version: 1, action: 'turn', chat: randomUUID() } as const;
+  const replies: ViewResult[] = [];
+  for (const request of [
+    { version: 1, action: 'directory' } as const,
+    { ...turn, turn: randomUUID(), text: 'What about Alder Procurement?' },
+    { ...turn, turn: randomUUID(), text: 'Compare Alder with Birch' },
+    { ...turn, turn: randomUUID(), text: 'What is a rollback?' },
+  ]) {
+    await read(request, (r) => replies.push(r), AbortSignal.timeout(10000));
+  }
+  ensure(
+    replies.length === 4 &&
+      replies.slice(0, 3).every((row) => isDeepStrictEqual(row, { status: 'unavailable' })),
+  );
+  ensure('general' in replies[3] && !JSON.stringify(replies).includes('Alder'));
+}

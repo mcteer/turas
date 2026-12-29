@@ -124,3 +124,18 @@ test('workload groups are opaque, stable across pages and never join by display 
   assert.equal(new Set(rows.map((r) => r.group)).size, 2);
   assert.ok(!JSON.stringify(rows).includes(alder.customerId));
 });
+
+test('health boundaries use only reported scores, independently of verified stages', async () => {
+  const { healthBand } = await import('../../src/view/contracts.ts');
+  assert.deepEqual([undefined, -1, 0, 59, 60, 79, 80, 100, 101].map(healthBand), [
+    'Health unknown',
+    'Health unknown',
+    'At Risk',
+    'At Risk',
+    'Watch',
+    'Watch',
+    'Healthy',
+    'Healthy',
+    'Health unknown',
+  ]);
+});

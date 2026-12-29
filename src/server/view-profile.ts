@@ -101,6 +101,7 @@ function internal(row: Internal, subject: Scope, period: Profile['period']): Pro
         d.operator_id === d.performer_id,
     })),
     timeline: row.observations.map(({ data: d }) => ({
+      kind: text(d.kind),
       date: text(d.observed_at),
       text: text(d.text),
       historicalRule: d.original_rule ? text(d.original_rule) : null,
