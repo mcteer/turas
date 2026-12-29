@@ -2,6 +2,8 @@
 
 For pull requests start with [native CI](ci.md#execution) and [action gates](ci.md#action-gates). The Vercel-owned status on the current revision is the required check. Separate authority governs release and Production smoke. A control change also needs independent denial and rollback evidence. No manual ledger assembly, operator login, second signature or issuer is part of routine CI.
 
+The delivery workflow observes the newest GitHub `Vercel CI` status for the pinned PR head through [the read-only adapter](../../ops/review/factory-status.ts). Production uses the existing `turas-read` connection. A superseding publication invalidates an earlier decision, even when the run URL stays the same. Hold on unavailable access, pending results or mismatches. Internal task logs can help diagnose a failure. GitHub still enforces the required app, and a successful observation never grants permission to merge. Control qualification and release checks remain separate.
+
 The original spec 001 authorization covered local completion only. Its [independent clean run](#independent-clean-run), [protected handoff on retained A](#protected-handoff-on-retained-a) and local reconciliation are preserved below. A separate fx agent can act as the second contributor, distinct from author, operator and reviewer. The startup and reference sections describe what the launcher and reviewers must establish, not additional runs to splice into the proof.
 
 ## Offline startup
@@ -50,7 +52,8 @@ node --test --test-reporter=./scripts/baseline/check.ts \
   ops/review/tests/decision.test.ts ops/review/tests/deepsec-integration.test.ts \
   ops/review/tests/deepsec.test.ts ops/review/tests/evaluation.test.ts \
   ops/review/tests/export.test.ts ops/review/tests/factory-feedback.test.ts \
-  ops/review/tests/factory-recovery.test.ts ops/review/tests/factory.test.ts \
+  ops/review/tests/factory-recovery.test.ts ops/review/tests/factory-status.test.ts \
+  ops/review/tests/factory.test.ts \
   ops/review/tests/gateway.test.ts \
   ops/review/tests/inventory.test.ts \
   ops/review/tests/issues.test.ts ops/review/tests/main.test.ts \
@@ -70,7 +73,7 @@ node --test --test-concurrency=1 --test-reporter=./scripts/baseline/check.ts \
   ops/review/tests/worker.test.ts >workers.json
 ```
 
-Only after **both** exits are zero, run the trusted [coverage verifier](../../ops/review/coverage.ts) on those unchanged files. Require 674 core tests in 28 files and 15 worker tests in three files (689 total), no skips, substitutions, cancellations or todos. In the locked Python environment also run the controlled evaluation tests. Retire the private worker stage and verify cleanup.
+Only after **both** exits are zero, run the trusted [coverage verifier](../../ops/review/coverage.ts) on those unchanged files. Require 678 core tests in 29 files and 15 worker tests in three files (693 total), no skips, substitutions, cancellations or todos. In the locked Python environment also run the controlled evaluation tests. Retire the private worker stage and verify cleanup.
 
 ```sh
 node ops/review/coverage.ts 3<core.json 4<workers.json
