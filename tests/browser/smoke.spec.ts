@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import test from 'node:test';
+import { interact } from './home.spec.ts';
 
 const host = '127.0.0.1';
 const port = 3000;
@@ -15,6 +16,7 @@ const excluded = [
   '/evidence/inventory.json',
   '/tests/browser/smoke.spec.ts',
   '/src/worker/main.ts',
+  '/view',
   '/worker',
   '/reset',
   '/test',
@@ -25,7 +27,7 @@ const excluded = [
 ];
 
 /** Caller proves local listener ownership or admits the exact CI Preview first. */
-export async function assertEmptyPage(
+export async function assertHomePage(
   inspectAsset: (body: Buffer) => void,
   origin = localOrigin,
   report?: (stage: string) => void,
@@ -109,10 +111,20 @@ export async function assertEmptyPage(
       response.headers()['strict-transport-security'],
       'max-age=63072000; includeSubDomains',
     );
-    assert.equal(
-      response.headers()['content-security-policy'],
-      "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-    );
+    function nonce(headers: Record<string, string>) {
+      const match =
+        /^default-src 'self'; script-src 'self' 'nonce-([A-Za-z0-9+/]{48})'; style-src 'self' 'nonce-\1'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'$/.exec(
+          headers['content-security-policy'],
+        );
+      assert.ok(match, 'unexpected shell CSP');
+      assert.match(headers['cache-control'], /(?:^|,)\s*no-store\s*(?:,|$)/i);
+      return match[1];
+    }
+    const firstNonce = nonce(response.headers());
+    const second = await context.request.get(origin + '/', { maxRedirects: 0, timeout: 10000 });
+    assert.equal(second.status(), 200);
+    inspectAsset(await second.body());
+    assert.notEqual(nonce(second.headers()), firstNonce);
     assert.equal(response.headers()['referrer-policy'], 'strict-origin-when-cross-origin');
     assert.equal(
       response.headers()['permissions-policy'],
@@ -124,11 +136,7 @@ export async function assertEmptyPage(
       (await page.locator('html').getAttribute('lang'))?.trim(),
       'document language required',
     );
-    const main = page.getByRole('main');
-    assert.equal(await main.count(), 1);
-    assert.equal(await main.locator('*').count(), 0);
-    assert.ok(!(await main.textContent())?.trim(), 'main must be empty');
-    assert.ok(!(await page.locator('body').innerText()).trim(), 'unexpected page text');
+    await interact(page);
     await assertNoUnexpectedContent(page);
     if (!violations.size) report?.('excluded routes');
     for (const path of excluded) {

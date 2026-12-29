@@ -17,7 +17,7 @@ const deployment = {
   build: hash('preview build'),
 };
 const script = '/_next/static/chunks/page.js';
-const html = `<html lang="en"><head><title>Turas</title><script src="${script}"></script></head><body><main></main></body></html>`;
+const html = `<html lang="en"><head><title>Turas</title><script src="${script}"></script></head><body><main><aside><button>Turas</button><button>New Chat</button></aside><header>New Chat<input name="appearance" value="light"><input name="appearance" value="dark"><input name="appearance" value="system"></header><h1>Turi</h1><textarea aria-label="Message Turi"></textarea><select><option>General</option></select><button disabled aria-label="Send Message"></button></main></body></html>`;
 const js = `if (location.origin !== '${origin}' || document.cookie) throw Error('wrong context');`;
 
 // WebKit sees an immutable HTTPS origin, not an exception for HTTP/loopback.
@@ -210,6 +210,16 @@ test('page scripts cannot hide unexpected visible elements from the smoke check'
   const result = await f.run();
   assert.equal(result?.state, 'failed');
   assert.equal(result?.cleanup, true);
+  f.pin('/', html.replace('</body>', 'private</body>'));
+  assert.equal((await f.run())?.state, 'failed');
+  for (const extra of [
+    '<input type="hidden" value="private">',
+    '<span hidden>Customer</span>',
+    '<a href="/private"></a>',
+  ]) {
+    f.pin('/', html.replace('</main>', extra + '</main>'));
+    assert.equal((await f.run())?.state, 'failed');
+  }
 });
 
 test('only the empty clipped alert inside the Next announcer shadow root is exempt', async (t) => {

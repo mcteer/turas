@@ -3,7 +3,46 @@ import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 
-/** BASE02 has no runtime imports, routes or assets. Revisit this allowlist before the first product UI. */
+// A new client entry or change to its dependencies requires review of the
+// complete web graph. Keep the inert BASE02 graph for rollback qualification.
+const homeGraph = {
+  'src/proxy.ts': '4f177c796053f4d023f2d798cac9adc6ca70f38ea57ac3aaff469f2514b0942e',
+  'src/app/page.tsx': '13c68665f080c5a0aff7dba27acd1e9a096b279f845b27e492118aa2bdaf90ae',
+  'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
+  'src/app/shell.css': '0582815d75f0c517e0ab13b7bad11f9135f3091a0495999d9bd825505b43b1c4',
+  'src/view/contracts.ts': '8726cd60bd00cd2191c23b714aedd3bbe4a7ad0abdf0ae311ce43c6159874272',
+  'src/view/shell.tsx': '891a2f53d3e1b3fbe8b4e6b82327d5c7d51dfef7e64e7c56d2105de06916b8a5',
+  'src/view/sidebar.tsx': '65b5bffd10b89348e29ffbb2912cea6a71787c1bbac24758208a64581a044db7',
+};
+
+function verifyHome(root: string, fail: () => never) {
+  for (const directory of ['src/app', 'src/view']) {
+    const dir = join(root, directory);
+    const expected = Object.keys(homeGraph)
+      .filter((file) => file.startsWith(`${directory}/`))
+      .sort();
+    if (
+      !lstatSync(dir).isDirectory() ||
+      JSON.stringify(
+        readdirSync(dir)
+          .map((name) => `${directory}/${name}`)
+          .sort(),
+      ) !== JSON.stringify(expected)
+    )
+      fail();
+  }
+  for (const [name, digest] of Object.entries(homeGraph)) {
+    const file = join(root, name);
+    const info = lstatSync(file);
+    if (
+      !info.isFile() ||
+      info.nlink !== 1 ||
+      createHash('sha256').update(readFileSync(file)).digest('hex') !== digest
+    )
+      fail();
+  }
+}
+
 export function verifyWeb(root: string) {
   // The baseline page has no client code. Header values are part of its
   // security boundary, so a changed value needs an explicit policy update.
@@ -138,11 +177,13 @@ export function verifyWeb(root: string) {
   // Next also discovers Pages Router, proxy and instrumentation files outside app/.
   if (
     !lstatSync(src).isDirectory() ||
-    readdirSync(src).some((name) => !['app', 'server', 'worker', 'view'].includes(name))
+    readdirSync(src).some((name) => !['app', 'server', 'worker', 'view', 'proxy.ts'].includes(name))
   )
     fail();
+  const interactive = readdirSync(src).includes('proxy.ts');
+  if (interactive) verifyHome(root, fail);
   // The shared data contract is inert. Any runtime change needs a fresh review.
-  if (readdirSync(src).includes('view')) {
+  if (!interactive && readdirSync(src).includes('view')) {
     const view = join(src, 'view');
     if (!lstatSync(view).isDirectory() || readdirSync(view).join() !== 'contracts.ts') fail();
     const file = join(view, 'contracts.ts');
@@ -153,9 +194,14 @@ export function verifyWeb(root: string) {
     )
       fail();
   }
-  if (!lstatSync(app).isDirectory() || readdirSync(app).sort().join() !== 'layout.tsx,page.tsx')
+  if (
+    !interactive &&
+    (!lstatSync(app).isDirectory() || readdirSync(app).sort().join() !== 'layout.tsx,page.tsx')
+  )
     fail();
-  for (const file of ['next.config.ts', 'src/app/layout.tsx', 'src/app/page.tsx']) {
+  for (const file of interactive
+    ? ['next.config.ts']
+    : ['next.config.ts', 'src/app/layout.tsx', 'src/app/page.tsx']) {
     const seenHeaders = new Set<string>();
     let seenSource = false;
     const path = join(root, file);

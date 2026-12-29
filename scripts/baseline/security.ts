@@ -41,7 +41,7 @@ export function inspectAsset(bytes: Buffer) {
   // Exempt that prefix only, never a DATA path or the rest of the asset.
   if (
     /(?<!node_modules\/next\/)src\/server\/|src\/server\/data-/i.test(text) ||
-    /private-marker|TURAS_TEST_SECRET_MARKER|design-references\/|tests\/(?:integration|contract|browser|unit)\/|src\/worker\/|scripts\/baseline\/|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/i.test(
+    /Synthetic account brief|private-marker|TURAS_TEST_SECRET_MARKER|design-references\/|tests\/(?:integration|contract|browser|unit)\/|src\/worker\/|scripts\/baseline\/|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/i.test(
       text,
     ) ||
     /customer_data\.|fallback outstanding|restricted observation|other delivery|Engineering rollback passed independently|Approvals stall during an outage|Verified operating log|Contradictory ownership report|Manual case reconciled|Independently checked\.|Competing recovery account/i.test(
@@ -62,7 +62,12 @@ if (import.meta.main) {
       reviewedLock,
     );
     for (const [file] of files) {
-      if (file.startsWith('src/app/') || file.startsWith('src/view/') || file === 'next.config.ts')
+      if (
+        file.startsWith('src/app/') ||
+        file.startsWith('src/view/') ||
+        file === 'src/proxy.ts' ||
+        file === 'next.config.ts'
+      )
         inspectAsset(readFileSync(file));
     }
     remedy = 'maintainer: verify synthetic destination and role denials';

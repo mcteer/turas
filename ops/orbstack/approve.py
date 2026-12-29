@@ -40,7 +40,7 @@ def source(path):
                 re.match(r'(credentials?|secrets?|tokens?|id_rsa|id_ed25519)(\.|$)', p, re.I)
                 for p in parts) or path.lower().startswith('src/agent/')):
         return False
-    if path in CONFIG | MIGRATIONS | CI_INPUTS:
+    if path in CONFIG | MIGRATIONS | CI_INPUTS | {'src/app/shell.css', 'src/app/profile.css'}:
         return True
     if parts[0] == 'agent':
         return len(parts) > 1 and path.endswith(('.md', '.ts'))

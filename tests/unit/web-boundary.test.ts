@@ -157,6 +157,10 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     'src/app/page.tsx',
     'src/app/layout.tsx',
     'src/view/contracts.ts',
+    'src/proxy.ts',
+    'src/app/shell.css',
+    'src/view/shell.tsx',
+    'src/view/sidebar.tsx',
   ]) {
     writeFileSync(join(root, name), readFileSync(new URL(`../../${name}`, import.meta.url)));
   }
@@ -166,6 +170,20 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     writeFileSync(path, '');
     assert.throws(() => verifyWeb(root));
     rmSync(path);
+  }
+  for (const [file, change] of [
+    ['src/proxy.ts', '/* unreviewed policy */'],
+    ['src/app/shell.css', '@import url(https://example.invalid);'],
+    ['src/view/shell.tsx', 'fetch("https://example.invalid")'],
+  ]) {
+    const path = join(root, file);
+    const original = readFileSync(path, 'utf8');
+    putExtra(path, original, change);
+  }
+  function putExtra(file: string, original: string, change: string) {
+    writeFileSync(file, original + change);
+    assert.throws(() => verifyWeb(root));
+    writeFileSync(file, original);
   }
   const path = join(root, 'src/view/contracts.ts');
   const allowed = readFileSync(path, 'utf8');

@@ -8,6 +8,7 @@ import {
 } from '../../scripts/baseline/empty-page.ts';
 import { fingerprint } from '../../scripts/baseline/evidence.ts';
 import { inspectAsset } from '../../scripts/baseline/security.ts';
+import { assertGeneralHome } from '../../tests/browser/home.spec.ts';
 
 export type Deployment = {
   id: string;
@@ -52,17 +53,8 @@ function valid({ id, project, environment, origin, projection, build }: Deployme
   );
 }
 
-// Same empty baseline as tests/browser/smoke.spec.ts, tightened to the approved
-// title and language. Next's clipped one-pixel live region isn't visible UI.
 async function rendered(page: Page) {
-  assert.equal(await page.title(), 'Turas');
-  assert.equal(await page.locator('html').getAttribute('lang'), 'en');
-  const main = page.getByRole('main');
-  assert.equal(await main.count(), 1);
-  assert.equal(await main.locator('*').count(), 0);
-  assert.ok(
-    !(await main.textContent())?.trim() && !(await page.locator('body').innerText()).trim(),
-  );
+  await assertGeneralHome(page);
   await assertNoUnexpectedContent(page);
 }
 

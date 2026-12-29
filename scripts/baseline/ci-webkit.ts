@@ -1,4 +1,4 @@
-import { assertEmptyPage } from '../../tests/browser/smoke.spec.ts';
+import { assertHomePage } from '../../tests/browser/smoke.spec.ts';
 import { inspectAsset } from './security.ts';
 
 // The dependency is //#deployment. Accept one literal Turbo root entry only;
@@ -38,5 +38,5 @@ export function productionOrigin(urls: string, targets: string): string {
 /** Use only the root Preview from the native deployment dependency. */
 export async function testPreview(origin: string, report?: (stage: string) => void): Promise<void> {
   checkOrigin(origin);
-  await assertEmptyPage(inspectAsset, origin, report);
+  await assertHomePage(inspectAsset, origin, report);
 }
