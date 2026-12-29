@@ -440,3 +440,16 @@ test('a protected storage operator cannot also be the author, even with a matchi
   assert.ok(reconcile(b).includes('BASE04'));
   assert.ok(reconcile(b).includes('BASE05'));
 });
+
+test('machine handoff reconciles all observations including an omitted conflicting result', () => {
+  const b = fixture();
+  b.second = 'receipt-worker';
+  for (const o of b.observations) {
+    if (o.contributor === 'second') o.contributor = b.second;
+  }
+  assert.deepEqual(reconcile(b), []);
+  const failed = { ...get(b, 'check'), id: crypto.randomUUID(), status: 'fail' as const };
+  b.observations.push(failed);
+  assert.ok(reconcile(b).includes('BASE04'));
+  assert.ok(reconcile(b).includes('BASE05'));
+});

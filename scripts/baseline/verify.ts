@@ -115,6 +115,9 @@ function reconcile(b: Bundle, currentStorageDigest: string | undefined, review: 
   )
     return [...ids];
   const observations = new Map<string, Observation>();
+  // Reconcile the entire supplied snapshot. A row cannot select just the
+  // passing result when its source also reported a conflicting observation.
+  const supplied = new Map<Work, number>();
   for (const o of b.observations) {
     validate(o);
     if (
@@ -126,6 +129,7 @@ function reconcile(b: Bundle, currentStorageDigest: string | undefined, review: 
     )
       return [...ids];
     observations.set(o.id, o);
+    supplied.set(o.work, (supplied.get(o.work) ?? 0) + 1);
   }
   const blocked: Work[] = [];
   const runs = new Map<string, string>();
@@ -164,6 +168,7 @@ function reconcile(b: Bundle, currentStorageDigest: string | undefined, review: 
       if (changed) steps.push('dspy-gepa', policy ? 'policy-approval' : 'human-approval');
     }
     if (
+      row.evidence.length !== supplied.get(id) ||
       row.evidence.length !== steps.length ||
       linked.size !== steps.length ||
       !steps.every((step) => {

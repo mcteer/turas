@@ -532,7 +532,7 @@ function coverageFixture() {
     'tests/contract/references.test.ts': 8,
     'tests/contract/scope.test.ts': 11,
     'tests/contract/storage-proof.test.ts': 3,
-    'tests/contract/verify.test.ts': 9,
+    'tests/contract/verify.test.ts': 11,
     'tests/contract/worker.test.ts': 7,
     'tests/unit/ci-browser.test.ts': 6,
     'tests/unit/ci-deepsec.test.ts': 26,
@@ -546,7 +546,8 @@ function coverageFixture() {
     'tests/unit/sources.test.ts': 1,
     'tests/unit/web-boundary.test.ts': 2,
   });
-  const counts = { tests: 315, passed: 315, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
+  const tests = passed.reduce((sum, [, count]) => sum + count, 0);
+  const counts = { tests, passed: tests, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
   return { counts, passed };
 }
 
