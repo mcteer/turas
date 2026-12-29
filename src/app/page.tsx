@@ -1,12 +1,13 @@
-import { headers } from 'next/headers';
-import { notFound } from 'next/navigation';
-import { authenticated } from '../access';
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { configuration, cookieName, validSession } from '../access';
 import { Shell } from '../view/shell';
 import './shell.css';
 import './profile.css';
 
 export default async function Home() {
-  // Recheck at render time even if a future route omits the proxy matcher.
-  if (!(await authenticated((await headers()).get('authorization')))) notFound();
+  const ticket = (await cookies()).get(cookieName)?.value;
+  const { bundle, secret } = await configuration();
+  if (!(await validSession(ticket, bundle, secret))) redirect('/login');
   return <Shell />;
 }

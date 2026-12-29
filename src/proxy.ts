@@ -1,17 +1,16 @@
 import { type NextRequest, NextResponse } from 'next/server';
 
-import { authenticated } from './access';
+import { cookieName } from './access';
 
-// Next must see the same policy while rendering that the browser enforces on delivery.
-export async function proxy(request: NextRequest) {
-  if (!(await authenticated(request.headers.get('authorization')))) {
-    return new NextResponse('Authentication required.', {
-      status: 401,
+// Redirect anonymous page requests before rendering. The page validates the
+// signature and expiry independently, even if a future route omits this matcher.
+export function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname !== '/login' && !request.cookies.has(cookieName)) {
+    return new NextResponse(null, {
+      status: 303,
       headers: {
-        'WWW-Authenticate': 'Basic realm="Turas", charset="UTF-8"',
+        Location: new URL('/login', request.url).href,
         'Cache-Control': 'private, no-store',
-        'Content-Type': 'text/plain; charset=utf-8',
-        'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
       },
     });
   }
@@ -24,4 +23,6 @@ export async function proxy(request: NextRequest) {
   response.headers.set('Cache-Control', 'private, no-store');
   return response;
 }
-export const config = { matcher: ['/', '/customer-profiles', '/customer-profile-details'] };
+export const config = {
+  matcher: ['/login', '/', '/customer-profiles', '/customer-profile-details'],
+};

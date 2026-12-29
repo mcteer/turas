@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import next from 'next';
-import { provision } from '../../src/access.ts';
+import { cookieName, provision, startSession } from '../../src/access.ts';
 import { directory } from '../../src/server/view-directory.ts';
 import { withViewHost } from '../integration/view-host.ts';
 
@@ -15,7 +15,13 @@ if (import.meta.main) {
       password: name === 'reader' ? password : randomUUID(),
     })),
   );
-  const handleAuthorization = 'Basic ' + Buffer.from('reader:' + password).toString('base64');
+  process.env.TURAS_SESSION_KEY = randomBytes(32).toString('hex');
+  const ticket = await startSession(
+    { name: 'reader', password },
+    process.env.TURAS_BUILD_ACCESS,
+    process.env.TURAS_SESSION_KEY,
+  );
+  if (!ticket) throw Error('Isolated login failed');
   const app = next({ dev: false, hostname: '127.0.0.1', port: 3000 });
   await app.prepare();
   const list = directory();
@@ -39,7 +45,7 @@ if (import.meta.main) {
         await once(process, 'SIGTERM');
       },
       (req, res) => {
-        req.headers.authorization = handleAuthorization;
+        req.headers.cookie = cookieName + '=' + ticket;
         return app.getRequestHandler()(req, res);
       },
       3000,

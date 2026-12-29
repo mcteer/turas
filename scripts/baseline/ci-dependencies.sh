@@ -8,7 +8,7 @@ export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD; do
   [[ -z ${!key+x} ]] || exit 2
 done
-echo '10a85aca1a41d51565007acf4a86a8c7fbc9583ddee2ca7963806e097fce5e11  package-lock.json' | sha256sum -c -
+echo '5f8d50d89f3863321d0ffc457dbb44646e9880538bb1277d4d033a0b69a56312  package-lock.json' | sha256sum -c -
 # Match the browser's default Linux cache without forwarding deployment credentials.
 [[ -z ${PLAYWRIGHT_BROWSERS_PATH+x} ]] || exit 2
 clean=(/usr/bin/env -i PATH="$PATH")

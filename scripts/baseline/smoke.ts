@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { subscribe } from 'node:diagnostics_channel';
 import { once } from 'node:events';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
@@ -54,14 +54,15 @@ async function checkServer(shutdown: AbortSignal) {
   const deadline = AbortSignal.any([shutdown, AbortSignal.timeout(60_000)]);
   const accounts = ['first', 'second', 'third'].map((name) => ({ name, password: randomUUID() }));
   const config = await provision(accounts);
-  const authorization = accounts.map(
-    ({ name, password }) => 'Basic ' + Buffer.from(name + ':' + password).toString('base64'),
-  );
   const server = spawn(
     process.execPath,
     ['--import', guard, next, 'start', '--hostname', host, '--port', String(port)],
     {
-      env: { ...process.env, TURAS_BUILD_ACCESS: config },
+      env: {
+        ...process.env,
+        TURAS_BUILD_ACCESS: config,
+        TURAS_SESSION_KEY: randomBytes(32).toString('hex'),
+      },
       stdio: ['ignore', 'pipe', 'ignore'],
     },
   );
@@ -86,13 +87,13 @@ async function checkServer(shutdown: AbortSignal) {
       }),
     ]);
     const response = await fetch(`http://${host}:${port}/`, {
-      redirect: 'error',
+      redirect: 'manual',
       signal: deadline,
     });
     await response.body?.cancel();
-    if (response.status !== 401) throw Error('server not ready');
+    if (response.status !== 303) throw Error('server not ready');
     console.log(`Server startup: ${Math.round(performance.now() - started)} ms`);
-    await assertHomePage(inspectAsset, undefined, undefined, authorization);
+    await assertHomePage(inspectAsset, undefined, undefined, accounts);
     if (server.exitCode !== null || server.signalCode !== null) throw Error('server exited');
   } finally {
     shutdown.removeEventListener('abort', stop);

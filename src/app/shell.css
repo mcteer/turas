@@ -437,3 +437,127 @@ header strong {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.login {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  position: relative;
+  isolation: isolate;
+  padding: 88px 20px;
+  background: radial-gradient(ellipse at 50% 100%, #598cf013, transparent 70%);
+}
+.loginBar {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding: 8px clamp(18px, 3vw, 48px);
+  color: var(--muted);
+}
+.loginBar .brand {
+  color: var(--fg);
+  padding: 0;
+}
+.terrain {
+  position: absolute;
+  width: 100%;
+  height: min(49vh, 540px);
+  left: 0;
+  bottom: 0;
+  z-index: -1;
+  color: var(--accent);
+  opacity: 0.18;
+  mask-image: linear-gradient(black, transparent);
+}
+.loginForm,
+.loginForm:focus-within {
+  width: min(100%, 400px);
+  padding: clamp(24px, 5vw, 36px);
+  background: var(--rail);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: 0 16px 70px #00000012;
+}
+.loginForm h1 {
+  margin: 0 0 30px;
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.045em;
+  justify-content: flex-start;
+}
+.loginForm label {
+  margin: 20px 0 7px;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.loginForm input {
+  width: 100%;
+  padding: 0 12px;
+  height: 46px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.passwordField {
+  position: relative;
+}
+.passwordField input {
+  padding-right: 46px;
+}
+.passwordField button {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  width: 42px;
+  height: 42px;
+  justify-content: center;
+  color: var(--muted);
+  border-radius: 8px;
+}
+.loginForm button[type="submit"] {
+  margin-top: 28px;
+  width: 100%;
+  height: 46px;
+  background: var(--fg);
+  color: var(--inverse);
+  border-radius: 10px;
+  justify-content: center;
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+.loginForm button[type="submit"]:hover {
+  opacity: 0.9;
+}
+.loginForm [role="alert"] {
+  margin: 14px 0 0;
+  color: #ffaba5;
+  font-size: 0.875rem;
+}
+:root[data-theme="light"] .loginForm [role="alert"] {
+  color: #b52222;
+}
+.login :focus-visible,
+.login fieldset label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.logout,
+.logout:focus-within {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+.logout button {
+  border-radius: 8px;
+  width: 34px;
+  height: 34px;
+  justify-content: center;
+}
+.logout button:hover,
+.passwordField button:hover {
+  color: var(--fg);
+  background: var(--hover);
+}

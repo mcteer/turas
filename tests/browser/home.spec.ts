@@ -15,7 +15,7 @@ export async function assertGeneralHome(page: Page) {
   assert.equal(
     await main
       .locator(
-        'a,iframe,object,embed,[contenteditable],form[action], [hidden], input:not([name="appearance"],[aria-label="Search Chats"]), [formaction], img, script, style, template, [data-customer]',
+        'a,iframe,object,embed,[contenteditable],form[action]:not(.logout[action="/session"][method="post"]), [hidden], input:not([name="appearance"],[aria-label="Search Chats"]), [formaction], img, script, style, template, [data-customer]',
       )
       .count(),
     0,
@@ -26,6 +26,7 @@ export async function assertGeneralHome(page: Page) {
     (await page.locator('body').innerText()).replace(/\s/g, ''),
     (await main.innerText()).replace(/\s/g, ''),
   );
+  assert.equal(await main.getByRole('button', { name: 'Sign out' }).count(), 1);
   const input = page.getByRole('textbox', { name: 'Message Turi' });
   assert.equal(await input.count(), 1);
   assert.equal(await page.getByRole('button', { name: 'Send Message' }).isDisabled(), true);

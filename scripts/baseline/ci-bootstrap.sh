@@ -18,7 +18,7 @@ done
 for file in .npmrc npm-shrinkwrap.json; do
   [[ ! -e $file && ! -L $file ]] || exit 2
 done
-echo '10a85aca1a41d51565007acf4a86a8c7fbc9583ddee2ca7963806e097fce5e11  package-lock.json' | sha256sum -c -
+echo '5f8d50d89f3863321d0ffc457dbb44646e9880538bb1277d4d033a0b69a56312  package-lock.json' | sha256sum -c -
 for dir in .tools .cache-npm node_modules; do
   [[ ! -L $dir && ( ! -e $dir || -d $dir ) ]] || exit 2
 done

@@ -151,7 +151,14 @@ test('eve has one root outside Next, with no runtime or type edge into the web g
 test('view contract cannot open another runtime edge or hidden entry', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'view-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const name of ['app', 'view', 'app/customer-profiles', 'app/customer-profile-details'])
+  for (const name of [
+    'app',
+    'app/login',
+    'app/session',
+    'view',
+    'app/customer-profiles',
+    'app/customer-profile-details',
+  ])
     mkdirSync(join(root, 'src', name), { recursive: true });
   for (const name of [
     'next.config.ts',
@@ -160,6 +167,10 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     'src/view/contracts.ts',
     'src/proxy.ts',
     'src/access.ts',
+    'src/app/login/page.tsx',
+    'src/app/session/route.ts',
+    'src/view/password.tsx',
+    'src/view/appearance.tsx',
     'src/app/shell.css',
     'src/view/shell.tsx',
     'src/view/sidebar.tsx',
