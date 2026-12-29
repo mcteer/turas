@@ -41,3 +41,22 @@ test('a session expires at eight hours and binds to the account bundle and signi
   assert.ok(!(await startSession(pairs[0], bundle, '', now)));
   assert.ok(!(await startSession({ name: pairs[0].name, password: 'wrong' }, bundle, key, now)));
 });
+
+test('development can recover after missing accounts are configured', async () => {
+  const { configuration } = await import('../../src/access.ts');
+  const original = process.env;
+  try {
+    process.env = { NODE_ENV: 'development' };
+    await assert.rejects(configuration());
+    for (const { name, password } of pairs) {
+      process.env[name.toUpperCase() + '_USERNAME'] = name;
+      process.env[name.toUpperCase() + '_PASSWORD'] = password;
+    }
+    const current = await configuration();
+    assert.ok(await allowed(pairs[0], current.bundle));
+    assert.deepEqual(await configuration(), current);
+  } finally {
+    process.env = original;
+    Reflect.deleteProperty(globalThis, 'turasDevelopment');
+  }
+});

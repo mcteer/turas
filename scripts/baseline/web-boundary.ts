@@ -7,10 +7,10 @@ import ts from 'typescript';
 // complete web graph. Keep the inert BASE02 graph for rollback qualification.
 const homeGraph = {
   'src/app/login/page.tsx': '205c90451c07c7f6aeccdd6de9c624cc73a11a7280086dd15ec40136b63eb27d',
-  'src/app/session/route.ts': 'bd2e066877be15a0340ccae5ef905e88e14141f0773d45deebf72b5939ee9446',
+  'src/app/session/route.ts': 'f3bb5b8d99890701699de1e8a0649718ab8d33a0afa927882f246a61119a9d36',
   'src/view/password.tsx': '7df6036d1bda7a44958b0b57a190164097abb312a0d6c0ba2a137554ee3a4503',
   'src/view/appearance.tsx': 'a5a7eddbda66d3ccb9cbc31e6ede50979733bb14225d46fb2414f5d7106b9c1d',
-  'src/access.ts': '37d2177931064dec8494d97746e9eb1fac9748f9899073ecfbba668efc08952e',
+  'src/access.ts': '4b66d1b8b3d8b1c05b128e6db8de6c644507a2c701a5b1fa597ac49bf9d9dc4b',
   'src/proxy.ts': '31f3d436c888236c7f0f1afec3e23ff00665654e09891d6af1ea5dbd1c21833c',
   'src/app/page.tsx': '2852be56608db965ac25b723d05aac4f0eb4928a6fd8950e52567ba4066a425c',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',

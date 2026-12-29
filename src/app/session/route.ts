@@ -52,6 +52,15 @@ export async function POST(request: Request) {
   const form = new URLSearchParams(body.toString('utf8', 0, size));
   if (form.size === 1 && form.get('action') === 'logout') return finish('/login', local);
   if (form.size !== 2 || !form.has('username') || !form.has('password')) return reject(400);
+  // Only accept password work on loopback or the Production project whose
+  // shared rate limit is checked by ops/review/sign-in-firewall.py before release.
+  if (
+    !local &&
+    (process.env.VERCEL !== '1' ||
+      process.env.VERCEL_ENV !== 'production' ||
+      process.env.VERCEL_PROJECT_ID !== 'prj_QA7qjF0H4M9rwVb4sPJlgsK7IQc0')
+  )
+    return reject(403);
   const now = Date.now();
   while (attempts.length && attempts[0] <= now - 60000) attempts.shift();
   if (active >= 4 || attempts.length >= 30) return reject(429);

@@ -79,10 +79,15 @@ export async function configuration() {
     const local = globalThis as typeof globalThis & {
       turasDevelopment?: Promise<{ bundle: string; secret: string }>;
     };
-    local.turasDevelopment ??= provision(localAccounts()).then((bundle) => ({
-      bundle,
-      secret: randomBytes(32).toString('hex'),
-    }));
+    local.turasDevelopment ??= provision(localAccounts())
+      .then((bundle) => ({
+        bundle,
+        secret: randomBytes(32).toString('hex'),
+      }))
+      .catch((error) => {
+        delete local.turasDevelopment;
+        throw error;
+      });
     return local.turasDevelopment;
   }
   return { bundle: process.env.TURAS_BUILD_ACCESS, secret: process.env.TURAS_SESSION_KEY };
