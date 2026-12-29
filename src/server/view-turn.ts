@@ -8,11 +8,15 @@ export const scriptVersion = 1;
 
 // Session-owned intent state only. Replaying a question always goes through a fresh read.
 export function scriptedTurns(resolve: (label: string) => string | undefined) {
-  const subjects = new Map<string, string | undefined>();
+  const subjects = new Map<string, { turn: string; selection?: string }>();
   const pending = new Set<string>();
   const seen = new Map<string, { intent: string; selection?: string }>();
   return async function dispatch(input: Turn, read: Read, send: Send, signal: AbortSignal) {
-    const { chat, turn, text, hint } = input;
+    // The wire contract accepts both cases for UUIDs. Use one identity throughout.
+    const chat = input.chat.toLowerCase();
+    const turn = input.turn.toLowerCase();
+    const hint = input.hint?.toLowerCase();
+    const { text } = input;
     if (signal.aborted) return;
     if (pending.has(chat)) return send({ status: 'blocked' });
     const intent = createHash('sha256')
@@ -31,18 +35,21 @@ export function scriptedTurns(resolve: (label: string) => string | undefined) {
         : /^what about alder engineering\??$/i.test(text)
           ? 'Alder Engineering'
           : undefined;
+    const current = subjects.get(chat);
     const selection = old
       ? old.selection
       : explicit
         ? resolve(explicit)
         : follow
-          ? subjects.has(chat)
-            ? subjects.get(chat)
+          ? current
+            ? current.selection
             : hint
           : undefined;
     seen.set(turn, { intent, selection });
     // Page hints may initialize a chat, never revive cleared context.
-    subjects.set(chat, undefined);
+    // A prior turn may be read again, but only the latest can update follow-ups.
+    const advances = !old || current?.turn === turn;
+    if (advances) subjects.set(chat, { turn });
     if (general)
       return send({
         status: 'complete',
@@ -59,7 +66,8 @@ export function scriptedTurns(resolve: (label: string) => string | undefined) {
     const release: Send = (result) => {
       if (signal.aborted || released) return;
       released = true;
-      if ('profile' in result || 'delivery' in result) subjects.set(chat, selection);
+      if (advances && (('profile' in result && result.profile) || 'delivery' in result))
+        subjects.set(chat, { turn, selection });
       send(result);
     };
     try {
