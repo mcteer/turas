@@ -56,7 +56,12 @@ export async function assertHomePage(
       assert.equal(reply.headers()['www-authenticate'], undefined);
       assert.equal(reply.headers()['set-cookie'], undefined);
       const body = await reply.text();
-      assert.ok(body === '' || body === '/login' || body === origin + '/login');
+      assert.ok(
+        body === '' ||
+          body === 'Redirecting...\n' ||
+          body === '/login' ||
+          body === origin + '/login',
+      );
     }
     report?.('excluded routes');
     for (const path of excluded) {

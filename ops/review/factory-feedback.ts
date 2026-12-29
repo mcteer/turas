@@ -181,7 +181,9 @@ export async function smokeRoot(signal: AbortSignal, read: RootRead = fetch) {
       used += value.length;
     }
     const body = bytes.toString('utf8', 0, used);
-    return body === '' || body === '/login' || body === root + 'login';
+    return (
+      body === '' || body === 'Redirecting...\n' || body === '/login' || body === root + 'login'
+    );
   } finally {
     await stream?.cancel().catch(() => undefined);
   }

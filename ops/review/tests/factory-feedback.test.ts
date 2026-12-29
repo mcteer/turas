@@ -148,6 +148,7 @@ test('production smoke reads just the approved root, refuses redirects, size and
     });
   }
   assert.ok(await probe('/login'));
+  assert.ok(await probe('Redirecting...\n'));
   for (const result of [
     await probe(html, 200),
     await probe('', 401),
@@ -155,9 +156,10 @@ test('production smoke reads just the approved root, refuses redirects, size and
     await probe('', 303, '/login', 'public'),
     await probe('', 303, '/login', 'no-store', true),
     await probe('extra'),
+    await probe('Redirecting...\nextra'),
   ])
     assert.equal(result, false);
-  assert.equal(calls, 7);
+  assert.equal(calls, 9);
 });
 test('shared delivery telemetry contains aggregates only and never a report reference', async () => {
   const { telemetry } = await import('../factory-feedback.ts');
