@@ -39,6 +39,19 @@ export async function inspectGeneration(
     ensure(denied);
   };
   await refuse('switch', 'policy drift', 2);
+  // A withdrawal between preparation and switch must be replayed even
+  // when the prepared copy was complete at its original watermark.
+  await client.query('SELECT knowledge.retire($1,$2)', [workspace, source]);
+  ensure((await swap('switch')) === 2);
+  ensure(
+    (
+      await client.query('SELECT FROM knowledge.passage WHERE workspace=$1 AND generation=$2', [
+        workspace,
+        target,
+      ])
+    ).rowCount === 0,
+  );
+  await client.query('ROLLBACK TO SAVEPOINT before_switch');
   await client.query('DELETE FROM knowledge.passage WHERE workspace=$1 AND generation=$2', [
     workspace,
     target,

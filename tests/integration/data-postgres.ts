@@ -740,10 +740,21 @@ async function exerciseAccounts(run: DataRun) {
           return { grant, revision: await change(writer, grant) };
         });
       let beforeQueries = 0;
+      // A genuine change of assignment while a delivery is held also
+      // invalidates the previously valid knowledge capability on a fresh read.
+      const canRetrieve = async () =>
+        (
+          await reader.query('SELECT FROM knowledge.authority($1,$2)', [
+            assignedCapability(run),
+            t.alder,
+          ])
+        ).rowCount === 1;
+      ensure(await canRetrieve());
       const delivery = await observe(assigned, request, denied, async () => {
         beforeQueries = service.payloads() - boundary;
         await revoke(original, overlap.revision);
       });
+      ensure(!(await canRetrieve()));
       // Every delayed derivative requires the same current account read. Never
       // construct a citation, count, suggestion or export from the earlier buffer.
       const retry = (

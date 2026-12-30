@@ -157,7 +157,7 @@ const minimum = {
   'tests/contract/knowledge-review.test.ts': 4,
   'tests/contract/knowledge-storage.test.ts': 2,
   'tests/contract/knowledge-tokenizer.test.ts': 1,
-  'tests/contract/knowledge-turn.test.ts': 3,
+  'tests/contract/knowledge-turn.test.ts': 4,
   'tests/contract/knowledge.test.ts': 4,
   'tests/contract/worker.test.ts': 7,
   'tests/unit/basic-auth.test.ts': 4,

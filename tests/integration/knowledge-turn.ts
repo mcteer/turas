@@ -90,6 +90,7 @@ import type { Client } from 'pg';
 import { intake, postgresIntake } from '../../src/server/knowledge-context.ts';
 import type { KnowledgeGrant } from '../../src/server/knowledge-policy.ts';
 import { tenants } from './data-fixtures.ts';
+import { knowledgeOracle } from './knowledge-oracle.ts';
 import { requireCondition as ensure } from './run.ts';
 
 /** Use real SQL locks, identities and constraints. Roll back the synthetic
@@ -124,8 +125,8 @@ export async function inspectIntake(
       action: 'contribute',
       audience: 'delivery',
       category: 'process',
-      text: 'Synthetic outage drill',
-      observed: '2026-01-01T00:00:00.000Z',
+      text: knowledgeOracle.submission.text,
+      observed: knowledgeOracle.submission.observed,
     };
     const first = await act(request);
     ensure(first.status === 'partial');
@@ -133,7 +134,12 @@ export async function inspectIntake(
     ensure(again.status === 'partial' && again.receipt === first.receipt);
     const status = await act({ version: 1, key, subject: t.alder, action: 'receipt' });
     ensure(status.status === 'partial' && status.receipt === first.receipt);
-    for (const change of [{ text: 'Other' }, { subject: t.birch }, { origin: 'research' }])
+    for (const change of [
+      { audience: 'shared' },
+      { text: 'Other' },
+      { subject: t.birch },
+      { origin: 'research' },
+    ])
       ensure((await act({ ...request, ...change })).status === 'blocked');
     if (role === 'Partner') {
       ensure(

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Client } from 'pg';
+import { lookupPractice } from '../../src/server/knowledge-delivery.ts';
 import { preparePractice, type ReviewRow } from '../../src/server/knowledge-review.ts';
 import { tenants } from './data-fixtures.ts';
 import { requireCondition as ensure } from './run.ts';
@@ -131,7 +132,31 @@ export async function inspectWithdrawal(
     ensure(await decide(second, shared, 'approve'));
     const safe = await search('shared');
     ensure(safe.length === 1 && safe[0].body === shared.body.normalize('NFC'));
+    // Exercise the same ranked, twice-hydrated reader as chat. A shared
+    // projection must cite its own publication, never the source revision.
+    const lookup = () =>
+      lookupPractice(
+        client,
+        user,
+        {
+          ...tenants[0].user,
+          role: 'User',
+          subject: alder,
+          policy: 1,
+          access: 1,
+          expires: Date.now() + 10_000,
+          permissions: ['search'],
+          audiences: ['delivery', 'shared'],
+        },
+        { version: 1, action: 'search', subject: alder, query: 'rehearsal', keys: [] },
+        AbortSignal.timeout(5000),
+      );
+    const hits = await lookup();
+    ensure(hits?.length === 2);
+    ensure(hits.some((hit) => hit.revision === corrected.revision && hit.text === corrected.body));
     const proof = safe[0].citation;
+    ensure(proof.revision !== shared.revision && proof.revision !== corrected.revision);
+    ensure(hits.some((hit) => hit.revision === proof.revision && hit.text === shared.body));
     ensure(proof.text === shared.body && proof.locations.length === 1);
     const [span] = proof.locations;
     ensure(span.start === 0 && span.end === Array.from(shared.body).length);
@@ -149,6 +174,7 @@ export async function inspectWithdrawal(
     ensure(!(await decide(admin, active, 'remove', '')));
     ensure(await decide(admin, active, 'remove', 'Support withdrawn'));
     ensure(!(await search('delivery')).length && !(await search('shared')).length);
+    ensure((await lookup()) === null);
     ensure(!(await decide(second, updated, 'approve')));
     const long = await submit(user, 'A longer rehearsal note. '.repeat(400));
     const spans = preparePractice(long);
