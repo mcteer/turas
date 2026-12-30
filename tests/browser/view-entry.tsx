@@ -35,7 +35,11 @@ export function Shell() {
         }}
       />
       {controls}
-      <dialog ref={settings} aria-label="Account">
+      <dialog
+        ref={settings}
+        aria-label="Account"
+        onClose={() => document.getElementById('chatAccount')?.focus()}
+      >
         <h2>Account Settings</h2>
         <p>Synthetic user · User</p>
         <button type="button" onClick={() => settings.current?.close()}>
