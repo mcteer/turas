@@ -420,3 +420,14 @@ test('general answers distinguish HTTP caching from rollback and refuse unknown 
   assert.match(generalAnswer('What is a rollback?') ?? '', /previous working version/);
   assert.equal(generalAnswer('What about Alder Procurement?'), null);
 });
+
+if (existsSync('agent/subagents'))
+  test('the isolated parent alone controls and meters two declared child contexts', async (t) => {
+    const outbound = t.mock.method(globalThis, 'fetch', async () => {
+      throw Error('offline rehearsal');
+    });
+    const { inspectRoles } = await import('../browser/run-roles.ts');
+    await inspectRoles();
+    for (const { arguments: args } of outbound.mock.calls)
+      assert.equal(String(args[0]), 'https://ai-gateway.vercel.sh/v1/models/catalog');
+  });

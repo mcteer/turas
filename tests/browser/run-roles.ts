@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createAgent, loadAgent } from 'eve/experimental/agent';
+import { openBudget, reserve, settle } from '../../src/server/run-budget.ts';
+import {
+  coordinate,
+  type Order,
+  withChild,
+  withCoordinator,
+} from '../../src/server/run-children.ts';
+import { withInference } from '../../src/server/run-inference.ts';
+
+// Compile each declared child as an isolated context. It has no parent tools,
+// conversation history, model key or route outside its single synthetic call.
+export async function inspectRoles() {
+  const sessionId = randomUUID();
+  const signal = AbortSignal.timeout(15000);
+  let budget = openBudget('account', Date.now());
+  const grant = {
+    root: randomUUID(),
+    workspace: randomUUID(),
+    actor: randomUUID(),
+    subject: randomUUID(),
+    revision: randomUUID(),
+    purpose: 'fixture',
+    audience: 'internal',
+    generation: 1,
+    expires: budget.started + 15000,
+  } as const;
+  const current = () => !signal.aborted;
+  function charge(id: string, phase: 'reserve' | 'settle' | 'unknown') {
+    const next =
+      phase === 'reserve'
+        ? reserve(budget, id, [1], 0, Date.now())
+        : settle(budget, id, 1, phase === 'unknown' ? 'unknown' : 0);
+    if (!next) return false;
+    budget = next;
+    return true;
+  }
+  const dispatch = coordinate(grant, Date.now, current, async ({ owner, revision }, deadline) => {
+    const stop = AbortSignal.any([signal, deadline]);
+    const child = createAgent(
+      await loadAgent(
+        owner === 'customer-recon'
+          ? './agent/subagents/customer-recon'
+          : './agent/subagents/product-capabilities',
+      ),
+      { capabilities: { requestInput: false } },
+    );
+    try {
+      const result = await withChild(
+        owner,
+        stop,
+        async () => charge(owner, 'reserve'),
+        () =>
+          child.run('Inspect synthetic coverage.', {
+            sessionId: randomUUID(),
+            deliveryId: randomUUID(),
+            signal: stop,
+          }),
+      );
+      if (result.status !== 'completed' || result.reply !== 'fixture' || !charge(owner, 'settle'))
+        return null;
+      return { owner, revision, coverage: 'fixture', outcome: 'complete' };
+    } finally {
+      await child.close();
+    }
+  });
+  const work = (owner: Order['owner']) =>
+    dispatch(
+      { ...grant, owner, intent: 'inspect', tools: ['read'], output: 'coverage', attempts: 1 },
+      [],
+    );
+  const parent = createAgent(await loadAgent('./agent'), { capabilities: { requestInput: false } });
+  const text = 'Check the controlled work order.';
+  try {
+    const response = await withCoordinator(
+      sessionId,
+      signal,
+      async () => {
+        const [a, b, c] = await Promise.all([
+          work('customer-recon'),
+          work('product-capabilities'),
+          work('customer-recon'),
+        ]);
+        return !!a && !!b && a === c;
+      },
+      () =>
+        withInference(
+          text,
+          signal,
+          async (phase, step) => charge(`root-${step}`, phase),
+          () => parent.run(text, { sessionId, deliveryId: randomUUID(), signal }),
+        ),
+    );
+    assert.equal(response.status, 'completed');
+    assert.equal(response.reply, 'verified');
+    assert.deepEqual(budget.attempts.map((a) => a.step).sort(), [
+      'customer-recon',
+      'product-capabilities',
+      'root-1',
+      'root-2',
+    ]);
+    assert.ok(budget.attempts.every((a) => a.charge === 0));
+  } finally {
+    await parent.close();
+  }
+}

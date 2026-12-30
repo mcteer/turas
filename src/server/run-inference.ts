@@ -8,6 +8,7 @@ import {
   reserve,
   settle,
 } from './run-budget.ts';
+import { hasCoordinator } from './run-children.ts';
 import { admitRoute, type Destination, type Slot } from './run-route.ts';
 import { question } from './run-session.ts';
 
@@ -60,7 +61,11 @@ export async function withInference<T>(
   execute: () => Promise<T>,
 ) {
   const intent = question(phrase);
-  if (!intent || intent.kind === 'ambiguous' || intent.phrase !== phrase || channel.getStore())
+  const order = phrase === 'Check the controlled work order.' && hasCoordinator();
+  if (
+    (!order && (!intent || intent.kind === 'ambiguous' || intent.phrase !== phrase)) ||
+    channel.getStore()
+  )
     throw Error('invalid fixture');
   let open = true,
     pending = false,
