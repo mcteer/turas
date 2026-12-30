@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { createGateway } from '@ai-sdk/gateway';
 import { embed, embedMany } from 'ai';
 import { createHash } from 'node:crypto';
@@ -122,16 +123,35 @@ export function embeddingRoute(ports: Ports) {
       const generation = generationFor(metadata, model, 'azure');
       await Promise.race([ports.received(item, generation), promise]);
       const vector = vectors[0];
+      const norm = Math.fround(vector.reduce((sum, n) => sum + Math.fround(n) ** 2, 0));
       check(
         sent &&
           !signal.aborted &&
           vectors.length === 1 &&
           vector.length === 1536 &&
           vector.every((n) => Number.isFinite(Math.fround(n))) &&
-          vector.some((n) => Math.fround(n) !== 0) &&
-          Number.isFinite(Math.fround(vector.reduce((sum, n) => sum + Math.fround(n) ** 2, 0))),
+          norm > 0 &&
+          Number.isFinite(norm),
       );
-      const usage = await gateway(ports).usage({
+      // The generation ledger can lag a successful embedding. Only poll the
+      // identical read endpoint on 404 within the original request deadline.
+      const usage = await gateway({
+        apiKey: ports.apiKey,
+        fetch: async (url, init) => {
+          check(
+            url === 'https://ai-gateway.vercel.sh/v1/generation?id=' + generation &&
+              (init?.method ?? 'GET') === 'GET',
+          );
+          for (const ms of [0, 150, 300, 600, 1200, 2400]) {
+            if (ms) await delay(ms, undefined, { signal });
+            signal.throwIfAborted();
+            const response = await ports.fetch(url, init);
+            if (response.status !== 404) return response;
+            await response.body?.cancel();
+          }
+          throw Error('usage pending');
+        },
+      }).usage({
         model,
         provider: 'azure',
         generation,

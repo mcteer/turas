@@ -342,7 +342,9 @@ export function gateway({ apiKey, fetch }: Ports) {
             info.providerName === provider &&
             !info.isByok &&
             !info.streamed &&
-            info.finishReason === 'stop' &&
+            (model === 'openai/text-embedding-3-small' && provider === 'azure'
+              ? info.finishReason === 'embedded' && info.completionTokens === 0
+              : info.finishReason === 'stop') &&
             info.billableWebSearchCalls === 0,
         );
         // /v1/generation includes surcharges in totalCost (unlike inline

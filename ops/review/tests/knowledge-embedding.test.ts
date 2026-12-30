@@ -38,11 +38,11 @@ function meter(overrides: Record<string, unknown> = {}) {
       created_at: '2026-12-23T00:00:00Z',
       is_byok: false,
       streamed: false,
-      finish_reason: 'stop',
+      finish_reason: 'embedded',
       latency: 15,
       generation_time: 58,
-      native_tokens_prompt: 10,
-      native_tokens_completion: 4,
+      native_tokens_prompt: 14,
+      native_tokens_completion: 0,
       native_tokens_reasoning: 0,
       native_tokens_cached: 0,
       native_tokens_cache_creation: 0,
@@ -64,6 +64,7 @@ for (const kind of ['query', 'passage'] as const)
         'fallback',
         'width',
         'usage',
+        'lag',
         'empty',
         'overflow',
         'meter',
@@ -95,19 +96,26 @@ for (const kind of ['query', 'passage'] as const)
                 warnings: [],
               });
             }
+            if (mode === 'lag' && calls.length === 2) return new Response(null, { status: 404 });
             return meter(mode === 'usage' ? { provider_name: 'other' } : {});
           },
         });
         await assert.rejects(route(kind, text + ' extra', signal));
         assert.equal(calls.length, 0);
-        if (mode === 'ok') {
+        if (mode === 'ok' || mode === 'lag') {
           const result = await route(kind, text, signal);
           assert.equal(result.vector.length, 1536);
           assert.equal(result.usage.cost, 22);
         } else await assert.rejects(route(kind, text, signal));
         assert.equal(
           calls.length,
-          mode === 'denied' ? 0 : mode === 'ok' || mode === 'usage' || mode === 'meter' ? 2 : 1,
+          mode === 'lag'
+            ? 3
+            : mode === 'denied'
+              ? 0
+              : mode === 'ok' || mode === 'usage' || mode === 'meter'
+                ? 2
+                : 1,
         );
         await assert.rejects(route(kind, text, signal));
       }
