@@ -3,6 +3,7 @@ import { request } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { DataRun } from './data-run.ts';
 import { requireCondition as ensure } from './run.ts';
+import { inspectRuntime } from './run-turn.ts';
 import { withViewHost } from './view-host.ts';
 import type { viewStore } from './view-store.ts';
 
@@ -35,6 +36,7 @@ export async function joinBrowser(
     );
   };
   bound(intent);
+  await inspectRuntime(read, phase === 'after');
   run.check();
   const response = await fetch('http://127.0.0.1:3001/session', {
     method: 'POST',
@@ -105,5 +107,6 @@ export async function joinBrowser(
       get.end();
     },
     3000,
+    read,
   );
 }

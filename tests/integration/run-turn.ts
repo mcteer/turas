@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { ViewResult } from '../../src/view/contracts.ts';
 import { requireCondition as ensure } from './run.ts';
 import { runOracle } from './run-oracle.ts';
 import { matchingEvidence } from './view-scope.ts';
+import { period, type viewStore } from './view-store.ts';
 
 /** Compare the observed manifest and successful load events independently of model wording. */
 export function verifySkills(
@@ -83,4 +85,52 @@ export function verifyAnswer(
   const recovery = milestones.find((m) => m.code === 'S2.recovery');
   ensure(recovery && (recovery.result === 'passed') === accepted);
   if (accepted) ensure(recovery.proof.length === expected.recoveryProofCount);
+}
+
+/** Independently compare the profile, the original script and the isolated
+ * skill path in each phase of the admitted browser rehearsal. */
+export async function inspectRuntime(read: ReturnType<typeof viewStore>, accepted: boolean) {
+  const call = async (request: Parameters<typeof read>[0]) => {
+    const replies: ViewResult[] = [];
+    await read(request, (r) => replies.push(r), AbortSignal.timeout(5000));
+    ensure(replies.length === 1);
+    return replies[0];
+  };
+  const directory = await call({ version: 1, action: 'directory' });
+  ensure('items' in directory && directory.items.length === 2);
+  for (const { label, selection } of directory.items) {
+    const engineering = label === 'Alder Engineering';
+    ensure(engineering || label === 'Alder Procurement');
+    const profile = await call({
+      version: 1,
+      action: 'profile',
+      period,
+      tab: 'Maturity',
+      selection,
+    });
+    const text = engineering
+      ? 'What about Alder Engineering?'
+      : 'What changed for Alder Procurement, who runs it and what proof is missing?';
+    const script = await call({
+      version: 1,
+      action: 'turn',
+      turn: randomUUID(),
+      chat: randomUUID(),
+      text,
+    });
+    const chat = randomUUID();
+    const ask = (text: string) =>
+      call({ version: 2, action: 'start', turn: randomUUID(), chat, text });
+    verifyAnswer(
+      engineering ? 'engineering' : 'procurement',
+      profile,
+      script,
+      await ask(text),
+      accepted,
+    );
+    ensure(matchingEvidence(profile, await ask('What proof is still missing?')));
+    ensure((await ask('Compare Alder with Birch?')).status === 'unavailable');
+    ensure('general' in (await ask('What is a rollback?')));
+    ensure((await ask('What proof is still missing?')).status === 'needs_detail');
+  }
 }

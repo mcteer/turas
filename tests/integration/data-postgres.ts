@@ -100,7 +100,8 @@ import { type CrashJob, interrupt } from './data-worker.ts';
 import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
-import { exerciseTurns, issueBindings, recordStorage } from './run-postgres.ts';
+import { exerciseTurns, issueBindings, recordStorage, sessionFor } from './run-postgres.ts';
+import { verifyMaturity } from './run-turn.ts';
 import { joinBrowser } from './view-join.ts';
 import { inspectDenied, inspectViews, matchingEvidence, partnerReplay } from './view-scope.ts';
 import { viewStore } from './view-store.ts';
@@ -147,7 +148,7 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
       WHEN c.relkind='r' THEN has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
         OR has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES') ELSE false END)))
   AND NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('turi_run')
-    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname NOT IN ('transition','history','lock_chat')
+    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname NOT IN ('transition','history','charge','lock_chat')
       OR has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') <> ($1='migrator')
       OR has_function_privilege(f.oid,'EXECUTE') <> ($1='migrator' OR ($1='service' AND f.proname<>'lock_chat'))))
   AND NOT EXISTS (SELECT FROM pg_class c, LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
@@ -2541,7 +2542,11 @@ async function exerciseAssessments(
       [20, 14, 3, 6],
       [21, 3, 6, 7],
     ] as const;
+    const profileStages: (number | null)[][] = [];
+    const conversationStages: (number | null)[][] = [];
     for (const [negative, positive, prior, next] of pairs) {
+      const cards: (number | null)[] = [];
+      const answers: (number | null)[] = [];
       for (const [n, expected] of [
         [negative, prior],
         [positive, next],
@@ -2575,8 +2580,16 @@ async function exerciseAssessments(
             card.profile?.stage === expected &&
             card.profile.revision === current.approvedRevision,
         );
+        ensure('profile' in answer && answer.profile);
+        cards.push(card.profile.stage);
+        answers.push(answer.profile.stage);
       }
+      // M01 goes from legacy to live. M02–08 remove a component
+      // from the positive control and observe the resulting stage.
+      profileStages.push(negative === 22 ? cards : cards.reverse());
+      conversationStages.push(negative === 22 ? answers : answers.reverse());
     }
+    verifyMaturity(profileStages, conversationStages);
   });
   return fixture(83, async (write, client) => {
     const fx = recordFixture(write, admin);
@@ -2989,6 +3002,7 @@ export function customerCallers(
             if (frame && Date.now() < frame.binding.expires) send();
           });
         },
+        sessionFor(run),
       );
     },
   };

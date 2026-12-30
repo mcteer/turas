@@ -1,12 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import type { Client } from 'pg';
-import { turnHistory, turnStore } from '../../src/server/run-store.ts';
+import { admitTurn, chargeTurn, turnHistory, turnStore } from '../../src/server/run-store.ts';
+import type { Access } from '../../src/server/view-directory.ts';
+import { directory } from '../../src/server/view-directory.ts';
 import { tenants } from './data-fixtures.ts';
 import type { DataRun } from './data-run.ts';
 import { interrupt } from './data-worker.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 import { verifyRuntimeStorage } from './run-storage.ts';
+import { runtimeReader } from './run-view.ts';
+
+type Args = Parameters<typeof runtimeReader>;
+const readers = new WeakMap<
+  DataRun,
+  (access: Access, list: Args[3], read: Args[4]) => ReturnType<typeof runtimeReader> | undefined
+>();
+export function sessionFor(run: DataRun) {
+  return readers.get(run);
+}
 
 const ticket = '/private/journal/runtime-bindings';
 const actors = [
@@ -78,6 +90,19 @@ export async function exerciseTurns(
       new Set(tokens).size === tokens.length,
   );
   const [owner, user, other, expired, partner] = tokens;
+  readers.set(run, (access, list, read) => {
+    const identity = actors[1];
+    if (
+      access.workspace !== identity.workspace ||
+      access.actor !== identity.actor ||
+      access.principal !== identity.principal ||
+      access.access !== 1 ||
+      access.policy !== 1 ||
+      access.audience !== 'internal'
+    )
+      return;
+    return runtimeReader((work) => connect(run, 'service', work), user, access, list, read);
+  });
   const chat = randomUUID(),
     turn = randomUUID();
   const start = { action: 'start', canonicalRequest: 'synthetic inquiry' } as const;
@@ -94,6 +119,22 @@ export async function exerciseTurns(
       const hidden = async (token: string) =>
         (await turnStore(b, token)(chat, turn, status)).outcome;
       ensure((await ask(chat, turn, start)).outcome === 'started');
+      ensure(
+        (await ask(chat, turn, { action: 'identify', canonicalRequest: start.canonicalRequest }))
+          .outcome === 'replay',
+      );
+      ensure(
+        (await ask(chat, turn, { action: 'identify', canonicalRequest: 'different' })).outcome ===
+          'conflict',
+      );
+      ensure(
+        (
+          await ask(chat, randomUUID(), {
+            action: 'identify',
+            canonicalRequest: start.canonicalRequest,
+          })
+        ).outcome === 'busy',
+      );
       const duplicate = (await ask(chat.toUpperCase(), turn, start)).outcome;
       const conflictingIntent = (await ask(chat, turn, { ...start, canonicalRequest: 'different' }))
         .outcome;
@@ -113,6 +154,23 @@ export async function exerciseTurns(
       );
       const current = await ask(chat, turn, status);
       ensure(current.generation === 2);
+      const charge = (client: Client, key: string, expected = 2) =>
+        chargeTurn(client, owner, chat, turn, expected, key);
+      const competing = await Promise.all(
+        clients.map((client, i) => charge(client, 'race' + i).reserve([160000, 90000])),
+      );
+      ensure(competing.filter(Boolean).length === 1);
+      const winner = 'race' + competing.findIndex(Boolean);
+      ensure(!(await charge(a, 'stale', 1).reserve([1])));
+      ensure(!(await charge(b, winner).reserve([1])));
+      ensure(!(await charge(a, 'over').reserve([1])));
+      ensure(!(await chargeTurn(b, user, chat, turn, 2, winner).settle(1, 1)));
+      ensure(await charge(b, winner).settle(1, 'unknown'));
+      ensure(!(await charge(a, 'unsettled').reserve([1])));
+      ensure(await charge(a, winner).settle(1, 159999));
+      ensure(!(await charge(b, winner).settle(1, 0)));
+      ensure(await charge(b, 'last').reserve([1]));
+      ensure(!(await charge(a, 'excess').reserve([1])));
       recordStorage(run, {
         sessions,
         claims,
@@ -190,6 +248,98 @@ export async function exerciseTurns(
     ensure((await turnHistory(client, owner, thread, page.cursor)) === null);
     ensure((await turnHistory(client, owner, thread))?.entries[0].subject === null);
     ensure((await ask(thread, id, { action: 'finish', expected: 1 })).outcome === 'finished');
+  });
+  // The trusted actor is bound to the same ticket in the supervisor.
+  const access = {
+    ...actors[0],
+    policy: 1,
+    access: 1,
+    expires: run.expires,
+    audience: 'internal' as const,
+    subjects: [
+      {
+        label: 'Alder Procurement',
+        customer: 'Alder',
+        customerId: tenants[0].alder,
+        scope: { id: subject.id, revisionId: subject.revision },
+        track: 'business' as const,
+      },
+    ],
+  };
+  const request = {
+    version: 2,
+    action: 'start',
+    chat: randomUUID(),
+    turn: randomUUID(),
+    text: 'What about Alder Procurement?',
+  } as const;
+  const follow = { ...request, turn: randomUUID(), text: 'What proof is still missing?' };
+  const general = { ...request, turn: randomUUID(), text: 'What is a rollback?' };
+  await connect(run, 'service', async (client) => {
+    const first = await admitTurn(client, owner, request, directory(), access, () => null);
+    ensure('selection' in first && first.selection && first.outcome === 'started');
+    ensure(
+      (await admitTurn(client, owner, request, directory(), access, () => null)).outcome ===
+        'active',
+    );
+    ensure(
+      (
+        await admitTurn(
+          client,
+          owner,
+          { ...general, turn: request.turn },
+          directory(),
+          access,
+          () => null,
+        )
+      ).outcome === 'conflict',
+    );
+    ensure(
+      (await admitTurn(client, owner, follow, directory(), access, () => null)).outcome === 'busy',
+    );
+    ensure(
+      (
+        await turnStore(client, owner)(request.chat, request.turn, {
+          action: 'finish',
+          expected: 1,
+        })
+      ).outcome === 'finished',
+    );
+  });
+  await connect(run, 'service', async (client) => {
+    const list = directory();
+    const ask = turnStore(client, owner);
+    const resumed = await admitTurn(client, owner, follow, list, access, () => null);
+    ensure(
+      'selection' in resumed &&
+        typeof resumed.selection === 'string' &&
+        list.resolve(access, resumed.selection)?.scope.id === subject.id,
+    );
+    ensure(
+      (await ask(request.chat, follow.turn, { action: 'finish', expected: 1 })).outcome ===
+        'finished',
+    );
+    const cleared = await admitTurn(client, owner, general, list, access, () => null);
+    ensure('selection' in cleared && !cleared.selection);
+    ensure(
+      (await ask(request.chat, general.turn, { action: 'finish', expected: 1 })).outcome ===
+        'finished',
+    );
+    ensure(
+      (
+        await admitTurn(
+          client,
+          owner,
+          { ...follow, turn: randomUUID(), hint: resumed.selection },
+          list,
+          access,
+          () => null,
+        )
+      ).outcome === 'needs_input',
+    );
+    ensure(
+      (await admitTurn(client, owner, request, list, access, () => null)).outcome === 'finished',
+    );
   });
   const prior = randomUUID();
   await connect(run, 'service', async (c) =>

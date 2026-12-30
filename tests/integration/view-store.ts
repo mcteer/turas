@@ -4,10 +4,12 @@ import {
   customerService,
 } from '../../src/server/data-customer.ts';
 import { validateRequest } from '../../src/server/data-policy.ts';
+import type { RunMessage } from '../../src/server/run-session.ts';
 import { type Access, directory, subjectOf } from '../../src/server/view-directory.ts';
 import { projectProfile } from '../../src/server/view-profile.ts';
 import { scriptedTurns } from '../../src/server/view-turn.ts';
 import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
+import type { sessionFor } from './run-postgres.ts';
 
 export const period = { from: '2026-01-01T00:00:00Z', to: '2026-04-01T00:00:00Z' } as const;
 type Release = (result: ViewResult) => void;
@@ -20,6 +22,7 @@ export function viewStore(
   profile: CustomerStore,
   conversation: CustomerStore,
   lockDirectory: (q: CustomerRequest, send: () => void) => Promise<void>,
+  bind?: ReturnType<typeof sessionFor>,
 ) {
   const access = structuredClone(identity);
   const list = directory();
@@ -29,7 +32,11 @@ export function viewStore(
     const candidates = list.page(access)?.items.filter((item) => item.label === label);
     return candidates?.length === 1 ? candidates[0].selection : undefined;
   });
-  return async (request: ViewRequest, send: Release, signal: AbortSignal) => {
+  return async (
+    request: ViewRequest | Extract<RunMessage, { action: 'start' }>,
+    send: Release,
+    signal: AbortSignal,
+  ) => {
     let sent = false;
     function release(result: ViewResult) {
       if (sent || signal.aborted) return;
@@ -57,7 +64,7 @@ export function viewStore(
       const scope = list.resolve(access, selection);
       if (!scope) return sendResult({ status: 'unavailable' });
       const audience = scope.deliveryOnly ? 'delivery' : access.audience;
-      const isChat = request.action === 'turn';
+      const isChat = request.action === 'turn' || request.action === 'start';
       const range = request.action === 'profile' ? request.period : period;
       await (isChat ? chat : card).readPosture(
         handle,
@@ -73,6 +80,7 @@ export function viewStore(
         (result) => sendResult(projectProfile(result, scope, audience, range)),
       );
     }
+    if (request.action === 'start') await bind?.(access, list, posture)?.(request, release, signal);
     if (request.action === 'profile') await posture(request.selection, release);
     if (request.action === 'turn') await dispatch(request, posture, release, signal);
     if (!sent) release({ status: 'unavailable' });

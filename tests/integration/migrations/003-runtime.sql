@@ -111,14 +111,15 @@ DECLARE
 BEGIN
     IF session_user <> 'turas_service' OR current_database() NOT IN ('turas_a','turas_b')
        OR conversation_id IS NULL OR turn_id IS NULL OR action IS NULL
-       OR action NOT IN ('start','status','interrupt','resume','cancel','finish','fail')
-       OR (action = 'start' AND (request_digest IS NULL OR octet_length(request_digest) <> 32))
+       OR action NOT IN ('start','identify','status','interrupt','resume','cancel','finish','fail')
+       OR (action IN ('start','identify') AND (request_digest IS NULL OR octet_length(request_digest) <> 32))
        OR (subject_key IS NULL) <> (source_key IS NULL)
-       OR (action <> 'start' AND (request_digest IS NOT NULL OR subject_key IS NOT NULL))
-       OR (action IN ('start','status') AND expected IS NOT NULL)
-       OR (action NOT IN ('start','status') AND (expected IS NULL OR expected < 1))
+       OR (action NOT IN ('start','identify') AND request_digest IS NOT NULL)
+       OR (action <> 'start' AND subject_key IS NOT NULL)
+       OR (action IN ('start','identify','status') AND expected IS NOT NULL)
+       OR (action NOT IN ('start','identify','status') AND (expected IS NULL OR expected < 1))
     THEN RETURN; END IF;
-    horizon := turi_run.lock_chat(capability,conversation_id,action='start');
+    horizon := turi_run.lock_chat(capability,conversation_id,action IN ('start','identify'));
     IF horizon IS NULL THEN RETURN; END IF;
     UPDATE turi_run.turn t SET state='expired'
         WHERE t.chat=conversation_id AND t.state IN ('active','interrupted')
@@ -126,14 +127,22 @@ BEGIN
     SELECT * INTO current_turn FROM turi_run.turn t
         WHERE t.chat=conversation_id AND t.id=turn_id FOR UPDATE;
     IF NOT FOUND THEN
-        IF action<>'start' THEN RETURN; END IF;
+        IF action NOT IN ('start','identify') THEN RETURN; END IF;
         IF EXISTS (SELECT FROM turi_run.turn t WHERE t.chat=conversation_id AND t.state IN ('active','interrupted'))
         THEN RETURN QUERY SELECT 'busy'::text,NULL::integer; RETURN; END IF;
+        -- Identify reserves the conversation lock for resolution in this
+        -- transaction. It neither appends a turn nor discloses prior subjects.
+        IF action='identify' THEN RETURN QUERY SELECT 'vacant'::text,NULL::integer; RETURN; END IF;
         INSERT INTO turi_run.turn(chat,id,intent,state,subject_id,subject_revision,deadline)
             VALUES (conversation_id,turn_id,request_digest,'active',subject_key,source_key,
                 least(horizon,clock_timestamp()+interval '20 seconds'));
         UPDATE turi_run.conversation c SET revision=c.revision+1 WHERE c.chat=conversation_id;
         RETURN QUERY SELECT 'started'::text,1;
+        RETURN;
+    END IF;
+    IF action='identify' THEN
+        IF current_turn.intent<>request_digest THEN RETURN QUERY SELECT 'conflict'::text,NULL::integer;
+        ELSE RETURN QUERY SELECT 'replay'::text,current_turn.generation; END IF;
         RETURN;
     END IF;
     IF action='start' THEN
@@ -210,3 +219,58 @@ END
 $$;
 REVOKE ALL ON FUNCTION turi_run.history FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION turi_run.history TO turas_service;
+
+-- Only the account envelope exists in the rehearsal. The larger classes
+-- are in-memory limit tests and cannot be selected by a caller.
+CREATE TABLE turi_run.attempt (
+    chat uuid NOT NULL,
+    turn_id uuid NOT NULL,
+    step text NOT NULL CHECK (step ~ '^[a-z][a-z0-9-]{0,47}$'),
+    ordinal integer NOT NULL CHECK (ordinal BETWEEN 1 AND 2),
+    ceiling integer NOT NULL CHECK (ceiling BETWEEN 1 AND 250000),
+    actual integer CHECK (actual BETWEEN 0 AND ceiling),
+    uncertain boolean NOT NULL DEFAULT false,
+    CHECK (NOT uncertain OR actual IS NULL),
+    PRIMARY KEY (chat,turn_id,step,ordinal),
+    FOREIGN KEY (chat,turn_id) REFERENCES turi_run.turn ON DELETE CASCADE
+);
+
+CREATE FUNCTION turi_run.charge(capability uuid, conversation_id uuid, request_id uuid,
+    expected integer, step_key text, prices integer[], position_no integer, amount integer)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    horizon timestamptz;
+    used bigint;
+    held bigint;
+BEGIN
+    IF expected IS NULL OR expected < 1 OR step_key IS NULL OR step_key !~ '^[a-z][a-z0-9-]{0,47}$'
+    THEN RETURN false; END IF;
+    horizon := turi_run.lock_chat(capability,conversation_id,false);
+    IF horizon IS NULL OR horizon <= clock_timestamp() THEN RETURN false; END IF;
+    PERFORM 1 FROM turi_run.turn t WHERE t.chat=conversation_id AND t.id=request_id
+        AND t.generation=expected AND t.state='active' AND t.deadline>clock_timestamp() FOR UPDATE;
+    IF NOT FOUND THEN RETURN false; END IF;
+
+    IF prices IS NULL THEN
+        -- NULL marks an uncertain dispatch. Only a later authoritative cost
+        -- can resolve it. A known charge cannot be credited a second time.
+        UPDATE turi_run.attempt SET actual=amount, uncertain=(amount IS NULL)
+        WHERE chat=conversation_id AND turn_id=request_id AND step=step_key AND ordinal=position_no
+          AND actual IS NULL AND ((amount IS NULL AND NOT uncertain) OR amount BETWEEN 0 AND ceiling);
+        RETURN FOUND;
+    END IF;
+    IF position_no IS NOT NULL OR amount IS NOT NULL OR cardinality(prices) NOT BETWEEN 1 AND 2
+       OR array_ndims(prices)<>1 OR EXISTS (SELECT FROM unnest(prices) p WHERE p IS NULL OR p NOT BETWEEN 1 AND 250000)
+       OR EXISTS (SELECT FROM turi_run.attempt WHERE chat=conversation_id AND turn_id=request_id AND step=step_key)
+    THEN RETURN false; END IF;
+    SELECT count(*),coalesce(sum(coalesce(actual,ceiling)),0) INTO used,held
+        FROM turi_run.attempt WHERE chat=conversation_id AND turn_id=request_id;
+    IF used+cardinality(prices)>4 OR held+(SELECT sum(n) FROM unnest(prices) n)>250000
+    THEN RETURN false; END IF;
+    INSERT INTO turi_run.attempt(chat,turn_id,step,ordinal,ceiling)
+        SELECT conversation_id,request_id,step_key,i,n FROM unnest(prices) WITH ORDINALITY AS p(n,i);
+    RETURN true;
+END
+$$;
+REVOKE ALL ON FUNCTION turi_run.charge FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION turi_run.charge TO turas_service;

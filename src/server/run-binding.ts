@@ -69,3 +69,26 @@ export async function withPosture(
   }
   return released;
 }
+
+/** In a separate controlled worker the host retains the complete read and
+ * the final lock. Only the single verified/unavailable result crosses over. */
+export async function remotePosture(
+  session: string,
+  signal: AbortSignal,
+  read: () => ReturnType<Capability>,
+  execute: () => Promise<boolean>,
+) {
+  if (!validId(session) || signal.aborted || channel.getStore()) return false;
+  let open = true,
+    used = false;
+  try {
+    return await channel.run(async (caller) => {
+      if (!open || used || caller !== session || signal.aborted) return 'unavailable';
+      used = true;
+      const status = await read();
+      return open && !signal.aborted ? status : 'unavailable';
+    }, execute);
+  } finally {
+    open = false;
+  }
+}

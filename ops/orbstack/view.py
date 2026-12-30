@@ -147,6 +147,11 @@ def prepare(package, approved, expires, app, browser):
     docker('exec', app, 'sh', '-ec', 'chown -R node:node /app')
     build = ['-u', 'node', '-w', '/app', app, 'node', 'node_modules/next/dist/bin/next']
     require(fingerprint(package) == approved and time.monotonic() < expires)
+    # An offline npm install can silently skip the native Linux compiler.
+    # Prove the loader and channel work before starting the browser exercise.
+    if (package / 'agent').is_dir():
+        docker('exec', '-u', 'node', '-w', '/app', app, 'node', '--test',
+               'tests/contract/run-turn.test.ts', timeout=30)
     # Only the test container gets a different composition root. Never modify
     # the reviewed checkout or enable a runtime switch on hosted deployments.
     page = (package / 'src/app/page.tsx').read_text()
@@ -255,6 +260,9 @@ def observe(instance, package, linux, approved):
     save(root / 'intent.json', dict(owner=owner, run=run, package=approved))
     with participant(instance, owner, True) as browser, participant(instance, owner, False) as app:
         prepare(linux, approved, time.monotonic() + 100, app, browser)
+        # The isolated agent receives no VIEW credential or database material.
+        docker('exec', '-d', '-u', 'node', '-w', '/app', app, 'node',
+               'tests/browser/run-worker.ts')
         # Use the disposable run ID only for the isolated presentation fixture.
         docker('exec', '-d', '-u', 'node', '-w', '/app', '-e', 'VIEW_RUN=' + run, app, 'node',
                '--import', './tests/browser/view-access.ts',

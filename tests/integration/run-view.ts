@@ -1,0 +1,106 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import type { Client } from 'pg';
+import { boundPosture, withPosture } from '../../src/server/run-binding.ts';
+import type { Meter } from '../../src/server/run-inference.ts';
+import { generalAnswer, question, type RunMessage } from '../../src/server/run-session.ts';
+import { admitTurn, chargeTurn, turnStore } from '../../src/server/run-store.ts';
+import type { Access, directory } from '../../src/server/view-directory.ts';
+import type { ViewResult } from '../../src/view/contracts.ts';
+import { askSkill } from './run-channel.ts';
+
+type Release = (answer: ViewResult) => void;
+type Read = (selection: string, release: Release) => Promise<void>;
+type Connection = <T>(work: (client: Client) => Promise<T>) => Promise<T>;
+type Start = Extract<RunMessage, { action: 'start' }>;
+
+// Called only by the independently admitted VIEW rehearsal. No approved
+// attachment inventory has been bound to this synthetic reader.
+export function runtimeReader(
+  connect: Connection,
+  token: string,
+  access: Access,
+  list: ReturnType<typeof directory>,
+  posture: Read,
+) {
+  return async function start(input: Start, release: Release, signal: AbortSignal) {
+    const intent = question(input.text);
+    if (!intent || signal.aborted) return release({ status: 'unavailable' });
+    const admission = await connect((client) =>
+      admitTurn(client, token, input, list, access, () => null),
+    );
+    if (!('selection' in admission) || admission.outcome !== 'started')
+      return release({
+        status: admission.outcome === 'needs_input' ? 'needs_detail' : 'unavailable',
+      });
+    const selection = admission.selection;
+    const session = randomUUID();
+    const settle = (action: 'finish' | 'fail') =>
+      connect((client) =>
+        turnStore(client, token)(input.chat, input.turn, { action, expected: 1 }),
+      );
+    const meter: Meter = (event, step) =>
+      connect((client) => {
+        const charge = chargeTurn(client, token, input.chat, input.turn, 1, `model-${step}`);
+        return event === 'reserve'
+          ? charge.reserve([1])
+          : charge.settle(1, event === 'unknown' ? 'unknown' : 0);
+      });
+    let finished = false;
+    try {
+      if (intent.kind === 'general') {
+        const result = await askSkill(
+          3002,
+          intent.phrase,
+          signal,
+          async () => 'unavailable',
+          meter,
+        );
+        const general = generalAnswer(intent.phrase);
+        if (!general || !result.general || signal.aborted) return;
+        finished = (await settle('finish')).outcome === 'finished';
+        if (finished && !signal.aborted) release({ status: 'complete', general });
+        return;
+      }
+      if (typeof selection !== 'string') return;
+      const read = (send: Release) => posture(selection, send);
+      let allowed = false;
+      await read((answer) => {
+        allowed =
+          answer.status === 'complete' &&
+          (('profile' in answer && !!answer.profile) ||
+            ('delivery' in answer && answer.delivery.length > 0));
+      });
+      if (!allowed || signal.aborted) return;
+      let verified: ViewResult | undefined;
+      const ok = await withPosture(
+        session,
+        signal,
+        read,
+        async () => {
+          const result = await askSkill(
+            3002,
+            intent.phrase,
+            signal,
+            () => boundPosture(session),
+            meter,
+          );
+          return result.verified;
+        },
+        (answer) => {
+          verified = answer;
+        },
+      );
+      if (!ok || signal.aborted || !verified) return;
+      finished = (await settle('finish')).outcome === 'finished';
+      if (!finished || signal.aborted) return;
+      // Terminal CAS precedes delivery. Re-open the service lock after that
+      // await, so even a revocation during settlement suppresses the response.
+      await read((answer) => {
+        if (!signal.aborted && isDeepStrictEqual(answer, verified)) release(answer);
+      });
+    } finally {
+      if (!finished) await settle('fail');
+    }
+  };
+}

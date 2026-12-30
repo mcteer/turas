@@ -12,7 +12,9 @@ const read: ViewAdapter = async (request, signal) => {
     cache: 'no-store',
     redirect: 'error',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
+    body: JSON.stringify(
+      request.action === 'turn' ? { ...request, action: 'start', version: 2 } : request,
+    ),
     signal,
   });
   if (!response.ok) throw Error('View unavailable');

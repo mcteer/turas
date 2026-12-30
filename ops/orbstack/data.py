@@ -625,27 +625,55 @@ def rehearse(out, proof, blob, bootstrap, expires, view=None):
     candidate = dict(run=str(uuid.uuid4()), input=proof['input'], storage=proof['storage'], sql=proof['sql'])
     targets, records = [], []
     expected = dict(candidate, targets=targets)
-    for alias in ('rollback', 'a', 'b'):
+
+    from contextlib import ExitStack, contextmanager
+    from concurrent.futures import ThreadPoolExecutor
+
+    @contextmanager
+    def owned(alias):
         instance = Instance(alias, out, proof, candidate, expires)
         try:
             try:
                 instance.provision(blob, bootstrap, targets)
                 targets.append(instance.target)
-                if view and alias != 'rollback':
-                    from view import observe
-                    with observe(instance, *view):
-                        instance.run(records)
-                else:
-                    instance.run(records)
-                if alias == 'b':
-                    instance.oracle(expected, records)
+                yield instance
             finally:
                 instance.retire()
         except (Exception, KeyboardInterrupt):
-            record(out / 'failure.json', dict(owner=instance.owner, container=instance.cid,
-                   volume=instance.volume, pending=instance.pending, quiescent=instance.quiet,
-                   remedy='Operator: reconcile exact ownership and journals; use reviewed cleanup only.'))
+            failure = dict(owner=instance.owner, container=instance.cid,
+                           volume=instance.volume, pending=instance.pending, quiescent=instance.quiet,
+                           remedy='Operator: reconcile exact ownership and journals; use reviewed cleanup only.')
+            record(out / (alias + '.failure.json'), failure)
+            if not (out / 'failure.json').exists():
+                record(out / 'failure.json', failure)
             raise RuntimeError('DATA incomplete: operator reconciliation required') from None
+
+    def observe_one(instance):
+        from view import observe
+        rows = []
+        with observe(instance, *view):
+            instance.run(rows)
+        return rows
+
+    with owned('rollback') as negative:
+        negative.run(records)
+    if view:
+        # Provision in order so the second target checks the first one's TLS,
+        # container and host. Keep all grants and browser journals target-local.
+        # Join both workers before retirement, including on failure or interrupt.
+        with ExitStack() as stack:
+            pair = [stack.enter_context(owned(alias)) for alias in ('a', 'b')]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = [pool.submit(observe_one, instance) for instance in pair]
+                for result in results:
+                    records.extend(result.result())
+            pair[1].oracle(expected, records)
+    else:
+        with owned('a') as first:
+            first.run(records)
+        with owned('b') as second:
+            second.run(records)
+            second.oracle(expected, records)
     require(now() < min(json.loads(r['descriptor'])['expires'] for r in records), 'evidence expired')
     record(out / 'result.json', dict(expected=expected, verified=True, retired=True, operations=len(records)))
 
