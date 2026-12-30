@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import type { Client } from 'pg';
-import { admitTurn, turnHistory, turnStore } from '../../src/server/run-store.ts';
+import { admitTurn, chargeTurn, turnHistory, turnStore } from '../../src/server/run-store.ts';
 import type { Access } from '../../src/server/view-directory.ts';
 import { directory } from '../../src/server/view-directory.ts';
 import { tenants } from './data-fixtures.ts';
@@ -154,6 +154,23 @@ export async function exerciseTurns(
       );
       const current = await ask(chat, turn, status);
       ensure(current.generation === 2);
+      const charge = (client: Client, key: string, expected = 2) =>
+        chargeTurn(client, owner, chat, turn, expected, key);
+      const competing = await Promise.all(
+        clients.map((client, i) => charge(client, 'race' + i).reserve([160000, 90000])),
+      );
+      ensure(competing.filter(Boolean).length === 1);
+      const winner = 'race' + competing.findIndex(Boolean);
+      ensure(!(await charge(a, 'stale', 1).reserve([1])));
+      ensure(!(await charge(b, winner).reserve([1])));
+      ensure(!(await charge(a, 'over').reserve([1])));
+      ensure(!(await chargeTurn(b, user, chat, turn, 2, winner).settle(1, 1)));
+      ensure(await charge(b, winner).settle(1, 'unknown'));
+      ensure(!(await charge(a, 'unsettled').reserve([1])));
+      ensure(await charge(a, winner).settle(1, 159999));
+      ensure(!(await charge(b, winner).settle(1, 0)));
+      ensure(await charge(b, 'last').reserve([1]));
+      ensure(!(await charge(a, 'excess').reserve([1])));
       recordStorage(run, {
         sessions,
         claims,

@@ -172,3 +172,43 @@ export async function admitTurn(
     throw error;
   }
 }
+
+/** One generation and step. The database serializes reservations across
+ * workers, including after process replacement. Never release an unknown fee. */
+export function chargeTurn(
+  client: Client,
+  capability: string,
+  chat: string,
+  turn: string,
+  generation: number,
+  step: string,
+) {
+  async function apply(
+    prices: readonly number[] | null,
+    ordinal: number | null,
+    amount: number | null,
+  ) {
+    const { rows } = await client.query<{ accepted: boolean }>(
+      'SELECT turi_run.charge($1,$2,$3,$4,$5,$6,$7,$8) AS accepted',
+      [capability, chat, turn, generation, step, prices, ordinal, amount],
+    );
+    return rows.length === 1 && rows[0].accepted === true;
+  }
+  return {
+    reserve(prices: readonly number[]) {
+      if (
+        !Array.isArray(prices) ||
+        prices.length < 1 ||
+        prices.length > 2 ||
+        !Array.from(prices).every((n) => Number.isSafeInteger(n) && n > 0 && n <= 250000)
+      )
+        return Promise.resolve(false);
+      return apply(prices, null, null);
+    },
+    settle(ordinal: 1 | 2, amount: number | 'unknown') {
+      if (amount !== 'unknown' && (!Number.isSafeInteger(amount) || amount < 0 || amount > 250000))
+        return Promise.resolve(false);
+      return apply(null, ordinal, amount === 'unknown' ? null : amount);
+    },
+  };
+}

@@ -219,3 +219,58 @@ END
 $$;
 REVOKE ALL ON FUNCTION turi_run.history FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION turi_run.history TO turas_service;
+
+-- Only the account envelope exists in the rehearsal. The larger classes
+-- are in-memory limit tests and cannot be selected by a caller.
+CREATE TABLE turi_run.attempt (
+    chat uuid NOT NULL,
+    turn_id uuid NOT NULL,
+    step text NOT NULL CHECK (step ~ '^[a-z][a-z0-9-]{0,47}$'),
+    ordinal integer NOT NULL CHECK (ordinal BETWEEN 1 AND 2),
+    ceiling integer NOT NULL CHECK (ceiling BETWEEN 1 AND 250000),
+    actual integer CHECK (actual BETWEEN 0 AND ceiling),
+    uncertain boolean NOT NULL DEFAULT false,
+    CHECK (NOT uncertain OR actual IS NULL),
+    PRIMARY KEY (chat,turn_id,step,ordinal),
+    FOREIGN KEY (chat,turn_id) REFERENCES turi_run.turn ON DELETE CASCADE
+);
+
+CREATE FUNCTION turi_run.charge(capability uuid, conversation_id uuid, request_id uuid,
+    expected integer, step_key text, prices integer[], position_no integer, amount integer)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    horizon timestamptz;
+    used bigint;
+    held bigint;
+BEGIN
+    IF expected IS NULL OR expected < 1 OR step_key IS NULL OR step_key !~ '^[a-z][a-z0-9-]{0,47}$'
+    THEN RETURN false; END IF;
+    horizon := turi_run.lock_chat(capability,conversation_id,false);
+    IF horizon IS NULL OR horizon <= clock_timestamp() THEN RETURN false; END IF;
+    PERFORM 1 FROM turi_run.turn t WHERE t.chat=conversation_id AND t.id=request_id
+        AND t.generation=expected AND t.state='active' AND t.deadline>clock_timestamp() FOR UPDATE;
+    IF NOT FOUND THEN RETURN false; END IF;
+
+    IF prices IS NULL THEN
+        -- NULL marks an uncertain dispatch. Only a later authoritative cost
+        -- can resolve it. A known charge cannot be credited a second time.
+        UPDATE turi_run.attempt SET actual=amount, uncertain=(amount IS NULL)
+        WHERE chat=conversation_id AND turn_id=request_id AND step=step_key AND ordinal=position_no
+          AND actual IS NULL AND ((amount IS NULL AND NOT uncertain) OR amount BETWEEN 0 AND ceiling);
+        RETURN FOUND;
+    END IF;
+    IF position_no IS NOT NULL OR amount IS NOT NULL OR cardinality(prices) NOT BETWEEN 1 AND 2
+       OR array_ndims(prices)<>1 OR EXISTS (SELECT FROM unnest(prices) p WHERE p IS NULL OR p NOT BETWEEN 1 AND 250000)
+       OR EXISTS (SELECT FROM turi_run.attempt WHERE chat=conversation_id AND turn_id=request_id AND step=step_key)
+    THEN RETURN false; END IF;
+    SELECT count(*),coalesce(sum(coalesce(actual,ceiling)),0) INTO used,held
+        FROM turi_run.attempt WHERE chat=conversation_id AND turn_id=request_id;
+    IF used+cardinality(prices)>4 OR held+(SELECT sum(n) FROM unnest(prices) n)>250000
+    THEN RETURN false; END IF;
+    INSERT INTO turi_run.attempt(chat,turn_id,step,ordinal,ceiling)
+        SELECT conversation_id,request_id,step_key,i,n FROM unnest(prices) WITH ORDINALITY AS p(n,i);
+    RETURN true;
+END
+$$;
+REVOKE ALL ON FUNCTION turi_run.charge FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION turi_run.charge TO turas_service;
