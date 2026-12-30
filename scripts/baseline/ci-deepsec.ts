@@ -286,6 +286,13 @@ export function revalidatedSummary(report: unknown, paths: string[]): DeepsecLau
     : { code: 0, comment: `${count} DeepSec findings cleared by revalidation` };
 }
 
+// The Git diff includes deletions and both sides of moves. Require an
+// unchanged tracked file even if a candidate also edits the local pin.
+export function verifyRehearsalException(files: [string, string][], changed: readonly string[]) {
+  assert.ok(!changed.includes(rehearsalSqlException), 'rehearsal exception requires review');
+  assert.equal(files.find(([path]) => path === rehearsalSqlException)?.[1], rehearsalSqlDigest);
+}
+
 /** Run the pinned scanner over the projection and reduce it to a bounded verdict. */
 export function deepsecScan(
   files: [string, string][],
@@ -563,6 +570,7 @@ if (import.meta.main) {
     readDeepsecContext(process.cwd());
     stage = 'DeepSec';
     const changed = changedPathsForCi(process.cwd(), application);
+    verifyRehearsalException(application, changed);
     const scan = deepsecScan(application, changed, (paths) => {
       const result = launchCli(paths);
       if (result.code === null) console.error(`DeepSec unavailable: ${result.comment}`);
