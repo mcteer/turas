@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import type { Client } from 'pg';
-import { turnStore } from '../../src/server/run-store.ts';
+import { turnHistory, turnStore } from '../../src/server/run-store.ts';
 import { tenants } from './data-fixtures.ts';
 import type { DataRun } from './data-run.ts';
 import { interrupt } from './data-worker.ts';
@@ -159,13 +159,46 @@ export async function exerciseTurns(
         'finished',
     );
   });
+  // Read only opaque, currently permitted handles through a reopened session.
+  const thread = randomUUID();
+  const subject = { id: randomUUID(), revision: randomUUID() };
+  await connect(run, 'service', async (client) => {
+    const ask = turnStore(client, owner);
+    for (let i = 0; i < 21; i++) {
+      const id = randomUUID();
+      ensure((await ask(thread, id, { ...start, subject })).outcome === 'started');
+      ensure((await ask(thread, id, { action: 'finish', expected: 1 })).outcome === 'finished');
+    }
+  });
+  await connect(run, 'service', async (client) => {
+    const page = await turnHistory(client, owner, thread);
+    ensure(
+      page?.entries.length === 20 &&
+        page.cursor &&
+        page.entries.every(
+          (entry) =>
+            entry.subject?.id === subject.id && entry.subject.revision === subject.revision,
+        ),
+    );
+    ensure((await turnHistory(client, owner, thread, page.cursor))?.entries.length === 1);
+    for (const denied of [other, user, expired])
+      ensure((await turnHistory(client, denied, thread)) === null);
+    ensure((await turnHistory(client, owner, chat, page.cursor)) === null);
+    const id = randomUUID();
+    const ask = turnStore(client, owner);
+    ensure((await ask(thread, id, start)).outcome === 'started');
+    ensure((await turnHistory(client, owner, thread, page.cursor)) === null);
+    ensure((await turnHistory(client, owner, thread))?.entries[0].subject === null);
+    ensure((await ask(thread, id, { action: 'finish', expected: 1 })).outcome === 'finished');
+  });
   const prior = randomUUID();
   await connect(run, 'service', async (c) =>
     ensure((await turnStore(c, partner)(prior, turn, start)).outcome === 'started'),
   );
   // DATA01 changes this Partner's assignments and advances the access epoch.
   return () =>
-    connect(run, 'service', async (c) =>
-      ensure((await turnStore(c, partner)(prior, turn, status)).outcome === 'unavailable'),
-    );
+    connect(run, 'service', async (c) => {
+      ensure((await turnStore(c, partner)(prior, turn, status)).outcome === 'unavailable');
+      ensure((await turnHistory(c, partner, prior)) === null);
+    });
 }
