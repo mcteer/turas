@@ -1,15 +1,18 @@
 import { createHash } from 'node:crypto';
 import type { Client } from 'pg';
-
 import { validId } from './data-policy.ts';
+import { approvedReferences, currentSubject, question, type RunMessage } from './run-session.ts';
+import type { Access, directory } from './view-directory.ts';
 
 type Subject = { id: string; revision: string };
 type Operation =
   | { action: 'start'; canonicalRequest: string; subject?: Subject }
+  | { action: 'identify'; canonicalRequest: string }
   | { action: 'status' }
   | { action: 'interrupt' | 'resume' | 'cancel' | 'finish' | 'fail'; expected: number };
 
 const outcomes = [
+  'vacant',
   'started',
   'active',
   'interrupted',
@@ -30,7 +33,7 @@ export function turnStore(client: Client, capability: string) {
   return async (chat: string, turn: string, operation: Operation) => {
     const subject = operation.action === 'start' ? operation.subject : undefined;
     const digest =
-      operation.action === 'start'
+      'canonicalRequest' in operation
         ? createHash('sha256').update(operation.canonicalRequest).digest()
         : null;
     const { rows } = await client.query<{ outcome: Outcome; generation: number | null }>(
@@ -51,7 +54,7 @@ export function turnStore(client: Client, capability: string) {
     if (
       rows.length !== 1 ||
       !outcomes.includes(outcome) ||
-      (['busy', 'stale', 'conflict'].includes(outcome)
+      (['busy', 'stale', 'conflict', 'vacant'].includes(outcome)
         ? generation !== null
         : generation === null || !Number.isSafeInteger(generation) || generation < 1)
     )
@@ -105,4 +108,67 @@ export async function turnHistory(
     return { turn: row.turn_id, state: row.state, generation: row.generation, subject };
   });
   return { entries, cursor: next };
+}
+
+/** One dedicated connection. Lock and identify before resolving any prior
+ * subject. Release the transaction before invoking a tool or model. */
+export async function admitTurn(
+  client: Client,
+  capability: string,
+  input: Extract<RunMessage, { action: 'start' }>,
+  list: ReturnType<typeof directory>,
+  access: Access,
+  readReference: Parameters<typeof approvedReferences>[1],
+) {
+  const { chat, turn, text, hint, attachments = [] } = input;
+  const intent = question(text);
+  if (!intent || (intent.kind !== 'customer' && attachments.length))
+    return { outcome: 'unavailable' } as const;
+  const refs = approvedReferences(attachments, readReference, Date.now());
+  if (!refs) return { outcome: 'unavailable' } as const;
+  const canonicalRequest = JSON.stringify([
+    2,
+    'Turi',
+    'account',
+    access.audience,
+    access.policy,
+    access.access,
+    text,
+    hint,
+    refs,
+  ]);
+  const ask = turnStore(client, capability);
+  async function reserve() {
+    const check = await ask(chat, turn, { action: 'identify', canonicalRequest });
+    if (check.outcome !== 'vacant') {
+      if (check.outcome === 'replay') return ask(chat, turn, { action: 'status' });
+      return check;
+    }
+    if (intent?.kind === 'ambiguous') return { outcome: 'needs_input' } as const;
+    let selection: string | undefined;
+    let subject: Subject | undefined;
+    if (intent?.kind === 'customer') {
+      const prior = intent.label
+        ? undefined
+        : (await turnHistory(client, capability, chat))?.entries[0];
+      selection = currentSubject(list, access, intent.label, prior, hint);
+      if (selection === 'unavailable' || selection === 'needs_input')
+        return { outcome: selection } as const;
+      const item = list.resolve(access, selection);
+      if (!item) return { outcome: 'unavailable' } as const;
+      subject = { id: item.scope.id, revision: item.scope.revisionId };
+    }
+    const result = await ask(chat, turn, { action: 'start', canonicalRequest, subject });
+    if (result.outcome !== 'started') return result;
+    return { ...result, outcome: 'started', selection, refs } as const;
+  }
+  await client.query('BEGIN');
+  try {
+    const result = await reserve();
+    await client.query(result.outcome === 'started' ? 'COMMIT' : 'ROLLBACK');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  }
 }

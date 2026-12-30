@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import type { Client } from 'pg';
-import { turnHistory, turnStore } from '../../src/server/run-store.ts';
+import { admitTurn, turnHistory, turnStore } from '../../src/server/run-store.ts';
+import { directory } from '../../src/server/view-directory.ts';
 import { tenants } from './data-fixtures.ts';
 import type { DataRun } from './data-run.ts';
 import { interrupt } from './data-worker.ts';
@@ -94,6 +95,22 @@ export async function exerciseTurns(
       const hidden = async (token: string) =>
         (await turnStore(b, token)(chat, turn, status)).outcome;
       ensure((await ask(chat, turn, start)).outcome === 'started');
+      ensure(
+        (await ask(chat, turn, { action: 'identify', canonicalRequest: start.canonicalRequest }))
+          .outcome === 'replay',
+      );
+      ensure(
+        (await ask(chat, turn, { action: 'identify', canonicalRequest: 'different' })).outcome ===
+          'conflict',
+      );
+      ensure(
+        (
+          await ask(chat, randomUUID(), {
+            action: 'identify',
+            canonicalRequest: start.canonicalRequest,
+          })
+        ).outcome === 'busy',
+      );
       const duplicate = (await ask(chat.toUpperCase(), turn, start)).outcome;
       const conflictingIntent = (await ask(chat, turn, { ...start, canonicalRequest: 'different' }))
         .outcome;
@@ -190,6 +207,98 @@ export async function exerciseTurns(
     ensure((await turnHistory(client, owner, thread, page.cursor)) === null);
     ensure((await turnHistory(client, owner, thread))?.entries[0].subject === null);
     ensure((await ask(thread, id, { action: 'finish', expected: 1 })).outcome === 'finished');
+  });
+  // The trusted actor is bound to the same ticket in the supervisor.
+  const access = {
+    ...actors[0],
+    policy: 1,
+    access: 1,
+    expires: run.expires,
+    audience: 'internal' as const,
+    subjects: [
+      {
+        label: 'Alder Procurement',
+        customer: 'Alder',
+        customerId: tenants[0].alder,
+        scope: { id: subject.id, revisionId: subject.revision },
+        track: 'business' as const,
+      },
+    ],
+  };
+  const request = {
+    version: 2,
+    action: 'start',
+    chat: randomUUID(),
+    turn: randomUUID(),
+    text: 'What about Alder Procurement?',
+  } as const;
+  const follow = { ...request, turn: randomUUID(), text: 'What proof is still missing?' };
+  const general = { ...request, turn: randomUUID(), text: 'What is a rollback?' };
+  await connect(run, 'service', async (client) => {
+    const first = await admitTurn(client, owner, request, directory(), access, () => null);
+    ensure('selection' in first && first.selection && first.outcome === 'started');
+    ensure(
+      (await admitTurn(client, owner, request, directory(), access, () => null)).outcome ===
+        'active',
+    );
+    ensure(
+      (
+        await admitTurn(
+          client,
+          owner,
+          { ...general, turn: request.turn },
+          directory(),
+          access,
+          () => null,
+        )
+      ).outcome === 'conflict',
+    );
+    ensure(
+      (await admitTurn(client, owner, follow, directory(), access, () => null)).outcome === 'busy',
+    );
+    ensure(
+      (
+        await turnStore(client, owner)(request.chat, request.turn, {
+          action: 'finish',
+          expected: 1,
+        })
+      ).outcome === 'finished',
+    );
+  });
+  await connect(run, 'service', async (client) => {
+    const list = directory();
+    const ask = turnStore(client, owner);
+    const resumed = await admitTurn(client, owner, follow, list, access, () => null);
+    ensure(
+      'selection' in resumed &&
+        typeof resumed.selection === 'string' &&
+        list.resolve(access, resumed.selection)?.scope.id === subject.id,
+    );
+    ensure(
+      (await ask(request.chat, follow.turn, { action: 'finish', expected: 1 })).outcome ===
+        'finished',
+    );
+    const cleared = await admitTurn(client, owner, general, list, access, () => null);
+    ensure('selection' in cleared && !cleared.selection);
+    ensure(
+      (await ask(request.chat, general.turn, { action: 'finish', expected: 1 })).outcome ===
+        'finished',
+    );
+    ensure(
+      (
+        await admitTurn(
+          client,
+          owner,
+          { ...follow, turn: randomUUID(), hint: resumed.selection },
+          list,
+          access,
+          () => null,
+        )
+      ).outcome === 'needs_input',
+    );
+    ensure(
+      (await admitTurn(client, owner, request, list, access, () => null)).outcome === 'finished',
+    );
   });
   const prior = randomUUID();
   await connect(run, 'service', async (c) =>
