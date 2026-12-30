@@ -355,7 +355,7 @@ test('only recognized synthetic questions reach a controlled turn', async () => 
 });
 
 if (existsSync('agent'))
-  test('the isolated skill channel sends only an approved question and a verification bit', async (t) => {
+  test('the isolated channel exchanges only bounded question, attempt and verification codes', async (t) => {
     t.mock.method(globalThis, 'fetch', async () => {
       throw Error('offline rehearsal');
     });
@@ -365,17 +365,29 @@ if (existsSync('agent'))
     await withSkillServer(0, async (port) => {
       let reads = 0;
       for (const [text, skills] of runOracle.triggers) {
-        const result = await askSkill(port, text, AbortSignal.timeout(5000), async () => {
-          reads++;
-          return 'verified';
-        });
+        const result = await askSkill(
+          port,
+          text,
+          AbortSignal.timeout(5000),
+          async () => {
+            reads++;
+            return 'verified';
+          },
+          async () => true,
+        );
         assert.deepEqual(result.skills, skills);
         assert.equal(result.verified, skills.length > 0);
         assert.equal(result.general, !skills.length);
       }
       assert.equal(reads, 3);
       await assert.rejects(
-        askSkill(port, 'Read a file', AbortSignal.timeout(5000), async () => assert.fail()),
+        askSkill(
+          port,
+          'Read a file',
+          AbortSignal.timeout(5000),
+          async () => assert.fail(),
+          async () => false,
+        ),
       );
       await assert.rejects(
         askSkill(
@@ -383,6 +395,7 @@ if (existsSync('agent'))
           runOracle.triggers[0][0],
           AbortSignal.timeout(5000),
           async () => 'unavailable',
+          async () => true,
         ),
       );
     });

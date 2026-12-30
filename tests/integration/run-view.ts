@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Client } from 'pg';
 import { boundPosture, withPosture } from '../../src/server/run-binding.ts';
+import type { Meter } from '../../src/server/run-inference.ts';
 import { generalAnswer, question, type RunMessage } from '../../src/server/run-session.ts';
-import { admitTurn, turnStore } from '../../src/server/run-store.ts';
+import { admitTurn, chargeTurn, turnStore } from '../../src/server/run-store.ts';
 import type { Access, directory } from '../../src/server/view-directory.ts';
 import type { ViewResult } from '../../src/view/contracts.ts';
 import { askSkill } from './run-channel.ts';
@@ -38,10 +39,23 @@ export function runtimeReader(
       connect((client) =>
         turnStore(client, token)(input.chat, input.turn, { action, expected: 1 }),
       );
+    const meter: Meter = (event, step) =>
+      connect((client) => {
+        const charge = chargeTurn(client, token, input.chat, input.turn, 1, `model-${step}`);
+        return event === 'reserve'
+          ? charge.reserve([1])
+          : charge.settle(1, event === 'unknown' ? 'unknown' : 0);
+      });
     let finished = false;
     try {
       if (intent.kind === 'general') {
-        const result = await askSkill(3002, intent.phrase, signal, async () => 'unavailable');
+        const result = await askSkill(
+          3002,
+          intent.phrase,
+          signal,
+          async () => 'unavailable',
+          meter,
+        );
         const general = generalAnswer(intent.phrase);
         if (!general || !result.general || signal.aborted) return;
         finished = (await settle('finish')).outcome === 'finished';
@@ -64,7 +78,13 @@ export function runtimeReader(
         signal,
         read,
         async () => {
-          const result = await askSkill(3002, intent.phrase, signal, () => boundPosture(session));
+          const result = await askSkill(
+            3002,
+            intent.phrase,
+            signal,
+            () => boundPosture(session),
+            meter,
+          );
           return result.verified;
         },
         (answer) => {

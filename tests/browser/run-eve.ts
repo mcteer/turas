@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createAgent, loadAgent } from 'eve/experimental/agent';
 import { remotePosture, withPosture } from '../../src/server/run-binding.ts';
+import { type Meter, withInference } from '../../src/server/run-inference.ts';
 import type { ViewResult } from '../../src/view/contracts.ts';
 import { requireCondition as ensure } from '../integration/run.ts';
 
@@ -31,8 +32,14 @@ export async function controlledTurn(
   read: Read,
   send: (result: ViewResult) => void,
 ) {
-  return runProcedure(text, signal, (session, execute) =>
-    withPosture(session, signal, read, execute, send),
+  return withInference(
+    text,
+    signal,
+    async () => true,
+    () =>
+      runProcedure(text, signal, (session, execute) =>
+        withPosture(session, signal, read, execute, send),
+      ),
   );
 }
 
@@ -40,9 +47,10 @@ export function remoteTurn(
   text: string,
   signal: AbortSignal,
   read: () => Promise<'verified' | 'unavailable'>,
+  meter: Meter,
 ) {
-  return runProcedure(text, signal, (session, execute) =>
-    remotePosture(session, signal, read, execute),
+  return withInference(text, signal, meter, () =>
+    runProcedure(text, signal, (session, execute) => remotePosture(session, signal, read, execute)),
   );
 }
 

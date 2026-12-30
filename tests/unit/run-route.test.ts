@@ -93,3 +93,31 @@ test('each child uses its own reviewed revision and separate permitted fallback'
     assert.equal(admitRoute(request, primary, 1), null);
   }
 });
+
+test('each controlled dispatch has one reservation, a settled receipt and a closed callback', async () => {
+  const { withInference, controlledCall } = await import('../../src/server/run-inference.ts');
+  let wire = 0;
+  const ask = () => controlledCall('What is a rollback?', 0, () => ++wire);
+  await assert.rejects(ask());
+  const events: string[] = [];
+  const signal = AbortSignal.timeout(1000);
+  const result = await withInference(
+    'What is a rollback?',
+    signal,
+    async (event, step) => {
+      events.push(event + '-' + step);
+      return true;
+    },
+    async () => {
+      const value = await ask();
+      await assert.rejects(ask());
+      return value;
+    },
+  );
+  assert.equal(result, 1);
+  assert.deepEqual(events, ['reserve-1', 'settle-1']);
+  await assert.rejects(ask());
+  await assert.rejects(withInference('What is a rollback?', signal, async () => false, ask));
+  await assert.rejects(withInference('Explain HTTP caching.', signal, async () => true, ask));
+  assert.equal(wire, 1);
+});

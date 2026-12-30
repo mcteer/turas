@@ -13,12 +13,20 @@ async function serve(socket: Socket) {
   try {
     const [text, kind] = questions[await byte(socket)] ?? [];
     ensure(text && kind !== 'ambiguous');
-    const result = await remoteTurn(text, abort.signal, async () => {
-      ensure(kind === 'customer');
-      socket.write(Buffer.of(4));
-      ensure((await byte(socket)) === 1);
-      return 'verified';
-    });
+    const result = await remoteTurn(
+      text,
+      abort.signal,
+      async () => {
+        ensure(kind === 'customer');
+        socket.write(Buffer.of(4));
+        ensure((await byte(socket)) === 1);
+        return 'verified';
+      },
+      async (event) => {
+        socket.write(Buffer.of(event === 'reserve' ? 5 : event === 'settle' ? 6 : 7));
+        return (await byte(socket)) === 1;
+      },
+    );
     ensure((result.general && kind === 'general') || (result.verified && kind === 'customer'));
     const code = result.skills.reduce((n, name) => n | (name === 'customer-posture' ? 1 : 2), 0);
     socket.end(Buffer.of(code));
