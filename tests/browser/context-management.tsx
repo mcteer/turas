@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ReviewRow } from '../../src/server/knowledge-review';
+import { Icon } from '../../src/view/sidebar';
 
 type Item = Pick<ReviewRow, 'revision' | 'audience' | 'observed' | 'category' | 'state'> & {
   title: string;
@@ -165,9 +166,16 @@ export function ContextManagement({
     }
   };
   const sidebar = document.querySelector('main.shell');
-  if (!sidebar) return null;
+  const header = sidebar?.querySelector('header');
+  if (!sidebar || !header) return null;
   return createPortal(
     <section id="contextAdmin" aria-label="Context Management">
+      {createPortal(
+        <span className="cmCrumb">
+          Administration / <strong>Context Management</strong>
+        </span>,
+        header,
+      )}
       <div className="ceWrap pfWrap cmWrap">
         <div className="ceHeading">
           <h1>Context Management</h1>
@@ -198,33 +206,45 @@ export function ContextManagement({
             ))}
           </fieldset>
           <form
-            className="pfControls cmQuery"
+            className={search ? 'pfControls cmQuery' : 'pfControls'}
             onSubmit={(e) => {
               e.preventDefault();
               change({ ...filters, query: draft });
             }}
           >
-            <input
-              type="search"
-              aria-label={search ? 'Search Reviewed Notes' : 'Search Pending Review'}
-              placeholder={search ? 'Ask a question or search by keyword' : 'Search pending notes'}
-              value={draft}
-              maxLength={500}
-              onChange={(e) => setDraft(e.target.value)}
-            />
-            <button type="submit">Search</button>
-            <button type="button" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+            <label className="ceSearch">
+              <Icon name="search" />
+              <input
+                type="search"
+                aria-label={search ? 'Search Reviewed Notes' : 'Search Pending Review'}
+                placeholder={
+                  search ? 'Ask a question or search by keyword' : 'Search pending notes'
+                }
+                value={draft}
+                maxLength={500}
+                onChange={(e) => setDraft(e.target.value)}
+              />
+            </label>
+            <button
+              className="pfBtn"
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => expand(!expanded)}
+            >
+              <Icon name="settings" />
               Filters
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                change({});
-                setDraft('');
-              }}
-            >
-              Clear
-            </button>
+            {(draft || Object.keys(filters).length > 0) && (
+              <button
+                type="button"
+                onClick={() => {
+                  change({});
+                  setDraft('');
+                }}
+              >
+                Clear
+              </button>
+            )}
           </form>
         </div>
         {expanded && (
@@ -273,7 +293,9 @@ export function ContextManagement({
             ))}
           </div>
         )}
-        <p role="status">{notice}</p>
+        <div className="cmNotice" role="status">
+          {notice}
+        </div>
         <div id="cmPanels">
           {idle ? (
             <div className="cePanel cmStart">
@@ -344,20 +366,31 @@ export function ContextManagement({
                   <div className="cmContent">
                     <div className="cmLine">
                       <strong>{entry.audience === 'shared' ? 'Shared' : 'Alder'}</strong>
-                      <span>{entry.state}</span>
+                      <span className={entry.state === 'pending' ? 'cmPill cmPending' : 'cmPill'}>
+                        {entry.state[0].toUpperCase() + entry.state.slice(1)}
+                      </span>
                     </div>
                     <h2 id="cmTitle">{entry.category}</h2>
-                    <p>{entry.body}</p>
-                    <details className="cmSource">
-                      <summary>Source</summary>
-                      <p>{entry.support ?? entry.body}</p>
-                    </details>
+
                     {entry.prior && (
                       <section className="cmOld">
-                        <h3>Previous Context</h3>
+                        <h3>{search ? 'Previous Context' : 'Current Context'}</h3>
                         <p>{entry.prior}</p>
                       </section>
                     )}
+                    <section>
+                      <h3>{search ? 'Reviewed Context' : 'Proposed Context'}</h3>
+                      <p>{entry.body}</p>
+                    </section>
+                    <details className="cmSource">
+                      <summary>
+                        <span>
+                          <small>Source</small>
+                          {entry.support ? 'Supporting context' : 'Submitted note'}
+                        </span>
+                      </summary>
+                      <p>{entry.support ?? entry.body}</p>
+                    </details>
                   </div>
                   <div className="cmButtons">
                     {(search

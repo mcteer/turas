@@ -2,13 +2,21 @@
 export const contextStyle = `
 [data-page=context] #turi{display:none}
 #contextAdmin{--ink:var(--fg);--c-border:var(--edge);--c-soft:var(--hover);--chat-hover:var(--hover);--blue:var(--accent)}
-.cmWrap{max-width:1280px;margin:auto;padding:32px}
-.cmWrap h1{font-size:1.55rem;margin:0}
+.cmWrap{width:min(1180px,100% - clamp(48px,7.6vw,132px));margin:clamp(28px,4.6vh,60px) auto 48px;font-size:.875rem}
+.cmWrap h1{font-size:clamp(1.7rem,2.12vw,2rem);font-weight:600;letter-spacing:-.047em;margin:0;justify-content:flex-start}
 .cmTools,.cmTools form{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.cmTools input,.cmTools button,.cmButtons button,#cmForm textarea{border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:var(--field);color:var(--fg);font:inherit}
-.cePanel{background:var(--ce-card);border:1px solid var(--ce-stroke);border-radius:14px}
-.cmDetail{padding:var(--cm-pad)}
-.cmButtons .pfPrimary{background:#1764c6;color:white}
+#contextAdmin form,#cmTabs{padding:0;border:0;background:transparent;box-shadow:none;margin:0}
+.cmTools .ceSearch{height:36px;border-radius:8px;background:var(--ce-card);border:1px solid var(--c-border);font-size:.844rem;padding-inline:11px;color:var(--muted);gap:8px;min-width:0}
+.ceSearch input{min-width:0;flex:1;color:var(--ink)}
+.ceSearch:focus-within{border-color:var(--ce-bar);box-shadow:0 0 0 3px #3686ec1c}
+.cmWrap svg{width:16px;height:16px;flex:none}
+.cePanel{background:var(--ce-card);border:1px solid var(--ce-stroke);border-radius:14px;min-width:0;box-shadow:0 1px 3px #00000005}
+#contextAdmin .pfBtn,.cmButtons button,#cmForm button,.cmFilters input,.cmFilters select{border:1px solid var(--c-border);border-radius:8px;height:36px;padding-inline:12px;background:var(--ce-card);color:var(--fg);font-size:.824rem;font-weight:500;gap:7px;justify-content:center;min-width:0}
+#contextAdmin .pfBtn:hover,.cmButtons button:hover{background:var(--chat-hover)}
+#contextAdmin .pfBtn.pfPrimary{background:var(--fg);color:var(--inverse);font-weight:600}
+[data-page=context] header>span:first-of-type{display:none}
+[data-page=context] header .cmCrumb{order:-1}
+.cmNotice:empty{display:none}
 #contextAdmin dialog{max-width:min(500px,90vw);border:1px solid var(--edge);border-radius:16px;background:var(--paper);color:var(--fg)}
 #contextAdmin dialog::backdrop{background:#0007}
 #cmForm textarea{display:block;width:100%}
@@ -187,5 +195,5 @@ export const contextStyle = `
  .cmFilters.cmAdvanced{grid-template-columns:1fr}
  .cmQuery .ceSearch input{font-size:.78rem}
 }
-@media(max-width:840px){[data-page=context] #contextAdmin{grid-column:1}.cmWrap{padding:18px}}
+@media(max-width:840px){[data-page=context] #contextAdmin{grid-column:1}.cmWrap{width:calc(100% - 32px);margin-top:23px}.cmWrap h1{font-size:1.47rem}}
 `;
