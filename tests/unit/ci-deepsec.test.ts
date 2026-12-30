@@ -530,3 +530,21 @@ test('the published line is bounded machine output', () => {
   assert.equal(parsed.code, 0);
   assert.equal(parsed.projectId, deepsecProject);
 });
+
+test('native SQL exception requires the same tracked migration in the verified Git base', async () => {
+  const { verifyRehearsalException } = await import('../../scripts/baseline/ci-deepsec.ts');
+  const reviewed: [string, string][] = [...files, [rehearsalSqlException, rehearsalSqlDigest]];
+  verifyRehearsalException(reviewed, ['tests/integration/migrations/003-runtime.sql']);
+  assert.throws(() => verifyRehearsalException(files, []));
+  assert.throws(() =>
+    verifyRehearsalException(files, [
+      rehearsalSqlException,
+      'tests/integration/migrations/renamed.sql',
+    ]),
+  );
+  // Reject even if the candidate updated its own digest to match.
+  assert.throws(() =>
+    verifyRehearsalException(reviewed, [rehearsalSqlException, 'scripts/baseline/ci-deepsec.ts']),
+  );
+  assert.throws(() => verifyRehearsalException([...files, [rehearsalSqlException, digest(3)]], []));
+});
