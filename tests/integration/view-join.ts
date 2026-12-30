@@ -6,6 +6,14 @@ import { requireCondition as ensure } from './run.ts';
 import { withViewHost } from './view-host.ts';
 import type { viewStore } from './view-store.ts';
 
+// Check the raw target before URL normalization. Only page URLs need queries.
+export function fixtureTarget(path: string) {
+  return (
+    /^\/(?:customer-profiles|customer-profile-details)?(?:\?[^#]*)?$/.test(path) ||
+    /^\/_next\/static\/chunks\/[a-zA-Z0-9_-]+\.(?:js|css)$/.test(path)
+  );
+}
+
 // The supervisor places this one-run marker in the database container only.
 // An ordinary DATA invocation never listens for browser requests.
 export async function joinBrowser(
@@ -58,11 +66,7 @@ export async function joinBrowser(
       // Fixed loopback only. The disposable run ID is a synthetic fixture.
       // Never forward browser credentials or cookies.
       const path = req.url ?? '';
-      if (
-        !/^\/(?:customer-profiles|customer-profile-details|_next\/static\/[\w./%-]+)?(?:\?[^#]*)?$/.test(
-          path,
-        )
-      ) {
+      if (!fixtureTarget(path)) {
         res.writeHead(404).end();
         return;
       }

@@ -30,3 +30,24 @@ test('only same-origin read requests reach the bound fixture session', async () 
     },
   );
 });
+
+test('the isolated browser forwards only application pages and flat compiled chunks', async () => {
+  const { fixtureTarget } = await import('../integration/view-join.ts');
+  for (const path of [
+    '/',
+    '/customer-profiles',
+    '/customer-profile-details?id=example',
+    '/_next/static/chunks/a-0.js',
+    '/_next/static/chunks/a_1.css',
+  ])
+    assert.ok(fixtureTarget(path));
+  for (const path of [
+    '/session',
+    '/_next/static/chunks/../other.js',
+    '/_next/static/chunks/%2e%2e/a.js',
+    '/_next/static/chunks/nested/a.css',
+    '/_next/static/chunks/a.js.map',
+    '//other.invalid',
+  ])
+    assert.ok(!fixtureTarget(path));
+});
