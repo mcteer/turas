@@ -263,7 +263,8 @@ const exerciseAccess = {
 const reopenedAccess = {
   workspaces: 2,
   customers: 4,
-  memberships: 12,
+  memberships: 14,
+  reviewerPairs: 2,
   assignments: 6,
   revisions: 8,
   overlaps: 0,

@@ -100,12 +100,16 @@ import {
 import { consumeAdmission, controlledCallers, type DataRun, RehearsalFailure } from './data-run.ts';
 import { type CrashJob, interrupt } from './data-worker.ts';
 import { installKnowledge } from './knowledge-postgres.ts';
+import { inspectRisk } from './knowledge-risk.ts';
+import { inspectIntake } from './knowledge-turn.ts';
 import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 import { inspectChildren, inspectRestart } from './run-children.ts';
 import { inspectFaults, inspectGateway } from './run-faults.ts';
 import {
+  assignedCapability,
+  discoveryCapability,
   exerciseTurns,
   issueBindings,
   recordStorage,
@@ -156,9 +160,9 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
   AND NOT EXISTS (SELECT FROM pg_namespace n WHERE n.nspname='knowledge' AND
     (n.nspowner <> 'turas_migrator'::regrole OR has_schema_privilege(n.oid,'USAGE') <> ($1 IN ('service','migrator'))))
   AND NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('knowledge')
-    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname <> 'authority'
+    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname NOT IN ('authority','submit','discover','find_issue','supported','search','current_generation','review','decide','retire','record_change')
       OR has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') <> ($1='migrator')
-      OR has_function_privilege(f.oid,'EXECUTE') <> ($1 IN ('service','migrator'))))
+      OR has_function_privilege(f.oid,'EXECUTE') <> ($1='migrator' OR ($1='service' AND f.proname NOT IN ('supported','retire','record_change')))))
   AND NOT EXISTS (SELECT FROM pg_namespace n WHERE n.nspname='turi_run' AND
     (n.nspowner <> 'turas_migrator'::regrole OR has_schema_privilege(n.oid,'USAGE') <> ($1 IN ('service','migrator'))))
   AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace IN (to_regnamespace('turi_run'),to_regnamespace('knowledge'))
@@ -566,6 +570,9 @@ async function accessState(client: Client) {
     SELECT (SELECT count(*)::int FROM customer_data.workspace) AS workspaces,
       (SELECT count(*)::int FROM customer_data.customer) AS customers,
       (SELECT count(*)::int FROM customer_data.membership) AS memberships,
+      (SELECT count(*)::int FROM (SELECT workspace_id FROM customer_data.membership
+       WHERE role='Admin' AND state='active' GROUP BY workspace_id
+       HAVING count(*)=2 AND count(DISTINCT principal_id)=2) pairs) AS "reviewerPairs",
       (SELECT count(*)::int FROM customer_data.customer_assignment WHERE stream_position=0) AS assignments,
       (SELECT count(*)::int FROM customer_data.customer_assignment_revision r JOIN customer_data.customer_assignment a ON (a.workspace_id,a.customer_id,a.id)=(r.workspace_id,r.customer_id,r.parent_id) WHERE a.stream_position=0) AS revisions,
       (SELECT count(*)::int FROM grants a JOIN grants b USING(workspace_id,customer_id,membership_id)
@@ -630,6 +637,7 @@ async function exerciseAccounts(run: DataRun) {
           allowedAudience: 'delivery',
           destination,
         });
+      await inspectIntake(reader, assignedCapability(run), 'Partner', run.expires);
       const assigned = issue(t.assigned, 2);
       const allowed = {
         status: 'complete',
@@ -1957,6 +1965,14 @@ async function exerciseRecords(run: DataRun) {
   ensure(fixture);
   const observed = await connect(run, 'service', (first) =>
     connect(run, 'service', async (second) => {
+      ensure(fixture.rollback.decision.contentDigest);
+      await inspectRisk(
+        first,
+        discoveryCapability(run),
+        t.alder,
+        fixture.rollback.accepted.revision,
+        fixture.rollback.decision.contentDigest,
+      );
       const sessions = new Set([await backend(first), await backend(second)]).size;
       const user = observer(t.user, 1),
         admin = observer(t.admin, auth.access);

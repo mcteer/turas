@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { parseRun } from '../../src/server/run-session.ts';
 import { parseRequest } from '../../src/server/view-contract.ts';
 import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
+import type { KnowledgeTurn } from './knowledge-turn.ts';
 import type { Reply, RunReader } from './run-progress.ts';
 
 type Read = (
@@ -17,8 +18,9 @@ export async function withViewHost<T>(
   read: Read,
   exercise: (origin: string) => Promise<T>,
   page?: RequestListener,
-  port: 0 | 3000 = 0,
+  port: 0 | 3000 | { ticket: string; ephemeral?: boolean } = 0,
   start?: RunReader,
+  knowledge?: KnowledgeTurn,
 ) {
   const host = '127.0.0.1';
   let authority = '';
@@ -27,6 +29,8 @@ export async function withViewHost<T>(
     const deny = (status: number) => {
       if (!res.writableEnded) res.writeHead(status).end();
     };
+    if (typeof port === 'object' && (!port.ticket || req.headers['x-view-ticket'] !== port.ticket))
+      return deny(403);
     if (req.headers.host !== authority) return deny(403);
     if (req.url !== '/view') {
       if (page && req.method === 'GET') return page(req, res);
@@ -58,7 +62,7 @@ export async function withViewHost<T>(
       const request = parseRequest(raw);
       const run = start && !request ? parseRun(raw) : null;
       if (cancel.signal.aborted) return deny(400);
-      const send = (result: Reply) => {
+      const send = (result: Reply | NonNullable<Awaited<ReturnType<KnowledgeTurn>>>) => {
         if (cancel.signal.aborted || res.writableEnded) return;
         const body = JSON.stringify(result);
         res
@@ -69,8 +73,16 @@ export async function withViewHost<T>(
           .end(body);
       };
       if (request) await read(request, send, cancel.signal);
-      else if (start && run) await start(run, send, cancel.signal);
-      else return deny(400);
+      else if (start && run) {
+        const result =
+          knowledge && run.action === 'start' ? await knowledge(run, cancel.signal) : null;
+        if (result) send(result);
+        else await start(run, send, cancel.signal);
+      } else if (knowledge) {
+        const result = await knowledge(raw, cancel.signal);
+        if (!result) return deny(400);
+        send(result);
+      } else return deny(400);
       if (!res.writableEnded) deny(503);
     } catch {
       deny(400);
@@ -78,7 +90,7 @@ export async function withViewHost<T>(
       clearTimeout(timeout);
     }
   });
-  server.listen(port, host);
+  server.listen(typeof port === 'object' ? (port.ephemeral ? 0 : 3003) : port, host);
   await once(server, 'listening');
   authority = `${host}:${(server.address() as AddressInfo).port}`;
   try {

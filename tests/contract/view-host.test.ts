@@ -51,3 +51,79 @@ test('the isolated browser forwards only application pages and flat compiled chu
   ])
     assert.ok(!fixtureTarget(path));
 });
+
+test('knowledge intents are bound to one authorized browser session', async () => {
+  const { randomUUID } = await import('node:crypto');
+  const { knowledgeTurn } = await import('../integration/knowledge-turn.ts');
+  const subject = randomUUID(),
+    receipt = randomUUID();
+  const session = () =>
+    knowledgeTurn(async () => ({ status: 'partial', coverage: 'pending', receipt }));
+  const first = session(),
+    second = session();
+  const request = {
+    version: 1,
+    subject,
+    action: 'contribute',
+    audience: 'delivery',
+    category: 'process',
+    text: 'outage',
+    observed: '2026-12-20T08:30:00.000Z',
+  };
+  await withViewHost(
+    async () => assert.fail(),
+    async (origin) => {
+      const call = async (body: unknown) =>
+        fetch(origin + '/view', {
+          method: 'POST',
+          headers: { Origin: origin, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      const bind = { version: 3, action: 'intent', subject };
+      const issued = await call(bind);
+      assert.equal(issued.status, 200);
+      assert.equal(issued.headers.get('cache-control'), 'no-store');
+      const { key } = await issued.json();
+      assert.ok(key);
+      const envelope = { version: 3, action: 'knowledge', request: { ...request, key } };
+      for (const bad of [
+        { ...envelope, role: 'Admin' },
+        { ...envelope, request: { ...request, key, actor: randomUUID() } },
+      ])
+        assert.equal((await call(bad)).status, 400);
+      assert.deepEqual(await (await call(envelope)).json(), {
+        status: 'partial',
+        coverage: 'pending',
+        receipt,
+      });
+      assert.deepEqual(await second(envelope, new AbortController().signal), { status: 'blocked' });
+    },
+    undefined,
+    0,
+    undefined,
+    first,
+  );
+});
+
+test('the isolated management listener requires a separate supervisor ticket on every request', async () => {
+  const { randomUUID } = await import('node:crypto');
+  const ticket = randomUUID();
+  await withViewHost(
+    async () => {},
+    async (origin) => {
+      for (const key of ['', randomUUID(), ticket]) {
+        const res = await fetch(origin + '/view', {
+          method: 'POST',
+          headers: { origin, 'content-type': 'application/json', 'x-view-ticket': key },
+          body: '{}',
+        });
+        assert.equal(res.status, key === ticket ? 200 : 403);
+        await res.body?.cancel();
+      }
+    },
+    undefined,
+    { ticket, ephemeral: true },
+    undefined,
+    async () => ({ status: 'blocked' }),
+  );
+});

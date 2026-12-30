@@ -13,7 +13,7 @@ export async function installKnowledge(client: Client, run: DataRun) {
   run.check();
   await client.query('SAVEPOINT before_knowledge');
   await client.query(bytes.toString());
-  await inspectKnowledge(client, bytes.toString());
+  const ranking = await inspectKnowledge(client, bytes.toString());
   const rollback = run.operation === 'rollback';
   if (rollback) await client.query('ROLLBACK TO SAVEPOINT before_knowledge');
   const prior = await client.query(
@@ -39,6 +39,7 @@ export async function installKnowledge(client: Client, run: DataRun) {
     mixedCustomer: 'denied',
     invalidPublication: 'denied',
     duplicateHead: 'denied',
+    ranking,
   });
   ensure(Buffer.byteLength(raw) <= 1024);
   fs.writeFileSync(`/private/journal/${run.nonce}-knowledge`, raw, {
