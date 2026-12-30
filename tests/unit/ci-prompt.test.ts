@@ -178,6 +178,9 @@ test('only isolated Turi candidates with behavior suites can be staged', () => {
     ...[...roles, ...harness].map((path, i): [string, string] => [path, digest(i + 20)]),
   ];
   assert.equal(stage(roles, complete), 'inactive');
+  const rollback = complete.filter(([path]) => !roles.includes(path));
+  assert.equal(stage(roles, rollback), 'inactive');
+  assert.throws(() => stage(roles.slice(1), rollback));
   for (const path of [...roles, ...harness])
     assert.throws(() =>
       stage(

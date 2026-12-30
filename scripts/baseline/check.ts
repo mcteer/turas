@@ -135,7 +135,7 @@ const minimum = {
   'tests/contract/recovery.test.ts': 14,
   'tests/contract/run-storage.test.ts': 3,
   'tests/contract/run-turn.test.ts': 11,
-  'tests/unit/run-children.test.ts': 1,
+  'tests/unit/run-children.test.ts': 2,
   'tests/unit/run-workflow.test.ts': 1,
   'tests/unit/run-budget.test.ts': 5,
   'tests/unit/run-route.test.ts': 6,
@@ -166,17 +166,18 @@ const minimum = {
   'tests/unit/sources.test.ts': 1,
   'tests/unit/web-boundary.test.ts': 3,
 };
-export function testSummary(output: string, agent = false) {
-  return coverage(output, agent).summary;
+export function testSummary(output: string, agent = false, children = false) {
+  return coverage(output, agent, children).summary;
 }
 
-function coverage(output: string, agent: boolean) {
+function coverage(output: string, agent: boolean, children: boolean) {
   const { counts, passed, deliberate } = JSON.parse(output);
   const { tests, failed: failures, skipped, todo, cancelled } = counts;
   const byFile = new Map<string, number>(passed);
   const numbers = [tests, failures, skipped, todo, cancelled, counts.passed, ...byFile.values()];
   if (
-    (agent && (byFile.get('tests/contract/run-turn.test.ts') ?? 0) < 13) ||
+    (children && !agent) ||
+    (agent && (byFile.get('tests/contract/run-turn.test.ts') ?? 0) < (children ? 14 : 13)) ||
     !Array.isArray(passed) ||
     byFile.size !== passed.length ||
     typeof deliberate !== 'boolean' ||
@@ -256,7 +257,11 @@ async function execute(cwd: string, name: Name, hosted?: HostedReport): Promise<
   }
   try {
     if (name === 'test') {
-      const { summary, byFile } = coverage(output, existsSync(join(cwd, 'agent')));
+      const { summary, byFile } = coverage(
+        output,
+        existsSync(join(cwd, 'agent')),
+        existsSync(join(cwd, 'agent/subagents')),
+      );
       if (hosted) {
         // On a verified all-pass run every per-file non-pass counter is zero.
         if (

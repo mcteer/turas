@@ -538,7 +538,7 @@ function coverageFixture() {
     'tests/contract/recovery.test.ts': 14,
     'tests/contract/run-storage.test.ts': 3,
     'tests/contract/run-turn.test.ts': 11,
-    'tests/unit/run-children.test.ts': 1,
+    'tests/unit/run-children.test.ts': 2,
     'tests/unit/run-workflow.test.ts': 1,
     'tests/unit/run-budget.test.ts': 5,
     'tests/unit/run-route.test.ts': 6,
@@ -591,7 +591,7 @@ test('the pinned Node summary must be complete, unique and consistent', async ()
   const { testSummary } = await import('../../scripts/baseline/check.ts');
   const { counts, passed } = coverageFixture();
   assert.equal(passed.length, 43);
-  for (const n of [0, 1, 4, 5, 8, 9, 10, 11, 12, 13]) {
+  for (const n of [0, 1, 4, 5, 8, 9, 10, 11, 12, 13, 14]) {
     const report = JSON.stringify({
       counts: { ...counts, passed: counts.passed + n - 11, tests: counts.tests + n - 11 },
       passed: passed.map(([file, count]) => [
@@ -600,6 +600,8 @@ test('the pinned Node summary must be complete, unique and consistent', async ()
       ]),
       deliberate: false,
     });
+    if (n < 14) assert.throws(() => testSummary(report, true, true));
+    else assert.equal(testSummary(report, true, true).tests, counts.tests + n - 11);
     if (n < 13) assert.throws(() => testSummary(report, true));
     else assert.equal(testSummary(report, true).tests, counts.tests + n - 11);
   }
