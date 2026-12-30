@@ -33,3 +33,12 @@ test('new inputs remain candidates; missing files and altered mirrors do not rep
     rmSync(root, { recursive: true });
   }
 });
+
+test('the isolated agent tree participates in lint and type checking before activation', () => {
+  const config = (file: string) => JSON.parse(readFileSync(file, 'utf8'));
+  assert.ok(config('tsconfig.json').include.includes('agent/**/*.ts'));
+  assert.equal(config('package.json').scripts.lint, 'biome check .');
+  const scope = config('biome.json').files.includes;
+  for (const root of ['src', 'scripts', 'tests', 'agent']) assert.ok(scope.includes(`${root}/**`));
+  assert.ok(scope.includes('next.config.ts'));
+});

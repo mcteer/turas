@@ -89,7 +89,7 @@ export function sourceForCi(root: string, application: [string, string][], fetch
     assert.match(from, sha);
     return {
       changedPaths: entries(
-        git(root, home, ['diff', '--name-only', '-z', '--find-renames', from, head, '--']),
+        git(root, home, ['diff', '--name-only', '-z', '--no-renames', from, head, '--']),
       ),
       onProtectedMain: head === main,
     };

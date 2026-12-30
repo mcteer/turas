@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { changedPathsForCi, sourceForCi } from '../../scripts/baseline/ci-changes.ts';
+import { classifyPrompts } from '../../scripts/baseline/ci-prompt.ts';
 
 test('PR file selection uses the main merge base and rejects dirty inputs', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'ci-changes-'));
@@ -21,13 +22,13 @@ test('PR file selection uses the main merge base and rejects dirty inputs', (t) 
   git('config', 'user.name', 'Synthetic CI');
   git('config', 'user.email', 'ci@example.invalid');
   put('src/app/page.tsx', 'before');
-  put('src/app/old.ts', 'rename content');
+  put('src/app/prompt.ts', 'rename content');
   put('src/app/deleted.ts', 'removed code');
   put('README.md', 'before');
   git('add', '.');
   git('commit', '-qm', 'base');
   git('update-ref', 'refs/remotes/turas-ci/main', 'HEAD');
-  git('mv', 'src/app/old.ts', 'src/app/new.ts');
+  git('mv', 'src/app/prompt.ts', 'src/app/new.ts');
   git('rm', '-q', 'src/app/deleted.ts');
   put('src/app/page.tsx', 'after');
   put('tests/unit/new.test.ts', 'test');
@@ -39,11 +40,14 @@ test('PR file selection uses the main merge base and rejects dirty inputs', (t) 
     ['src/app/new.ts', 'b'],
     ['tests/unit/new.test.ts', 'c'],
   ];
+  // Moving instructions outside the prompt namespace still removes a prompt.
+  assert.equal(classifyPrompts([], changedPathsForCi(root, application, false)).changed, true);
   assert.deepEqual(changedPathsForCi(root, application, false), [
     'README.md',
     'src/app/deleted.ts',
     'src/app/new.ts',
     'src/app/page.tsx',
+    'src/app/prompt.ts',
     'tests/unit/new.test.ts',
   ]);
   assert.equal(sourceForCi(root, application, false).onProtectedMain, false);
@@ -62,6 +66,7 @@ test('PR file selection uses the main merge base and rejects dirty inputs', (t) 
     'src/app/deleted.ts',
     'src/app/new.ts',
     'src/app/page.tsx',
+    'src/app/prompt.ts',
     'tests/unit/new.test.ts',
   ]);
   put('README.md', 'docs only');
