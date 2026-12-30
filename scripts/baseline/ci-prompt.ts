@@ -78,6 +78,9 @@ export function stagingDecision(files: [string, string][], changedPaths: string[
     ...stagedPaths,
     'tests/contract/run-turn.test.ts',
     'tests/integration/run-turn.ts',
+    'tests/browser/run-eve.ts',
+    'src/server/run-binding.ts',
+    'src/server/run-session.ts',
   ])
     assert.ok(paths.has(path));
   if (changed.length) assert.ok(!config && !changedPaths.some((path) => path.startsWith('tests/')));

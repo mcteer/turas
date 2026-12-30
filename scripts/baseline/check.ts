@@ -134,6 +134,7 @@ const minimum = {
   'tests/contract/postgres.test.ts': 13,
   'tests/contract/recovery.test.ts': 14,
   'tests/contract/run-storage.test.ts': 3,
+  'tests/contract/run-turn.test.ts': 8,
   'tests/contract/references.test.ts': 9,
   'tests/contract/scope.test.ts': 11,
   'tests/contract/storage-proof.test.ts': 3,
@@ -171,7 +172,7 @@ function coverage(output: string, agent: boolean) {
   const byFile = new Map<string, number>(passed);
   const numbers = [tests, failures, skipped, todo, cancelled, counts.passed, ...byFile.values()];
   if (
-    (agent && (byFile.get('tests/contract/run-turn.test.ts') ?? 0) < 5) ||
+    (agent && (byFile.get('tests/contract/run-turn.test.ts') ?? 0) < 9) ||
     !Array.isArray(passed) ||
     byFile.size !== passed.length ||
     typeof deliberate !== 'boolean' ||

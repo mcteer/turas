@@ -141,7 +141,14 @@ test('only isolated Turi candidates with behavior suites can be staged', () => {
     'agent/skills/customer-maturity-journey/SKILL.md',
     'agent/tools/posture.ts',
   ];
-  const required = [...agent, 'tests/contract/run-turn.test.ts', 'tests/integration/run-turn.ts'];
+  const required = [
+    ...agent,
+    'tests/contract/run-turn.test.ts',
+    'tests/integration/run-turn.ts',
+    'tests/browser/run-eve.ts',
+    'src/server/run-binding.ts',
+    'src/server/run-session.ts',
+  ];
   const files: [string, string][] = required.map((name, i) => [name, digest(i + 1)]);
   const stage = (changes: string[], entries = files) => stagingDecision(entries, changes);
   for (const path of [
