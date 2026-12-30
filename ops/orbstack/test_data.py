@@ -220,6 +220,7 @@ class Engine:
             return cid
         if command == 'exec':
             cid, = [a for a in args if a in self.containers]
+            grants = [g for g in self.grants if g['target']['container'] == cid]
             if STAGE in args:
                 if self.fault == 'staging':
                     raise InterruptedError(MARKER)
@@ -236,11 +237,11 @@ class Engine:
                 return 'sha256 Fingerprint=' + ':'.join([leaf.upper() * 2] * 32)
             if 'quiescent' in args:
                 self.quiet_checks.append(args[args.index('-c') + 1])
-                if self.fault in ('live-child', 'unreadable-status') and self.grants and self.grants[-1]['operation'] == 'exercise':
+                if self.fault in ('live-child', 'unreadable-status') and grants and grants[-1]['operation'] == 'exercise':
                     raise RuntimeError(MARKER)
                 return 'quiet'
             if 'run-v1' in args:
-                grant = self.grants[-1]
+                grant = grants[-1]
                 target = grant['target']
                 report = dict(version='run-v1', alias=target['alias'], nonce=grant['nonce'],
                               migration=hashlib.sha256(b'-- runtime fixture').hexdigest(),
@@ -258,7 +259,7 @@ class Engine:
                     report['migration'] = '0' * 64
                 return json.dumps(report)
             if 'plans' in args:
-                grant = self.grants[-1]
+                grant = grants[-1]
                 if grant['operation'] != 'verify' or args[-1] != grant['nonce'] + '-plans':
                     raise AssertionError('plan evidence outside verify')
                 if self.fault == 'missing-plans':
@@ -271,9 +272,9 @@ class Engine:
                     report['detail'] = MARKER
                 return json.dumps(report)
             if 'journal' in args:
-                nonce = self.grants[-1]['nonce']
+                nonce = grants[-1]['nonce']
                 if args[-1] != nonce:
-                    if not args[-1].startswith(nonce + '-') or self.grants[-1]['operation'] != 'exercise':
+                    if not args[-1].startswith(nonce + '-') or grants[-1]['operation'] != 'exercise':
                         raise AssertionError('job journal outside admitted exercise')
                     job = args[-1][len(nonce) + 1:]
                     self.job_journals.append((cid, job))
@@ -281,11 +282,11 @@ class Engine:
                         raise RuntimeError(MARKER)
                     if self.fault == 'changed-job' and job == 'review-draft':
                         return '0' * 64
-                if self.fault == 'altered-journal' and self.grants[-1]['operation'] == 'exercise':
+                if self.fault == 'altered-journal' and grants[-1]['operation'] == 'exercise':
                     return '0' * 64
-                return hashlib.sha256(json.dumps(self.grants[-1], separators=(',', ':')).encode()).hexdigest()
+                return hashlib.sha256(json.dumps(grants[-1], separators=(',', ':')).encode()).hexdigest()
             if 'initial' in args:
-                grant = self.grants[-1]
+                grant = grants[-1]
                 return json.dumps(dict(run=grant['run'], sql=grant['sql'], empty=self.fault != 'not-empty'))
             if data and data.startswith(b'{'):
                 descriptor = json.loads(data)
@@ -400,8 +401,31 @@ class DataSupervisor(unittest.TestCase):
         view = (self.root / 'linux', 'a'*64)
         with patch('view.observe', side_effect=lambda *args: nullcontext()) as observe:
             self.data.supervise(self.package, self.tools, self.root / 'joined', self.approval(), view)
-        self.assertEqual([(call.args[0].alias, *call.args[1:]) for call in observe.call_args_list],
+        self.assertCountEqual([(call.args[0].alias, *call.args[1:]) for call in observe.call_args_list],
                          [(key, self.package, *view) for key in ('a', 'b')])
+
+    def test_joined_targets_overlap_and_both_retire_on_failure(self):
+        from contextlib import contextmanager
+        from threading import Barrier
+        barrier = Barrier(2, timeout=2)
+        reached = []
+        @contextmanager
+        def observe(instance, *_):
+            barrier.wait()
+            reached.append(instance.alias)
+            if instance.alias == 'a':
+                raise ValueError(MARKER)
+            yield
+
+        out = self.root / 'overlap'
+        with patch('view.observe', observe), self.assertRaises(RuntimeError):
+            self.data.supervise(self.package, self.tools, out, self.approval(),
+                                (self.root / 'linux', 'a'*64))
+        self.assertCountEqual(reached, ['a', 'b'])
+        for alias in ('rollback', 'a', 'b'):
+            self.assertTrue(json.loads((out / (alias + '.retired.json')).read_bytes())['retired'])
+        self.assertFalse((out / 'result.json').exists())
+        self.assertFalse((out / 'oracle.json').exists())
 
     def invoke(self, review=None):
         out = self.root / str(uuid.uuid4())
