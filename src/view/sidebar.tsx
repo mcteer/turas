@@ -68,6 +68,7 @@ type Thread = { id: string; title: string; archived: boolean };
 export type Navigation = {
   items: readonly Item[];
   active?: Item;
+  pendingContext?: number;
   account: { name: string; role: string; initials: string };
   threads: readonly Thread[];
   current?: string;
@@ -81,6 +82,11 @@ export function Sidebar({ navigation, query }: { navigation: Navigation; query: 
   const [archived, setArchived] = useState(false);
   const [selected, setSelected] = useState<string>();
   const { account, threads } = navigation;
+  const count = navigation.pendingContext ?? 0;
+  const pending =
+    account.role === 'Admin' && Number.isSafeInteger(count) && count > 0
+      ? `${count} ${count === 1 ? 'submission' : 'submissions'} pending review`
+      : undefined;
   const visible = threads.filter(
     (t) => t.archived === archived && t.title.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -89,7 +95,11 @@ export function Sidebar({ navigation, query }: { navigation: Navigation; query: 
       <div className="scroll">
         <div id="sections">
           {sections.map(([heading, items]) => {
-            const allowed = items.filter((item) => navigation.items.includes(item));
+            const allowed = items.filter(
+              (item) =>
+                navigation.items.includes(item) &&
+                (item !== 'Context Management' || account.role === 'Admin'),
+            );
             if (!allowed.length) return null;
             return (
               <section key={heading} className="sideGroup">
@@ -97,12 +107,23 @@ export function Sidebar({ navigation, query }: { navigation: Navigation; query: 
                 {allowed.map((item) => (
                   <button
                     key={item}
+                    title={item === 'Context Management' ? (pending ?? item) : undefined}
+                    aria-label={
+                      item === 'Context Management' && pending
+                        ? `Context Management, ${pending}`
+                        : undefined
+                    }
                     type="button"
                     aria-current={navigation.active === item ? 'page' : undefined}
                     onClick={() => navigation.select(item)}
                   >
                     <Icon name={item} />
                     {item}
+                    {item === 'Context Management' && pending && (
+                      <span aria-hidden="true" id="cmPendingCount">
+                        {count}
+                      </span>
+                    )}
                   </button>
                 ))}
               </section>
