@@ -62,6 +62,7 @@ export async function askSkill(
     const skills = ['customer-posture', 'customer-maturity-journey'].filter(
       (_, i) => response & (1 << i),
     );
+    ensure(attempts === (skills.length ? skills.length + 2 : 1));
     return { attempts, skills, verified: response !== 0, general: response === 0 };
   } finally {
     socket.destroy();

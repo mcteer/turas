@@ -1,9 +1,10 @@
 import { once } from 'node:events';
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { parseRun, type RunMessage } from '../../src/server/run-session.ts';
+import { parseRun } from '../../src/server/run-session.ts';
 import { parseRequest } from '../../src/server/view-contract.ts';
 import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
+import type { Reply, RunReader } from './run-progress.ts';
 
 type Read = (
   request: ViewRequest,
@@ -17,11 +18,7 @@ export async function withViewHost<T>(
   exercise: (origin: string) => Promise<T>,
   page?: RequestListener,
   port: 0 | 3000 = 0,
-  start?: (
-    request: Extract<RunMessage, { action: 'start' }>,
-    release: (result: ViewResult) => void,
-    signal: AbortSignal,
-  ) => Promise<void>,
+  start?: RunReader,
 ) {
   const host = '127.0.0.1';
   let authority = '';
@@ -61,7 +58,7 @@ export async function withViewHost<T>(
       const request = parseRequest(raw);
       const run = start && !request ? parseRun(raw) : null;
       if (cancel.signal.aborted) return deny(400);
-      const send = (result: ViewResult) => {
+      const send = (result: Reply) => {
         if (cancel.signal.aborted || res.writableEnded) return;
         const body = JSON.stringify(result);
         res
@@ -72,7 +69,7 @@ export async function withViewHost<T>(
           .end(body);
       };
       if (request) await read(request, send, cancel.signal);
-      else if (start && run?.action === 'start') await start(run, send, cancel.signal);
+      else if (start && run) await start(run, send, cancel.signal);
       else return deny(400);
       if (!res.writableEnded) deny(503);
     } catch {

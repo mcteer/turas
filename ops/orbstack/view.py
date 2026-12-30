@@ -164,7 +164,8 @@ def prepare(package, approved, expires, app, browser):
     import subprocess
     bundle = subprocess.check_output(['tar', '--no-xattrs', '-cf', '-', 'node_modules/playwright-core',
                                       'tests/browser/view-run.ts', 'tests/browser/profiles.spec.ts',
-                                      'tests/browser/milestones.spec.ts','tests/browser/conversation.spec.ts'], cwd=package, timeout=30)
+                                      'tests/browser/milestones.spec.ts','tests/browser/conversation.spec.ts',
+                                      'tests/browser/run-progress.spec.ts'], cwd=package, timeout=30)
     require(fingerprint(package) == approved and time.monotonic() < expires)
     docker('exec', '-i', browser, 'tar', '-C', '/tmp', '-xf', '-', data=bundle)
 
@@ -194,7 +195,7 @@ def startup(package, approved, registry):
         docker('exec', '-u', 'node', app, 'sh', '-ec',
                'pid=$(cat /tmp/view.pid); kill -TERM "$pid"; '
                'for i in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || exit 0; sleep .1; done; exit 1')
-        check_results(['startup', 'navigation'], json.loads(result))
+        check_results(['startup', 'navigation', 'progress'], json.loads(result))
     require(time.monotonic() < expires)
     record(registry / (owner + '.retired.json'), dict(owner=owner, package=approved, startup=True))
 

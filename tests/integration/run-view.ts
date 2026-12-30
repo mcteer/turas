@@ -3,11 +3,13 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Client } from 'pg';
 import { boundPosture, withPosture } from '../../src/server/run-binding.ts';
 import type { Meter } from '../../src/server/run-inference.ts';
+import { checkedResult } from '../../src/server/run-result.ts';
 import { generalAnswer, question, type RunMessage } from '../../src/server/run-session.ts';
 import { admitTurn, chargeTurn, turnStore } from '../../src/server/run-store.ts';
 import type { Access, directory } from '../../src/server/view-directory.ts';
 import type { ViewResult } from '../../src/view/contracts.ts';
 import { askSkill } from './run-channel.ts';
+import { inspectOrder } from './run-progress.ts';
 
 type Release = (answer: ViewResult) => void;
 type Read = (selection: string, release: Release) => Promise<void>;
@@ -23,7 +25,7 @@ export function runtimeReader(
   list: ReturnType<typeof directory>,
   posture: Read,
 ) {
-  return async function start(input: Start, release: Release, signal: AbortSignal) {
+  async function start(input: Start, release: Release, signal: AbortSignal) {
     const intent = question(input.text);
     if (!intent || signal.aborted) return release({ status: 'unavailable' });
     const admission = await connect((client) =>
@@ -97,10 +99,41 @@ export function runtimeReader(
       // Terminal CAS precedes delivery. Re-open the service lock after that
       // await, so even a revocation during settlement suppresses the response.
       await read((answer) => {
-        if (!signal.aborted && isDeepStrictEqual(answer, verified)) release(answer);
+        const current = () => !signal.aborted && isDeepStrictEqual(answer, verified);
+        if (!current()) return;
+        if ('profile' in answer && answer.profile) {
+          const today = new Date().toISOString().slice(0, 10);
+          const source = {
+            id: selection,
+            revision: answer.profile.revision,
+            observed: answer.profile.decidedAt.slice(0, 10),
+            checked: today,
+          };
+          const result = checkedResult(
+            {
+              version: 1,
+              owner: 'Turi',
+              outcome: 'complete',
+              evidence: [source],
+              coverage: 'full',
+              uncertainty: 'none',
+              gaps: [],
+              actions: [],
+              receipts: [],
+              reasons: [],
+            },
+            { today, sources: [source], receipts: [], required: [selection] },
+            current,
+          );
+          if (result?.outcome !== 'complete') return;
+        }
+        release(answer);
       });
     } finally {
       if (!finished) await settle('fail');
     }
-  };
+  }
+  return Object.assign(start, {
+    inspect: (input: RunMessage) => connect((client) => inspectOrder(client, token, input)),
+  });
 }

@@ -10,6 +10,7 @@ import { projectProfile } from '../../src/server/view-profile.ts';
 import { scriptedTurns } from '../../src/server/view-turn.ts';
 import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
 import type { sessionFor } from './run-postgres.ts';
+import { delayed, type RunReader } from './run-progress.ts';
 
 export const period = { from: '2026-01-01T00:00:00Z', to: '2026-04-01T00:00:00Z' } as const;
 type Release = (result: ViewResult) => void;
@@ -32,7 +33,7 @@ export function viewStore(
     const candidates = list.page(access)?.items.filter((item) => item.label === label);
     return candidates?.length === 1 ? candidates[0].selection : undefined;
   });
-  return async (
+  const read = async (
     request: ViewRequest | Extract<RunMessage, { action: 'start' }>,
     send: Release,
     signal: AbortSignal,
@@ -85,4 +86,14 @@ export function viewStore(
     if (request.action === 'turn') await dispatch(request, posture, release, signal);
     if (!sent) release({ status: 'unavailable' });
   };
+  const run: RunReader = async (input, release, signal) => {
+    if (input.action === 'start' && !delayed(input)) return read(input, release, signal);
+    if (signal.aborted) return;
+    const reader = bind?.(access, list, async () => {
+      throw Error('no posture in progress');
+    });
+    const answer = await reader?.inspect(input);
+    if (!signal.aborted) release(answer ?? { status: 'unavailable' });
+  };
+  return Object.assign(read, { run });
 }

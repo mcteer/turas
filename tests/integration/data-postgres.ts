@@ -29,6 +29,7 @@ import {
   readAssessment,
   readPosture,
   readReviewBasis,
+  reviewIntent,
   reviewRequirement,
   submitProposal,
   validateCustomerRequest,
@@ -57,6 +58,7 @@ import {
   ruleDigest,
   type Track,
 } from '../../src/server/data-rubric.ts';
+import { commitReview } from '../../src/server/run-review.ts';
 import { turnStore } from '../../src/server/run-store.ts';
 import type { Access } from '../../src/server/view-directory.ts';
 import { projectProfile } from '../../src/server/view-profile.ts';
@@ -100,7 +102,17 @@ import { type CrashJob, interrupt } from './data-worker.ts';
 import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
-import { exerciseTurns, issueBindings, recordStorage, sessionFor } from './run-postgres.ts';
+import { inspectChildren, inspectRestart } from './run-children.ts';
+import { inspectFaults, inspectGateway } from './run-faults.ts';
+import {
+  exerciseTurns,
+  issueBindings,
+  recordStorage,
+  reviewerCapability,
+  sessionFor,
+} from './run-postgres.ts';
+import { inspectRetrieval } from './run-retrieval.ts';
+import { inspectRecovery, inspectReview } from './run-review.ts';
 import { verifyMaturity } from './run-turn.ts';
 import { joinBrowser } from './view-join.ts';
 import { inspectDenied, inspectViews, matchingEvidence, partnerReplay } from './view-scope.ts';
@@ -863,6 +875,12 @@ async function exercise(run: DataRun) {
       await seedAccounts(client);
     }),
   );
+  await inspectFaults();
+  await inspectGateway();
+  await inspectReview();
+  await inspectChildren();
+  await inspectRestart();
+  await inspectRetrieval();
   const verifyRevoked = await exerciseTurns(run, connect);
   const access = await exerciseAccounts(run);
   await verifyRevoked();
@@ -1153,7 +1171,7 @@ export async function executeCrash(
           tenants[0].user,
         ),
       );
-      ensure((await reviewRequirement(writer, actor, q)).status === 'accepted');
+      ensure((await commitReview(writer, job.ref, actor, q)).status === 'accepted');
     } else {
       if (job.kind === 'consumer')
         ensure(job.lease.recipient === 'posture-refresh' && job.lease.event.position === 1);
@@ -3712,7 +3730,32 @@ async function primaryReview(run: DataRun, fx: ReviewFixture, d: Started) {
       (await requirePosture(run, 1)).approvedRevision === command.expectedHead,
   );
   const barrier = async (pid: number) => ensure(pid > 0);
-  const killed = await stage(125, () => interrupt(run, { kind: 'review', command }, barrier));
+  const ref = {
+    chat: randomUUID(),
+    turn: randomUUID(),
+    capability: reviewerCapability(run),
+    target: assessmentId(1),
+  };
+  const canonicalRequest = reviewIntent(actor, command, ref.target);
+  ensure(canonicalRequest);
+  const started = await serviceCall(run, (w) =>
+    w((client) =>
+      turnStore(client, ref.capability)(ref.chat, ref.turn, { action: 'start', canonicalRequest }),
+    ),
+  );
+  ensure(started.outcome === 'started');
+  const killed = await stage(125, () => interrupt(run, { kind: 'review', command, ref }, barrier));
+  const recovered = await serviceCall(run, (w) =>
+    inspectRecovery(w, ref, canonicalRequest, () =>
+      customerCallers(run, actor).profile('readReceipt', {
+        key: command.key,
+        customerId: actor.customerId,
+        targetId: ref.target,
+        operation: 'reviewRequirement',
+      }),
+    ),
+  );
+
   const lost = { payloads: 0, loseAck: true };
   ensure(
     (await customerCallers(run, actor, lost).profile('reviewRequirement', command)).status ===
@@ -3732,7 +3775,12 @@ async function primaryReview(run: DataRun, fx: ReviewFixture, d: Started) {
       command,
     ),
   );
-  ensure(accepted.status === 'accepted' && accepted.decisionId && accepted.receipt);
+  ensure(
+    accepted.status === 'accepted' &&
+      accepted.decisionId &&
+      accepted.receipt &&
+      isDeepStrictEqual(accepted.receipt, recovered),
+  );
   const replay = await conversation({
     intent: 'reviewRequirement',
     slots: Object.entries({ ...command, supports: command.supports.toReversed() }),
