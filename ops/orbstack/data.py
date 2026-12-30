@@ -213,6 +213,7 @@ def preflight(package, tools, registry, journal=None):
                  fixtures=sha((integration / 'data-fixtures.ts').read_bytes()),
                  sql=sha((integration / 'migrations/002-customer.sql').read_bytes()),
                  runtime_sql=sha((integration / 'migrations/003-runtime.sql').read_bytes()),
+                 knowledge_sql=sha((integration / 'migrations/004-knowledge.sql').read_bytes()),
                  fixture='customer-v1', cases=['foundation', 'DATA01', 'DATA02', 'DATA03', 'DATA04', 'DATA05'],
                  operations=ROLES)
     return proof, blob, bootstrap
@@ -546,6 +547,10 @@ class Instance:
                     record(self.out / (self.alias + '.empty.json'), initial)
             self.quiet = True
         self.live()
+        if operation in ('fresh', 'rollback'):
+            companion = docker('exec', '-u', '1001:1001', self.cid, 'sh', '-c', PLANS,
+                               'knowledge-v1', nonce + '-knowledge')
+            record(self.out / (name + '.knowledge.json'), knowledge_report(companion, grant, self.proof))
         if operation in ('exercise', 'rollback'):
             companion = docker('exec', '-u', '1001:1001', self.cid, 'sh', '-c', PLANS,
                                'run-v1', nonce + '-runtime')

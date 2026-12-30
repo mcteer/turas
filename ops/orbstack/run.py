@@ -72,7 +72,8 @@ def application_files(package):
     outputs = {'node_modules', '.next', '.turbo', 'next-env.d.ts'}
     migrations = {'tests/integration/migrations/001-baseline.sql',
                   'tests/integration/migrations/002-customer.sql',
-                  'tests/integration/migrations/003-runtime.sql'}
+                  'tests/integration/migrations/003-runtime.sql',
+                  'tests/integration/migrations/004-knowledge.sql'}
     styles = {'src/app/shell.css', 'src/app/profile.css'}
     ci_inputs = {'scripts/baseline/ci-bootstrap.sh',
                  'scripts/baseline/ci-dependencies.sh',
