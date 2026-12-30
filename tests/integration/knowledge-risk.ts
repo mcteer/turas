@@ -31,7 +31,12 @@ export async function inspectRisk(
     ensure(first?.coverage === 'complete');
     const repeat = await recordDiscovery(client, capability, input);
     ensure(repeat?.observation === first.observation);
-    const next = await recordDiscovery(client, capability, { ...input, turn: randomUUID() });
+    const next = await recordDiscovery(client, capability, {
+      ...input,
+      turn: randomUUID(),
+      version: '1.2.1',
+      mitigation: 'Use the revised restore sequence for 1.2.1',
+    });
     ensure(next?.issue === first.issue && next?.observation !== first.observation);
     const gap = await recordDiscovery(client, capability, {
       ...input,
@@ -40,8 +45,20 @@ export async function inspectRisk(
     });
     ensure(gap?.coverage === 'gap' && !gap.observation);
     const rows = await readIssues(client, capability, subject, input.key, input.version);
-    ensure(rows.length === 1 && rows[0].observations === 2 && rows[0].receipts === 2);
-    ensure((await readIssues(client, capability, subject, input.key, '1.2.1')).length === 0);
+    ensure(
+      rows.length === 1 &&
+        rows[0].observations === 1 &&
+        rows[0].receipts === 1 &&
+        rows[0].status === 'lead',
+    );
+    const revised = await readIssues(client, capability, subject, input.key, '1.2.1');
+    ensure(
+      revised.length === 1 &&
+        revised[0].issue === rows[0].issue &&
+        revised[0].observations === 1 &&
+        revised[0].receipts === 1,
+    );
+    ensure((await readIssues(client, capability, subject, input.key, '1.2.2')).length === 0);
     ensure((await readIssues(client, capability, subject, 'Rollback', input.version)).length === 1);
     const active = await client.query('SELECT * FROM knowledge.current_generation($1,$2)', [
       capability,

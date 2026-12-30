@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { existsSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Page } from 'playwright-core';
+import { contextReview } from './context.spec.ts';
 
+let management: Promise<void> | undefined;
 type Suite = { id: string; run(page: Page): Promise<void> };
 
 /** Each approved scenario runs in a fresh browser context with service workers blocked. */
@@ -45,7 +47,11 @@ export async function exercise(suites: readonly Suite[], required: readonly stri
         });
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
-        await suite.run(page);
+        if (suite.id === 'review') {
+          const completion = contextReview(browser);
+          management = completion;
+          await Promise.all([completion, suite.run(page)]);
+        } else await suite.run(page);
         assert.equal(blocked, false);
       } finally {
         await context.close();
@@ -66,6 +72,8 @@ if (import.meta.main) {
       writeFileSync('/tmp/view-step', id);
     }
     async function review() {
+      assert.ok(management);
+      await management;
       step('review');
       writeFileSync('/tmp/view-ready', 'before', { flag: 'wx' });
       const deadline = Date.now() + 30000;

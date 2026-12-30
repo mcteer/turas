@@ -3,9 +3,11 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Shell as SharedShell } from '../../src/view/shell';
 import type { Navigation } from '../../src/view/sidebar';
+import { ContextManagement, useManager } from './context-management';
 import { useProgress } from './run-client';
 
 export function Shell() {
+  const { manager, set } = useManager();
   const { read, controls } = useProgress();
   const [ready, markReady] = useState(false);
   useEffect(() => markReady(true), []);
@@ -21,13 +23,16 @@ export function Shell() {
       <SharedShell
         adapter={read}
         navigation={{
-          items: ['Customer Profiles', 'Staffing'],
+          items: manager ? ['Context Management', 'Staffing'] : ['Customer Profiles', 'Staffing'],
+          pendingContext: manager?.pending,
           active: path.startsWith('/customer-profile') ? 'Customer Profiles' : active,
           select: (item) => {
             if (item === 'Customer Profiles') location.assign('/customer-profiles');
             else setActive(item);
           },
-          account: { name: 'Synthetic user', initials: 'SU', role: 'User' },
+          account: manager
+            ? { name: 'Synthetic reviewer', initials: 'SR', role: 'Admin' }
+            : { name: 'Synthetic user', initials: 'SU', role: 'User' },
           threads,
           open,
           current,
@@ -36,6 +41,12 @@ export function Shell() {
           settings: () => settings.current?.showModal(),
         }}
       />
+      {manager && active === 'Context Management' && (
+        <>
+          <link rel="stylesheet" href="/context-management.css" />
+          <ContextManagement session={manager} update={set} />
+        </>
+      )}
       {controls}
       <dialog
         data-ready={ready}

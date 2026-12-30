@@ -5,20 +5,47 @@ import {
   type ReceiptReply,
   validKnowledgeReply,
 } from '../../src/server/knowledge-contract.ts';
+import type { reviewKnowledge } from '../../src/server/knowledge-review.ts';
 
 export type KnowledgeTurn = (
   raw: unknown,
   signal: AbortSignal,
-) => Promise<ReceiptReply | { key: string } | null>;
+) => Promise<
+  | { status: 'complete'; general: string }
+  | ReceiptReply
+  | { key: string }
+  | { subject: string; pending: number }
+  | Awaited<ReturnType<ReturnType<typeof reviewKnowledge>>>
+  | null
+>;
 /** Construct once per controlled session. Both Turi and form requests enter
  * this service with the same authority and server-issued operation keys. */
 export function knowledgeTurn(
   submit: (raw: unknown, signal: AbortSignal) => Promise<ReceiptReply>,
+  manager?: { subject: string; read: ReturnType<typeof reviewKnowledge> },
 ): KnowledgeTurn {
   const intents = new Map<string, string>();
   const blocked = { status: 'blocked' } as const;
   return async (raw, signal) => {
     if (signal.aborted || !validateEnvelope(raw)) return null;
+    if (
+      manager &&
+      shape(raw, ['version', 'action']) &&
+      raw.version === 3 &&
+      raw.action === 'context'
+    ) {
+      const result = await manager.read({
+        version: 1,
+        subject: manager.subject,
+        action: 'list',
+        tab: 'pending',
+        page: 0,
+        filters: {},
+      });
+      return !signal.aborted && result && 'pending' in result
+        ? { subject: manager.subject, pending: result.pending }
+        : blocked;
+    }
     if (
       shape(raw, ['version', 'action', 'subject']) &&
       raw.version === 3 &&
@@ -37,7 +64,22 @@ export function knowledgeTurn(
     )
       return null;
     const request = parseKnowledge(raw.request);
-    if (!request || (request.action !== 'contribute' && request.action !== 'receipt')) return null;
+    if (!request) return null;
+    if (
+      manager &&
+      (request.action === 'list' || request.action === 'inspect' || request.action === 'decide')
+    ) {
+      if (
+        request.subject !== manager.subject ||
+        (request.action === 'decide' && intents.get(request.key) !== request.subject)
+      )
+        return blocked;
+      const result = await manager.read(request);
+      return !signal.aborted && result && Buffer.byteLength(JSON.stringify(result)) <= 65536
+        ? result
+        : blocked;
+    }
+    if (request.action !== 'contribute' && request.action !== 'receipt') return null;
     if (intents.get(request.key) !== request.subject) return blocked;
     const reply = await submit(request, signal);
     return !signal.aborted && validKnowledgeReply(reply) ? reply : blocked;

@@ -63,11 +63,12 @@ export function intake(saved: KnowledgeGrant, clock: () => number, store: Intake
                 category,
                 observed,
                 expected ?? null,
+                request.support ?? null,
               ]),
             )
             .digest('hex');
           const state =
-            eligibleOrigin(current.role, 'original', false, audience) === 'exempt'
+            eligibleOrigin(current.role, 'relayed', false, audience) === 'exempt'
               ? 'preparing'
               : 'pending';
           row = await tx.apply({ ...request, digest, state });
@@ -123,7 +124,7 @@ export function postgresIntake(
       };
       const submit = async (key: string, command?: Contribution): Promise<Entry | null> => {
         const result = await client.query<Entry>(
-          'SELECT * FROM knowledge.submit($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+          'SELECT * FROM knowledge.submit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
           [
             capability,
             saved.subject,
@@ -134,6 +135,7 @@ export function postgresIntake(
             command?.observed ?? null,
             command?.expected ?? null,
             !command,
+            command?.support ?? null,
           ],
         );
         return result.rows[0] ?? null;

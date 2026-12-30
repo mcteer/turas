@@ -30,7 +30,7 @@ ACCESS = {
                     'receipt': 1, 'replay': 1, 'nextPage': 1, 'releases': 0, 'effects': 0},
         'regranted': dict(sessions=2, beforeQueries=1, afterQueries=0, delivery=1, releases=0, effects=0),
     },
-    'verify': dict(workspaces=2, customers=4, memberships=12, assignments=6, revisions=8,
+    'verify': dict(workspaces=2, customers=4, memberships=14, reviewerPairs=2, assignments=6, revisions=8,
                    overlaps=0, foreignKeysRejected=2),
 }
 # DATA02 verifies durable deltas for the new assignment, not the DATA01 totals.

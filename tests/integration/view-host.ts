@@ -18,7 +18,7 @@ export async function withViewHost<T>(
   read: Read,
   exercise: (origin: string) => Promise<T>,
   page?: RequestListener,
-  port: 0 | 3000 = 0,
+  port: 0 | 3000 | { ticket: string; ephemeral?: boolean } = 0,
   start?: RunReader,
   knowledge?: KnowledgeTurn,
 ) {
@@ -29,6 +29,8 @@ export async function withViewHost<T>(
     const deny = (status: number) => {
       if (!res.writableEnded) res.writeHead(status).end();
     };
+    if (typeof port === 'object' && (!port.ticket || req.headers['x-view-ticket'] !== port.ticket))
+      return deny(403);
     if (req.headers.host !== authority) return deny(403);
     if (req.url !== '/view') {
       if (page && req.method === 'GET') return page(req, res);
@@ -71,8 +73,12 @@ export async function withViewHost<T>(
           .end(body);
       };
       if (request) await read(request, send, cancel.signal);
-      else if (start && run) await start(run, send, cancel.signal);
-      else if (knowledge) {
+      else if (start && run) {
+        const result =
+          knowledge && run.action === 'start' ? await knowledge(run, cancel.signal) : null;
+        if (result) send(result);
+        else await start(run, send, cancel.signal);
+      } else if (knowledge) {
         const result = await knowledge(raw, cancel.signal);
         if (!result) return deny(400);
         send(result);
@@ -84,7 +90,7 @@ export async function withViewHost<T>(
       clearTimeout(timeout);
     }
   });
-  server.listen(port, host);
+  server.listen(typeof port === 'object' ? (port.ephemeral ? 0 : 3003) : port, host);
   await once(server, 'listening');
   authority = `${host}:${(server.address() as AddressInfo).port}`;
   try {

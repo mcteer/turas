@@ -6,8 +6,11 @@ import {
   project,
   type Source,
 } from '../../src/server/knowledge-passages.ts';
+import { purgeRetired } from '../../src/server/knowledge-withdraw.ts';
 import { countTokens } from '../../src/worker/knowledge-tokenizer.ts';
+import { inspectGeneration } from './knowledge-generation.ts';
 import { inspectRestart } from './knowledge-restart.ts';
+import { inspectConsumers } from './knowledge-withdraw.ts';
 import { requireCondition as ensure } from './run.ts';
 
 /** Migrator-only savepoint, before any real service or user role has access. */
@@ -58,7 +61,17 @@ export async function inspectPassages(
   ensure(!hydrate(loaded, { ...source, supported: false }, Date.now()));
   ensure(!hydrate(loaded, { ...source, permitted: [] }, Date.now()));
   const ranking = await inspectRestart(client, workspace);
-  await client.query('UPDATE knowledge.source SET active=false,epoch=epoch+1 WHERE id=$1', [id]);
+  await inspectGeneration(client, workspace, generation, id);
+  await inspectConsumers(client, workspace, id);
+  await client.query('SELECT knowledge.retire($1,$2)', [workspace, id]);
+  ensure(
+    (await client.query('SELECT FROM knowledge.passage WHERE source=$1', [id])).rowCount === 1,
+  );
+  ensure((await purgeRetired((work) => work(client), workspace)) === 1);
+  ensure((await purgeRetired((work) => work(client), workspace)) === 0);
+  ensure(
+    (await client.query('SELECT FROM knowledge.passage WHERE source=$1', [id])).rowCount === 0,
+  );
   let denied = false;
   try {
     await persistProjection(client, source, passages, Date.now());

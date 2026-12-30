@@ -7,7 +7,9 @@ import { directory } from '../../src/server/view-directory.ts';
 import { tenants } from './data-fixtures.ts';
 import type { DataRun } from './data-run.ts';
 import { interrupt } from './data-worker.ts';
+import { managementSession } from './knowledge-session.ts';
 import { inspectIntake } from './knowledge-turn.ts';
+import { inspectWithdrawal } from './knowledge-withdraw.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 import { inspectOrder } from './run-progress.ts';
 import { verifyRuntimeStorage } from './run-storage.ts';
@@ -26,6 +28,14 @@ const readers = new WeakMap<
 >();
 export function sessionFor(run: DataRun) {
   return readers.get(run);
+}
+
+const sessionsByRun = new WeakMap<
+  DataRun,
+  (work: Parameters<typeof managementSession>[4]) => Promise<void>
+>();
+export function managementFor(run: DataRun) {
+  return sessionsByRun.get(run);
 }
 
 const ticket = '/private/journal/runtime-bindings';
@@ -49,6 +59,7 @@ const actors = [
   tenants[0].assigned,
   tenants[0].assigned,
   tenants[0].admin,
+  tenants[0].secondAdmin,
 ];
 
 /** Only the separate migration process may preauthorize these synthetic actors. */
@@ -122,6 +133,11 @@ export async function exerciseTurns(
   assignedReaders.set(run, tokens[5]);
   discoveryReaders.set(run, tokens[6]);
   reviewers.set(run, user);
+  sessionsByRun.set(run, (work) =>
+    connect(run, 'service', (client) =>
+      managementSession(client, tokens[7], user, run.expires, work),
+    ),
+  );
   readers.set(run, (access, list, read) => {
     const identity = actors[1];
     if (
@@ -161,6 +177,7 @@ export async function exerciseTurns(
             rows[0].actor === member.actor,
         );
       }
+      await inspectWithdrawal(a, b, owner, user, tokens[7]);
       await inspectIntake(a, owner, 'Admin', run.expires);
       await inspectIntake(a, user, 'User', run.expires);
       const directTableWrite = await denied(a);
