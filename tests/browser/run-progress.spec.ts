@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import type { Page } from 'playwright-core';
+
+/** Run on a dedicated isolated page with the delayed controlled child.
+ * Reattachment must recover the same ask, even after losing its first reply. */
+export async function inspectProgress(page: Page) {
+  const requests: { action: string; turn?: string }[] = [];
+  page.context().on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/view') {
+      const { action, turn } = request.postDataJSON();
+      requests.push({ action, turn });
+    }
+  });
+  await page.goto('http://127.0.0.1:3000/');
+  const editor = page.getByRole('textbox', { name: 'Message Turi' });
+  await page.route(
+    '**/view',
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await editor.fill('Check the controlled work order.');
+  await editor.press('Enter');
+  const cancel = page.getByRole('button', { name: 'Cancel turn', exact: true });
+  await cancel.waitFor();
+  const started = Date.now();
+  await page.reload();
+  await cancel.waitFor();
+  const second = await page.context().newPage();
+  try {
+    await second.goto(page.url());
+    const peer = second.getByRole('button', { name: 'Cancel turn', exact: true });
+    await peer.waitFor();
+    await page.waitForFunction(
+      () => document.querySelector('[role="status"]')?.textContent?.includes('Still working'),
+      undefined,
+      { timeout: 15000 },
+    );
+    assert.ok(Date.now() - started >= 10000);
+    await peer.press('Enter');
+    await cancel.waitFor({ state: 'hidden' });
+    await peer.waitFor({ state: 'hidden' });
+    assert.equal(requests.filter((r) => r.action === 'start').length, 1);
+    const statuses = requests.filter((r) => r.action === 'status');
+    assert.ok(
+      statuses.length >= 2 &&
+        statuses.every((r) => r.turn === requests.find((x) => x.action === 'start')?.turn),
+    );
+    await page.getByRole('button', { name: 'New Chat', exact: true }).press('Enter');
+    assert.equal(new URL(page.url()).hash, '');
+    assert.equal(await page.getByRole('log').innerText(), '');
+  } finally {
+    await second.close();
+  }
+}
