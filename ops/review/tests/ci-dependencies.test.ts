@@ -86,7 +86,15 @@ timeout(){
 
 test('bootstrap fixes tool lookup and rejects inherited overrides before preparation', (t) => {
   const f = bootstrap(t);
-  for (const key of ['BASH_ENV', 'ENV', 'NODE_OPTIONS', 'NODE_PATH', 'LD_PRELOAD']) {
+  for (const key of [
+    'BASH_ENV',
+    'ENV',
+    'NODE_OPTIONS',
+    'NODE_PATH',
+    'LD_PRELOAD',
+    'LD_LIBRARY_PATH',
+    'LD_AUDIT',
+  ]) {
     assert.equal(f.run({ [key]: '' }), 2, key);
     assert.equal(f.calls(), '');
   }
@@ -197,7 +205,8 @@ test('the separate WebKit installer uses the reviewed CLI without forwarding cre
 test('WebKit rejects tool substitution and unexpected invocation before installation', (t) => {
   const f = installer(t);
   assert.notEqual(f.run(['--prepare']), 0);
-  assert.notEqual(f.run([], { NODE_OPTIONS: 'private-marker' }), 0);
+  for (const key of ['NODE_OPTIONS', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT'])
+    assert.notEqual(f.run([], { [key]: 'private-marker' }), 0);
   assert.notEqual(f.run([], { PLAYWRIGHT_BROWSERS_PATH: 'override' }), 0);
   for (const name of ['bad-lock', 'bad-tool']) {
     writeFileSync(f.file(name), '');

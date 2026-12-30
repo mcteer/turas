@@ -5,7 +5,7 @@ exec </dev/null >/dev/null 2>&1
 umask 077
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 [[ $# == 0 ]] || exit 2
-for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD; do
+for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT; do
   [[ -z ${!key+x} ]] || exit 2
 done
 echo 'dea8dbcee2078d947bbf1d832ce98d20002a0ace6ee571519021a1b3b540a245  package-lock.json' | sha256sum -c -

@@ -6,7 +6,7 @@ umask 077
 exec </dev/null >/dev/null 2>&1
 # The provider invokes Bash with -p so startup hooks cannot run before this check.
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD; do
+for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT; do
   [[ -z ${!key+x} ]] || exit 2
 done
 [[ $# == 0 && $(uname -m) == x86_64 ]] || exit 2
