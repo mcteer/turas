@@ -93,6 +93,9 @@ timeout(){
 test('bootstrap fixes tool lookup and rejects inherited overrides before preparation', (t) => {
   const f = bootstrap(t);
   const setup = readFileSync(f.file('setup'), 'utf8');
+  writeFileSync(f.file('setup'), setup.replace(lock, '*'));
+  assert.equal(f.run(), 2);
+  assert.equal(f.calls(), '');
   writeFileSync(f.file('setup'), setup.replace(lock, lock.slice(1)));
   assert.equal(f.run(), 2);
   assert.equal(f.calls(), '');
@@ -218,6 +221,9 @@ test('the separate WebKit installer uses the reviewed CLI without forwarding cre
 test('WebKit rejects tool substitution and unexpected invocation before installation', (t) => {
   const f = installer(t);
   const setup = readFileSync(f.file('setup'), 'utf8');
+  writeFileSync(f.file('setup'), setup.replace(lock, '*'));
+  assert.equal(f.run(), 2);
+  assert.equal(f.calls(), '');
   writeFileSync(f.file('setup'), setup.replace(lock, lock.slice(1)));
   assert.equal(f.run(), 2);
   assert.equal(f.calls(), '');
