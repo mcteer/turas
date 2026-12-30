@@ -20,6 +20,12 @@ import { type TestContext, test } from 'node:test';
 const lock = createHash('sha256')
   .update(readFileSync(new URL('../../../package-lock.json', import.meta.url)))
   .digest('hex');
+function pair(file: (name:string)=>string) {
+  for (const name of ['package.json','package-lock.json'])
+    writeFileSync(file(name), readFileSync(new URL('../../../'+name, import.meta.url)));
+}
+// Run real digest checks on both dependency files, including on macOS.
+const checksum = `if [[ -x /usr/bin/sha256sum ]]; then /usr/bin/sha256sum "$@"; else /usr/bin/shasum -a 256 "$@"; fi`;
 // Exercise the reviewed scripts in an empty disposable checkout. All Linux package,
 // download and platform operations are synthetic; no real install or network fallback.
 function bootstrap(t: TestContext) {
@@ -35,13 +41,13 @@ function bootstrap(t: TestContext) {
   const syntax = spawnSync('/bin/bash', ['-n'], { input: source, env: {} });
   assert.equal(syntax.status, 0);
   assert.ok(source.includes(lock));
-  writeFileSync(file('package-lock.json'), 'lock');
-  writeFileSync(file('package.json'), '{}');
+  pair(file);
   writeFileSync(file('os-release'), 'ID="amzn"\nVERSION_ID="2023"\n');
   mkdirSync(parent);
   const setup = String.raw`
 uname(){ echo x86_64; }
 sha256sum(){
+  if [[ $1 != -c ]]; then ${checksum}; return; fi
   echo private-marker; echo private-marker >&2
   read -r pin path
   echo "$pin $path" >>calls
@@ -130,6 +136,7 @@ test('Amazon Linux retains a frozen npm cache and checked local Turbo without in
 
 test('pin drift or substituted setup paths prevent bootstrap', (t) => {
   for (const failure of [
+    'package.json',
     'package-lock.json',
     'bad-archive',
     'bad-turbo',
@@ -157,10 +164,11 @@ function installer(t: TestContext) {
   );
   assert.equal(spawnSync('/bin/bash', ['-n'], { input: source, env: {} }).status, 0);
   assert.ok(source.includes(lock));
+  pair(file);
   writeFileSync(file('calls'), '');
   writeFileSync(
     file('setup'),
-    `sha256sum(){ [[ ! -e bad-lock ]]; }
+    `sha256sum(){ [[ ! -e bad-lock ]] || return 1; ${checksum}; }
   timeout(){
     [[ $1 == -k && $2 == 5 && $3 =~ ^[1-9][0-9]*$ && $4 == /usr/bin/env && $5 == -i ]] || return 90
     shift 5
@@ -305,4 +313,21 @@ test('native WebKit requires ordered checks and the automatic Preview', () => {
       },
     },
   });
+});
+
+test('installer refuses altered manifest bytes or a linked dependency file', (t) => {
+ for(const name of ['package.json','package-lock.json']){
+  for(const linked of [true,false]){
+   const f=installer(t);
+   const path=f.file(name);
+   const bytes=readFileSync(path);
+   if(linked){
+    writeFileSync(f.file('copy'),bytes);
+    rmSync(path);
+    symlinkSync(f.file('copy'),path);
+   }else writeFileSync(path,Buffer.concat([bytes, Buffer.from(' ')]));
+   assert.notEqual(f.run(),0);
+   assert.equal(f.calls(),'');
+  }
+ }
 });

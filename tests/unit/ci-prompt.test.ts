@@ -227,5 +227,7 @@ test('only isolated Turi candidates with behavior suites can be staged', () => {
     assert.equal(stage([path], []), 'inactive');
     assert.equal(stage([path]), 'inactive');
     assert.throws(() => stage([path, agent[1]]));
+    for (const control of ['ci-bootstrap.sh', 'ci-dependencies.sh', 'security.ts'])
+      assert.throws(() => stage([path, `scripts/baseline/${control}`]));
   }
 });
