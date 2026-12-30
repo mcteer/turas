@@ -9,6 +9,7 @@ import type { Manifest } from './proofs.ts';
 const baseline = 'tests/integration/migrations/001-baseline.sql';
 const customer = 'tests/integration/migrations/002-customer.sql';
 const runtime = 'tests/integration/migrations/003-runtime.sql';
+const codec = 'src/worker/knowledge-tokenizer.ts';
 const dispatcher = 'tests/integration/dispatch.ts';
 // Non-import edges: child process entries, policy, fixed SQL and independent oracle.
 const roots = [
@@ -61,7 +62,15 @@ function dependencies(file: string, source: string) {
     paths.add(relative);
   }
   function visit(node: ts.Node) {
-    if (ts.isImportDeclaration(node)) add(node.moduleSpecifier);
+    if (ts.isImportDeclaration(node)) {
+      if (
+        file === codec &&
+        ts.isStringLiteral(node.moduleSpecifier) &&
+        node.moduleSpecifier.text === 'gpt-tokenizer/encoding/cl100k_base'
+      )
+        return;
+      add(node.moduleSpecifier);
+    }
     if (ts.isExportDeclaration(node) && node.moduleSpecifier) add(node.moduleSpecifier);
     if (ts.isImportEqualsDeclaration(node)) unknown();
     if (ts.isCallExpression(node)) {
@@ -160,9 +169,17 @@ function snapshot(root: string, migration?: { path: string; bytes: Uint8Array })
     if (pkg.name !== name) throw Error('unexpected storage dependency');
     return pkg.version;
   }
+  if (
+    entries.has(codec) &&
+    entries.get('package-lock.json') !==
+      '731ccdd4d1b72db87889a7f0545d47f2966ae633932d40f2cc4b46cb4c24c921'
+  )
+    throw Error('unreviewed tokenizer lock');
   const pg = installed('pg');
+  const tokenizer = installed('gpt-tokenizer');
   if (
     pg !== '8.23.1' ||
+    tokenizer !== '4.1.2' ||
     ts.version !== '6.0.3' ||
     installed('typescript') !== ts.version ||
     process.version !== 'v24.24.0'
@@ -170,6 +187,7 @@ function snapshot(root: string, migration?: { path: string; bytes: Uint8Array })
     throw Error('storage runtime drift');
   const tools = [
     pg,
+    tokenizer,
     1,
     process.version,
     '11.21.3',

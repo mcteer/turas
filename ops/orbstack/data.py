@@ -343,6 +343,22 @@ def observation_json(raw, limit):
     return json.loads(raw, object_pairs_hook=unique, parse_int=integer)
 
 
+def knowledge_report(raw, grant, proof):
+    """Bind the database upgrade evidence to this exact migration grant."""
+    target = grant['target']
+    alias = target['alias']
+    require(alias in ('a', 'b', 'rollback') and grant['roles'] == ['migrator'] and
+            grant['operation'] == ('rollback' if alias == 'rollback' else 'fresh'),
+            'wrong knowledge operation')
+    expected = dict(version='knowledge-v1', alias=alias, nonce=grant['nonce'],
+                    migration=proof['knowledge_sql'], target=sha(target['container'].encode()),
+                    input=proof['input'], role='migrator', priorReader='passed',
+                    transition={'a': 'atomic', 'b': 'upgrade', 'rollback': 'reverted'}[alias],
+                    duplicate='denied', ambiguousParent='denied', mixedCustomer='denied',
+                    invalidPublication='denied', duplicateHead='denied')
+    return exact(raw, expected)
+
+
 def runtime_report(raw, grant, proof):
     """Match the companion against the supervisor's own pins and role grant."""
     target = grant['target']

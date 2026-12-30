@@ -448,6 +448,23 @@ class DataSupervisor(unittest.TestCase):
         self.assertNotIn(MARKER, str(failure.exception))
         self.assertFalse(list(self.root.glob('*/result.json')))
 
+    def test_knowledge_upgrade_receipt_cannot_move_between_targets(self):
+        import data
+        grant = dict(target=dict(alias='b', container='container'), nonce=str(uuid.uuid4()),
+                     roles=['migrator'], operation='fresh')
+        proof = dict(knowledge_sql='2' * 64, input='3' * 64)
+        row = dict(version='knowledge-v1', alias='b', nonce=grant['nonce'],
+                   migration='2' * 64, target=hashlib.sha256(b'container').hexdigest(),
+                   input='3' * 64, role='migrator', priorReader='passed', transition='upgrade',
+                   duplicate='denied', ambiguousParent='denied', mixedCustomer='denied',
+                   invalidPublication='denied', duplicateHead='denied')
+        self.assertEqual(data.knowledge_report(json.dumps(row), grant, proof), row)
+        for key in row:
+            with self.assertRaises(ValueError):
+                data.knowledge_report(json.dumps({**row, key: 'drift'}), grant, proof)
+        with self.assertRaises(ValueError):
+            data.knowledge_report(json.dumps(row), {**grant, 'roles': ['service']}, proof)
+
     def test_runtime_proof_required_and_bound(self):
         import data_review
         approval = self.approval()
