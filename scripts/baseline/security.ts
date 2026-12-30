@@ -8,7 +8,7 @@ import { verifyWeb } from './web-boundary.ts';
 
 // Update only after a reviewed dependency refresh. CI separately authenticates
 // the source inventory, including this checker and the lockfile.
-const reviewedLock = 'dea8dbcee2078d947bbf1d832ce98d20002a0ace6ee571519021a1b3b540a245';
+const reviewedLock = '3d039cf5546e9168221adc5102bcafe3d1ee69b9a3cdb7fff66bc140a466181f';
 type Pins = { dependencies: Record<string, string>; devDependencies: Record<string, string> };
 
 export function assertLock(manifest: Pins, raw: string, expected: string) {

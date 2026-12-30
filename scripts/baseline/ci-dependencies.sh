@@ -8,7 +8,7 @@ export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT; do
   [[ -z ${!key+x} ]] || exit 2
 done
-readonly lock_sha256='dea8dbcee2078d947bbf1d832ce98d20002a0ace6ee571519021a1b3b540a245'
+readonly lock_sha256='3d039cf5546e9168221adc5102bcafe3d1ee69b9a3cdb7fff66bc140a466181f'
 [[ $lock_sha256 =~ ^[0-9a-f]{64}$ ]] || exit 2
 printf '%s  package-lock.json\n' "$lock_sha256" | sha256sum -c -
 # Playwright 0 mode installs inside the freshly locked playwright-core tree.
