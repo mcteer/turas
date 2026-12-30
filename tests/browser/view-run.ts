@@ -133,5 +133,13 @@ if (import.meta.main) {
       await page.locator('header button:focus').waitFor();
     },
   };
-  console.log(JSON.stringify(await exercise([setup, shell], ['startup', 'navigation'])));
+  const { inspectProgress } = await import('./run-progress.spec.ts');
+  console.log(
+    JSON.stringify(
+      await exercise(
+        [setup, shell, { id: 'progress', run: inspectProgress }],
+        ['startup', 'navigation', 'progress'],
+      ),
+    ),
+  );
 }

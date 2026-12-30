@@ -8,6 +8,7 @@ import { admitTurn, chargeTurn, turnStore } from '../../src/server/run-store.ts'
 import type { Access, directory } from '../../src/server/view-directory.ts';
 import type { ViewResult } from '../../src/view/contracts.ts';
 import { askSkill } from './run-channel.ts';
+import { inspectOrder } from './run-progress.ts';
 
 type Release = (answer: ViewResult) => void;
 type Read = (selection: string, release: Release) => Promise<void>;
@@ -23,7 +24,7 @@ export function runtimeReader(
   list: ReturnType<typeof directory>,
   posture: Read,
 ) {
-  return async function start(input: Start, release: Release, signal: AbortSignal) {
+  async function start(input: Start, release: Release, signal: AbortSignal) {
     const intent = question(input.text);
     if (!intent || signal.aborted) return release({ status: 'unavailable' });
     const admission = await connect((client) =>
@@ -102,5 +103,8 @@ export function runtimeReader(
     } finally {
       if (!finished) await settle('fail');
     }
-  };
+  }
+  return Object.assign(start, {
+    inspect: (input: RunMessage) => connect((client) => inspectOrder(client, token, input)),
+  });
 }

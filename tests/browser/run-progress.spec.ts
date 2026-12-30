@@ -34,7 +34,10 @@ export async function inspectProgress(page: Page) {
     const peer = second.getByRole('button', { name: 'Cancel turn', exact: true });
     await peer.waitFor();
     await page.waitForFunction(
-      () => document.querySelector('[role="status"]')?.textContent?.includes('Still working'),
+      () =>
+        document
+          .querySelector('aside[aria-label="Turn progress"] output')
+          ?.textContent?.includes('Still working'),
       undefined,
       { timeout: 15000 },
     );

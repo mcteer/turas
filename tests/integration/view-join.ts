@@ -107,6 +107,6 @@ export async function joinBrowser(
       get.end();
     },
     3000,
-    read,
+    read.run,
   );
 }

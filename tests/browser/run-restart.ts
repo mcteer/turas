@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { bindWorker } from '../../src/server/run-workflow.ts';
 
 // Run only from a disposable, offline installation after the standalone build.
@@ -86,7 +86,7 @@ if (process.argv.length === 2) {
   assert(address && typeof address !== 'string');
   const origin = `http://127.0.0.1:${address.port}`;
   process.env.WORKFLOW_LOCAL_BASE_URL = origin;
-  const flow = await import(pathToFileURL(join(bundle, 'flow.mjs')).href);
+  const flow = await import('../../.well-known/workflow/v1/flow.mjs' as string);
   const { start, getRun } = await import('workflow/api');
   const manifest = JSON.parse(readFileSync(join(bundle, 'manifest.json'), 'utf8'));
   const { getWorld } = await import('workflow/runtime');

@@ -1,26 +1,12 @@
 'use client';
 import { usePathname } from 'next/navigation';
 import { useRef, useState } from 'react';
-import type { ViewAdapter } from '../../src/view/contracts';
 import { Shell as SharedShell } from '../../src/view/shell';
 import type { Navigation } from '../../src/view/sidebar';
+import { useProgress } from './run-client';
 
-const read: ViewAdapter = async (request, signal) => {
-  const response = await fetch('/view', {
-    method: 'POST',
-    credentials: 'omit',
-    cache: 'no-store',
-    redirect: 'error',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(
-      request.action === 'turn' ? { ...request, action: 'start', version: 2 } : request,
-    ),
-    signal,
-  });
-  if (!response.ok) throw Error('View unavailable');
-  return response.json();
-};
 export function Shell() {
+  const { read, controls } = useProgress();
   const path = usePathname();
   const [active, setActive] = useState<Navigation['active']>();
   const settings = useRef<HTMLDialogElement>(null);
@@ -48,6 +34,7 @@ export function Shell() {
           settings: () => settings.current?.showModal(),
         }}
       />
+      {controls}
       <dialog ref={settings} aria-label="Account">
         <h2>Account Settings</h2>
         <p>Synthetic user · User</p>
