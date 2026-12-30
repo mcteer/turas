@@ -1,5 +1,6 @@
 """Run only with an independent, one-use DATA admission and a reviewed VIEW build."""
 import argparse
+from hashlib import sha256
 from pathlib import Path
 import os
 import re
@@ -9,11 +10,12 @@ from data import supervise
 from view import fingerprint, require, check_results
 
 
-def phases(records, run, digest, owners):
+def phases(records, run, digest, owners, target):
     require(set(records) == {'intent', 'before', 'after', 'retired'})
     owner = records['intent']['owner']
     require(re.fullmatch('[a-f0-9]{32}', owner) and owner not in owners)
-    require(records['intent'] == dict(owner=owner, run=run, package=digest))
+    binding = dict(owner=owner, alias=target['alias'], target=sha256(target['container'].encode()).hexdigest())
+    require(records['intent'] == dict(**binding, run=run, package=digest))
     require(records['retired'] == dict(owner=owner, run=run, retired=True)
             and records['retired']['retired'] is True)
     seconds = []
@@ -22,7 +24,7 @@ def phases(records, run, digest, owners):
         duration = row['seconds']
         require(type(duration) in (float, int) and 0 < duration <= 30)
         require(type(row['version']) is int and row['passed'] is True and row['simulated'] is True
-                and row == dict(run=run, phase=phase, version=1, simulated=True,
+                and row == dict(**binding, run=run, phase=phase, version=1, simulated=True,
                                 seconds=duration, passed=True, suites=row.get('suites')))
         if phase == 'after':
             check_results(['knowledge', 'review'], row['suites'])
@@ -43,7 +45,9 @@ def report(out, proof, digest):
         require({p.name for p in root.iterdir()} ==
                 {'intent.json', 'before.json', 'after.json', 'retired.json'})
         records = {p.stem: private_record(p) for p in root.iterdir()}
-        times.append(phases(records, run, digest, owners))
+        target = private_record(out / (alias + '.target.json'))
+        require(target['alias'] == alias)
+        times.append(phases(records, run, digest, owners, target))
         review = private_record(out / (alias + '-verify.json'), 131072)['result']['review']
         reviews.append(review)
     require(reviews[0] == reviews[1])

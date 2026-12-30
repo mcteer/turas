@@ -258,7 +258,9 @@ def observe(instance, package, linux, approved):
     run = instance.candidate['run']
     root = instance.out / ('view-' + instance.alias)
     root.mkdir(mode=0o700)
-    save(root / 'intent.json', dict(owner=owner, run=run, package=approved))
+    from hashlib import sha256
+    binding = dict(owner=owner, alias=instance.alias, target=sha256(instance.cid.encode()).hexdigest())
+    save(root / 'intent.json', dict(**binding, run=run, package=approved))
     with participant(instance, owner, True) as browser, participant(instance, owner, False) as app:
         prepare(linux, approved, time.monotonic() + 100, app, browser)
         # The isolated agent receives no VIEW credential or database material.
@@ -315,7 +317,7 @@ def observe(instance, package, linux, approved):
                     result = docker('exec', browser, 'head', '-c', '256', '/tmp/view-result')
                     suites = json.loads(result)
                     check_results(['knowledge', 'review'], suites)
-                save(root / (phase + '.json'), dict(run=run, phase=phase, version=1, simulated=True,
+                save(root / (phase + '.json'), dict(**binding, run=run, phase=phase, version=1, simulated=True,
                      seconds=time.monotonic()-started, passed=True,
                      suites=suites if phase == 'after' else []))
                 mark(phase)
