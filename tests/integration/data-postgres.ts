@@ -100,12 +100,14 @@ import {
 import { consumeAdmission, controlledCallers, type DataRun, RehearsalFailure } from './data-run.ts';
 import { type CrashJob, interrupt } from './data-worker.ts';
 import { installKnowledge } from './knowledge-postgres.ts';
+import { inspectIntake } from './knowledge-turn.ts';
 import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 import { inspectChildren, inspectRestart } from './run-children.ts';
 import { inspectFaults, inspectGateway } from './run-faults.ts';
 import {
+  assignedCapability,
   exerciseTurns,
   issueBindings,
   recordStorage,
@@ -156,7 +158,7 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
   AND NOT EXISTS (SELECT FROM pg_namespace n WHERE n.nspname='knowledge' AND
     (n.nspowner <> 'turas_migrator'::regrole OR has_schema_privilege(n.oid,'USAGE') <> ($1 IN ('service','migrator'))))
   AND NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('knowledge')
-    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname <> 'authority'
+    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname NOT IN ('authority','submit')
       OR has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') <> ($1='migrator')
       OR has_function_privilege(f.oid,'EXECUTE') <> ($1 IN ('service','migrator'))))
   AND NOT EXISTS (SELECT FROM pg_namespace n WHERE n.nspname='turi_run' AND
@@ -630,6 +632,7 @@ async function exerciseAccounts(run: DataRun) {
           allowedAudience: 'delivery',
           destination,
         });
+      await inspectIntake(reader, assignedCapability(run), 'Partner', run.expires);
       const assigned = issue(t.assigned, 2);
       const allowed = {
         status: 'complete',

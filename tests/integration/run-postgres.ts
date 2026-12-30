@@ -7,6 +7,7 @@ import { directory } from '../../src/server/view-directory.ts';
 import { tenants } from './data-fixtures.ts';
 import type { DataRun } from './data-run.ts';
 import { interrupt } from './data-worker.ts';
+import { inspectIntake } from './knowledge-turn.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 import { inspectOrder } from './run-progress.ts';
 import { verifyRuntimeStorage } from './run-storage.ts';
@@ -28,11 +29,18 @@ export function sessionFor(run: DataRun) {
 }
 
 const ticket = '/private/journal/runtime-bindings';
+const assignedReaders = new WeakMap<DataRun, string>();
+export function assignedCapability(run: DataRun) {
+  const token = assignedReaders.get(run);
+  ensure(token);
+  return token;
+}
 const actors = [
   tenants[0].admin,
   tenants[0].user,
   tenants[1].admin,
   tenants[0].admin,
+  tenants[0].assigned,
   tenants[0].assigned,
 ];
 
@@ -42,8 +50,15 @@ export async function issueBindings(client: Client, run: DataRun) {
   for (const [index, member] of actors.entries()) {
     await client.query(
       `INSERT INTO turi_run.binding VALUES
-    (sha256(uuid_send($1::uuid)),$2,$3,$4,1,to_timestamp($5::double precision/1000))`,
-      [tokens[index], run.run, member.workspace, member.principal, index === 3 ? 0 : run.expires],
+    (sha256(uuid_send($1::uuid)),$2,$3,$4,$6,to_timestamp($5::double precision/1000))`,
+      [
+        tokens[index],
+        run.run,
+        member.workspace,
+        member.principal,
+        index === 3 ? 0 : run.expires,
+        index === 5 ? 2 : 1,
+      ],
     );
   }
   fs.writeFileSync(ticket, JSON.stringify(tokens), { flag: 'wx', mode: 0o400, flush: true });
@@ -97,6 +112,7 @@ export async function exerciseTurns(
       new Set(tokens).size === tokens.length,
   );
   const [owner, user, other, expired, partner] = tokens;
+  assignedReaders.set(run, tokens[5]);
   reviewers.set(run, user);
   readers.set(run, (access, list, read) => {
     const identity = actors[1];
@@ -137,6 +153,8 @@ export async function exerciseTurns(
             rows[0].actor === member.actor,
         );
       }
+      await inspectIntake(a, owner, 'Admin', run.expires);
+      await inspectIntake(a, user, 'User', run.expires);
       const directTableWrite = await denied(a);
       const clients = [a, b];
       const sessions = await Promise.all(

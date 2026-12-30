@@ -210,3 +210,87 @@ END $$;
 REVOKE ALL ON FUNCTION knowledge.authority(uuid,uuid) FROM PUBLIC;
 GRANT USAGE ON SCHEMA knowledge TO turas_service;
 GRANT EXECUTE ON FUNCTION knowledge.authority(uuid,uuid) TO turas_service;
+
+-- Private submission scope survives sanitization of a shared proposal.
+ALTER TABLE knowledge.operation
+ ADD COLUMN subject uuid NOT NULL,
+ ADD COLUMN policy integer NOT NULL CHECK(policy>0),
+ ADD COLUMN access_version integer NOT NULL CHECK(access_version>0),
+ ADD FOREIGN KEY(workspace,subject) REFERENCES customer_data.customer(workspace_id,id);
+ALTER TABLE knowledge.revision
+ ADD COLUMN origin text NOT NULL DEFAULT 'original' CHECK(origin IN ('original','relayed','research')),
+ ADD COLUMN number integer NOT NULL DEFAULT 1 CHECK(number>0),
+ ADD UNIQUE(workspace,series,number),
+ ADD CHECK(isfinite(observed) AND (checked IS NULL OR isfinite(checked)) AND (expires IS NULL OR isfinite(expires)));
+
+-- One transaction lock serializes a submitter's retries. A submitted key is never
+-- interpreted as authority to inspect another person's submission.
+CREATE FUNCTION knowledge.submit(capability uuid, requested uuid, intent uuid,
+    channel text, label text, content text, seen timestamptz, prior uuid, poll boolean)
+RETURNS TABLE(receipt uuid,audience text,policy integer,access integer)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+ caller record;
+ existing knowledge.operation%ROWTYPE;
+ older knowledge.revision%ROWTYPE;
+ fingerprint bytea;
+ parent uuid:=gen_random_uuid();
+ item uuid:=gen_random_uuid();
+ ack uuid:=gen_random_uuid();
+ customer_key uuid;
+ next_number integer:=1;
+ initial text;
+BEGIN
+ IF intent IS NULL OR poll IS NULL THEN RETURN; END IF;
+ SELECT * INTO caller FROM knowledge.authority(capability,requested);
+ IF NOT FOUND THEN RETURN; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(caller.actor::text,0));
+ IF NOT poll THEN
+   IF channel IS NULL OR channel NOT IN ('internal','delivery','shared')
+      OR (caller.kind='Partner' AND channel<>'delivery')
+      OR content IS NULL OR length(content)>16000 OR content !~ '[^[:space:]]'
+      OR label IS NULL OR length(label)>80 OR label !~ '[^[:space:]]'
+      OR seen IS NULL OR NOT isfinite(seen) OR seen>clock_timestamp() THEN RETURN; END IF;
+   fingerprint:=sha256(convert_to(jsonb_build_array(requested,channel,label,content,extract(epoch from seen),prior)::text,'UTF8'));
+ END IF;
+ SELECT * INTO existing FROM knowledge.operation o WHERE
+ (o.workspace,o.actor,o.key)=(caller.workspace,caller.actor,intent);
+ IF FOUND THEN
+   IF existing.action<>'contribute' OR existing.subject<>requested OR existing.policy<>caller.policy
+      OR existing.access_version<>caller.access_version OR (NOT poll AND existing.digest<>fingerprint)
+   THEN RETURN; END IF;
+   RETURN QUERY SELECT existing.receipt,r.audience,existing.policy,existing.access_version
+    FROM knowledge.revision r WHERE (r.workspace,r.id)=(existing.workspace,existing.revision)
+    AND (caller.kind<>'Partner' OR r.audience='delivery') AND caller.expires>clock_timestamp();
+   RETURN;
+ END IF;
+ IF poll THEN RETURN; END IF;
+ IF channel<>'shared' THEN customer_key:=requested; END IF;
+ IF prior IS NOT NULL THEN
+   SELECT r.* INTO older FROM knowledge.revision r JOIN knowledge.operation o
+     ON (o.workspace,o.revision)=(r.workspace,r.id)
+    WHERE (r.workspace,r.id,r.audience,o.subject,o.action)=(caller.workspace,prior,channel,requested,'contribute')
+      AND (r.state='active' OR (r.state='returned' AND r.author=caller.actor))
+    FOR UPDATE OF r;
+   IF NOT FOUND OR EXISTS(SELECT FROM knowledge.revision r WHERE
+     (r.workspace,r.series)=(caller.workspace,older.series) AND r.number>older.number)
+   THEN RETURN; END IF;
+   parent:=older.series;
+   next_number:=older.number+1;
+ ELSE
+   INSERT INTO knowledge.series(workspace,id,customer,audience)
+   VALUES(caller.workspace,parent,customer_key,channel);
+ END IF;
+ initial:=CASE WHEN caller.kind='Admin' AND channel<>'shared' THEN 'preparing' ELSE 'pending' END;
+ INSERT INTO knowledge.revision(workspace,id,series,customer,audience,author,predecessor,
+    category,body,digest,observed,state,number)
+ VALUES(caller.workspace,item,parent,customer_key,channel,caller.actor,prior,
+    label,content,sha256(convert_to(content,'UTF8')),seen,initial,next_number);
+ INSERT INTO knowledge.operation(workspace,actor,key,digest,action,revision,receipt,subject,policy,access_version)
+ VALUES(caller.workspace,caller.actor,intent,fingerprint,'contribute',item,ack,requested,caller.policy,caller.access_version);
+ INSERT INTO knowledge.outbox(receipt,effect) VALUES(ack,initial);
+ IF caller.expires<=clock_timestamp() THEN RAISE EXCEPTION 'expired capability' USING ERRCODE='42501'; END IF;
+ RETURN QUERY SELECT ack,channel,caller.policy,caller.access_version;
+END $$;
+REVOKE ALL ON FUNCTION knowledge.submit FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION knowledge.submit TO turas_service;
