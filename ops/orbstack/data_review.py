@@ -83,6 +83,10 @@ def reconcile(out, proof):
                   container=target['container'], operation=op, processes=0, active=False, grant=False))
             if op in ('exercise', 'rollback'):
                 data.runtime_report(json.dumps(read(name + '.runtime')), grant, proof)
+            if op == 'exercise':
+                jobs = ('command', 'consumer', 'review', 'review-posture', 'review-draft',
+                        'run-start', 'run-resume')
+                check(read(name + '.jobs') == dict(nonce=nonce, jobs=dict.fromkeys(jobs, sha(raw.encode()))))
             nonces.add(nonce)
             records.append(observation)
     check(len(nonces) == 14 and len(containers) == len(volumes) == 3)

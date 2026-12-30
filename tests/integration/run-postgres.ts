@@ -4,6 +4,7 @@ import type { Client } from 'pg';
 import { turnStore } from '../../src/server/run-store.ts';
 import { tenants } from './data-fixtures.ts';
 import type { DataRun } from './data-run.ts';
+import { interrupt } from './data-worker.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 import { verifyRuntimeStorage } from './run-storage.ts';
 
@@ -129,6 +130,35 @@ export async function exerciseTurns(
       ensure((await turnStore(b, partner)(chat, turn, status)).outcome === 'unavailable');
     }),
   );
+  // The replacement must recover committed state without the first worker's
+  // memory. The supervisor receives only opaque identifiers and reaps each child.
+  const recovery = { chat: randomUUID(), turn: randomUUID(), capability: owner };
+  const workers = new Set<number>();
+  for (const kind of ['run-start', 'run-resume'] as const) {
+    const killed = await interrupt(run, { ...recovery, kind }, async (pid) => {
+      ensure(!workers.has(pid));
+      workers.add(pid);
+    });
+    ensure(
+      killed.killed === 1 &&
+        killed.reaped === 1 &&
+        killed.committed === 1 &&
+        killed.acknowledged === 0,
+    );
+  }
+  await connect(run, 'service', async (client) => {
+    const ask = turnStore(client, owner);
+    const observed = await ask(recovery.chat, recovery.turn, status);
+    ensure(observed.outcome === 'active' && observed.generation === 2);
+    ensure(
+      (await ask(recovery.chat, recovery.turn, { action: 'resume', expected: 1 })).outcome ===
+        'stale',
+    );
+    ensure(
+      (await ask(recovery.chat, recovery.turn, { action: 'finish', expected: 2 })).outcome ===
+        'finished',
+    );
+  });
   const prior = randomUUID();
   await connect(run, 'service', async (c) =>
     ensure((await turnStore(c, partner)(prior, turn, start)).outcome === 'started'),

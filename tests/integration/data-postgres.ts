@@ -57,6 +57,7 @@ import {
   ruleDigest,
   type Track,
 } from '../../src/server/data-rubric.ts';
+import { turnStore } from '../../src/server/run-store.ts';
 import type { Access } from '../../src/server/view-directory.ts';
 import { projectProfile } from '../../src/server/view-profile.ts';
 import {
@@ -1083,7 +1084,12 @@ export async function executeCrash(
   consumeAdmission(run);
   ensure(process.connected && run.operation === 'exercise' && run.cases.includes('DATA02'));
   if (job.kind.startsWith('review')) ensure(run.cases.includes('DATA05'));
-  const role = job.kind === 'command' ? 'fixture' : job.kind === 'review' ? 'service' : 'consumer';
+  const role =
+    job.kind === 'command'
+      ? 'fixture'
+      : job.kind === 'review' || job.kind.startsWith('run-')
+        ? 'service'
+        : 'consumer';
   await connect(run, role, async (client) => {
     let entered = false;
     const writer: Writer = (work, guard) =>
@@ -1100,7 +1106,28 @@ export async function executeCrash(
         },
         guard,
       );
-    if (job.kind === 'command') {
+    if (job.kind === 'run-start' || job.kind === 'run-resume') {
+      await writer(async (client) => {
+        const ask = turnStore(client, job.capability);
+        if (job.kind === 'run-start') {
+          ensure(
+            (
+              await ask(job.chat, job.turn, {
+                action: 'start',
+                canonicalRequest: 'process recovery',
+              })
+            ).outcome === 'started',
+          );
+          ensure(
+            (await ask(job.chat, job.turn, { action: 'interrupt', expected: 1 })).outcome ===
+              'interrupted',
+          );
+        } else {
+          const restored = await ask(job.chat, job.turn, { action: 'resume', expected: 1 });
+          ensure(restored.outcome === 'resumed' && restored.generation === 2);
+        }
+      });
+    } else if (job.kind === 'command') {
       ensure(
         job.command.membershipId === tenants[0].assigned.actor && job.command.expectedHead === null,
       );

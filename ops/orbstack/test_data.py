@@ -727,9 +727,9 @@ class DataSupervisor(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(json.dumps(dict(good, plans=[row] * 7 + [bad])))
 
-    def test_job_journals_bind_all_five_crashes_per_exercise(self):
+    def test_job_journals_bind_all_seven_crashes_per_exercise(self):
         out = self.invoke(self.approval())
-        jobs = ['command', 'consumer', 'review', 'review-posture', 'review-draft']
+        jobs = ['command', 'consumer', 'review', 'review-posture', 'review-draft', 'run-start', 'run-resume']
         observed = []
         for alias in ('a', 'b'):
             raw = json.loads((out / (alias + '-exercise.json')).read_bytes())['descriptor']

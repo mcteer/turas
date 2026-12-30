@@ -539,7 +539,8 @@ class Instance:
             # Check only after confirmed parent admission and quiescence, so missing
             # crash evidence fails acceptance without preventing authorized cleanup.
             jobs = {}
-            for job in ('command', 'consumer', 'review', 'review-posture', 'review-draft'):
+            for job in ('command', 'consumer', 'review', 'review-posture', 'review-draft',
+                        'run-start', 'run-resume'):
                 require(now() < grant['expires'], 'stage expired')
                 jobs[job] = self.journal(nonce + '-' + job)
                 require(jobs[job] == sha(raw), 'unconfirmed crash job')
