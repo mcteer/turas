@@ -40,7 +40,7 @@ export async function inspectReview() {
     assert.equal(result, null);
     assert.equal(calls, 0);
   }
-  for (const changed of ['approval', 'generation', 'revoked', 'intact']) {
+  for (const changed of ['approval', 'generation', 'revoked', 'withdrawn', 'replaced', 'intact']) {
     let calls = 0,
       reads = 0,
       active = changed !== 'approval';
@@ -50,6 +50,9 @@ export async function inspectReview() {
       async () => {
         reads++;
         if (changed === 'revoked') active = false;
+        if (calls && changed === 'withdrawn') return { status: 'unavailable' };
+        if (calls && changed === 'replaced')
+          return { ...saved, receipt: { ...receipt, operationId: randomUUID() } };
         return saved;
       },
       async () => {
@@ -57,9 +60,10 @@ export async function inspectReview() {
         return changed !== 'generation';
       },
     );
-    assert.equal(reads, changed === 'approval' ? 0 : 1);
-    assert.equal(calls, ['approval', 'revoked'].includes(changed) ? 0 : 1);
     assert.deepEqual(recovered, changed === 'intact' ? receipt : null);
+    const claimed = ['withdrawn', 'replaced', 'intact'].includes(changed);
+    assert.equal(reads, changed === 'approval' ? 0 : claimed ? 2 : 1);
+    assert.equal(calls, ['approval', 'revoked'].includes(changed) ? 0 : 1);
   }
 }
 
