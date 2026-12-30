@@ -45,13 +45,21 @@ export function classifyPrompts(
   };
 }
 
-const stagedPaths = new Set([
+const childPaths = [
+  'agent/tools/coordinate.ts',
+  'agent/subagents/customer-recon/agent.ts',
+  'agent/subagents/customer-recon/instructions.md',
+  'agent/subagents/product-capabilities/agent.ts',
+  'agent/subagents/product-capabilities/instructions.md',
+];
+const requiredPaths = [
   'agent/agent.ts',
   'agent/instructions.md',
   'agent/skills/customer-posture/SKILL.md',
   'agent/skills/customer-maturity-journey/SKILL.md',
   'agent/tools/posture.ts',
-]);
+];
+const stagedPaths = new Set([...requiredPaths, ...childPaths]);
 
 /** This result can never authorize activation. Require the complete isolated
  * package and both test surfaces. Unknown instruction locations stay blocked. */
@@ -62,6 +70,14 @@ export function stagingDecision(files: [string, string][], changedPaths: string[
     (path) => path !== deepsecContextPath && knownPromptPath(path),
   );
   assert.ok(changed.every((path) => stagedPaths.has(path)));
+  if (
+    changed.some((path) => childPaths.includes(path)) &&
+    !childPaths.some((path) => paths.has(path))
+  ) {
+    assert.ok(
+      childPaths.every((path) => changed.includes(path)) && paths.has('tests/browser/run-roles.ts'),
+    );
+  }
   // A standalone control update is never evidence that a registered
   // runtime remains approved. Even the initial bootstrap stays inactive.
   const controls = changedPaths.some((path) =>
@@ -75,7 +91,16 @@ export function stagingDecision(files: [string, string][], changedPaths: string[
   if (!hasAgent && !changed.length) return controls || config ? 'inactive' : 'unchanged';
   for (const path of paths) if (path.startsWith('agent/')) assert.ok(stagedPaths.has(path));
   for (const path of [
-    ...stagedPaths,
+    ...requiredPaths,
+    ...(childPaths.some((path) => paths.has(path))
+      ? [
+          ...childPaths,
+          'tests/browser/run-roles.ts',
+          'tests/integration/run-children.ts',
+          'tests/unit/run-children.test.ts',
+          'src/server/run-children.ts',
+        ]
+      : []),
     'tests/contract/run-turn.test.ts',
     'tests/integration/run-turn.ts',
     'tests/browser/run-eve.ts',
