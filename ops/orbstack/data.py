@@ -212,6 +212,7 @@ def preflight(package, tools, registry, journal=None):
                  expectations=sha((integration / 'data-proof.ts').read_bytes()),
                  fixtures=sha((integration / 'data-fixtures.ts').read_bytes()),
                  sql=sha((integration / 'migrations/002-customer.sql').read_bytes()),
+                 runtime_sql=sha((integration / 'migrations/003-runtime.sql').read_bytes()),
                  fixture='customer-v1', cases=['foundation', 'DATA01', 'DATA02', 'DATA03', 'DATA04', 'DATA05'],
                  operations=ROLES)
     return proof, blob, bootstrap
@@ -340,6 +341,32 @@ def observation_json(raw, limit):
         require(token != '-0', 'invalid counter')
         return int(token)
     return json.loads(raw, object_pairs_hook=unique, parse_int=integer)
+
+
+def runtime_report(raw, grant, proof):
+    """Match the companion against the supervisor's own pins and role grant."""
+    target = grant['target']
+    expected = dict(version='run-v1', alias=target['alias'], nonce=grant['nonce'],
+                    migration=proof['runtime_sql'], target=sha(target['container'].encode()),
+                    input=proof['input'])
+    if target['alias'] == 'rollback':
+        return exact(raw, dict(expected, priorReader='passed', runtimeSchema=False, priorRevision=1))
+    seen = observation_json(raw, 1024)
+    require(type(seen) is dict, 'invalid runtime observations')
+    sessions = seen.get('sessions')
+    require(type(sessions) is list and len(sessions) == 2 and
+            all(type(pid) is int and 0 < pid < 2**31 for pid in sessions)
+            and sessions[0] != sessions[1], 'invalid session pair')
+    claims = seen.get('claims')
+    require(type(claims) is list and len(claims) == 2 and type(claims[0]) is dict,
+            'invalid continuation count')
+    winner = 0 if claims[0].get('result') == 'resumed' else 1
+    ordered = [dict(session=pid, expected=1, generation=2 if i == winner else None,
+                    result='resumed' if i == winner else 'stale') for i, pid in enumerate(sessions)]
+    return exact(raw, dict(expected, sessions=sessions, claims=ordered, active=1,
+                           conflictingIntent='conflict', duplicate='replay', otherOwner='unavailable',
+                           otherWorkspace='unavailable', expired='unavailable', fixtureWrite='denied',
+                           directTableWrite='denied'))
 
 
 def plan_report(raw, nonce, digest):
@@ -503,6 +530,10 @@ class Instance:
                     record(self.out / (self.alias + '.empty.json'), initial)
             self.quiet = True
         self.live()
+        if operation in ('exercise', 'rollback'):
+            companion = docker('exec', '-u', '1001:1001', self.cid, 'sh', '-c', PLANS,
+                               'run-v1', nonce + '-runtime')
+            record(self.out / (name + '.runtime.json'), runtime_report(companion, grant, self.proof))
         if operation == 'exercise':
             # Each killed child independently journals the inherited descriptor.
             # Check only after confirmed parent admission and quiescence, so missing

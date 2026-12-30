@@ -402,6 +402,17 @@ test('only the approved rehearsal SQL is excluded, and the verdict discloses it'
   assert.deepEqual(scan.scanned, [files[0][0]]);
   assert.deepEqual(scan.ignored, [files[1][0], rehearsalSqlException]);
   assert.match(scan.comment, /rehearsal-only SQL excluded by owner decision/);
+  const runtime = 'tests/integration/migrations/003-runtime.sql';
+  const combined = deepsecScan(
+    [...reviewed, [runtime, digest(8)]],
+    [rehearsalSqlException, runtime],
+    (paths) => {
+      assert.deepEqual(paths, [runtime]);
+      return { code: 1, comment: 'fixture finding' };
+    },
+  );
+  assert.equal(combined.code, 1);
+  assert.deepEqual(combined.scanned, [runtime]);
   const onlySql = deepsecScan(reviewed, [rehearsalSqlException], () => {
     calls++;
     throw Error('excluded SQL launched scanner');

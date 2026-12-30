@@ -24,7 +24,7 @@ export const deepsecContextPath = 'scripts/baseline/deepsec-info.md';
 // This file instructs the scanner. A PR must update the reviewed pin as a CI
 // control change before any altered context can reach the model.
 export const deepsecContextDigest =
-  'b6d208bf3a6b0840a3a18fe5e7625706306d9d5fc55f68e315be44f88ec23e34';
+  '2aff0e71fc6e3973e60509b2ff2e9ec02feaf4a6634b4715628d92d88e24c090';
 // Owner-approved build/test exception. The guarded migration cannot install on
 // Neon; remove this exception before enabling a production domain connection.
 export const rehearsalSqlException = 'tests/integration/migrations/002-customer.sql';

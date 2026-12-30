@@ -302,6 +302,7 @@ test('CI compares the full approved package in both directions, not only submitt
     ['tests/integration/data-worker.ts', hash('worker')],
     ['tests/integration/migrations/001-baseline.sql', hash('migration')],
     ['tests/integration/migrations/002-customer.sql', hash('customer migration')],
+    ['tests/integration/migrations/003-runtime.sql', hash('runtime migration')],
     ['turbo.json', hash('task')],
   ];
   const files: FileRow[] = [
@@ -330,11 +331,12 @@ test('CI compares the full approved package in both directions, not only submitt
   );
 });
 
-test('DATA clean projection admits only the two reviewed SQL paths and no private inputs', async () => {
+test('DATA clean projection admits only the three reviewed SQL paths and no private inputs', async () => {
   const { buildInput } = await import('../../scripts/baseline/prepare.ts');
   for (const path of [
     'tests/integration/migrations/001-baseline.sql',
     'tests/integration/migrations/002-customer.sql',
+    'tests/integration/migrations/003-runtime.sql',
   ])
     assert.equal(buildInput(path), true, path);
   for (const path of [
@@ -413,12 +415,13 @@ test('Dependabot control bytes never enter the clean or installed application pa
   assert.equal(inputs(root), original);
 });
 
-test('the active package includes both migrations and the DATA rehearsal boundary', async () => {
+test('the active package includes all three migrations and the DATA rehearsal boundary', async () => {
   const { sourceEntries } = await import('../../scripts/baseline/prepare.ts');
   const paths = sourceEntries(process.cwd(), true).map(([path]) => path);
   assert.deepEqual(paths.filter((path) => path.endsWith('.sql')).sort(), [
     'tests/integration/migrations/001-baseline.sql',
     'tests/integration/migrations/002-customer.sql',
+    'tests/integration/migrations/003-runtime.sql',
   ]);
   for (const name of ['data-run', 'data-postgres', 'data-proof']) {
     assert.ok(paths.includes(`tests/integration/${name}.ts`), name);
@@ -926,6 +929,7 @@ test('eve runtime files and both original migrations enter the exact reviewed pa
     'package.json',
     'tests/integration/migrations/001-baseline.sql',
     'tests/integration/migrations/002-customer.sql',
+    'tests/integration/migrations/003-runtime.sql',
     'tsconfig.json',
   ];
   for (const path of paths) {

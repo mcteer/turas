@@ -23,7 +23,8 @@ REQUIRED = {'package.json', 'package-lock.json', 'next.config.ts', 'biome.json',
             'tsconfig.json'}
 CONFIG = REQUIRED | {'turbo.json'}
 MIGRATIONS = {'tests/integration/migrations/001-baseline.sql',
-              'tests/integration/migrations/002-customer.sql'}
+              'tests/integration/migrations/002-customer.sql',
+              'tests/integration/migrations/003-runtime.sql'}
 CI_INPUTS = {'scripts/baseline/ci-bootstrap.sh',
              'scripts/baseline/ci-dependencies.sh',
              'scripts/baseline/deepsec-info.md'}

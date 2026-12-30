@@ -11,7 +11,8 @@ from run import check_context, target, envelope
 
 class Archive(unittest.TestCase):
     migrations = ('tests/integration/migrations/001-baseline.sql',
-                  'tests/integration/migrations/002-customer.sql')
+                  'tests/integration/migrations/002-customer.sql',
+                  'tests/integration/migrations/003-runtime.sql')
     ci_inputs = ('scripts/baseline/ci-bootstrap.sh',
                  'scripts/baseline/ci-dependencies.sh',
                  'scripts/baseline/deepsec-info.md')

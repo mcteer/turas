@@ -55,6 +55,7 @@ class IndependentPreflight(unittest.TestCase):
                 'tsconfig.json', 'turbo.json', 'src/main.ts', 'scripts/check.ts',
                 'tests/check.ts', 'tests/integration/migrations/001-baseline.sql',
                 'tests/integration/migrations/002-customer.sql',
+                'tests/integration/migrations/003-runtime.sql',
             ]
             for name in files:
                 source = repo / name

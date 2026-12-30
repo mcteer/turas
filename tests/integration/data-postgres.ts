@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import type { TLSSocket } from 'node:tls';
 import { isDeepStrictEqual } from 'node:util';
 import type { Client } from 'pg';
-import { assertDataMigration } from '../../scripts/baseline/storage-manifest.ts';
+import {
+  assertDataMigration,
+  assertRuntimeMigration,
+} from '../../scripts/baseline/storage-manifest.ts';
 import {
   type AssignmentCommand,
   type CommandOutcome,
@@ -96,6 +99,7 @@ import { type CrashJob, interrupt } from './data-worker.ts';
 import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
+import { exerciseTurns, issueBindings, recordStorage } from './run-postgres.ts';
 import { joinBrowser } from './view-join.ts';
 import { inspectDenied, inspectViews, matchingEvidence, partnerReplay } from './view-scope.ts';
 import { viewStore } from './view-store.ts';
@@ -129,11 +133,22 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
   AND NOT EXISTS (SELECT FROM pg_database d, LATERAL aclexplode(coalesce(d.datacl,acldefault('d', d.datdba))) a
     WHERE d.datname = current_database() AND a.grantee = 0)
   AND NOT EXISTS (SELECT FROM pg_namespace n WHERE has_schema_privilege(n.oid,'USAGE WITH GRANT OPTION')
-    AND NOT ($1 = 'migrator' AND n.nspname = 'customer_data' AND n.nspowner = r.oid))
+    AND NOT ($1 = 'migrator' AND n.nspname IN ('customer_data','turi_run') AND n.nspowner = r.oid))
   AND NOT EXISTS (SELECT FROM pg_namespace n WHERE has_schema_privilege(n.oid,'CREATE')
-    AND NOT ($1 = 'migrator' AND n.nspname = 'customer_data'))
+    AND NOT ($1 = 'migrator' AND n.nspname IN ('customer_data','turi_run')))
   AND NOT EXISTS (SELECT FROM pg_namespace n, LATERAL aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a
-    WHERE n.nspname IN ('customer_data','public') AND a.grantee = 0)
+    WHERE n.nspname IN ('customer_data','turi_run','public') AND a.grantee = 0)
+  AND NOT EXISTS (SELECT FROM pg_namespace n WHERE n.nspname='turi_run' AND
+    (n.nspowner <> 'turas_migrator'::regrole OR has_schema_privilege(n.oid,'USAGE') <> ($1 IN ('service','migrator'))))
+  AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace=to_regnamespace('turi_run')
+    AND (c.relowner <> 'turas_migrator'::regrole OR ($1 <> 'migrator' AND
+      CASE WHEN c.relkind='S' THEN has_sequence_privilege(c.oid,'SELECT,UPDATE,USAGE')
+      WHEN c.relkind='r' THEN has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+        OR has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES') ELSE false END)))
+  AND NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('turi_run')
+    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname <> 'transition'
+      OR has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') <> ($1='migrator')
+      OR has_function_privilege(f.oid,'EXECUTE') <> ($1 IN ('service','migrator'))))
   AND NOT EXISTS (SELECT FROM pg_class c, LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
     WHERE c.relnamespace = to_regnamespace('customer_data') AND c.relkind = 'r' AND a.grantee = 0)
   AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace=to_regnamespace('customer_data')
@@ -280,31 +295,74 @@ async function migrate(run: DataRun) {
   const injected = Error('rollback rehearsal');
   const initialized = Error('already initialized');
   try {
-    await connect(run, 'migrator', (client) =>
-      transaction(client, run, 'migrator', async () => {
-        if (!(await empty(client))) throw initialized;
-        ensure(run.operation !== 'reapply');
-        const bytes = fs.readFileSync(new URL('./migrations/002-customer.sql', import.meta.url));
-        assertDataMigration({ version: 1, digest: run.storage }, bytes);
-        ensure(sha(bytes) === run.sql && Buffer.from(bytes.toString()).equals(bytes));
-        fs.writeFileSync(
-          '/private/journal/empty',
-          JSON.stringify({ run: run.run, sql: run.sql, empty: true }),
-          { flag: 'wx', mode: 0o400, flush: true },
+    const initializeCustomer = async (client: Client) => {
+      if (!(await empty(client))) throw initialized;
+      ensure(run.operation !== 'reapply');
+      const bytes = fs.readFileSync(new URL('./migrations/002-customer.sql', import.meta.url));
+      assertDataMigration({ version: 1, digest: run.storage }, bytes);
+      ensure(sha(bytes) === run.sql && Buffer.from(bytes.toString()).equals(bytes));
+      fs.writeFileSync(
+        '/private/journal/empty',
+        JSON.stringify({ run: run.run, sql: run.sql, empty: true }),
+        { flag: 'wx', mode: 0o400, flush: true },
+      );
+      run.check();
+      await client.query(bytes.toString());
+      ensure(
+        (
+          await client.query('INSERT INTO customer_data.history (revision,digest) VALUES (1,$1)', [
+            run.sql,
+          ])
+        ).rowCount === 1,
+      );
+    };
+    const installRuntime = async (client: Client) => {
+      const runtime = fs.readFileSync(new URL('./migrations/003-runtime.sql', import.meta.url));
+      assertRuntimeMigration({ version: 1, digest: run.storage }, runtime);
+      ensure(Buffer.from(runtime.toString()).equals(runtime));
+      run.check();
+      await client.query('SAVEPOINT prior_reader');
+      await client.query(runtime.toString());
+      if (run.operation === 'rollback') {
+        await client.query('ROLLBACK TO SAVEPOINT prior_reader');
+        const prior = await client.query(
+          "SELECT digest FROM customer_data.history WHERE revision=1 AND to_regnamespace('turi_run') IS NULL",
         );
-        run.check();
-        await client.query(bytes.toString());
-        ensure(
-          (
-            await client.query(
-              'INSERT INTO customer_data.history (revision,digest) VALUES (1,$1)',
-              [run.sql],
-            )
-          ).rowCount === 1,
-        );
-        if (run.operation === 'rollback') throw injected;
-      }),
-    );
+        ensure(prior.rowCount === 1 && prior.rows[0].digest === run.sql);
+        recordStorage(run, {
+          priorReader: 'passed',
+          runtimeSchema: false,
+          priorRevision: prior.rowCount,
+        });
+        throw injected;
+      }
+      await client.query('SAVEPOINT duplicate_schema');
+      await client.query(runtime.toString()).then(
+        () => {
+          throw Error('duplicate runtime schema');
+        },
+        (error) => ensure(error.code === '42P06'),
+      );
+      await client.query('ROLLBACK TO SAVEPOINT duplicate_schema');
+      await issueBindings(client, run);
+    };
+    // Target B upgrades a committed 002 store through a new connection. A
+    // and the rollback target exercise a single atomic migration chain.
+    if (run.target.alias === 'b' && run.operation === 'fresh') {
+      await connect(run, 'migrator', (client) =>
+        transaction(client, run, 'migrator', () => initializeCustomer(client)),
+      );
+      await connect(run, 'migrator', (client) =>
+        transaction(client, run, 'migrator', () => installRuntime(client)),
+      );
+    } else {
+      await connect(run, 'migrator', (client) =>
+        transaction(client, run, 'migrator', async () => {
+          await initializeCustomer(client);
+          await installRuntime(client);
+        }),
+      );
+    }
     ensure(run.operation === 'fresh');
   } catch (error) {
     if (run.operation === 'rollback' && error === injected) return;
@@ -803,7 +861,9 @@ async function exercise(run: DataRun) {
       await seedAccounts(client);
     }),
   );
+  const verifyRevoked = await exerciseTurns(run, connect);
   const access = await exerciseAccounts(run);
+  await verifyRevoked();
   const delivery = await exerciseDelivery(run);
   const { records, fixture, admin } = await exerciseRecords(run);
   const assessment = await exerciseAssessments(run, fixture, admin);
