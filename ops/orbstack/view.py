@@ -327,7 +327,7 @@ def observe(instance, package, linux, approved):
                               'elif test -f /tmp/view-step; then head -c 20 /tmp/view-step; fi')
                 known = {'directory', 'tabs', 'milestone', 'second', 'review', 'reload',
                          'switch', 'chat', 'follow', 'subject', 'return', 'home',
-                         'cm-launch', 'cm-session', 'cm-navigation', 'cm-dialog', 'cm-approve',
+                         'cm-launch', 'cm-session', 'cm-navigation', 'cm-layout', 'cm-dialog', 'cm-approve',
                          'cm-no-proof','cm-unavailable','cm-blocked',
                          'cm-home','cm-profile','cm-staff','cm-home-ask','cm-profile-ask',
                          'cm-staff-ask','cm-withdrawn','cm-submit','cm-retrieval', 'cm-refresh', 'cm-return', 'cm-search', 'cm-history', 'cm-remove'}

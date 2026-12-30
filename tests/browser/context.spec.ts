@@ -44,6 +44,24 @@ export async function contextReview(browser: Browser) {
     await press('Context Management, 2 submissions pending review');
     await page.getByRole('heading', { name: 'Context Management' }).waitFor();
     assert.equal(await page.locator('#cmPendingCount').textContent(), '2');
+    stage = 'cm-layout';
+    await page.locator('.cmDetail').waitFor();
+    for (const [width, height] of [
+      [390, 844],
+      [1440, 900],
+    ]) {
+      await page.setViewportSize({ width, height });
+      const boxes = await page
+        .locator('#contextAdmin, .cmWrap, .cmList, .cmDetail')
+        .evaluateAll((elements) =>
+          elements.map((el) => ({
+            width: el.clientWidth,
+            overflow: el.scrollWidth - el.clientWidth,
+          })),
+        );
+      assert.equal(boxes.length, 4);
+      assert.ok(boxes.every((box) => box.width >= 320 && box.overflow === 0));
+    }
     await press('Filters');
     await page.getByRole('combobox', { name: 'Scope', exact: true }).selectOption('shared');
     await page.getByText('No Results', { exact: true }).waitFor();
