@@ -15,8 +15,18 @@ type Ports = {
   apiKey: string;
   fetch: typeof fetch;
   approved: readonly Approved[];
+  stage?: (record: Pending) => Promise<void>;
   reserve: (item: Approved) => Promise<boolean>;
   received: (item: Approved, generation: string) => Promise<void>;
+};
+export type Pending = {
+  item: Approved;
+  generation: string;
+  vector: number[];
+  tokens: number;
+  date: string;
+  model: string;
+  provider: string;
 };
 function check(ok: unknown): asserts ok {
   if (!ok) throw Error('Embedding unavailable');
@@ -133,6 +143,25 @@ export function embeddingRoute(ports: Ports) {
           norm > 0 &&
           Number.isFinite(norm),
       );
+      check(Number.isSafeInteger(tokens) && tokens > 0);
+      if (ports.stage) {
+        // Offline evaluation quarantines results until the operator independently
+        // reconciles usage. Never expose a staged vector to a caller.
+        await Promise.race([
+          ports.stage({
+            item,
+            generation,
+            vector,
+            tokens,
+            date: new Date().toISOString(),
+            model,
+            provider: 'azure',
+          }),
+          promise,
+        ]);
+        check(!signal.aborted);
+        throw new ReceiptPending();
+      }
       // The generation ledger can lag a successful embedding. Only poll the
       // identical read endpoint on 404 within the original request deadline.
       const usage = await gateway({
@@ -159,10 +188,42 @@ export function embeddingRoute(ports: Ports) {
       });
       check(!signal.aborted && usage.tokens === tokens);
       return { vector, usage };
-    } catch {
+    } catch (error) {
+      if (error instanceof ReceiptPending) throw error;
       throw Error('Embedding unavailable');
     } finally {
       signal.removeEventListener('abort', stop);
     }
   };
+}
+
+export class ReceiptPending extends Error {}
+
+/** A separate protected read. Never repeats a model request. */
+export async function reconcileEmbedding(
+  ports: Pick<Ports, 'apiKey' | 'fetch'>,
+  pending: Pending,
+  approved: Approved,
+  signal: AbortSignal,
+) {
+  check(
+    !signal.aborted &&
+      pending.item.kind === approved.kind &&
+      pending.item.digest === approved.digest &&
+      pending.model === model &&
+      pending.provider === 'azure' &&
+      pending.vector.length === 1536 &&
+      pending.vector.every((n) => Number.isFinite(Math.fround(n))) &&
+      Number.isFinite(Date.parse(pending.date)),
+  );
+  const norm = Math.fround(pending.vector.reduce((sum, n) => sum + Math.fround(n) ** 2, 0));
+  check(norm > 0 && Number.isFinite(norm));
+  const usage = await gateway(ports).usage({
+    model,
+    provider: 'azure',
+    generation: pending.generation,
+    signal,
+  });
+  check(!signal.aborted && usage.tokens === pending.tokens);
+  return usage;
 }

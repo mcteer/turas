@@ -121,3 +121,46 @@ for (const kind of ['query', 'passage'] as const)
       }
     },
   );
+
+test('offline scoring requires an independent exact generation read after staged inference', async () => {
+  const { ReceiptPending, reconcileEmbedding } = await import('../knowledge-embedding.ts');
+  const text = 'Synthetic result';
+  const item = { kind: 'query' as const, digest: createHash('sha256').update(text).digest('hex') };
+  const signal = new AbortController().signal;
+  const records: import('../knowledge-embedding.ts').Pending[] = [];
+  const methods: string[] = [];
+  const ports = {
+    apiKey: 'only-a-synthetic-fixture',
+    fetch: async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      methods.push(init?.method ?? 'GET');
+      if (init?.method === 'POST')
+        return Response.json({
+          embeddings: [Array(1536).fill(0.5)],
+          usage: { tokens: 14 },
+          providerMetadata: { gateway: metadata(model) },
+          warnings: [],
+        });
+      assert.ok(String(url).endsWith('/v1/generation?id=' + generation));
+      return meter();
+    },
+  };
+  const route = embeddingRoute({
+    ...ports,
+    approved: [item],
+    reserve: async () => true,
+    received: async () => {},
+    stage: async (record) => {
+      records.push(record);
+    },
+  });
+  await assert.rejects(route('query', text, signal), ReceiptPending);
+  assert.equal(records.length, 1);
+  await assert.rejects(reconcileEmbedding(ports, records[0], { ...item, kind: 'passage' }, signal));
+  await assert.rejects(
+    reconcileEmbedding(ports, { ...records[0], vector: Array(1536).fill(1e-32) }, item, signal),
+  );
+  assert.deepEqual(methods, ['POST']);
+  const usage = await reconcileEmbedding(ports, records[0], item, signal);
+  assert.equal(usage.tokens, 14);
+  assert.deepEqual(methods, ['POST', 'GET']);
+});
