@@ -1,4 +1,5 @@
 import { shape, validateEnvelope, validId } from './data-policy.ts';
+import type { Access, directory } from './view-directory.ts';
 
 type Base = { version: 2; chat: string };
 export type RunMessage = Base &
@@ -126,4 +127,73 @@ export function resolveSubject(
   const id = explicit[0] ?? previous ?? hint;
   if (!id) return 'needs_input';
   return validId(id) && allowed(id.toLowerCase()) ? id.toLowerCase() : 'unavailable';
+}
+
+type PriorTurn = { state: string; subject: { id: string; revision: string } | null };
+
+/** Reissue only a session-local selection. A cleared or unsuccessful turn
+ * breaks continuity, even if a customer page is still open. */
+export function currentSubject(
+  list: ReturnType<typeof directory>,
+  access: Access,
+  label: string | undefined,
+  prior: PriorTurn | undefined,
+  hint?: string,
+) {
+  if (label === undefined && !prior) {
+    if (!hint) return 'needs_input';
+    return list.resolve(access, hint) ? hint : 'unavailable';
+  }
+  const saved = prior?.state === 'finished' ? prior.subject : null;
+  if (label === undefined && !saved) return 'needs_input';
+  const matches: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = list.page(access, cursor);
+    if (!page) return 'unavailable';
+    for (const { selection } of page.items) {
+      const subject = list.resolve(access, selection);
+      if (!subject) return 'unavailable';
+      if (
+        label !== undefined
+          ? subject.label === label
+          : subject.scope.id.toLowerCase() === saved?.id.toLowerCase() &&
+            subject.scope.revisionId.toLowerCase() === saved.revision.toLowerCase()
+      )
+        matches.push(selection);
+    }
+    cursor = page.cursor;
+  } while (cursor);
+  return matches.length > 1 ? 'needs_input' : (matches[0] ?? 'unavailable');
+}
+
+// In the isolated exercise send only a fixed synthetic phrase to the model.
+// No page label, attachment, retrieved text or free-form suffix enters it.
+const questions = [
+  ['What is a rollback?', 'general'],
+  ['Explain HTTP caching.', 'general'],
+  ['What about Alder?', 'ambiguous'],
+  ['What proof is still missing?', 'customer'],
+  ['What about Alder Engineering?', 'customer', 'Alder Engineering'],
+  ['What about Alder Procurement?', 'customer', 'Alder Procurement'],
+  ['What changed for Alder Procurement?', 'customer', 'Alder Procurement'],
+  ['Brief me on Alder Procurement and its owner.', 'customer', 'Alder Procurement'],
+  ['Assess the maturity of Alder Procurement.', 'customer', 'Alder Procurement'],
+  [
+    'What changed for Alder Procurement and what maturity proof is missing?',
+    'customer',
+    'Alder Procurement',
+  ],
+  [
+    'What changed for Alder Procurement, who runs it and what proof is missing?',
+    'customer',
+    'Alder Procurement',
+  ],
+] as const;
+export function question(text: string) {
+  const key = text.toLowerCase().replace(/[?.]$/, '');
+  const entry = questions.find(([phrase]) => phrase.slice(0, -1).toLowerCase() === key);
+  if (!entry) return null;
+  const [phrase, kind, label] = entry;
+  return { phrase, kind, label };
 }

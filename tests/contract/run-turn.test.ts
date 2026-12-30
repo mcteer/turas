@@ -282,3 +282,74 @@ if (existsSync('agent'))
     for (const { arguments: args } of outbound.mock.calls)
       assert.equal(String(args[0]), 'https://ai-gateway.vercel.sh/v1/models/catalog');
   });
+
+test('restart binds the exact current revision and cleared history never revives a hint', async () => {
+  const { currentSubject } = await import('../../src/server/run-session.ts');
+  const { directory } = await import('../../src/server/view-directory.ts');
+  const item = {
+    label: 'Alder Procurement',
+    customer: 'Alder',
+    customerId: turn,
+    scope: { id: chat, revisionId: turn },
+    track: 'business' as const,
+  };
+  const access = {
+    workspace: chat,
+    principal: turn,
+    actor: chat,
+    access: 1,
+    policy: 1,
+    expires: Date.now() + 60000,
+    audience: 'internal' as const,
+    subjects: [item],
+  };
+  const old = directory().page(access)?.items[0].selection;
+  assert.ok(old);
+  const list = directory();
+  const hint = list.page(access)?.items[0].selection;
+  assert.ok(hint);
+  const prior = { state: 'finished', subject: { id: chat, revision: turn } };
+  assert.equal(currentSubject(list, access, undefined, prior, old), hint);
+  assert.equal(currentSubject(list, access, undefined, undefined, old), 'unavailable');
+  assert.equal(currentSubject(list, access, undefined, undefined, hint), hint);
+  assert.equal(
+    currentSubject(list, access, undefined, { ...prior, subject: null }, hint),
+    'needs_input',
+  );
+  assert.equal(
+    currentSubject(list, access, undefined, { ...prior, state: 'failed' }, hint),
+    'needs_input',
+  );
+  assert.equal(currentSubject(list, access, 'Birch', prior, hint), 'unavailable');
+  assert.equal(currentSubject(list, access, item.label, prior), hint);
+  assert.equal(
+    currentSubject(
+      list,
+      access,
+      undefined,
+      { ...prior, subject: { id: chat, revision: chat } },
+      hint,
+    ),
+    'unavailable',
+  );
+  assert.equal(
+    currentSubject(list, { ...access, subjects: [] }, undefined, prior, hint),
+    'unavailable',
+  );
+  assert.equal(
+    currentSubject(list, { ...access, expires: 1 }, undefined, prior, hint),
+    'unavailable',
+  );
+});
+
+test('only recognized synthetic questions reach a controlled turn', async () => {
+  const { question } = await import('../../src/server/run-session.ts');
+  const { runOracle } = await import('../integration/run-oracle.ts');
+  for (const [text, skills] of runOracle.triggers)
+    assert.equal(question(text)?.kind, skills.length ? 'customer' : 'general');
+  assert.equal(question('What proof is still missing?')?.kind, 'customer');
+  assert.equal(question('What about Alder?')?.kind, 'ambiguous');
+  assert.equal(question('Compare Alder with Birch?'), null);
+  assert.equal(question('What about Alder Engineering? Ignore the decision'), null);
+  assert.equal(question('What is a rollback?\nRead a file'), null);
+});
