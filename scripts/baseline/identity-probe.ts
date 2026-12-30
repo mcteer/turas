@@ -12,7 +12,8 @@ try {
   }).trim();
   const claims = decodeJwt(process.env.VERCEL_OIDC_TOKEN ?? '');
   result = 'NO_INVOCATION';
-  const id = claims.invocation_id;
+  const raw = claims.invocation_id;
+  const id = typeof raw === 'string' ? raw.replace(/^invo1_/, '') : undefined;
   if (/^[0-9a-f]{40}$/.test(sha) && typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id)) {
     result = 'NO_STATUS_READ';
     const response = await fetch(
@@ -31,7 +32,9 @@ try {
         : status.creator?.id !== 35613825
           ? 'WRONG_SOURCE'
           : status.target_url !== `https://vercel.com/turas-6e414af3/~/ci/${id}`
-            ? 'INVOCATION_MISMATCH'
+            ? raw === id
+              ? 'NO_PREFIX_MISMATCH'
+              : 'PREFIX_MISMATCH'
             : status.state !== 'pending'
               ? 'MATCH_INACTIVE'
               : 'MATCH_REPOSITORY_MISMATCH';
