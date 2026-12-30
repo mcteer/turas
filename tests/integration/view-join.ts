@@ -1,8 +1,10 @@
 import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
+import { contextStyle } from './context-style.ts';
 import type { DataRun } from './data-run.ts';
 import { requireCondition as ensure } from './run.ts';
+import { managementFor } from './run-postgres.ts';
 import { inspectRuntime } from './run-turn.ts';
 import { withViewHost } from './view-host.ts';
 import type { viewStore } from './view-store.ts';
@@ -51,62 +53,87 @@ export async function joinBrowser(
   await response.body?.cancel();
   const ticket = response.headers.get('set-cookie')?.split(';')[0];
   ensure(response.status === 303 && !!ticket && ticket.startsWith('turas-session='));
-  await withViewHost(
-    read,
-    async () => {
-      const deadline = Date.now() + 30000;
-      writeFileSync('/private/journal/view-' + phase, run.run, { flag: 'wx', mode: 0o400 });
-      const ack = '/private/view-' + phase;
-      while (!existsSync(ack)) {
-        ensure(Date.now() < deadline);
-        await delay(50);
-      }
-      bound(ack);
-      run.check();
-    },
-    (req, res) => {
-      // Fixed loopback only. The disposable run ID is a synthetic fixture.
-      // Never forward browser credentials or cookies.
-      const path = req.url ?? '';
-      if (!fixtureTarget(path)) {
-        res.writeHead(404).end();
-        return;
-      }
-      const get = request(
-        {
-          host: '127.0.0.1',
-          port: 3001,
-          method: 'GET',
-          path,
-          timeout: 5000,
-          headers: {
-            cookie: ticket,
-          },
+  const exercise = async () => {
+    const deadline = Date.now() + 30000;
+    writeFileSync('/private/journal/view-' + phase, run.run, { flag: 'wx', mode: 0o400 });
+    const ack = '/private/view-' + phase;
+    while (!existsSync(ack)) {
+      ensure(Date.now() < deadline);
+      await delay(50);
+    }
+    bound(ack);
+    run.check();
+  };
+  const page: import('node:http').RequestListener = (req, res) => {
+    // Fixed loopback only. The disposable run ID is a synthetic fixture.
+    // Never forward browser credentials or cookies.
+    const path = req.url ?? '';
+    if (path === '/context-management.css' && req.headers.host === '127.0.0.1:3002') {
+      res
+        .writeHead(200, { 'Content-Type': 'text/css', 'X-Content-Type-Options': 'nosniff' })
+        .end(contextStyle);
+      return;
+    }
+    if (!fixtureTarget(path)) {
+      res.writeHead(404).end();
+      return;
+    }
+    const get = request(
+      {
+        host: '127.0.0.1',
+        port: 3001,
+        method: 'GET',
+        path,
+        timeout: 5000,
+        headers: {
+          cookie: ticket,
         },
-        (reply) => {
-          if (reply.statusCode !== 200) {
-            reply.resume();
-            res.writeHead(502).end();
-            return;
-          }
-          for (const name of [
-            'content-type',
-            'content-security-policy',
-            'x-content-type-options',
-            'referrer-policy',
-          ]) {
-            const value = reply.headers[name];
-            if (value) res.setHeader(name, value);
-          }
-          reply.pipe(res);
-        },
-      );
-      get.on('error', () => res.destroy());
-      get.on('timeout', () => get.destroy());
-      res.on('close', () => get.destroy());
-      get.end();
-    },
-    3000,
-    read.run,
+      },
+      (reply) => {
+        if (reply.statusCode !== 200) {
+          reply.resume();
+          res.writeHead(502).end();
+          return;
+        }
+        for (const name of [
+          'content-type',
+          'content-security-policy',
+          'x-content-type-options',
+          'referrer-policy',
+        ]) {
+          const value = reply.headers[name];
+          if (value) res.setHeader(name, value);
+        }
+        reply.pipe(res);
+      },
+    );
+    get.on('error', () => res.destroy());
+    get.on('timeout', () => get.destroy());
+    res.on('close', () => get.destroy());
+    get.end();
+  };
+  if (phase === 'after') return withViewHost(read, exercise, page, 3000, read.run);
+  const management = managementFor(run);
+  ensure(management);
+  const ticketPath = '/private/view-management';
+  const info = lstatSync(ticketPath);
+  ensure(
+    info.uid === 0 &&
+      info.nlink === 1 &&
+      info.isFile() &&
+      info.size === 32 &&
+      (info.mode & 0o777) === 0o444,
+  );
+  const secret = readFileSync(ticketPath, 'utf8');
+  ensure(/^[a-f0-9]{32}$/.test(secret));
+  await management((manager, author) =>
+    withViewHost(
+      async () => {},
+      () => withViewHost(read, exercise, page, 3000, read.run, author),
+      page,
+      { ticket: secret },
+      undefined,
+      manager,
+    ),
   );
 }

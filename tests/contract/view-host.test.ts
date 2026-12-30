@@ -104,3 +104,26 @@ test('knowledge intents are bound to one authorized browser session', async () =
     first,
   );
 });
+
+test('the isolated management listener requires a separate supervisor ticket on every request', async () => {
+  const { randomUUID } = await import('node:crypto');
+  const ticket = randomUUID();
+  await withViewHost(
+    async () => {},
+    async (origin) => {
+      for (const key of ['', randomUUID(), ticket]) {
+        const res = await fetch(origin + '/view', {
+          method: 'POST',
+          headers: { origin, 'content-type': 'application/json', 'x-view-ticket': key },
+          body: '{}',
+        });
+        assert.equal(res.status, key === ticket ? 200 : 403);
+        await res.body?.cancel();
+      }
+    },
+    undefined,
+    { ticket, ephemeral: true },
+    undefined,
+    async () => ({ status: 'blocked' }),
+  );
+});

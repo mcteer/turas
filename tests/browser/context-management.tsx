@@ -1,0 +1,454 @@
+'use client';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { ReviewRow } from '../../src/server/knowledge-review';
+
+type Item = Pick<ReviewRow, 'revision' | 'audience' | 'observed' | 'category' | 'state'> & {
+  title: string;
+};
+type Result = { pending: number; total: number; items: Item[] };
+type Session = { subject: string; pending: number };
+type Choice = 'approve' | 'return' | 'remove';
+const labels = {
+  approve: 'Approve Context',
+  return: 'Return For Revision',
+  remove: 'Remove Context',
+  history: 'Record History',
+} as const;
+async function post<T>(body: object, signal?: AbortSignal): Promise<T> {
+  const response = await fetch('/view', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    body: JSON.stringify({ version: 3, ...body }),
+    signal,
+  });
+  if (!response.ok) throw Error('Unavailable');
+  const value = await response.json();
+  if (!value || value.status === 'blocked') throw Error('Unavailable');
+  return value;
+}
+export function useManager() {
+  const [manager, set] = useState<Session>();
+  const refresh = useCallback(async () => {
+    try {
+      const next = await post<Session>({ action: 'context' });
+      set(next);
+    } catch {
+      set(undefined);
+    }
+  }, []);
+  useEffect(() => {
+    if (location.port !== '3002') return;
+    void refresh();
+    window.addEventListener('focus', refresh);
+    const clear = () => {
+      if (document.hidden) set(undefined);
+      else void refresh();
+    };
+    document.addEventListener('visibilitychange', clear);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', clear);
+    };
+  }, [refresh]);
+  return { manager, set, refresh };
+}
+export function ContextManagement({
+  session,
+  update,
+}: {
+  session: Session;
+  update: (value?: Session) => void;
+}) {
+  const { subject } = session;
+  const [tab, setTab] = useState<'pending' | 'reviewed'>('pending');
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [draft, setDraft] = useState('');
+  const [expanded, expand] = useState(false);
+  const [page, go] = useState(0);
+  const [index, select] = useState(0);
+  const [result, list] = useState<Result>();
+  const [entry, show] = useState<ReviewRow>();
+  const [notice, announce] = useState('');
+
+  const [choice, choose] = useState<Choice | 'history'>();
+  const [busy, saving] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLElement | null>(null);
+  const search = tab === 'reviewed';
+  const idle = search && !Object.values(filters).some(Boolean);
+  const invalid = !!(filters.to && filters.from && filters.from > filters.to);
+  const request = useCallback(
+    <T,>(input: object, signal?: AbortSignal) =>
+      post<T>({ action: 'knowledge', request: { version: 1, subject, ...input } }, signal),
+    [subject],
+  );
+  useEffect(() => {
+    document.title = 'Context Management · Turas';
+    const root = document.querySelector('main.shell');
+    root?.setAttribute('data-page', 'context');
+    return () => {
+      root?.removeAttribute('data-page');
+      document.title = 'Turas';
+    };
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    show(undefined);
+    list(undefined);
+    if (idle || invalid) return;
+    async function read() {
+      const response = await request<Result>({ action: 'list', tab, page, filters }, signal);
+      if (signal.aborted) return;
+      update({ subject, pending: response.pending });
+      if (!response.items.length && page > 0) {
+        go(page - 1);
+        return;
+      }
+      list(response);
+      const item = response.items[index] ?? response.items[0];
+      if (item) {
+        const row = await request<ReviewRow>(
+          { action: 'inspect', revision: item.revision },
+          signal,
+        );
+        if (!signal.aborted && row.state === item.state) show(row);
+      }
+    }
+    void read().catch(() => {
+      if (!signal.aborted) update(undefined);
+    });
+    return () => controller.abort();
+  }, [request, tab, page, index, filters, subject, update, idle, invalid]);
+  const change = (next: Record<string, string>) => {
+    select(0);
+    go(0);
+    setFilters(Object.fromEntries(Object.entries(next).filter(([, v]) => v.trim())));
+  };
+  const open = (action: Choice | 'history') => {
+    trigger.current = document.activeElement as HTMLElement;
+    choose(action);
+    dialog.current?.showModal();
+  };
+  const decide = async (action: Choice, note: string) => {
+    if (!entry || busy) return;
+    saving(true);
+    try {
+      const { key } = await post<{ key: string }>({ action: 'intent', subject });
+      const reply = await request<{ status: string }>({
+        key,
+        action: 'decide',
+        revision: entry.revision,
+        digest: entry.digest,
+        expected: entry.expected,
+        audience: entry.audience,
+        decision: action,
+        note,
+      });
+      if (reply.status !== 'complete') throw Error('Stale');
+      announce(
+        {
+          approve: 'Context approved.',
+          return: 'Returned for revision.',
+          remove: 'Context removed.',
+        }[action],
+      );
+    } catch {
+      announce('This submission changed or is unavailable. Review the current record.');
+    } finally {
+      dialog.current?.close();
+      saving(false);
+      select(0);
+      setFilters((prev) => ({ ...prev }));
+    }
+  };
+  const sidebar = document.querySelector('main.shell');
+  if (!sidebar) return null;
+  return createPortal(
+    <section id="contextAdmin" aria-label="Context Management">
+      <div className="ceWrap pfWrap cmWrap">
+        <div className="ceHeading">
+          <h1>Context Management</h1>
+        </div>
+        <p className="cmIntro">Review submissions and manage the context Turi can use.</p>
+        <div className="pfTools cmTools">
+          <fieldset id="cmTabs" aria-label="Context Views">
+            {(['pending', 'reviewed'] as const).map((value) => (
+              <button
+                type="button"
+                key={value}
+                aria-pressed={tab === value}
+                onClick={() => {
+                  setTab(value);
+                  change({});
+                  setDraft('');
+                  announce('');
+                }}
+              >
+                {value === 'pending' ? (
+                  <>
+                    Pending Review <span>{session.pending}</span>
+                  </>
+                ) : (
+                  'Search Context'
+                )}
+              </button>
+            ))}
+          </fieldset>
+          <form
+            className="pfControls cmQuery"
+            onSubmit={(e) => {
+              e.preventDefault();
+              change({ ...filters, query: draft });
+            }}
+          >
+            <input
+              type="search"
+              aria-label={search ? 'Search Reviewed Notes' : 'Search Pending Review'}
+              placeholder={search ? 'Ask a question or search by keyword' : 'Search pending notes'}
+              value={draft}
+              maxLength={500}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            <button type="submit">Search</button>
+            <button type="button" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+              Filters
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                change({});
+                setDraft('');
+              }}
+            >
+              Clear
+            </button>
+          </form>
+        </div>
+        {expanded && (
+          <div className="cmFilters cmAdvanced">
+            {Object.entries({
+              scope: 'Scope',
+              category: 'Category',
+              ...(search
+                ? {
+                    product: 'Product',
+                    tech: 'Technology',
+                    author: 'Contributor',
+                    status: 'Status',
+                    from: 'From',
+                    to: 'To',
+                  }
+                : {}),
+            }).map(([key, title]) => (
+              <label key={key} htmlFor={key}>
+                {title}
+                {['scope', 'status'].includes(key) ? (
+                  <select
+                    id={key}
+                    value={filters[key] ?? ''}
+                    onChange={(e) => change({ ...filters, [key]: e.target.value })}
+                  >
+                    <option value="">{key === 'scope' ? 'All' : 'Active'}</option>
+                    {(key === 'scope'
+                      ? ['customer', 'shared']
+                      : ['all', 'returned', 'removed', 'replaced', 'suspended']
+                    ).map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type={key === 'from' || key === 'to' ? 'date' : 'text'}
+                    id={key}
+                    value={filters[key] ?? ''}
+                    onChange={(e) => change({ ...filters, [key]: e.target.value })}
+                  />
+                )}
+              </label>
+            ))}
+          </div>
+        )}
+        <p role="status">{notice}</p>
+        <div id="cmPanels">
+          {idle ? (
+            <div className="cePanel cmStart">
+              <h2>Find Customer Or Shared Context</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft('Procurement');
+                  change({ query: 'Procurement' });
+                }}
+              >
+                Procurement
+              </button>
+            </div>
+          ) : invalid ? (
+            <h2>Check Date Range</h2>
+          ) : !result ? (
+            <p>Loading…</p>
+          ) : !result.items.length ? (
+            <h2>{!search && !session.pending ? 'Review Complete' : 'No Results'}</h2>
+          ) : (
+            <>
+              <div className="cePanel cmList">
+                {result.items.map((row, i) => (
+                  <button
+                    type="button"
+                    key={row.revision}
+                    className="cmRow"
+                    aria-pressed={entry?.revision === row.revision}
+                    onClick={() => select(i)}
+                  >
+                    <span className="cmLine">
+                      <strong>{row.audience === 'shared' ? 'Shared' : 'Alder'}</strong>
+                      <time>{row.observed.slice(0, 10)}</time>
+                    </span>
+                    <b>{row.title}</b>
+                    <span className="cmMeta">{row.category}</span>
+                  </button>
+                ))}
+                {result.total > 8 && (
+                  <div className="cmButtons">
+                    <button
+                      type="button"
+                      disabled={!page}
+                      onClick={() => {
+                        select(0);
+                        go(page - 1);
+                      }}
+                    >
+                      Previous
+                    </button>
+                    {page + 1} / {Math.ceil(result.total / 8)}
+                    <button
+                      type="button"
+                      disabled={(page + 1) * 8 >= result.total}
+                      onClick={() => {
+                        select(0);
+                        go(page + 1);
+                      }}
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
+              </div>
+              {entry && (
+                <article className="cePanel cmDetail">
+                  <div className="cmContent">
+                    <div className="cmLine">
+                      <strong>{entry.audience === 'shared' ? 'Shared' : 'Alder'}</strong>
+                      <span>{entry.state}</span>
+                    </div>
+                    <h2 id="cmTitle">{entry.category}</h2>
+                    <p>{entry.body}</p>
+                    <details className="cmSource">
+                      <summary>Source</summary>
+                      <p>{entry.support ?? entry.body}</p>
+                    </details>
+                    {entry.prior && (
+                      <section className="cmOld">
+                        <h3>Previous Context</h3>
+                        <p>{entry.prior}</p>
+                      </section>
+                    )}
+                  </div>
+                  <div className="cmButtons">
+                    {(search
+                      ? entry.state === 'active'
+                        ? (['history', 'remove'] as const)
+                        : (['history'] as const)
+                      : (['return', 'approve'] as const)
+                    ).map((action) => (
+                      <button
+                        type="button"
+                        className={action === 'approve' ? 'pfBtn pfPrimary' : 'pfBtn'}
+                        key={action}
+                        onClick={() => open(action)}
+                      >
+                        {labels[action]}
+                      </button>
+                    ))}
+                  </div>
+                </article>
+              )}
+            </>
+          )}
+        </div>
+        <p className="cmFoot">
+          Decisions apply only to context. Engagements, product feedback and other source records
+          stay intact.
+        </p>
+      </div>
+      <dialog
+        ref={dialog}
+        aria-labelledby="context-heading"
+        onClose={() => {
+          choose(undefined);
+          trigger.current?.focus();
+        }}
+      >
+        {choice && entry && (
+          <form
+            id="cmForm"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (choice === 'history') return;
+              const field = event.currentTarget.elements.namedItem('reason') as HTMLTextAreaElement;
+              if (choice !== 'approve' && !field.value.trim()) {
+                field.setCustomValidity('Enter a reason.');
+                field.reportValidity();
+                return;
+              }
+              void decide(choice, field.value.trim());
+            }}
+          >
+            <h2 id="context-heading">{labels[choice]}</h2>
+            <blockquote>{entry.body}</blockquote>
+            {choice === 'history' ? (
+              <ol>
+                {entry.history.map((event) => (
+                  <li key={event.at}>
+                    <b>{event.action}</b> {event.reason} <time>{event.at}</time>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <label>
+                {choice === 'approve'
+                  ? 'Review Note · Optional'
+                  : choice === 'return'
+                    ? 'Requested Changes'
+                    : 'Reason For Removal'}
+                <textarea
+                  name="reason"
+                  maxLength={800}
+                  rows={3}
+                  required={choice !== 'approve'}
+                  onChange={(e) => e.target.setCustomValidity('')}
+                />
+              </label>
+            )}
+            <div className="cmButtons">
+              <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>
+                Cancel
+              </button>
+              {choice !== 'history' && (
+                <button type="submit" disabled={busy}>
+                  {labels[choice]}
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+      </dialog>
+    </section>,
+    sidebar,
+  );
+}

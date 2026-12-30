@@ -165,7 +165,7 @@ def prepare(package, approved, expires, app, browser):
     bundle = subprocess.check_output(['tar', '--no-xattrs', '-cf', '-', 'node_modules/playwright-core',
                                       'tests/browser/view-run.ts', 'tests/browser/profiles.spec.ts',
                                       'tests/browser/milestones.spec.ts','tests/browser/conversation.spec.ts',
-                                      'tests/browser/run-progress.spec.ts'], cwd=package, timeout=30)
+                                      'tests/browser/run-progress.spec.ts', 'tests/browser/context.spec.ts'], cwd=package, timeout=30)
     require(fingerprint(package) == approved and time.monotonic() < expires)
     docker('exec', '-i', browser, 'tar', '-C', '/tmp', '-xf', '-', data=bundle)
 
@@ -273,6 +273,13 @@ def observe(instance, package, linux, approved):
             docker('exec', '-i', instance.cid, 'sh', '-ec',
                    'set -C; umask 022; cat >"$1"; chmod 0444 "$1"', 'mark', '/private/view-' + name,
                    data=run.encode())
+        # Keep the second browser identity entirely inside the supervised pair.
+        ticket = uuid.uuid4().hex.encode()
+        docker('exec', '-i', instance.cid, 'sh', '-ec',
+               'set -C; umask 022; cat >/private/view-management; chmod 0444 /private/view-management',
+               data=ticket)
+        docker('exec', '-i', browser, 'sh', '-ec',
+               'set -C; umask 077; cat >/tmp/view-management', data=ticket)
         mark('run')
         stop = Event()
 
@@ -316,9 +323,12 @@ def observe(instance, package, linux, approved):
                 exercise_browser()
             except Exception:
                 step = docker('exec', browser, 'sh', '-c',
-                              'test ! -f /tmp/view-step || head -c 20 /tmp/view-step')
+                              'if test -f /tmp/context-failure; then head -c 20 /tmp/context-failure; '
+                              'elif test -f /tmp/view-step; then head -c 20 /tmp/view-step; fi')
                 known = {'directory', 'tabs', 'milestone', 'second', 'review', 'reload',
-                         'switch', 'chat', 'follow', 'subject', 'return', 'home'}
+                         'switch', 'chat', 'follow', 'subject', 'return', 'home',
+                         'cm-launch', 'cm-session', 'cm-navigation', 'cm-dialog', 'cm-approve',
+                         'cm-refresh', 'cm-return', 'cm-search', 'cm-history', 'cm-remove'}
                 save(root / 'failure.json', dict(simulated=True, run=run,
                      stage=step if step in known else 'startup'))
                 raise
