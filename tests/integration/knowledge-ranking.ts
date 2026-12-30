@@ -22,6 +22,12 @@ export async function inspectRanking(client: Client, workspace: string) {
  JOIN knowledge.generation g ON (g.workspace,g.id)=(e.workspace,e.generation)
  WHERE e.workspace=$1 AND s.active AND s.audience='delivery' AND g.state='active'
  ORDER BY e.value OPERATOR(public.<=>) $2::public.vector,e.passage LIMIT 30`;
+  const count = await client.query(
+    'SELECT count(*)::int AS total FROM knowledge.embedding WHERE workspace=$1',
+    [workspace],
+  );
+  const rows = count.rows[0].total;
+  ensure(rows === 512);
   const plan = await client.query('EXPLAIN (FORMAT JSON) ' + sql, [workspace, vector]);
   const diagnostic = JSON.stringify(plan.rows);
   ensure(
@@ -38,7 +44,7 @@ export async function inspectRanking(client: Client, workspace: string) {
   samples.sort((a, b) => a - b);
   await client.query('ROLLBACK TO SAVEPOINT rank_fixture');
   return {
-    rows: 512,
+    rows,
     queries: 100,
     coldUs: Math.ceil(cold * 1000),
     medianUs: Math.ceil((samples[49] + samples[50]) * 500),

@@ -71,3 +71,31 @@ test('solution follow-ups require new discovery and current authority through re
     { status: 'blocked' },
   );
 });
+
+import type { Client } from 'pg';
+import { searchKnowledge } from '../../src/server/knowledge-search.ts';
+
+test('a full key window discloses truncation even without a text query', async () => {
+  const client = {
+    query: async () => ({
+      rows: Array.from({ length: 31 }, (_, i) => ({
+        id: String(i),
+        revision: String(i),
+        body: 'match',
+        keys: ['exact'],
+        lexical: 0,
+        semantic: null,
+      })),
+    }),
+  } as unknown as Client;
+  const result = await searchKnowledge(client, 'session', 'subject', {
+    workspace: 'w',
+    generation: 'g',
+    scopes: ['delivery'],
+    query: '',
+    keys: ['exact'],
+    floor: 0.45,
+  });
+  assert.equal(result.keyed.length, 30);
+  assert.ok(result.gaps.includes('overflow'));
+});

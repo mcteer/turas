@@ -207,5 +207,11 @@ export async function searchKnowledge(
         semantic: r.semantic,
       });
   }
-  return rank(rows, input);
+  const result = rank(rows, input);
+  // SQL requests a sentinel beyond the exact-key budget, even for key-only reads.
+  if (result.keyed.length > 30) {
+    result.keyed.length = 30;
+    if (!result.gaps.includes('overflow')) result.gaps.push('overflow');
+  }
+  return result;
 }

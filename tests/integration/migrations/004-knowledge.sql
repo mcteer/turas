@@ -459,8 +459,8 @@ BEGIN
    CASE WHEN probe IS NOT NULL AND value IS NOT NULL THEN 1-(value OPERATOR(public.<=>) probe) END AS similarity
   FROM permitted
  ), chosen AS (
-  (SELECT pid FROM ranked WHERE weight>0 ORDER BY weight DESC,pid LIMIT 30)
-  UNION (SELECT pid FROM ranked WHERE similarity IS NOT NULL ORDER BY similarity DESC,pid LIMIT 30)
+  (SELECT pid FROM ranked WHERE weight>0 ORDER BY weight DESC,pid LIMIT 31)
+  UNION (SELECT pid FROM ranked WHERE similarity IS NOT NULL ORDER BY similarity DESC,pid LIMIT 31)
   UNION (SELECT pid FROM ranked WHERE label=ANY(identifiers) ORDER BY pid LIMIT 31)
  )
  SELECT ranked.pid,sid,content,ARRAY[label],weight,similarity FROM ranked JOIN chosen USING(pid)
