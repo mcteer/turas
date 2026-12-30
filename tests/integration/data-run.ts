@@ -192,6 +192,8 @@ async function main() {
       ensure(
         job?.kind === 'command' ||
           job?.kind === 'consumer' ||
+          job?.kind === 'run-start' ||
+          job?.kind === 'run-resume' ||
           (run.cases.includes('DATA05') &&
             ['review', 'review-posture', 'review-draft'].includes(job?.kind)),
       );

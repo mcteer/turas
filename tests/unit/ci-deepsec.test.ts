@@ -402,6 +402,17 @@ test('only the approved rehearsal SQL is excluded, and the verdict discloses it'
   assert.deepEqual(scan.scanned, [files[0][0]]);
   assert.deepEqual(scan.ignored, [files[1][0], rehearsalSqlException]);
   assert.match(scan.comment, /rehearsal-only SQL excluded by owner decision/);
+  const runtime = 'tests/integration/migrations/003-runtime.sql';
+  const combined = deepsecScan(
+    [...reviewed, [runtime, digest(8)]],
+    [rehearsalSqlException, runtime],
+    (paths) => {
+      assert.deepEqual(paths, [runtime]);
+      return { code: 1, comment: 'fixture finding' };
+    },
+  );
+  assert.equal(combined.code, 1);
+  assert.deepEqual(combined.scanned, [runtime]);
   const onlySql = deepsecScan(reviewed, [rehearsalSqlException], () => {
     calls++;
     throw Error('excluded SQL launched scanner');
@@ -449,13 +460,23 @@ test('revalidation clears only explicit resolved verdicts', () => {
     revalidatedSummary(report('true-positive'), [filePath]).comment,
     /src\/worker\/main\.ts:L23 \(missing-auth, true-positive\)/,
   );
-  assert.match(
-    revalidatedSummary(report('true-positive'), [filePath]).comment,
-    /Missing authorization check/,
-  );
-  const unsafe = report('true-positive');
-  unsafe.files[0].findings[0].title = 'Injected\nSECRET=sample';
-  assert.doesNotMatch(revalidatedSummary(unsafe, [filePath]).comment, /Injected|SECRET/);
+  const unknown = report('true-positive');
+  unknown.files[0].findings[0].vulnSlug = 'private-value';
+  assert.doesNotMatch(revalidatedSummary(unknown, [filePath]).comment, /private-value/);
+  for (const title of [
+    'Missing authorization check',
+    'Injected\nSECRET=sample',
+    'Local path./private/example',
+    'Read /etc/example',
+    'Model provided text',
+  ]) {
+    const unsafe = report('true-positive');
+    unsafe.files[0].findings[0].title = title;
+    assert.deepEqual(revalidatedSummary(unsafe, [filePath]), {
+      code: 1,
+      comment: `1 unresolved DeepSec findings: ${filePath}:L23 (missing-auth, true-positive)`,
+    });
+  }
   for (const verdict of [undefined, 'unknown'])
     assert.equal(revalidatedSummary(report(verdict), [filePath]).code, null);
   assert.equal(revalidatedSummary(report('false-positive'), ['another/file.ts']).code, null);

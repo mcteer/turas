@@ -62,7 +62,17 @@ export function stagingDecision(files: [string, string][], changedPaths: string[
     (path) => path !== deepsecContextPath && knownPromptPath(path),
   );
   assert.ok(changed.every((path) => stagedPaths.has(path)));
-  if (!hasAgent && !changed.length) return 'unchanged';
+  // A standalone control update is never evidence that a registered
+  // runtime remains approved. Even the initial bootstrap stays inactive.
+  const controls = changedPaths.some((path) =>
+    /^(ops\/review\/|scripts\/baseline\/|turbo\.json$|vercel\.json$)/.test(path),
+  );
+  const config = changedPaths.some((path) =>
+    ['package.json', 'package-lock.json', 'tsconfig.json', 'biome.json', 'next.config.ts'].includes(
+      path,
+    ),
+  );
+  if (!hasAgent && !changed.length) return controls || config ? 'inactive' : 'unchanged';
   for (const path of paths) if (path.startsWith('agent/')) assert.ok(stagedPaths.has(path));
   for (const path of [
     ...stagedPaths,
@@ -70,28 +80,11 @@ export function stagingDecision(files: [string, string][], changedPaths: string[
     'tests/integration/run-turn.ts',
   ])
     assert.ok(paths.has(path));
-  if (changed.length)
-    assert.ok(
-      !changedPaths.some((path) =>
-        /^(?:package(?:-lock)?\.json|tsconfig\.json|biome\.json|next\.config\.ts|tests\/.*)$/.test(
-          path,
-        ),
-      ),
-    );
-  if (
-    !changed.length &&
-    !changedPaths.some(
-      (path) =>
-        path.startsWith('src/server/') ||
-        ['package.json', 'package-lock.json', 'tsconfig.json'].includes(path),
-    )
-  )
-    return 'unchanged';
-  assert.ok(
-    !changedPaths.some((path) =>
-      /^(ops\/review\/|scripts\/baseline\/|turbo\.json$|vercel\.json$)/.test(path),
-    ),
-  );
+  if (changed.length) assert.ok(!config && !changedPaths.some((path) => path.startsWith('tests/')));
+  const runtimeChanged =
+    changed.length > 0 || config || changedPaths.some((path) => path.startsWith('src/server/'));
+  assert.ok(!(controls && runtimeChanged));
+  if (!controls && !runtimeChanged) return 'unchanged';
   return 'inactive';
 }
 

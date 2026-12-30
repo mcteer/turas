@@ -144,6 +144,17 @@ test('only isolated Turi candidates with behavior suites can be staged', () => {
   const required = [...agent, 'tests/contract/run-turn.test.ts', 'tests/integration/run-turn.ts'];
   const files: [string, string][] = required.map((name, i) => [name, digest(i + 1)]);
   const stage = (changes: string[], entries = files) => stagingDecision(entries, changes);
+  for (const path of [
+    'scripts/baseline/ci-prompt.ts',
+    'ops/review/decision.ts',
+    'turbo.json',
+    'vercel.json',
+  ]) {
+    assert.equal(stage([path]), 'inactive');
+    assert.equal(stage([path], []), 'inactive');
+    assert.throws(() => stage([path, 'src/server/run-store.ts']));
+    assert.throws(() => stage([path, agent[1]]));
+  }
   assert.equal(stage([agent[1]]), 'inactive');
   assert.equal(stage(['src/server/run-route.ts']), 'inactive');
   assert.equal(stage(['package-lock.json']), 'inactive');
@@ -169,5 +180,15 @@ test('only isolated Turi candidates with behavior suites can be staged', () => {
     assert.throws(() => stage([agent[1], name]));
   }
   assert.throws(() => stage(['agent/removed.md'], []));
-  assert.equal(stage(['package-lock.json'], []), 'unchanged');
+  for (const path of [
+    'package-lock.json',
+    'package.json',
+    'biome.json',
+    'next.config.ts',
+    'tsconfig.json',
+  ]) {
+    assert.equal(stage([path], []), 'inactive');
+    assert.equal(stage([path]), 'inactive');
+    assert.throws(() => stage([path, agent[1]]));
+  }
 });

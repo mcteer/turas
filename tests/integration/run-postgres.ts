@@ -1,0 +1,171 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import type { Client } from 'pg';
+import { turnStore } from '../../src/server/run-store.ts';
+import { tenants } from './data-fixtures.ts';
+import type { DataRun } from './data-run.ts';
+import { interrupt } from './data-worker.ts';
+import { requireCondition as ensure, sha } from './run.ts';
+import { verifyRuntimeStorage } from './run-storage.ts';
+
+const ticket = '/private/journal/runtime-bindings';
+const actors = [
+  tenants[0].admin,
+  tenants[0].user,
+  tenants[1].admin,
+  tenants[0].admin,
+  tenants[0].assigned,
+];
+
+/** Only the separate migration process may preauthorize these synthetic actors. */
+export async function issueBindings(client: Client, run: DataRun) {
+  const tokens = actors.map(() => randomUUID());
+  for (const [index, member] of actors.entries()) {
+    await client.query(
+      `INSERT INTO turi_run.binding VALUES
+    (sha256(uuid_send($1::uuid)),$2,$3,$4,1,to_timestamp($5::double precision/1000))`,
+      [tokens[index], run.run, member.workspace, member.principal, index === 3 ? 0 : run.expires],
+    );
+  }
+  fs.writeFileSync(ticket, JSON.stringify(tokens), { flag: 'wx', mode: 0o400, flush: true });
+}
+
+async function denied(client: Client) {
+  try {
+    await client.query('DELETE FROM turi_run.binding WHERE false');
+  } catch (error) {
+    ensure((error as { code?: string }).code === '42501');
+    return 'denied';
+  }
+  throw Error('unexpected runtime write');
+}
+
+export function recordStorage(run: DataRun, observations: Record<string, unknown>) {
+  const pins = {
+    migration: sha(fs.readFileSync('tests/integration/migrations/003-runtime.sql')),
+    target: sha(run.target.container),
+    input: run.input,
+  };
+  const record = { ...observations, ...pins, version: 'run-v1', alias: run.target.alias };
+  verifyRuntimeStorage(run.target.alias, pins, record);
+  const raw = JSON.stringify({ ...record, nonce: run.nonce });
+  ensure(Buffer.byteLength(raw) <= 1024);
+  fs.writeFileSync(`/private/journal/${run.nonce}-runtime`, raw, {
+    flag: 'wx',
+    mode: 0o400,
+    flush: true,
+  });
+}
+
+/** Use distinct live backends and keep the supervisor tickets out of evidence. */
+export async function exerciseTurns(
+  run: DataRun,
+  connect: <T>(run: DataRun, role: string, work: (client: Client) => Promise<T>) => Promise<T>,
+) {
+  const st = fs.lstatSync(ticket);
+  ensure(
+    st.isFile() &&
+      st.uid === 1001 &&
+      st.nlink === 1 &&
+      (st.mode & 0o7777) === 0o400 &&
+      st.size < 256,
+  );
+  const tokens: string[] = JSON.parse(fs.readFileSync(ticket, 'utf8'));
+  fs.unlinkSync(ticket);
+  ensure(
+    Array.isArray(tokens) &&
+      tokens.length === actors.length &&
+      new Set(tokens).size === tokens.length,
+  );
+  const [owner, user, other, expired, partner] = tokens;
+  const chat = randomUUID(),
+    turn = randomUUID();
+  const start = { action: 'start', canonicalRequest: 'synthetic inquiry' } as const;
+  const status = { action: 'status' } as const;
+  const fixtureWrite = await connect(run, 'fixture', denied);
+  await connect(run, 'service', (a) =>
+    connect(run, 'service', async (b) => {
+      const directTableWrite = await denied(a);
+      const clients = [a, b];
+      const sessions = await Promise.all(
+        clients.map(async (c) => (await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid),
+      );
+      const ask = turnStore(a, owner);
+      const hidden = async (token: string) =>
+        (await turnStore(b, token)(chat, turn, status)).outcome;
+      ensure((await ask(chat, turn, start)).outcome === 'started');
+      const duplicate = (await ask(chat.toUpperCase(), turn, start)).outcome;
+      const conflictingIntent = (await ask(chat, turn, { ...start, canonicalRequest: 'different' }))
+        .outcome;
+      ensure((await ask(chat, randomUUID(), start)).outcome === 'busy');
+      ensure(
+        (await ask(chat, turn, { action: 'interrupt', expected: 1 })).outcome === 'interrupted',
+      );
+      run.check();
+      const claims = await Promise.all(
+        clients.map(async (c, index) => {
+          const { outcome, generation } = await turnStore(c, owner)(chat, turn, {
+            action: 'resume',
+            expected: 1,
+          });
+          return { session: sessions[index], expected: 1, generation, result: outcome };
+        }),
+      );
+      const current = await ask(chat, turn, status);
+      ensure(current.generation === 2);
+      recordStorage(run, {
+        sessions,
+        claims,
+        active: Number(current.outcome === 'active'),
+        conflictingIntent,
+        duplicate,
+        otherOwner: await hidden(user),
+        otherWorkspace: await hidden(other),
+        expired: await hidden(expired),
+        fixtureWrite,
+        directTableWrite,
+      });
+      ensure((await ask(chat, turn, { action: 'cancel', expected: 2 })).outcome === 'cancelled');
+      ensure((await ask(chat, turn, { action: 'finish', expected: 2 })).outcome === 'stale');
+      ensure((await turnStore(b, partner)(chat, turn, status)).outcome === 'unavailable');
+    }),
+  );
+  // The replacement must recover committed state without the first worker's
+  // memory. The supervisor receives only opaque identifiers and reaps each child.
+  const recovery = { chat: randomUUID(), turn: randomUUID(), capability: owner };
+  const workers = new Set<number>();
+  for (const kind of ['run-start', 'run-resume'] as const) {
+    const killed = await interrupt(run, { ...recovery, kind }, async (pid) => {
+      ensure(!workers.has(pid));
+      workers.add(pid);
+    });
+    ensure(
+      killed.killed === 1 &&
+        killed.reaped === 1 &&
+        killed.committed === 1 &&
+        killed.acknowledged === 0,
+    );
+  }
+  await connect(run, 'service', async (client) => {
+    const ask = turnStore(client, owner);
+    const observed = await ask(recovery.chat, recovery.turn, status);
+    ensure(observed.outcome === 'active' && observed.generation === 2);
+    ensure(
+      (await ask(recovery.chat, recovery.turn, { action: 'resume', expected: 1 })).outcome ===
+        'stale',
+    );
+    ensure(
+      (await ask(recovery.chat, recovery.turn, { action: 'finish', expected: 2 })).outcome ===
+        'finished',
+    );
+  });
+  const prior = randomUUID();
+  await connect(run, 'service', async (c) =>
+    ensure((await turnStore(c, partner)(prior, turn, start)).outcome === 'started'),
+  );
+  // DATA01 changes this Partner's assignments and advances the access epoch.
+  return () =>
+    connect(run, 'service', async (c) =>
+      ensure((await turnStore(c, partner)(prior, turn, status)).outcome === 'unavailable'),
+    );
+}

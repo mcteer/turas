@@ -8,6 +8,7 @@ import type { Manifest } from './proofs.ts';
 
 const baseline = 'tests/integration/migrations/001-baseline.sql';
 const customer = 'tests/integration/migrations/002-customer.sql';
+const runtime = 'tests/integration/migrations/003-runtime.sql';
 const dispatcher = 'tests/integration/dispatch.ts';
 // Non-import edges: child process entries, policy, fixed SQL and independent oracle.
 const roots = [
@@ -17,6 +18,7 @@ const roots = [
   'tests/integration/storage.test.ts',
   baseline,
   customer,
+  runtime,
   'tests/contract/cases.ts',
   'tests/contract/storage-proof.test.ts',
   'src/worker/main.ts',
@@ -182,24 +184,20 @@ export function storageManifest(root = process.cwd()): Manifest {
   return snapshot(root);
 }
 
-/** Bind the already-opened SQL buffer to the independently reviewed tree, before any DDL. */
-export function assertMigration(approved: Manifest, bytes: Uint8Array, root = process.cwd()) {
-  if (
-    !bytes?.byteLength ||
-    approved?.version !== 1 ||
-    !sameFingerprint(approved.digest, snapshot(root, { path: baseline, bytes }).digest)
-  )
-    throw Error('unreviewed migration');
+/** Bind each opened SQL buffer to its own path in the reviewed tree before DDL. */
+function migrationCheck(path: string, failure: string) {
+  return (approved: Manifest, bytes: Uint8Array, root = process.cwd()) => {
+    if (
+      !bytes?.byteLength ||
+      approved?.version !== 1 ||
+      !sameFingerprint(approved.digest, snapshot(root, { path, bytes }).digest)
+    )
+      throw Error(failure);
+  };
 }
-/** The domain migration is never interchangeable with the sample SQL. */
-export function assertDataMigration(approved: Manifest, bytes: Uint8Array, root = process.cwd()) {
-  if (
-    !bytes?.byteLength ||
-    approved?.version !== 1 ||
-    !sameFingerprint(approved.digest, snapshot(root, { path: customer, bytes }).digest)
-  )
-    throw Error('unreviewed customer migration');
-}
+export const assertMigration = migrationCheck(baseline, 'unreviewed migration');
+export const assertDataMigration = migrationCheck(customer, 'unreviewed customer migration');
+export const assertRuntimeMigration = migrationCheck(runtime, 'unreviewed runtime migration');
 export function assertFrozen(approved: Manifest, root = process.cwd()) {
   if (approved?.version !== 1 || !sameFingerprint(approved.digest, storageManifest(root).digest))
     throw Error('storage inputs changed; stop and obtain independent review');

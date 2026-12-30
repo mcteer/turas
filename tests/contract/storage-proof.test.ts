@@ -127,6 +127,7 @@ test('freeze includes transitive code, policy, tools, seeds, SQL, dispatcher and
     ['src/view/contracts.ts', 'export {}'],
     ['tests/integration/migrations/001-baseline.sql', 'select 1'],
     ['tests/integration/migrations/002-customer.sql', 'select 2'],
+    ['tests/integration/migrations/003-runtime.sql', 'select 3'],
     ...[
       'tests/contract/cases',
       'tests/contract/storage-proof.test',
@@ -164,8 +165,13 @@ test('freeze includes transitive code, policy, tools, seeds, SQL, dispatcher and
   assert.equal(frozen.version, 1);
   assertMigration(frozen, Buffer.from('select 1'), root);
   assert.throws(() => assertMigration(frozen, Buffer.from('select 2'), root));
-  const { assertDataMigration } = await import('../../scripts/baseline/storage-manifest.ts');
+  const { assertDataMigration, assertRuntimeMigration } = await import(
+    '../../scripts/baseline/storage-manifest.ts'
+  );
   assertDataMigration(frozen, Buffer.from('select 2'), root);
+  assertRuntimeMigration(frozen, Buffer.from('select 3'), root);
+  for (const sql of ['', 'select 1', 'select 2', 'select 3;'])
+    assert.throws(() => assertRuntimeMigration(frozen, Buffer.from(sql), root));
   for (const sql of ['', 'select 1', 'select 2;'])
     assert.throws(() => assertDataMigration(frozen, Buffer.from(sql), root));
   const data = 'tests/integration/migrations/002-customer.sql';

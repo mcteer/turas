@@ -6,6 +6,8 @@ import type { DataRun } from './data-run.ts';
 import { requireCondition as ensure } from './run.ts';
 
 export type CrashJob =
+  | { kind: 'run-start'; capability: string; chat: string; turn: string }
+  | { kind: 'run-resume'; capability: string; chat: string; turn: string }
   | { kind: 'command'; command: AssignmentCommand }
   | { kind: 'consumer'; lease: Lease }
   | { kind: 'review'; command: unknown }

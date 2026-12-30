@@ -239,6 +239,24 @@ class Engine:
                 if self.fault in ('live-child', 'unreadable-status') and self.grants and self.grants[-1]['operation'] == 'exercise':
                     raise RuntimeError(MARKER)
                 return 'quiet'
+            if 'run-v1' in args:
+                grant = self.grants[-1]
+                target = grant['target']
+                report = dict(version='run-v1', alias=target['alias'], nonce=grant['nonce'],
+                              migration=hashlib.sha256(b'-- runtime fixture').hexdigest(),
+                              target=hashlib.sha256(cid.encode()).hexdigest(), input=grant['input'])
+                if target['alias'] == 'rollback':
+                    report.update(priorReader='passed', runtimeSchema=False, priorRevision=1)
+                else:
+                    report.update(sessions=[81, 82], claims=[
+                        dict(session=81, expected=1, generation=2, result='resumed'),
+                        dict(session=82, expected=1, generation=None, result='stale')],
+                        active=1, conflictingIntent='conflict', duplicate='replay',
+                        otherOwner='unavailable', otherWorkspace='unavailable', expired='unavailable',
+                        fixtureWrite='denied', directTableWrite='denied')
+                if self.fault == 'wrong-runtime':
+                    report['migration'] = '0' * 64
+                return json.dumps(report)
             if 'plans' in args:
                 grant = self.grants[-1]
                 if grant['operation'] != 'verify' or args[-1] != grant['nonce'] + '-plans':
@@ -353,6 +371,7 @@ class DataSupervisor(unittest.TestCase):
         integration = self.package / 'tests/integration'
         (integration / 'migrations').mkdir(parents=True)
         (integration / 'migrations/002-customer.sql').write_bytes(b'-- offline fixture')
+        (integration / 'migrations/003-runtime.sql').write_bytes(b'-- runtime fixture')
         for module in ('run', 'proof', 'fixtures'):
             (integration / ('data-' + module + '.ts')).write_bytes(b'// offline fixture')
         self.engine = Engine()
@@ -405,6 +424,23 @@ class DataSupervisor(unittest.TestCase):
         self.assertNotIn(MARKER, str(failure.exception))
         self.assertFalse(list(self.root.glob('*/result.json')))
 
+    def test_runtime_proof_required_and_bound(self):
+        import data_review
+        approval = self.approval()
+        proof = json.loads(approval.read_bytes())['review']
+        out = self.invoke(approval)
+        report = out / 'b-exercise.runtime.json'
+        self.assertTrue(report.is_file())
+        report.unlink()
+        with self.assertRaises(FileNotFoundError):
+            data_review.reconcile(out, proof)
+
+    def test_wrong_runtime_pin_blocks_rehearsal(self):
+        approval = self.approval()
+        self.engine.fault = 'wrong-runtime'
+        with self.assertRaisesRegex(RuntimeError, 'DATA incomplete'):
+            self.invoke(approval)
+
     def test_data_review_refuses_base_grant_and_reconciles_retirement(self):
         import data_review
         pre = self.invoke()
@@ -441,7 +477,7 @@ class DataSupervisor(unittest.TestCase):
         self.assertEqual(proof['cases'], ['foundation', 'DATA01', 'DATA02', 'DATA03', 'DATA04', 'DATA05'])
         self.assertEqual(proof['fixture'], 'customer-v1')
         self.assertEqual(proof['fixtures'], hashlib.sha256(b'// offline fixture').hexdigest())
-        for key in ('sql', 'archive', 'supervisor', 'launcher', 'expectations'):
+        for key in ('sql', 'runtime_sql', 'archive', 'supervisor', 'launcher', 'expectations'):
             self.assertRegex(proof[key], r'^[0-9a-f]{64}$')
         self.assertEqual(self.engine.created, [])
         self.assertEqual(self.grants, [])
@@ -691,9 +727,9 @@ class DataSupervisor(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(json.dumps(dict(good, plans=[row] * 7 + [bad])))
 
-    def test_job_journals_bind_all_five_crashes_per_exercise(self):
+    def test_job_journals_bind_all_seven_crashes_per_exercise(self):
         out = self.invoke(self.approval())
-        jobs = ['command', 'consumer', 'review', 'review-posture', 'review-draft']
+        jobs = ['command', 'consumer', 'review', 'review-posture', 'review-draft', 'run-start', 'run-resume']
         observed = []
         for alias in ('a', 'b'):
             raw = json.loads((out / (alias + '-exercise.json')).read_bytes())['descriptor']
