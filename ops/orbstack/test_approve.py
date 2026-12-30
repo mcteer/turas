@@ -56,6 +56,7 @@ class IndependentPreflight(unittest.TestCase):
                 'tests/check.ts', 'tests/integration/migrations/001-baseline.sql',
                 'tests/integration/migrations/002-customer.sql',
                 'tests/integration/migrations/003-runtime.sql',
+                'tests/integration/migrations/004-knowledge.sql',
             ]
             for name in files:
                 source = repo / name

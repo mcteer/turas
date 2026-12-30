@@ -38,7 +38,8 @@ export function buildInput(path: string) {
     /^(src|tests|scripts)\/.+\.tsx?$/.test(path) ||
     path === 'tests/integration/migrations/001-baseline.sql' ||
     path === 'tests/integration/migrations/002-customer.sql' ||
-    path === 'tests/integration/migrations/003-runtime.sql'
+    path === 'tests/integration/migrations/003-runtime.sql' ||
+    path === 'tests/integration/migrations/004-knowledge.sql'
   );
 }
 

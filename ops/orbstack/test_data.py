@@ -240,6 +240,16 @@ class Engine:
                 if self.fault in ('live-child', 'unreadable-status') and grants and grants[-1]['operation'] == 'exercise':
                     raise RuntimeError(MARKER)
                 return 'quiet'
+            if 'knowledge-v1' in args:
+                grant = grants[-1]
+                alias = grant['target']['alias']
+                return json.dumps(dict(version='knowledge-v1', alias=alias, nonce=grant['nonce'],
+                    migration=hashlib.sha256(b'-- knowledge fixture').hexdigest(),
+                    target=hashlib.sha256(cid.encode()).hexdigest(), input=grant['input'],
+                    role='migrator', priorReader='passed', duplicate='denied',
+                    transition={'a':'atomic','b':'upgrade','rollback':'reverted'}[alias],
+                    ambiguousParent='denied', mixedCustomer='denied', invalidPublication='denied',
+                    duplicateHead='denied'))
             if 'run-v1' in args:
                 grant = grants[-1]
                 target = grant['target']
@@ -373,6 +383,7 @@ class DataSupervisor(unittest.TestCase):
         (integration / 'migrations').mkdir(parents=True)
         (integration / 'migrations/002-customer.sql').write_bytes(b'-- offline fixture')
         (integration / 'migrations/003-runtime.sql').write_bytes(b'-- runtime fixture')
+        (integration / 'migrations/004-knowledge.sql').write_bytes(b'-- knowledge fixture')
         for module in ('run', 'proof', 'fixtures'):
             (integration / ('data-' + module + '.ts')).write_bytes(b'// offline fixture')
         self.engine = Engine()
@@ -465,6 +476,25 @@ class DataSupervisor(unittest.TestCase):
         with self.assertRaises(ValueError):
             data.knowledge_report(json.dumps(row), {**grant, 'roles': ['service']}, proof)
 
+    def test_knowledge_proof_required_and_bound(self):
+        import data_review
+        approval = self.approval()
+        proof = json.loads(approval.read_bytes())['review']
+        out = self.invoke(approval)
+        report = out / 'b-fresh.knowledge.json'
+        self.assertTrue(report.is_file())
+        original = json.loads(report.read_bytes())
+        for field in ('target', 'input', 'migration', 'nonce', 'role'):
+            report.chmod(0o600)
+            report.write_text(json.dumps({**original, field: 'drift'}))
+            report.chmod(0o400)
+            with self.assertRaises((ValueError, RuntimeError)):
+                data_review.reconcile(out, proof)
+        report.unlink()
+        with self.assertRaises(FileNotFoundError):
+            data_review.reconcile(out, proof)
+
+
     def test_runtime_proof_required_and_bound(self):
         import data_review
         approval = self.approval()
@@ -518,7 +548,7 @@ class DataSupervisor(unittest.TestCase):
         self.assertEqual(proof['cases'], ['foundation', 'DATA01', 'DATA02', 'DATA03', 'DATA04', 'DATA05'])
         self.assertEqual(proof['fixture'], 'customer-v1')
         self.assertEqual(proof['fixtures'], hashlib.sha256(b'// offline fixture').hexdigest())
-        for key in ('sql', 'runtime_sql', 'archive', 'supervisor', 'launcher', 'expectations'):
+        for key in ('sql', 'runtime_sql', 'knowledge_sql', 'archive', 'supervisor', 'launcher', 'expectations'):
             self.assertRegex(proof[key], r'^[0-9a-f]{64}$')
         self.assertEqual(self.engine.created, [])
         self.assertEqual(self.grants, [])
