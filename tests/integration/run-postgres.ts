@@ -2,12 +2,23 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import type { Client } from 'pg';
 import { admitTurn, turnHistory, turnStore } from '../../src/server/run-store.ts';
+import type { Access } from '../../src/server/view-directory.ts';
 import { directory } from '../../src/server/view-directory.ts';
 import { tenants } from './data-fixtures.ts';
 import type { DataRun } from './data-run.ts';
 import { interrupt } from './data-worker.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 import { verifyRuntimeStorage } from './run-storage.ts';
+import { runtimeReader } from './run-view.ts';
+
+type Args = Parameters<typeof runtimeReader>;
+const readers = new WeakMap<
+  DataRun,
+  (access: Access, list: Args[3], read: Args[4]) => ReturnType<typeof runtimeReader> | undefined
+>();
+export function sessionFor(run: DataRun) {
+  return readers.get(run);
+}
 
 const ticket = '/private/journal/runtime-bindings';
 const actors = [
@@ -79,6 +90,19 @@ export async function exerciseTurns(
       new Set(tokens).size === tokens.length,
   );
   const [owner, user, other, expired, partner] = tokens;
+  readers.set(run, (access, list, read) => {
+    const identity = actors[1];
+    if (
+      access.workspace !== identity.workspace ||
+      access.actor !== identity.actor ||
+      access.principal !== identity.principal ||
+      access.access !== 1 ||
+      access.policy !== 1 ||
+      access.audience !== 'internal'
+    )
+      return;
+    return runtimeReader((work) => connect(run, 'service', work), user, access, list, read);
+  });
   const chat = randomUUID(),
     turn = randomUUID();
   const start = { action: 'start', canonicalRequest: 'synthetic inquiry' } as const;

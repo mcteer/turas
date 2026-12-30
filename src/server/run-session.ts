@@ -169,7 +169,7 @@ export function currentSubject(
 
 // In the isolated exercise send only a fixed synthetic phrase to the model.
 // No page label, attachment, retrieved text or free-form suffix enters it.
-const questions = [
+export const questions = [
   ['What is a rollback?', 'general'],
   ['Explain HTTP caching.', 'general'],
   ['What about Alder?', 'ambiguous'],

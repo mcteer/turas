@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createAgent, loadAgent } from 'eve/experimental/agent';
-import { withPosture } from '../../src/server/run-binding.ts';
+import { remotePosture, withPosture } from '../../src/server/run-binding.ts';
 import type { ViewResult } from '../../src/view/contracts.ts';
 import { requireCondition as ensure } from '../integration/run.ts';
 
@@ -31,6 +31,26 @@ export async function controlledTurn(
   read: Read,
   send: (result: ViewResult) => void,
 ) {
+  return runProcedure(text, signal, (session, execute) =>
+    withPosture(session, signal, read, execute, send),
+  );
+}
+
+export function remoteTurn(
+  text: string,
+  signal: AbortSignal,
+  read: () => Promise<'verified' | 'unavailable'>,
+) {
+  return runProcedure(text, signal, (session, execute) =>
+    remotePosture(session, signal, read, execute),
+  );
+}
+
+async function runProcedure(
+  text: string,
+  signal: AbortSignal,
+  bind: (session: string, execute: () => Promise<boolean>) => Promise<boolean>,
+) {
   const registered = registeredSkills();
   const sessionId = randomUUID();
   const deliveryId = randomUUID();
@@ -40,59 +60,53 @@ export async function controlledTurn(
   let steps = 0;
   let general = false;
   try {
-    const verified = await withPosture(
-      sessionId,
-      signal,
-      read,
-      async () => {
-        const result = await agent.run(text, { sessionId, deliveryId, signal });
-        ensure(
-          result.status === 'completed' &&
-            result.sessionId === sessionId &&
-            result.deliveryId === deliveryId &&
-            !signal.aborted,
-        );
-        const { events, pending } = await agent.session(sessionId).snapshot();
-        ensure(pending.length === 0);
-        const calls = new Map<string, string>();
-        let reads = 0;
-        for (const event of events) {
-          if (event.type === 'model.started') steps++;
-          if (event.type === 'call.requested') {
-            const { capability, callId } = event.data;
-            ensure(!calls.size && reads === 0);
-            if (capability.kind === 'skill')
-              ensure(['customer-posture', 'customer-maturity-journey'].includes(capability.name));
-            else
-              ensure(
-                capability.kind === 'tool' && capability.name === 'posture' && skills.length > 0,
-              );
-            calls.set(callId, capability.name);
-          }
-          if (event.type === 'call.settled') {
-            const { callId, outcome, output } = event.data;
-            const name = calls.get(callId);
-            ensure(name && outcome === 'completed');
-            calls.delete(callId);
-            if (name === 'posture') {
-              ensure(output === 'verified');
-              reads++;
-            } else {
-              ensure(
-                typeof output === 'string' &&
-                  output.trim() === registered.find((item) => item.name === name)?.body.trim() &&
-                  !skills.includes(name),
-              );
-              skills.push(name);
-            }
+    const verified = await bind(sessionId, async () => {
+      const result = await agent.run(text, { sessionId, deliveryId, signal });
+      ensure(
+        result.status === 'completed' &&
+          result.sessionId === sessionId &&
+          result.deliveryId === deliveryId &&
+          !signal.aborted,
+      );
+      const { events, pending } = await agent.session(sessionId).snapshot();
+      ensure(pending.length === 0);
+      const calls = new Map<string, string>();
+      let reads = 0;
+      for (const event of events) {
+        if (event.type === 'model.started') steps++;
+        if (event.type === 'call.requested') {
+          const { capability, callId } = event.data;
+          ensure(!calls.size && reads === 0);
+          if (capability.kind === 'skill')
+            ensure(['customer-posture', 'customer-maturity-journey'].includes(capability.name));
+          else
+            ensure(
+              capability.kind === 'tool' && capability.name === 'posture' && skills.length > 0,
+            );
+          calls.set(callId, capability.name);
+        }
+        if (event.type === 'call.settled') {
+          const { callId, outcome, output } = event.data;
+          const name = calls.get(callId);
+          ensure(name && outcome === 'completed');
+          calls.delete(callId);
+          if (name === 'posture') {
+            ensure(output === 'verified');
+            reads++;
+          } else {
+            ensure(
+              typeof output === 'string' &&
+                output.trim() === registered.find((item) => item.name === name)?.body.trim() &&
+                !skills.includes(name),
+            );
+            skills.push(name);
           }
         }
-        ensure(calls.size === 0 && steps === skills.length + reads + 1 && steps <= 4);
-        general = result.reply === 'general' && !skills.length && !reads;
-        return result.reply === 'verified' && skills.length > 0 && reads === 1;
-      },
-      send,
-    );
+      }
+      ensure(calls.size === 0 && steps === skills.length + reads + 1 && steps <= 4);
+      general = result.reply === 'general' && !skills.length && !reads;
+      return result.reply === 'verified' && skills.length > 0 && reads === 1;
+    });
     return { verified, general, skills, steps };
   } finally {
     await agent.close();

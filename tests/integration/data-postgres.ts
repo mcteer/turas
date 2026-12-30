@@ -100,7 +100,7 @@ import { type CrashJob, interrupt } from './data-worker.ts';
 import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
-import { exerciseTurns, issueBindings, recordStorage } from './run-postgres.ts';
+import { exerciseTurns, issueBindings, recordStorage, sessionFor } from './run-postgres.ts';
 import { joinBrowser } from './view-join.ts';
 import { inspectDenied, inspectViews, matchingEvidence, partnerReplay } from './view-scope.ts';
 import { viewStore } from './view-store.ts';
@@ -2989,6 +2989,7 @@ export function customerCallers(
             if (frame && Date.now() < frame.binding.expires) send();
           });
         },
+        sessionFor(run),
       );
     },
   };

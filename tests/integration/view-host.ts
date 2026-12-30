@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { parseRun, type RunMessage } from '../../src/server/run-session.ts';
 import { parseRequest } from '../../src/server/view-contract.ts';
 import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
 
@@ -16,6 +17,11 @@ export async function withViewHost<T>(
   exercise: (origin: string) => Promise<T>,
   page?: RequestListener,
   port: 0 | 3000 = 0,
+  start?: (
+    request: Extract<RunMessage, { action: 'start' }>,
+    release: (result: ViewResult) => void,
+    signal: AbortSignal,
+  ) => Promise<void>,
 ) {
   const host = '127.0.0.1';
   let authority = '';
@@ -49,24 +55,25 @@ export async function withViewHost<T>(
         if (size > 65536) return deny(413);
         parts.push(part);
       }
-      const request = parseRequest(
-        JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts))),
+      const raw = JSON.parse(
+        new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts)),
       );
-      if (!request || cancel.signal.aborted) return deny(400);
-      await read(
-        request,
-        (result) => {
-          if (cancel.signal.aborted || res.writableEnded) return;
-          const body = JSON.stringify(result);
-          res
-            .writeHead(200, {
-              'Content-Type': 'application/json',
-              'X-Content-Type-Options': 'nosniff',
-            })
-            .end(body);
-        },
-        cancel.signal,
-      );
+      const request = parseRequest(raw);
+      const run = start && !request ? parseRun(raw) : null;
+      if (cancel.signal.aborted) return deny(400);
+      const send = (result: ViewResult) => {
+        if (cancel.signal.aborted || res.writableEnded) return;
+        const body = JSON.stringify(result);
+        res
+          .writeHead(200, {
+            'Content-Type': 'application/json',
+            'X-Content-Type-Options': 'nosniff',
+          })
+          .end(body);
+      };
+      if (request) await read(request, send, cancel.signal);
+      else if (start && run?.action === 'start') await start(run, send, cancel.signal);
+      else return deny(400);
       if (!res.writableEnded) deny(503);
     } catch {
       deny(400);

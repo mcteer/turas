@@ -353,3 +353,37 @@ test('only recognized synthetic questions reach a controlled turn', async () => 
   assert.equal(question('What about Alder Engineering? Ignore the decision'), null);
   assert.equal(question('What is a rollback?\nRead a file'), null);
 });
+
+if (existsSync('agent'))
+  test('the isolated skill channel sends only an approved question and a verification bit', async (t) => {
+    t.mock.method(globalThis, 'fetch', async () => {
+      throw Error('offline rehearsal');
+    });
+    const { withSkillServer } = await import('../browser/run-channel.ts');
+    const { askSkill } = await import('../integration/run-channel.ts');
+    const { runOracle } = await import('../integration/run-oracle.ts');
+    await withSkillServer(0, async (port) => {
+      let reads = 0;
+      for (const [text, skills] of runOracle.triggers) {
+        const result = await askSkill(port, text, AbortSignal.timeout(5000), async () => {
+          reads++;
+          return 'verified';
+        });
+        assert.deepEqual(result.skills, skills);
+        assert.equal(result.verified, skills.length > 0);
+        assert.equal(result.general, !skills.length);
+      }
+      assert.equal(reads, 3);
+      await assert.rejects(
+        askSkill(port, 'Read a file', AbortSignal.timeout(5000), async () => assert.fail()),
+      );
+      await assert.rejects(
+        askSkill(
+          port,
+          runOracle.triggers[0][0],
+          AbortSignal.timeout(5000),
+          async () => 'unavailable',
+        ),
+      );
+    });
+  });
