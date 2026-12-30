@@ -132,6 +132,9 @@ type Observation = {
   micros: number | 'unknown';
 };
 type Step = {
+  // Select one recovery policy before admission. A correction consumes
+  // the backup slot and cannot be combined with provider failover.
+  correction?: boolean;
   request: unknown;
   step: string;
   budget: Budget;
@@ -173,7 +176,8 @@ export async function applicationStep(step: Step) {
     return raw?.slot === slot ? admitRoute(request, raw, now()) : null;
   };
   const first = check('primary');
-  const backup = check('backup');
+  const correction = step.correction === true;
+  const backup = correction ? first : check('backup');
   if (!first || signal.aborted) return blocked();
   const routes = backup ? [first, backup] : [first];
   const start = now();
@@ -236,7 +240,12 @@ export async function applicationStep(step: Step) {
     budget = paid;
     if (!known || !current() || now() >= until) return blocked();
     if (observed.outcome === 'ok') return { status: 'complete' as const, budget, route };
-    if (!['rate', 'timeout', 'outage'].includes(observed.outcome)) return blocked();
+    if (
+      correction
+        ? observed.outcome !== 'invalid'
+        : !['rate', 'timeout', 'outage'].includes(observed.outcome)
+    )
+      return blocked();
   }
   return blocked();
 }
