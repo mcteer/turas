@@ -27,7 +27,7 @@ CREATE TABLE knowledge.series (
  CHECK ((customer IS NULL)=(audience='shared')),
  PRIMARY KEY(workspace,id), UNIQUE(workspace,id,scope,audience),
  FOREIGN KEY(run_id,workspace) REFERENCES customer_data.workspace(run_id,id) DEFERRABLE INITIALLY DEFERRED,
- FOREIGN KEY(workspace,customer) REFERENCES customer_data.customer(workspace,id) DEFERRABLE INITIALLY DEFERRED
+ FOREIGN KEY(workspace,customer) REFERENCES customer_data.customer(workspace_id,id) DEFERRABLE INITIALLY DEFERRED
 );
 CREATE TABLE knowledge.revision (
  workspace uuid NOT NULL, id uuid NOT NULL, series uuid NOT NULL,
@@ -44,7 +44,7 @@ CREATE TABLE knowledge.revision (
  CHECK ((customer IS NULL)=(audience='shared')),
  FOREIGN KEY(workspace,series,scope,audience) REFERENCES knowledge.series(workspace,id,scope,audience),
  FOREIGN KEY(workspace,predecessor,series) REFERENCES knowledge.revision(workspace,id,series),
- FOREIGN KEY(workspace,author) REFERENCES customer_data.membership(workspace,id) DEFERRABLE INITIALLY DEFERRED
+ FOREIGN KEY(workspace,author) REFERENCES customer_data.membership(workspace_id,id) DEFERRABLE INITIALLY DEFERRED
 );
 CREATE UNIQUE INDEX one_active ON knowledge.revision(workspace,series) WHERE state='active';
 CREATE TABLE knowledge.decision (
@@ -54,7 +54,7 @@ CREATE TABLE knowledge.decision (
  reason text NOT NULL CHECK (length(reason)<=800 AND (action='approve' OR btrim(reason)<>'')),
  decided timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(workspace,id), UNIQUE(workspace,id,revision,audience,action),
- FOREIGN KEY(workspace,actor) REFERENCES customer_data.membership(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES customer_data.membership(workspace_id,id),
  FOREIGN KEY(workspace,revision,digest,audience) REFERENCES knowledge.revision(workspace,id,digest,audience)
 );
 CREATE TABLE knowledge.publication (
@@ -69,13 +69,13 @@ CREATE TABLE knowledge.issue (
  vendor text NOT NULL, component text NOT NULL, issue_key text NOT NULL, conditions text NOT NULL,
  PRIMARY KEY(workspace,customer,id,audience),
  UNIQUE(workspace,customer,audience,vendor,component,issue_key,conditions),
- FOREIGN KEY(workspace,customer) REFERENCES customer_data.customer(workspace,id)
+ FOREIGN KEY(workspace,customer) REFERENCES customer_data.customer(workspace_id,id)
 );
 CREATE TABLE knowledge.discovery (
  workspace uuid NOT NULL, customer uuid NOT NULL, turn uuid NOT NULL, scope_digest bytea NOT NULL,
  coverage text NOT NULL, checked timestamptz NOT NULL, gaps text[] NOT NULL,
  PRIMARY KEY(workspace,customer,turn,scope_digest),
- FOREIGN KEY(workspace,customer) REFERENCES customer_data.customer(workspace,id)
+ FOREIGN KEY(workspace,customer) REFERENCES customer_data.customer(workspace_id,id)
 );
 CREATE TABLE knowledge.observation (
  workspace uuid NOT NULL, customer uuid NOT NULL, id uuid NOT NULL, audience text NOT NULL,
@@ -112,7 +112,7 @@ CREATE TABLE knowledge.operation (
  workspace uuid NOT NULL, actor uuid NOT NULL, key uuid NOT NULL, digest bytea NOT NULL CHECK(octet_length(digest)=32),
  action text NOT NULL, revision uuid NOT NULL, receipt uuid NOT NULL UNIQUE,
  recorded timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY(workspace,actor,key),
- FOREIGN KEY(workspace,actor) REFERENCES customer_data.membership(workspace,id),
+ FOREIGN KEY(workspace,actor) REFERENCES customer_data.membership(workspace_id,id),
  FOREIGN KEY(workspace,revision) REFERENCES knowledge.revision
 );
 CREATE TABLE knowledge.outbox (

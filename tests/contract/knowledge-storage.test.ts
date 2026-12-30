@@ -28,3 +28,17 @@ test('only the exact fourth migration enters the storage review and stays in Dee
   assert.deepEqual(scan.scanned, [path]);
   assert.equal(scan.code, 1);
 });
+
+test('foreign keys into the pinned customer schema use its declared columns', () => {
+  const prior = readFileSync('tests/integration/migrations/002-customer.sql', 'utf8');
+  const sql = readFileSync('tests/integration/migrations/004-knowledge.sql', 'utf8');
+  const targets = Array.from(sql.matchAll(/REFERENCES customer_data\.(\w+)\(([^)]+)\)/g));
+  assert.ok(targets.length > 0);
+  for (const [, table, columns] of targets) {
+    const start = 'CREATE TABLE customer_data.' + table + ' (';
+    const definition = prior.split(start)[1]?.split(');')[0];
+    assert.ok(definition, table);
+    for (const column of columns.split(','))
+      assert.match(definition, new RegExp('\\b' + column.trim() + '\\s+uuid\\b'), table);
+  }
+});
