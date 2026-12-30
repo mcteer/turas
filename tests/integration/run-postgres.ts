@@ -171,6 +171,10 @@ export async function exerciseTurns(
       ensure(!(await charge(b, winner).settle(1, 0)));
       ensure(await charge(b, 'last').reserve([1]));
       ensure(!(await charge(a, 'excess').reserve([1])));
+      ensure(await charge(b, 'last').settle(1, 0));
+      ensure(await charge(a, 'fourth').reserve([1]));
+      ensure(await charge(a, 'fourth').settle(1, 0));
+      ensure(!(await charge(b, 'fifth').reserve([1])));
       recordStorage(run, {
         sessions,
         claims,

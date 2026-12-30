@@ -365,6 +365,7 @@ if (existsSync('agent'))
     await withSkillServer(0, async (port) => {
       let reads = 0;
       for (const [text, skills] of runOracle.triggers) {
+        const events: string[] = [];
         const result = await askSkill(
           port,
           text,
@@ -373,7 +374,19 @@ if (existsSync('agent'))
             reads++;
             return 'verified';
           },
-          async () => true,
+          async (event, step) => {
+            events.push(`${event}-${step}`);
+            return true;
+          },
+        );
+        const expected = skills.length ? skills.length + 2 : 1;
+        assert.equal(result.attempts, expected);
+        assert.deepEqual(
+          events,
+          Array.from({ length: expected }, (_, i) => [
+            `reserve-${i + 1}`,
+            `settle-${i + 1}`,
+          ]).flat(),
         );
         assert.deepEqual(result.skills, skills);
         assert.equal(result.verified, skills.length > 0);
