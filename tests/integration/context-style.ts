@@ -16,6 +16,12 @@ export const contextStyle = `
 #contextAdmin .pfBtn.pfPrimary{background:var(--fg);color:var(--inverse);font-weight:600}
 [data-page=context] header>span:first-of-type{display:none}
 [data-page=context] header .cmCrumb{order:-1}
+[data-page=context] header .mobile{order:-2}
+@media(max-width:600px){[data-page=context] header .cmCrumb{display:block;font-size:.875rem;min-width:0}}
+@media(max-width:480px){#contextAdmin .cmWrap h1{font-size:1.22rem}}
+#contextAdmin .cmBy b{overflow-wrap:anywhere}
+#contextAdmin .cmDetail h3{margin:0}
+#contextAdmin #cmForm .cmRemove{background:#bb303b;color:white;border-color:#bb303b}
 .cmNotice:empty{display:none}
 #contextAdmin dialog{max-width:min(500px,90vw);border:1px solid var(--edge);border-radius:16px;background:var(--paper);color:var(--fg)}
 #contextAdmin dialog::backdrop{background:#0007}

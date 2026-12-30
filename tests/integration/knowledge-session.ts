@@ -75,13 +75,18 @@ export async function managementSession(
             query: find[1],
             keys: [],
           });
-          if (!cmd || cmd.action !== 'search') return blocked;
+          if (cmd?.action !== 'search') return blocked;
           const rows = await write((client) => lookupPractice(client, token, grant, cmd, signal));
           if (signal.aborted) return blocked;
           return {
             status: 'complete',
             general: rows
-              ? rows.map((r) => 'Reviewed ' + r.checked.slice(0, 10) + ' · ' + r.text).join('\n')
+              ? rows
+                  .map((r) => {
+                    const scope = 'scope' in r && r.scope === 'shared' ? 'Shared' : 'Alder';
+                    return `${scope} · Reviewed ${r.checked.slice(0, 10)} · ${r.text}`;
+                  })
+                  .join('\n') + '\nKeyword results only. Semantic search is unavailable.'
               : 'No current approved context.',
           };
         }
@@ -142,7 +147,30 @@ export async function managementSession(
         await client.query('ROLLBACK');
         return { status: 'blocked' };
       }
-      return manager(raw, signal);
+      // Display only the synthetic contributor's label. Keep immutable
+      // principal identifiers on the service side of this view.
+      const cmd =
+        shape(raw, ['version', 'action', 'request']) &&
+        raw.version === 3 &&
+        raw.action === 'knowledge'
+          ? parseKnowledge(raw.request)
+          : null;
+      if (cmd?.action === 'list' && cmd.filters.author) {
+        const name = cmd.filters.author.trim().toLowerCase();
+        const author = 'synthetic user'.includes(name) ? t.user.principal : 'unknown';
+        raw = {
+          version: 3,
+          action: 'knowledge',
+          request: { ...cmd, filters: { ...cmd.filters, author } },
+        };
+      }
+      const result = await manager(raw, signal);
+      if (result && 'author' in result)
+        return {
+          ...result,
+          author: result.author === t.user.principal ? 'Synthetic user' : 'Contributor',
+        };
+      return result;
     }, user);
     await tail;
   } finally {

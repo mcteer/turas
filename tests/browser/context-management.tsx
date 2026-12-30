@@ -4,6 +4,14 @@ import { createPortal } from 'react-dom';
 import type { ReviewRow } from '../../src/server/knowledge-review';
 import { Icon } from '../../src/view/sidebar';
 
+function stamp(value: string, year = false) {
+  return new Date(value).toLocaleDateString('en-US', {
+    day: 'numeric',
+    month: 'short',
+    year: year ? 'numeric' : undefined,
+    timeZone: 'UTC',
+  });
+}
 type Item = Pick<ReviewRow, 'revision' | 'audience' | 'observed' | 'category' | 'state'> & {
   title: string;
 };
@@ -172,7 +180,8 @@ export function ContextManagement({
     <section id="contextAdmin" aria-label="Context Management">
       {createPortal(
         <span className="cmCrumb">
-          Administration / <strong>Context Management</strong>
+          <span>Administration / </span>
+          <strong>Context Management</strong>
         </span>,
         header,
       )}
@@ -329,7 +338,7 @@ export function ContextManagement({
                   >
                     <span className="cmLine">
                       <strong>{row.audience === 'shared' ? 'Shared' : 'Alder'}</strong>
-                      <time>{row.observed.slice(0, 10)}</time>
+                      <time dateTime={row.observed}>{stamp(row.observed)}</time>
                     </span>
                     <b>{row.title}</b>
                     <span className="cmMeta">{row.category}</span>
@@ -371,6 +380,18 @@ export function ContextManagement({
                       </span>
                     </div>
                     <h2 id="cmTitle">{entry.category}</h2>
+                    <div className="cmBy">
+                      <span aria-hidden="true">
+                        <Icon name="chat" />
+                      </span>
+                      <div>
+                        <b>{entry.author}</b>
+                        <small>
+                          Observed{' '}
+                          <time dateTime={entry.observed}>{stamp(entry.observed, true)}</time>
+                        </small>
+                      </div>
+                    </div>
 
                     {entry.prior && (
                       <section className="cmOld">
@@ -473,7 +494,11 @@ export function ContextManagement({
                 Cancel
               </button>
               {choice !== 'history' && (
-                <button type="submit" disabled={busy}>
+                <button
+                  type="submit"
+                  className={choice === 'remove' ? 'pfBtn cmRemove' : 'pfBtn pfPrimary'}
+                  disabled={busy}
+                >
                   {labels[choice]}
                 </button>
               )}

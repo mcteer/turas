@@ -46,11 +46,13 @@ export async function contextReview(browser: Browser) {
     assert.equal(await page.locator('#cmPendingCount').textContent(), '2');
     stage = 'cm-layout';
     await page.locator('.cmDetail').waitFor();
+    await page.locator('.cmBy').getByText('Synthetic user', { exact: true }).waitFor();
     for (const [width, height] of [
       [390, 844],
       [1440, 900],
     ]) {
       await page.setViewportSize({ width, height });
+      await page.locator('.cmCrumb strong').waitFor();
       const boxes = await page
         .locator('#contextAdmin, .cmWrap, .cmList, .cmDetail')
         .evaluateAll((elements) =>
