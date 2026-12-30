@@ -53,6 +53,8 @@ export async function inspectWorkerLoss(client: Client, workspace: string) {
       async () => {
         throw Error('offline');
       },
+      undefined,
+      async (tx, id, policy) => tx === client && id === workspace && policy === 1,
     );
     const children: ChildProcess[] = [];
     try {

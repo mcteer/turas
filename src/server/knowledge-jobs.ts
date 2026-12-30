@@ -24,9 +24,10 @@ export function backlogAlert(prior: Reading | null, current: Reading) {
   );
 }
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Job, Outcome, Port } from '../worker/knowledge.ts';
 import type { Writer } from './data-command.ts';
+import { lockWorkspace } from './knowledge-generation.ts';
 
 /** Each method gets its own trusted transaction. Only the isolated writer
  * owns these tables. No worker credential or provider is installed on the web host. */
@@ -36,6 +37,7 @@ export function jobPort(
   policy: number,
   send: Port['send'],
   jitter: () => number = Math.random,
+  lockPolicy = lockWorkspace,
 ): Port {
   const eligible = ` FROM knowledge.job j
  JOIN knowledge.generation g ON (g.workspace,g.id)=(j.workspace,j.generation)
@@ -67,6 +69,9 @@ export function jobPort(
   const lock = ' FOR UPDATE OF j FOR SHARE OF s,g,p';
   const claim = () =>
     write(async (c) => {
+      // A saved job policy is only a ceiling. Re-lock the current workspace
+      // before releasing text, authorizing egress or storing a delayed result.
+      if (!(await lockPolicy(c, workspace, policy))) return null;
       const result = await c.query<Job>(
         `WITH candidate AS (SELECT j.*,p.body ${eligible}
  AND ((j.state='queued' AND j.due<=clock_timestamp()) OR (j.state='leased' AND j.lease_until<=clock_timestamp()))
@@ -82,6 +87,11 @@ export function jobPort(
   const intent = (job: Job) =>
     write(async (c) => {
       if (job.workspace !== workspace || job.policy !== policy || job.destination !== 'isolated')
+        return null;
+      if (
+        createHash('sha256').update(job.text).digest('hex') !== job.digest ||
+        !(await lockPolicy(c, workspace, policy))
+      )
         return null;
       const id = randomUUID();
       const result = await c.query(
@@ -99,6 +109,7 @@ export function jobPort(
     write(async (c) => {
       if (job.workspace !== workspace || job.policy !== policy || job.destination !== 'isolated')
         return false;
+      if (!(await lockPolicy(c, workspace, policy))) return false;
       const args = params(job);
       const current = await c.query(
         `SELECT j.state,j.dispatches,j.lease_until>clock_timestamp() AS fresh ${eligible} ${match} ${lock}`,

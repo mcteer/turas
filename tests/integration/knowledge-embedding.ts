@@ -34,6 +34,7 @@ export async function inspectEmbedding(client: Client, workspace: string) {
         };
       },
       () => 0.5,
+      async (tx, id, policy) => tx === client && id === workspace && policy === 1,
     );
     await dispatch(port, () => clock, AbortSignal.timeout(5000), 1);
     const result = await client.query(

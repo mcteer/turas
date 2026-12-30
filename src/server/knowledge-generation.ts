@@ -25,7 +25,7 @@ type Request = {
   action: 'prepare' | 'switch' | 'rollback';
 };
 
-async function lockWorkspace(client: Client, workspace: string, policy: number) {
+export async function lockWorkspace(client: Client, workspace: string, policy: number) {
   const auth = await client.query(
     "SELECT FROM customer_data.workspace WHERE id=$1 AND state='active' AND policy_revision=$2 FOR SHARE",
     [workspace, policy],
