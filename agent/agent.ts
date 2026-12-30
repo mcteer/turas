@@ -13,11 +13,19 @@ export default defineAgent({
     controlledCall(lastUserMessage, toolResults.length, () => {
       if (
         !lastUserMessage ||
-        tools.length !== 2 ||
-        !tools.every((t) => ['eve__skill', 'posture'].includes(t.name)) ||
+        tools.length !== 3 ||
+        !tools.every((t) => ['eve__skill', 'posture', 'coordinate'].includes(t.name)) ||
         toolResults.some((r) => r.isError)
       )
         return 'blocked';
+      if (lastUserMessage === 'Check the controlled work order.') {
+        if (!toolResults.length) return { toolCalls: [{ name: 'coordinate', input: {} }] };
+        return toolResults.length === 1 &&
+          toolResults[0].name === 'coordinate' &&
+          toolResults[0].output === 'verified'
+          ? 'verified'
+          : 'blocked';
+      }
       const skills: string[] = [];
       if (/\b(brief|changed|owner|runs|what about)\b/i.test(lastUserMessage))
         skills.push('customer-posture');
