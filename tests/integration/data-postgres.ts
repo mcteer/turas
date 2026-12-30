@@ -4216,17 +4216,26 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   const main = await stage(121, () => fx.start('main', 1));
   const denied = await stage(123, () => deniedReviews(run, fx, main));
   const actor = main.actor;
-  const before = await stage(128, () => comparePosture(run, actor, f));
-  const read = customerCallers(run, actor, undefined, f).views(viewScopes(actor, f), 'internal');
+  const reader = () =>
+    customerCallers(run, actor, undefined, f).views(viewScopes(actor, f), 'internal');
+  const browser = reader();
   async function inspect(accepted: boolean) {
-    await inspectViews(read, false, accepted);
-    await joinBrowser(run, read, accepted ? 'after' : 'before');
+    // Each reader owns its selections and chats. Drain every check in the
+    // fixed posture before allowing the next mutation or cleanup.
+    const [posture, views, web] = await Promise.allSettled([
+      stage(128, () => comparePosture(run, actor, f)),
+      inspectViews(reader(), false, accepted),
+      joinBrowser(run, browser, accepted ? 'after' : 'before'),
+    ]);
+    if (posture.status === 'rejected') throw posture.reason;
+    if (views.status === 'rejected') throw views.reason;
+    if (web.status === 'rejected') throw web.reason;
+    return posture.value;
   }
-  await stage(114, () => inspect(false));
+  const before = await stage(114, () => inspect(false));
   const snapshot = reviewItems(before[0])[0].assessment;
   const primary = await stage(127, () => primaryReview(run, fx, main));
-  const after = await stage(128, () => comparePosture(run, actor, f));
-  await stage(115, () => inspect(true));
+  const after = await stage(115, () => inspect(true));
   const a = after.map((r) => reviewItems(r)[0]);
   const b = before.map((r) => reviewItems(r)[0]);
   for (const [i, r] of after.entries())

@@ -98,39 +98,42 @@ export async function inspectRuntime(read: ReturnType<typeof viewStore>, accepte
   };
   const directory = await call({ version: 1, action: 'directory' });
   ensure('items' in directory && directory.items.length === 2);
-  for (const { label, selection } of directory.items) {
-    const engineering = label === 'Alder Engineering';
-    ensure(engineering || label === 'Alder Procurement');
-    const profile = await call({
-      version: 1,
-      action: 'profile',
-      period,
-      tab: 'Maturity',
-      selection,
-    });
-    const text = engineering
-      ? 'What about Alder Engineering?'
-      : 'What changed for Alder Procurement, who runs it and what proof is missing?';
-    const script = await call({
-      version: 1,
-      action: 'turn',
-      turn: randomUUID(),
-      chat: randomUUID(),
-      text,
-    });
-    const chat = randomUUID();
-    const ask = (text: string) =>
-      call({ version: 2, action: 'start', turn: randomUUID(), chat, text });
-    verifyAnswer(
-      engineering ? 'engineering' : 'procurement',
-      profile,
-      script,
-      await ask(text),
-      accepted,
-    );
-    ensure(matchingEvidence(profile, await ask('What proof is still missing?')));
-    ensure((await ask('Compare Alder with Birch?')).status === 'unavailable');
-    ensure('general' in (await ask('What is a rollback?')));
-    ensure((await ask('What proof is still missing?')).status === 'needs_detail');
-  }
+  const checks = await Promise.allSettled(
+    directory.items.map(async ({ label, selection }) => {
+      const engineering = label === 'Alder Engineering';
+      ensure(engineering || label === 'Alder Procurement');
+      const profile = await call({
+        version: 1,
+        action: 'profile',
+        period,
+        tab: 'Maturity',
+        selection,
+      });
+      const text = engineering
+        ? 'What about Alder Engineering?'
+        : 'What changed for Alder Procurement, who runs it and what proof is missing?';
+      const script = await call({
+        version: 1,
+        action: 'turn',
+        turn: randomUUID(),
+        chat: randomUUID(),
+        text,
+      });
+      const chat = randomUUID();
+      const ask = (text: string) =>
+        call({ version: 2, action: 'start', turn: randomUUID(), chat, text });
+      verifyAnswer(
+        engineering ? 'engineering' : 'procurement',
+        profile,
+        script,
+        await ask(text),
+        accepted,
+      );
+      ensure(matchingEvidence(profile, await ask('What proof is still missing?')));
+      ensure((await ask('Compare Alder with Birch?')).status === 'unavailable');
+      ensure('general' in (await ask('What is a rollback?')));
+      ensure((await ask('What proof is still missing?')).status === 'needs_detail');
+    }),
+  );
+  for (const check of checks) if (check.status === 'rejected') throw check.reason;
 }
