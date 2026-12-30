@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { report } from './command.ts';
 import { sourceEntries } from './prepare.ts';
@@ -8,7 +8,17 @@ import { verifyWeb } from './web-boundary.ts';
 
 // Update only after a reviewed dependency refresh. CI separately authenticates
 // the source inventory, including this checker and the lockfile.
-const reviewedLock = '3d039cf5546e9168221adc5102bcafe3d1ee69b9a3cdb7fff66bc140a466181f';
+const reviewedPairs = new Set([
+  '583a2a0b0b5750a639d28a57a53638b0cc50f515c38e123a6a494382f941356a:3d039cf5546e9168221adc5102bcafe3d1ee69b9a3cdb7fff66bc140a466181f',
+  '27a9f4940255d55732a234032249ee6f92aee9cdbea3576dde3c21cb35b378e1:731ccdd4d1b72db87889a7f0545d47f2966ae633932d40f2cc4b46cb4c24c921',
+]);
+
+export function assertReviewedPair(manifest: string, lock: string) {
+  const hash = (raw: string) => createHash('sha256').update(raw).digest('hex');
+  const locked = hash(lock);
+  if (!reviewedPairs.has(`${hash(manifest)}:${locked}`)) throw Error('unreviewed dependency pair');
+  assertLock(JSON.parse(manifest), lock, locked);
+}
 type Pins = { dependencies: Record<string, string>; devDependencies: Record<string, string> };
 
 export function assertLock(manifest: Pins, raw: string, expected: string) {
@@ -56,10 +66,11 @@ if (import.meta.main) {
   try {
     const files = sourceEntries('.', true);
     verifyWeb(process.cwd());
-    assertLock(
-      JSON.parse(readFileSync('package.json', 'utf8')),
+    for (const file of ['package.json', 'package-lock.json'])
+      if (!lstatSync(file).isFile()) throw Error('invalid dependency input');
+    assertReviewedPair(
+      readFileSync('package.json', 'utf8'),
       readFileSync('package-lock.json', 'utf8'),
-      reviewedLock,
     );
     for (const [file] of files) {
       if (
