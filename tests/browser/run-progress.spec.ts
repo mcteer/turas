@@ -12,17 +12,30 @@ export async function inspectProgress(page: Page) {
     }
   });
   await page.goto('http://127.0.0.1:3000/');
+  await page.locator('dialog[data-ready="true"]').waitFor({ state: 'attached' });
   const editor = page.getByRole('textbox', { name: 'Message Turi' });
+  const first = Promise.withResolvers<boolean>();
   await page.route(
     '**/view',
     async (route) => {
-      await route.fetch();
+      const response = await route.fetch();
+      first.resolve(response.ok() && (await response.json()).phase === 'active');
       await route.abort();
     },
     { times: 1 },
   );
   await editor.fill('Check the controlled work order.');
-  await editor.press('Enter');
+  const [observed] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        response.request().postDataJSON().action === 'status',
+      { timeout: 5000 },
+    ),
+    editor.press('Enter'),
+  ]);
+  assert.equal((await observed.json()).phase, 'active');
+  assert.ok(await first.promise);
   const cancel = page.getByRole('button', { name: 'Cancel turn', exact: true });
   await cancel.waitFor();
   const started = Date.now();
