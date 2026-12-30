@@ -387,3 +387,10 @@ if (existsSync('agent'))
       );
     });
   });
+
+test('general answers distinguish HTTP caching from rollback and refuse unknown text', async () => {
+  const { generalAnswer } = await import('../../src/server/run-session.ts');
+  assert.match(generalAnswer('Explain HTTP caching.') ?? '', /stored response/);
+  assert.match(generalAnswer('What is a rollback?') ?? '', /previous working version/);
+  assert.equal(generalAnswer('What about Alder Procurement?'), null);
+});

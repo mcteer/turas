@@ -197,3 +197,14 @@ export function question(text: string) {
   const [phrase, kind, label] = entry;
   return { phrase, kind, label };
 }
+
+export function generalAnswer(phrase: string) {
+  switch (phrase) {
+    case 'What is a rollback?':
+      return 'A rollback restores a previous working version after a change causes a problem.';
+    case 'Explain HTTP caching.':
+      return 'HTTP caching lets a browser or proxy reuse a stored response while it is fresh, or check with the server before reusing it.';
+    default:
+      return null;
+  }
+}

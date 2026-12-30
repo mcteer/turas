@@ -147,6 +147,11 @@ def prepare(package, approved, expires, app, browser):
     docker('exec', app, 'sh', '-ec', 'chown -R node:node /app')
     build = ['-u', 'node', '-w', '/app', app, 'node', 'node_modules/next/dist/bin/next']
     require(fingerprint(package) == approved and time.monotonic() < expires)
+    # An offline npm install can silently skip the native Linux compiler.
+    # Prove the loader and channel work before starting the browser exercise.
+    if (package / 'agent').is_dir():
+        docker('exec', '-u', 'node', '-w', '/app', app, 'node', '--test',
+               'tests/contract/run-turn.test.ts', timeout=30)
     # Only the test container gets a different composition root. Never modify
     # the reviewed checkout or enable a runtime switch on hosted deployments.
     page = (package / 'src/app/page.tsx').read_text()

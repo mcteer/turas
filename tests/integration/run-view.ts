@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Client } from 'pg';
 import { boundPosture, withPosture } from '../../src/server/run-binding.ts';
-import { question, type RunMessage } from '../../src/server/run-session.ts';
+import { generalAnswer, question, type RunMessage } from '../../src/server/run-session.ts';
 import { admitTurn, turnStore } from '../../src/server/run-store.ts';
 import type { Access, directory } from '../../src/server/view-directory.ts';
 import type { ViewResult } from '../../src/view/contracts.ts';
@@ -42,14 +42,10 @@ export function runtimeReader(
     try {
       if (intent.kind === 'general') {
         const result = await askSkill(3002, intent.phrase, signal, async () => 'unavailable');
-        if (!result.general || signal.aborted) return;
+        const general = generalAnswer(intent.phrase);
+        if (!general || !result.general || signal.aborted) return;
         finished = (await settle('finish')).outcome === 'finished';
-        if (finished && !signal.aborted)
-          release({
-            status: 'complete',
-            general:
-              'A rollback restores a previous working version after a change causes a problem.',
-          });
+        if (finished && !signal.aborted) release({ status: 'complete', general });
         return;
       }
       if (typeof selection !== 'string') return;

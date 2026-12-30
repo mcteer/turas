@@ -101,6 +101,7 @@ import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 import { exerciseTurns, issueBindings, recordStorage, sessionFor } from './run-postgres.ts';
+import { verifyMaturity } from './run-turn.ts';
 import { joinBrowser } from './view-join.ts';
 import { inspectDenied, inspectViews, matchingEvidence, partnerReplay } from './view-scope.ts';
 import { viewStore } from './view-store.ts';
@@ -2541,7 +2542,11 @@ async function exerciseAssessments(
       [20, 14, 3, 6],
       [21, 3, 6, 7],
     ] as const;
+    const profileStages: (number | null)[][] = [];
+    const conversationStages: (number | null)[][] = [];
     for (const [negative, positive, prior, next] of pairs) {
+      const cards: (number | null)[] = [];
+      const answers: (number | null)[] = [];
       for (const [n, expected] of [
         [negative, prior],
         [positive, next],
@@ -2575,8 +2580,16 @@ async function exerciseAssessments(
             card.profile?.stage === expected &&
             card.profile.revision === current.approvedRevision,
         );
+        ensure('profile' in answer && answer.profile);
+        cards.push(card.profile.stage);
+        answers.push(answer.profile.stage);
       }
+      // M01 goes from legacy to live. M02–08 remove a component
+      // from the positive control and observe the resulting stage.
+      profileStages.push(negative === 22 ? cards : cards.reverse());
+      conversationStages.push(negative === 22 ? answers : answers.reverse());
     }
+    verifyMaturity(profileStages, conversationStages);
   });
   return fixture(83, async (write, client) => {
     const fx = recordFixture(write, admin);
