@@ -38,7 +38,7 @@
   },
   "devDependencies": {
     "@ai-sdk/gateway": "4.0.182",
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@playwright/test": "1.66.1",
     "@types/node": "24.19.5",
     "@types/pg": "8.23.1",
