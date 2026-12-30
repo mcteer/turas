@@ -564,7 +564,7 @@ RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_tem
 DECLARE
  caller record; existing knowledge.operation%ROWTYPE; proposed knowledge.revision%ROWTYPE;
  head uuid; history_id uuid:=gen_random_uuid(); ack uuid:=gen_random_uuid();
- pub uuid; gen uuid; fresh uuid; previous uuid; fingerprint bytea; content text; hashed bytea;
+ pub uuid; passage_id uuid:=gen_random_uuid(); gen uuid; fresh uuid; previous uuid; fingerprint bytea; content text; hashed bytea;
 BEGIN
  SELECT * INTO caller FROM knowledge.authority(capability,requested);
  IF NOT FOUND OR caller.kind<>'Admin' OR intent IS NULL OR item IS NULL
@@ -641,10 +641,10 @@ BEGIN
      SELECT id INTO STRICT gen FROM knowledge.generation WHERE workspace=caller.workspace AND state='active' FOR SHARE;
      hashed:=sha256(convert_to(content,'UTF8'));
      INSERT INTO knowledge.passage(workspace,generation,id,source,epoch,ordinal,body,digest,basis,locators)
-      VALUES(caller.workspace,gen,item,fresh,1,1,content,hashed,proposed.digest,
-       jsonb_build_array(jsonb_build_object('unit',item,'start',0,'end',length(proposed.body),'path',ARRAY['practice'])));
+      VALUES(caller.workspace,gen,passage_id,fresh,1,1,content,hashed,proposed.digest,
+       jsonb_build_array(jsonb_build_object('unit',coalesce(pub,item),'start',0,'end',length(proposed.body),'path',ARRAY['practice'])));
      INSERT INTO knowledge.job(workspace,generation,passage,source,epoch,digest,state,due,destination,policy)
-      VALUES(caller.workspace,gen,item,fresh,1,hashed,'queued',clock_timestamp(),'isolated',caller.policy);
+      VALUES(caller.workspace,gen,passage_id,fresh,1,hashed,'queued',clock_timestamp(),'isolated',caller.policy);
    END IF;
  END IF;
  INSERT INTO knowledge.operation(workspace,actor,key,digest,action,revision,receipt,subject,policy,access_version)

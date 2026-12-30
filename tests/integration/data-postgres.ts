@@ -570,6 +570,9 @@ async function accessState(client: Client) {
     SELECT (SELECT count(*)::int FROM customer_data.workspace) AS workspaces,
       (SELECT count(*)::int FROM customer_data.customer) AS customers,
       (SELECT count(*)::int FROM customer_data.membership) AS memberships,
+      (SELECT count(*)::int FROM (SELECT workspace_id FROM customer_data.membership
+       WHERE role='Admin' AND state='active' GROUP BY workspace_id
+       HAVING count(*)=2 AND count(DISTINCT principal_id)=2) pairs) AS "reviewerPairs",
       (SELECT count(*)::int FROM customer_data.customer_assignment WHERE stream_position=0) AS assignments,
       (SELECT count(*)::int FROM customer_data.customer_assignment_revision r JOIN customer_data.customer_assignment a ON (a.workspace_id,a.customer_id,a.id)=(r.workspace_id,r.customer_id,r.parent_id) WHERE a.stream_position=0) AS revisions,
       (SELECT count(*)::int FROM grants a JOIN grants b USING(workspace_id,customer_id,membership_id)

@@ -48,7 +48,7 @@ class Engine:
                 'regranted': {'sessions': 2, 'beforeQueries': 1, 'afterQueries': 0, 'delivery': 1,
                               'releases': 0, 'effects': 0},
             },
-            'verify': {'workspaces': 2, 'customers': 4, 'memberships': 12, 'assignments': 6,
+            'verify': {'workspaces': 2, 'customers': 4, 'memberships': 14, 'reviewerPairs': 2, 'assignments': 6,
                        'revisions': 8, 'overlaps': 0, 'foreignKeysRejected': 2},
         }
         # Separate process observations and durable deltas for the new assignment only.
