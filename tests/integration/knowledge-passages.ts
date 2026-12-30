@@ -7,6 +7,7 @@ import {
   type Source,
 } from '../../src/server/knowledge-passages.ts';
 import { countTokens } from '../../src/worker/knowledge-tokenizer.ts';
+import { inspectRestart } from './knowledge-restart.ts';
 import { requireCondition as ensure } from './run.ts';
 
 /** Migrator-only savepoint, before any real service or user role has access. */
@@ -56,6 +57,7 @@ export async function inspectPassages(
   ensure(loaded.text === 'Café' && hydrate(loaded, source, Date.now())?.[0].text === 'Cafe\u0301');
   ensure(!hydrate(loaded, { ...source, supported: false }, Date.now()));
   ensure(!hydrate(loaded, { ...source, permitted: [] }, Date.now()));
+  await inspectRestart(client, workspace);
   await client.query('UPDATE knowledge.source SET active=false,epoch=epoch+1 WHERE id=$1', [id]);
   let denied = false;
   try {

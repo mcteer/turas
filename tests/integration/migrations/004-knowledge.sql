@@ -341,11 +341,12 @@ BEGIN
  requested,supplier,product,context_key)::text,'UTF8'));
  payload:=sha256(convert_to(jsonb_build_array(identifier,affected_version,remedy,ref,ref_digest)::text,'UTF8'));
  PERFORM pg_advisory_xact_lock(hashtextextended(turn_id::text,1));
+ IF caller.expires<=clock_timestamp() THEN RETURN; END IF;
  allowed:=knowledge.supported(w,requested,ref,decode(ref_digest,'hex'),'delivery');
  SELECT * INTO previous FROM knowledge.discovery d WHERE
   (d.workspace,d.customer,d.turn,d.scope_digest)=(w,requested,turn_id,scope_hash);
  IF FOUND THEN
-   IF previous.request_hash<>payload OR (previous.coverage='complete' AND NOT allowed) THEN RETURN; END IF;
+   IF caller.expires<=clock_timestamp() OR previous.request_hash<>payload OR (previous.coverage='complete' AND NOT allowed) THEN RETURN; END IF;
    RETURN QUERY SELECT o.issue,o.id,previous.coverage FROM knowledge.discovery d
     LEFT JOIN knowledge.observation o USING(workspace,customer,turn,scope_digest)
     WHERE (d.workspace,d.customer,d.turn,d.scope_digest)=(w,requested,turn_id,scope_hash);
@@ -354,6 +355,7 @@ BEGIN
  INSERT INTO knowledge.discovery(workspace,customer,turn,scope_digest,request_hash,coverage,checked,gaps)
  VALUES(w,requested,turn_id,scope_hash,payload,CASE WHEN allowed THEN 'complete' ELSE 'gap' END,
  clock_timestamp(),CASE WHEN allowed THEN ARRAY[]::text[] ELSE ARRAY['missing support'] END);
+ IF caller.expires<=clock_timestamp() THEN RAISE EXCEPTION 'expired capability'; END IF;
  IF NOT allowed THEN RETURN QUERY SELECT NULL::uuid,NULL::uuid,'gap'::text; RETURN; END IF;
  INSERT INTO knowledge.issue(workspace,customer,id,audience,vendor,component,issue_key,conditions)
  VALUES(w,requested,gen_random_uuid(),'delivery',supplier,product,identifier,context_key)
@@ -403,3 +405,12 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION knowledge.find_issue FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION knowledge.find_issue TO turas_service;
+
+ALTER TABLE knowledge.attempt
+ ADD COLUMN started timestamptz NOT NULL DEFAULT clock_timestamp(),
+ ADD COLUMN finished timestamptz,
+ ADD COLUMN outcome text CHECK(outcome IN ('success','transient','permanent','unknown','obsolete')),
+ ADD UNIQUE(receipt);
+ALTER TABLE knowledge.job ADD COLUMN lease_until timestamptz,
+ ADD COLUMN dispatches integer NOT NULL DEFAULT 0 CHECK(dispatches BETWEEN 0 AND 4);
+CREATE INDEX waiting_jobs ON knowledge.job(workspace,generation,due) WHERE state IN ('queued','leased');
