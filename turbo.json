@@ -2,6 +2,10 @@
   "$schema": "./node_modules/turbo/schema.json",
   "remoteCache": { "enabled": false },
   "tasks": {
+    "ci:identity": {
+      "cache": false,
+      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:token"]
+    },
     "ci:checks": {
       "cache": false,
       "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"]

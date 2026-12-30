@@ -1,0 +1,37 @@
+import { execFileSync } from 'node:child_process';
+import { decodeJwt } from 'jose';
+
+// Diagnostic comparison only. Decoding a claim grants no authority.
+let match = false;
+try {
+  const sha = execFileSync('/usr/bin/git', ['rev-parse', 'HEAD'], {
+    env: { NODE_ENV: 'production', PATH: '/usr/bin:/bin' },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim();
+  const claims = decodeJwt(process.env.VERCEL_OIDC_TOKEN ?? '');
+  const id = claims.invocation_id;
+  if (/^[0-9a-f]{40}$/.test(sha) && typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id)) {
+    const response = await fetch(
+      `https://api.github.com/repos/mcteer/turas/commits/${sha}/statuses`,
+      {
+        headers: { 'User-Agent': 'turas-ci-identity' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    if (response.ok) {
+      const rows = await response.json();
+      const status = rows.find((row: { context: string }) => row.context === 'Vercel CI');
+      match =
+        claims.repository_id === 'github:1504831682' &&
+        status?.creator?.id === 35613825 &&
+        status.state === 'pending' &&
+        status.target_url === `https://vercel.com/turas-6e414af3/~/ci/${id}`;
+    }
+  }
+} catch {
+  match = false;
+}
+console.log(match ? 'IDENTITY_MATCH' : 'IDENTITY_NOT_CONFIRMED');
+process.exitCode = match ? 0 : 1;
