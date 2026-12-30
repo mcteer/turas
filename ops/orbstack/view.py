@@ -313,9 +313,11 @@ def observe(instance, package, linux, approved):
                     raise ValueError('browser deadline')
                 if phase == 'after':
                     result = docker('exec', browser, 'head', '-c', '256', '/tmp/view-result')
-                    check_results(['review'], json.loads(result))
+                    suites = json.loads(result)
+                    check_results(['knowledge', 'review'], suites)
                 save(root / (phase + '.json'), dict(run=run, phase=phase, version=1, simulated=True,
-                     seconds=time.monotonic()-started, passed=True))
+                     seconds=time.monotonic()-started, passed=True,
+                     suites=suites if phase == 'after' else []))
                 mark(phase)
 
         def run_browser():

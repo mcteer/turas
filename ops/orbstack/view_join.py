@@ -6,7 +6,7 @@ import re
 from data_review import reconcile, private_record
 from run import save
 from data import supervise
-from view import fingerprint, require
+from view import fingerprint, require, check_results
 
 
 def phases(records, run, digest, owners):
@@ -23,7 +23,11 @@ def phases(records, run, digest, owners):
         require(type(duration) in (float, int) and 0 < duration <= 30)
         require(type(row['version']) is int and row['passed'] is True and row['simulated'] is True
                 and row == dict(run=run, phase=phase, version=1, simulated=True,
-                                seconds=duration, passed=True))
+                                seconds=duration, passed=True, suites=row.get('suites')))
+        if phase == 'after':
+            check_results(['knowledge', 'review'], row['suites'])
+        else:
+            require(row['suites'] == [])
         seconds.append(duration)
     owners.add(owner)
     return seconds

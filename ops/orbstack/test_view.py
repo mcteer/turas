@@ -60,7 +60,14 @@ class JoinedEvidence(unittest.TestCase):
                        retired=dict(owner=owner, run=run, retired=True))
         for phase in ('before', 'after'):
             records[phase] = dict(run=run, phase=phase, version=1, simulated=True,
-                                  seconds=2.3, passed=True)
+                                  seconds=2.3, passed=True, suites=[])
+        suites = [dict(id=name, version=1, status='passed') for name in ('knowledge','review')]
+        records['after']['suites'] = suites
+        for bad in [suites[1:], suites + suites[:1], suites[::-1],
+                    *[[dict(suites[0], **fields), suites[1]] for fields in
+                      [dict(status='skipped'),dict(status='failed'),dict(version=True),dict(version=2)]]]:
+            with self.assertRaises(ValueError):
+                phases({**records,'after':dict(records['after'], suites=bad)}, run, digest, set())
         owners = set()
         self.assertEqual(phases(records, run, digest, owners), [2.3, 2.3])
         with self.assertRaises(ValueError):
