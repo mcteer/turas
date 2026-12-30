@@ -130,7 +130,7 @@ function allowed(model: string, provider: string, judge: boolean) {
 
 // Read before the SDK materializes JSON. The transport can ignore a signal,
 // so the outer deadline also covers a hung fetch or an incomplete response.
-async function bounded(response: Response, signal: AbortSignal) {
+export async function bounded(response: Response, signal: AbortSignal) {
   const reader = response.body?.getReader();
   check(reader);
   const cancel = () => {
@@ -326,7 +326,13 @@ export function gateway({ apiKey, fetch }: Ports) {
     async usage(input: Receipt & { signal: AbortSignal }): Promise<GatewayUsage> {
       try {
         const { model, provider, generation, signal } = usageRequest.parse(input);
-        check(allowed(model, provider, true) || allowed(model, provider, false));
+        // The pinned Azure embedding route can inspect its own bill. This
+        // does not change the permitted generation or judge routes.
+        check(
+          allowed(model, provider, true) ||
+            allowed(model, provider, false) ||
+            (model === 'openai/text-embedding-3-small' && provider === 'azure'),
+        );
         const info = await operation(ports, signal, { generation }, (sdk) =>
           sdk.getGenerationInfo({ id: generation }),
         );
@@ -336,7 +342,9 @@ export function gateway({ apiKey, fetch }: Ports) {
             info.providerName === provider &&
             !info.isByok &&
             !info.streamed &&
-            info.finishReason === 'stop' &&
+            (model === 'openai/text-embedding-3-small' && provider === 'azure'
+              ? info.finishReason === 'embedded' && info.completionTokens === 0
+              : info.finishReason === 'stop') &&
             info.billableWebSearchCalls === 0,
         );
         // /v1/generation includes surcharges in totalCost (unlike inline

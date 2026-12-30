@@ -561,3 +561,21 @@ header strong {
   color: var(--fg);
   background: var(--hover);
 }
+#cmPendingCount {
+  margin-left: auto;
+  flex: none;
+  min-width: 19px;
+  line-height: 19px;
+  padding: 0 6px;
+  border-radius: 99px;
+  text-align: center;
+  font-size: 0.73rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: #ffedc7;
+  color: #844700;
+}
+[data-theme="dark"] #cmPendingCount {
+  background: #48351b;
+  color: #ffd17d;
+}
