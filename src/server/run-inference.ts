@@ -1,6 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { openBudget, remaining, reserve, settle } from './run-budget.ts';
-import { admitRoute, type Destination } from './run-route.ts';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  type Budget,
+  openBudget,
+  primaryDeadline,
+  remaining,
+  reserve,
+  settle,
+} from './run-budget.ts';
+import { admitRoute, type Destination, type Slot } from './run-route.ts';
 import { question } from './run-session.ts';
 
 export type AttemptEvent = 'reserve' | 'settle' | 'unknown';
@@ -92,7 +100,7 @@ export async function withInference<T>(
     budget = next;
     let result: Awaited<R>;
     try {
-      result = await wire();
+      result = await bounded(signal, expires - Date.now(), async () => await wire());
     } catch {
       await meter('unknown', step);
       throw Error('controlled inference failed');
@@ -108,4 +116,122 @@ export async function withInference<T>(
   } finally {
     open = false;
   }
+}
+
+type Route = NonNullable<ReturnType<typeof admitRoute>>;
+type Observation = {
+  outcome: 'ok' | 'rate' | 'timeout' | 'outage' | 'refused' | 'unknown' | 'invalid' | 'interrupted';
+  model: string;
+  provider: string;
+  attempts: number;
+  micros: number | 'unknown';
+};
+type Step = {
+  request: unknown;
+  step: string;
+  budget: Budget;
+  signal: AbortSignal;
+  now: () => number;
+  route: (slot: Slot) => Destination | null;
+  record: (phase: 'intent' | 'result', route: Route, observed?: Observation) => Promise<boolean>;
+  send: (route: Route, signal: AbortSignal) => Promise<Observation>;
+};
+
+// Revalidate after durable intent and through completion. An ignored abort
+// must not allow a late response to escape or start another dispatch.
+async function bounded<T>(
+  signal: AbortSignal,
+  ms: number,
+  send: (signal: AbortSignal) => Promise<T>,
+) {
+  if (!Number.isSafeInteger(ms) || ms < 1) throw Error('expired turn');
+  const active = AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+  active.throwIfAborted();
+  const stopped = Promise.withResolvers<never>();
+  const cancel = () => stopped.reject(Error('cancelled dispatch'));
+  active.addEventListener('abort', cancel, { once: true });
+  try {
+    return await Promise.race([stopped.promise, send(active)]);
+  } finally {
+    active.removeEventListener('abort', cancel);
+  }
+}
+
+/** Controlled application-owned steps use one destination at a time. An
+ * uncertain response never authorizes an automatic retry. */
+export async function applicationStep(step: Step) {
+  let budget = step.budget;
+  const blocked = () => ({ status: 'blocked' as const, budget });
+  const { request, now, signal } = step;
+  const check = (slot: Slot) => {
+    const raw = step.route(slot);
+    return raw?.slot === slot ? admitRoute(request, raw, now()) : null;
+  };
+  const first = check('primary');
+  const backup = check('backup');
+  if (!first || signal.aborted) return blocked();
+  const routes = backup ? [first, backup] : [first];
+  const start = now();
+  const end = start + remaining(budget, start).ms;
+  const deadline = backup ? primaryDeadline(start, end, 100, 1000) : end - 100;
+  if (!deadline || deadline <= start) return blocked();
+  const reserved = reserve(
+    budget,
+    step.step,
+    routes.map((r) => r.priceMicros),
+    0,
+    start,
+  );
+  if (!reserved) return blocked();
+  budget = reserved;
+  for (const [index, route] of routes.entries()) {
+    Object.freeze(route);
+    const current = () => !signal.aborted && isDeepStrictEqual(route, check(route.slot));
+    const until = Math.min(index === 0 ? deadline : end - 100, route.expires);
+    if (!current() || now() >= until || !(await step.record('intent', route)) || !current())
+      return blocked();
+    let observed: Observation;
+    try {
+      observed = await bounded(signal, until - now(), (active) => step.send(route, active));
+    } catch {
+      observed = {
+        outcome: 'unknown',
+        model: 'unknown',
+        provider: 'unknown',
+        attempts: 0,
+        micros: 'unknown',
+      };
+    }
+    const exact =
+      observed?.model === route.model &&
+      observed.provider === route.provider &&
+      observed.attempts === 1 &&
+      ['ok', 'rate', 'outage', 'timeout', 'refused', 'unknown', 'invalid', 'interrupted'].includes(
+        observed.outcome,
+      );
+    const charge = exact ? observed.micros : 'unknown';
+    const paid = settle(budget, step.step, index + 1, charge);
+    const known = paid && exact && charge !== 'unknown';
+    const evidence: Observation = known
+      ? {
+          outcome: observed.outcome,
+          model: route.model,
+          provider: route.provider,
+          attempts: 1,
+          micros: charge,
+        }
+      : {
+          outcome: 'unknown',
+          model: 'unknown',
+          provider: 'unknown',
+          attempts: 0,
+          micros: 'unknown',
+        };
+    if (!(await step.record('result', route, evidence)) || !paid) return blocked();
+    budget = paid;
+    if (!known || !current() || now() >= until) return blocked();
+    if (observed.outcome === 'ok') return { status: 'complete' as const, budget, route };
+    if (!['rate', 'timeout', 'outage'].includes(observed.outcome)) return blocked();
+  }
+  return blocked();
 }

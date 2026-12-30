@@ -121,3 +121,54 @@ test('each controlled dispatch has one reservation, a settled receipt and a clos
   await assert.rejects(withInference('Explain HTTP caching.', signal, async () => true, ask));
   assert.equal(wire, 1);
 });
+
+test('the same controlled transport admits a single upstream, fails over once and rechecks scope', async () => {
+  const { applicationStep, fixtureRoute } = await import('../../src/server/run-inference.ts');
+  const { openBudget } = await import('../../src/server/run-budget.ts');
+  for (const failure of [
+    'ok',
+    'rate',
+    'outage',
+    'timeout',
+    'refused',
+    'unknown',
+    'withdrawn',
+  ] as const) {
+    const events: string[] = [];
+    let permitted = true;
+    const status = await applicationStep({
+      request,
+      step: 'answer',
+      budget: openBudget('account', 0),
+      signal: AbortSignal.timeout(2000),
+      now: () => 1,
+      route: (slot) => (permitted ? fixtureRoute(slot, 10000) : null),
+      record: async (phase, route) => {
+        events.push(phase + '-' + route.slot);
+        return true;
+      },
+      send: async (route, signal) => {
+        assert.equal(signal.aborted, false);
+        assert.equal(route.simulated, true);
+        events.push('wire-' + route.provider);
+        if (failure === 'withdrawn') permitted = false;
+        const outcome = route.slot === 'backup' ? 'ok' : failure === 'withdrawn' ? 'rate' : failure;
+        return {
+          outcome,
+          model: route.model,
+          provider: route.provider,
+          attempts: 1,
+          micros: outcome === 'unknown' ? 'unknown' : 0,
+        };
+      },
+    });
+    const backup = ['rate', 'outage', 'timeout'].includes(failure);
+    assert.deepEqual(events, [
+      'intent-primary',
+      'wire-openai',
+      'result-primary',
+      ...(backup ? ['intent-backup', 'wire-anthropic', 'result-backup'] : []),
+    ]);
+    assert.equal(status.status, backup || failure === 'ok' ? 'complete' : 'blocked');
+  }
+});
