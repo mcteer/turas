@@ -1,5 +1,7 @@
 import { createHash, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 import { promisify } from 'node:util';
+import { checkRateLimit } from '@vercel/firewall';
 import { jwtVerify, SignJWT } from 'jose';
 
 const derive = promisify(pbkdf2);
@@ -7,6 +9,25 @@ const id = (name: string) => createHash('sha256').update(name).digest('hex');
 const key = (password: string, salt: string) =>
   derive(password, Buffer.from(salt, 'hex'), 600_000, 32, 'sha256');
 type Account = { name: string; password: string };
+
+// Vercel supplies x-real-ip. Never let a request choose the SDK destination
+// or forward its cookies. Missing rules can return rateLimited=false with an
+// error, and the SDK skips enforcement in development.
+export async function passwordLimit(headers: Headers): Promise<200 | 429 | 503> {
+  const ip = headers.get('x-real-ip');
+  if (process.env.NODE_ENV !== 'production' || !ip || !isIP(ip)) return 503;
+  try {
+    const result = await checkRateLimit('turas-password', {
+      headers: { host: 'www.turas.dev', 'x-real-ip': ip },
+      rateLimitKey: ip,
+      timeout: 2000,
+    });
+    if (result.error !== undefined) return 503;
+    return result.rateLimited === false ? 200 : 429;
+  } catch {
+    return 503;
+  }
+}
 
 // Temporary build-site gate only. No account maps to a domain principal.
 export async function provision(accounts: Account[]) {

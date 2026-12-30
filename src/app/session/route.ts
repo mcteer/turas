@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { configuration, cookieName, lifetime, startSession } from '../../access';
+import { configuration, cookieName, lifetime, passwordLimit, startSession } from '../../access';
 
 const noStore = { 'Cache-Control': 'private, no-store' };
 function finish(location: string, local: boolean, ticket?: string) {
@@ -61,6 +61,10 @@ export async function POST(request: Request) {
       process.env.VERCEL_PROJECT_ID !== 'prj_QA7qjF0H4M9rwVb4sPJlgsK7IQc0')
   )
     return reject(403);
+  if (!local) {
+    const status = await passwordLimit(request.headers);
+    if (status !== 200) return reject(status);
+  }
   const now = Date.now();
   while (attempts.length && attempts[0] <= now - 60000) attempts.shift();
   if (active >= 4 || attempts.length >= 30) return reject(429);

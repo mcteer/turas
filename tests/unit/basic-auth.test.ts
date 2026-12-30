@@ -60,3 +60,45 @@ test('development can recover after missing accounts are configured', async () =
     Reflect.deleteProperty(globalThis, 'turasDevelopment');
   }
 });
+
+test('shared password limit requires an explicit allow and sends only the platform IP', async (t) => {
+  const { passwordLimit } = await import('../../src/access.ts');
+  const original = process.env;
+  const ip = '192.0.2.7';
+  const incoming = new Headers({
+    'x-real-ip': ip,
+    host: 'other.invalid',
+    cookie: 'unrelated',
+    authorization: 'unrelated',
+  });
+  let status = 204;
+  const requests: Request[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    requests.push(new Request(url, init));
+    if (!status) throw Error('unavailable');
+    return new Response(null, { status });
+  });
+  try {
+    process.env = { NODE_ENV: 'production' };
+    assert.equal(await passwordLimit(new Headers()), 503);
+    assert.equal(await passwordLimit(new Headers({ 'x-real-ip': 'invalid' })), 503);
+    assert.equal(requests.length, 0);
+    assert.equal(await passwordLimit(incoming), 200);
+    const request = requests[0];
+    assert.equal(
+      request.url,
+      'https://www.turas.dev/.well-known/vercel/rate-limit-api/turas-password',
+    );
+    assert.equal(request.redirect, 'manual');
+    assert.ok(request.headers.get('x-vercel-rate-limit-key')?.startsWith(ip + '-'));
+    assert.ok(!JSON.stringify([...request.headers]).includes('unrelated'));
+    for (status of [429, 403, 404, 500, 0]) {
+      assert.equal(await passwordLimit(incoming), status === 429 ? 429 : 503);
+    }
+    process.env = { NODE_ENV: 'development' };
+    assert.equal(await passwordLimit(incoming), 503);
+    assert.equal(requests.length, 6);
+  } finally {
+    process.env = original;
+  }
+});

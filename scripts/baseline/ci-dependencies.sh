@@ -8,7 +8,7 @@ export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD; do
   [[ -z ${!key+x} ]] || exit 2
 done
-echo '5f8d50d89f3863321d0ffc457dbb44646e9880538bb1277d4d033a0b69a56312  package-lock.json' | sha256sum -c -
+echo 'dea8dbcee2078d947bbf1d832ce98d20002a0ace6ee571519021a1b3b540a245  package-lock.json' | sha256sum -c -
 # Playwright 0 mode installs inside the freshly locked playwright-core tree.
 # Never reuse a previous browser directory, including a dangling symlink.
 [[ -z ${PLAYWRIGHT_BROWSERS_PATH+x} ]] || exit 2
