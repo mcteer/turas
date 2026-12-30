@@ -3,6 +3,7 @@ import { decodeJwt } from 'jose';
 
 // Diagnostic comparison only. Decoding a claim grants no authority.
 let match = false;
+let result = 'NO_IDENTITY';
 try {
   const sha = execFileSync('/usr/bin/git', ['rev-parse', 'HEAD'], {
     env: { NODE_ENV: 'production', PATH: '/usr/bin:/bin' },
@@ -10,8 +11,10 @@ try {
     stdio: ['ignore', 'pipe', 'ignore'],
   }).trim();
   const claims = decodeJwt(process.env.VERCEL_OIDC_TOKEN ?? '');
+  result = 'NO_INVOCATION';
   const id = claims.invocation_id;
   if (/^[0-9a-f]{40}$/.test(sha) && typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id)) {
+    result = 'NO_STATUS_READ';
     const response = await fetch(
       `https://api.github.com/repos/mcteer/turas/commits/${sha}/statuses`,
       {
@@ -23,6 +26,15 @@ try {
     if (response.ok) {
       const rows = await response.json();
       const status = rows.find((row: { context: string }) => row.context === 'Vercel CI');
+      result = !status
+        ? 'NO_CI_STATUS'
+        : status.creator?.id !== 35613825
+          ? 'WRONG_SOURCE'
+          : status.target_url !== `https://vercel.com/turas-6e414af3/~/ci/${id}`
+            ? 'INVOCATION_MISMATCH'
+            : status.state !== 'pending'
+              ? 'MATCH_INACTIVE'
+              : 'MATCH_REPOSITORY_MISMATCH';
       match =
         claims.repository_id === 'github:1504831682' &&
         status?.creator?.id === 35613825 &&
@@ -33,5 +45,5 @@ try {
 } catch {
   match = false;
 }
-console.log(match ? 'IDENTITY_MATCH' : 'IDENTITY_NOT_CONFIRMED');
+console.log(match ? 'IDENTITY_MATCH' : 'IDENTITY_' + result);
 process.exitCode = match ? 0 : 1;
