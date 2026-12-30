@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Client } from 'pg';
-import type { ReviewRow } from '../../src/server/knowledge-review.ts';
+import { preparePractice, type ReviewRow } from '../../src/server/knowledge-review.ts';
 import { tenants } from './data-fixtures.ts';
 import { requireCondition as ensure } from './run.ts';
 
@@ -45,9 +45,10 @@ export async function inspectWithdrawal(
     choice: string,
     note = '',
     key: string = randomUUID(),
+    spans: number[][] | null = null,
   ) =>
     (
-      await client.query('SELECT knowledge.decide($1,$2,$3,$4,$5,$6,$7,$8,$9) AS receipt', [
+      await client.query('SELECT knowledge.decide($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS receipt', [
         token,
         alder,
         key,
@@ -57,6 +58,7 @@ export async function inspectWithdrawal(
         row.expected,
         choice,
         note,
+        spans && JSON.stringify(spans),
       ])
     ).rows[0].receipt;
   const search = async (scope: string) =>
@@ -99,6 +101,8 @@ export async function inspectWithdrawal(
     const updated = await submit(user, 'Alder rehearsal replaced', corrected.revision);
     ensure(!(await decide(admin, { ...updated, expected: null }, 'approve')));
     ensure((await search('delivery'))[0].body === corrected.body);
+    ensure(!(await decide(second, updated, 'approve', '', randomUUID(), [[1, 4]])));
+    ensure((await search('delivery'))[0].body === corrected.body);
     await client.query('SAVEPOINT replacing');
     ensure(await decide(second, updated, 'approve'));
     ensure(!(await search('shared')).length && (await search('delivery'))[0].body === updated.body);
@@ -109,6 +113,10 @@ export async function inspectWithdrawal(
     ensure(await decide(admin, active, 'remove', 'Support withdrawn'));
     ensure(!(await search('delivery')).length && !(await search('shared')).length);
     ensure(!(await decide(second, updated, 'approve')));
+    const long = await submit(user, 'A longer rehearsal note. '.repeat(400));
+    const spans = preparePractice(long);
+    ensure(spans.length > 1 && (await decide(second, long, 'approve', '', randomUUID(), spans)));
+    ensure((await search('delivery')).length > 0);
   } finally {
     await client.query('ROLLBACK');
   }

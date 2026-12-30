@@ -1,5 +1,7 @@
+import { countTokens } from '../worker/knowledge-tokenizer.ts';
 import type { Writer } from './data-command.ts';
 import { type Decision, type Knowledge, parseKnowledge } from './knowledge-contract.ts';
+import { parseUnits } from './knowledge-parser.ts';
 import { authorizeKnowledge, type KnowledgeGrant } from './knowledge-policy.ts';
 
 export type ReviewRow = {
@@ -114,8 +116,20 @@ export function reviewKnowledge(write: Writer, capability: string, saved: Knowle
       };
       await check();
       if (cmd.action === 'decide') {
+        let spans: number[][] | null = null;
+        if (cmd.decision === 'approve') {
+          const {
+            rows: [selected],
+          } = await client.query<{ item: ReviewRow }>('SELECT knowledge.review($1,$2,$3) AS item', [
+            capability,
+            cmd.subject,
+            cmd.revision,
+          ]);
+          if (!selected || selected.item.digest !== cmd.digest) return null;
+          spans = preparePractice(selected.item);
+        }
         const result = await client.query<{ receipt: string }>(
-          'SELECT knowledge.decide($1,$2,$3,$4,$5,$6,$7,$8,$9) AS receipt',
+          'SELECT knowledge.decide($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS receipt',
           [
             capability,
             cmd.subject,
@@ -126,6 +140,7 @@ export function reviewKnowledge(write: Writer, capability: string, saved: Knowle
             cmd.expected,
             cmd.decision,
             cmd.note,
+            spans && JSON.stringify(spans),
           ],
         );
         await check();
@@ -162,4 +177,16 @@ export function reviewKnowledge(write: Writer, capability: string, saved: Knowle
       };
     }).catch(() => null);
   };
+}
+
+/** Only offsets cross into SQL. Stored text is reconstructed from the locked
+ * revision and duplicate passages retain every original occurrence. */
+export function preparePractice(item: Pick<ReviewRow, 'body' | 'revision'>) {
+  const passages = parseUnits(
+    [{ id: item.revision, text: item.body, path: ['practice'], kind: 'text' }],
+    countTokens,
+  );
+  return passages
+    .flatMap((p) => p.locations.map((l) => [l.start, l.end]))
+    .sort((a, b) => a[0] - b[0]);
 }

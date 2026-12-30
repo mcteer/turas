@@ -68,7 +68,7 @@ export async function joinBrowser(
     // Fixed loopback only. The disposable run ID is a synthetic fixture.
     // Never forward browser credentials or cookies.
     const path = req.url ?? '';
-    if (path === '/context-management.css' && req.headers.host === '127.0.0.1:3002') {
+    if (path === '/context-management.css' && req.headers.host === '127.0.0.1:3003') {
       res
         .writeHead(200, { 'Content-Type': 'text/css', 'X-Content-Type-Options': 'nosniff' })
         .end(contextStyle);

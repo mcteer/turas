@@ -1,5 +1,6 @@
 import type { Client } from 'pg';
 import type { Writer } from '../../src/server/data-command.ts';
+import { shape } from '../../src/server/data-policy.ts';
 import { intake, postgresIntake } from '../../src/server/knowledge-context.ts';
 import type { KnowledgeGrant } from '../../src/server/knowledge-policy.ts';
 import { reviewKnowledge } from '../../src/server/knowledge-review.ts';
@@ -18,10 +19,12 @@ export async function managementSession(
 ) {
   const t = tenants[0];
   await client.query('BEGIN');
+  let closed = false;
   try {
     let tail: Promise<unknown> = Promise.resolve();
     const write: Writer = (body) => {
       const result = tail.then(async () => {
+        if (closed) throw Error('expired browser session');
         await client.query('SAVEPOINT view_command');
         try {
           const value = await body(client);
@@ -80,9 +83,19 @@ export async function managementSession(
       );
       ensure(response && 'status' in response && response.status === 'partial');
     }
-    await work(session(reviewer, true), user);
+    const manager = session(reviewer, true);
+    await work(async (raw, signal) => {
+      if (closed) return null;
+      if (shape(raw, ['version', 'action']) && raw.version === 3 && raw.action === 'finish') {
+        closed = true;
+        await tail;
+        await client.query('ROLLBACK');
+        return { status: 'blocked' };
+      }
+      return manager(raw, signal);
+    }, user);
     await tail;
   } finally {
-    await client.query('ROLLBACK');
+    if (!closed) await client.query('ROLLBACK');
   }
 }

@@ -559,12 +559,13 @@ END $$;
 REVOKE ALL ON FUNCTION knowledge.retire FROM PUBLIC;
 
 CREATE FUNCTION knowledge.decide(capability uuid, requested uuid, intent uuid, item uuid,
-   displayed text, channel text, prior uuid, choice text, note text)
+   displayed text, channel text, prior uuid, choice text, note text, spans jsonb DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
  caller record; existing knowledge.operation%ROWTYPE; proposed knowledge.revision%ROWTYPE;
  head uuid; history_id uuid:=gen_random_uuid(); ack uuid:=gen_random_uuid();
- pub uuid; passage_id uuid:=gen_random_uuid(); gen uuid; fresh uuid; previous uuid; fingerprint bytea; content text; hashed bytea;
+ edge jsonb; first_point integer; last_point integer:=0;
+ pub uuid; gen uuid; fresh uuid; previous uuid; fingerprint bytea; content text;
 BEGIN
  SELECT * INTO caller FROM knowledge.authority(capability,requested);
  IF NOT FOUND OR caller.kind<>'Admin' OR intent IS NULL OR item IS NULL
@@ -600,9 +601,22 @@ BEGIN
  END IF;
  IF choice='approve' THEN
    content:=normalize(proposed.body,NFC);
-   -- A short plain-text projection fits a single passage even at byte fallback.
-   IF octet_length(content)>512 OR (proposed.expires IS NOT NULL AND proposed.expires<=clock_timestamp())
+   IF proposed.expires IS NOT NULL AND proposed.expires<=clock_timestamp() THEN RETURN NULL; END IF;
+   IF spans IS NULL AND octet_length(content)<=512 THEN
+     spans:=jsonb_build_array(jsonb_build_array(0,length(proposed.body)));
+   END IF;
+   IF spans IS NULL OR jsonb_typeof(spans)<>'array' OR jsonb_array_length(spans) NOT BETWEEN 1 AND 512
    THEN RETURN NULL; END IF;
+   FOR edge IN SELECT value FROM jsonb_array_elements(spans) LOOP
+     first_point:=(edge->>0)::integer;
+     IF first_point IS NULL OR first_point<last_point OR
+       substr(proposed.body,last_point+1,first_point-last_point) ~ '[^[:space:]]'
+     THEN RETURN NULL; END IF;
+     last_point:=(edge->>1)::integer;
+     IF last_point IS NULL OR last_point<=first_point OR last_point>length(proposed.body)
+        OR length(normalize(substr(proposed.body,first_point+1,last_point-first_point),NFC))>2000 THEN RETURN NULL; END IF;
+   END LOOP;
+   IF substr(proposed.body,last_point+1) ~ '[^[:space:]]' THEN RETURN NULL; END IF;
    IF channel='shared' THEN
      PERFORM FROM knowledge.source s JOIN knowledge.revision r ON (r.workspace,r.id)=(s.workspace,s.revision)
       WHERE (s.workspace,s.id,s.epoch,s.customer)=(caller.workspace,proposed.support,proposed.support_epoch,requested)
@@ -639,12 +653,23 @@ BEGIN
       VALUES(caller.workspace,gen_random_uuid(),'openai/text-embedding-3-small',1536,'cosine','cl100k_base','unit-v1','rrf',0.45,1,'active')
       ON CONFLICT(workspace) WHERE state='active' DO NOTHING;
      SELECT id INTO STRICT gen FROM knowledge.generation WHERE workspace=caller.workspace AND state='active' FOR SHARE;
-     hashed:=sha256(convert_to(content,'UTF8'));
-     INSERT INTO knowledge.passage(workspace,generation,id,source,epoch,ordinal,body,digest,basis,locators)
-      VALUES(caller.workspace,gen,passage_id,fresh,1,1,content,hashed,proposed.digest,
-       jsonb_build_array(jsonb_build_object('unit',coalesce(pub,item),'start',0,'end',length(proposed.body),'path',ARRAY['practice'])));
+     WITH fragments AS (
+       SELECT (v->>0)::integer AS start_at,(v->>1)::integer AS end_at,
+        normalize(substr(proposed.body,(v->>0)::integer+1,(v->>1)::integer-(v->>0)::integer),NFC) AS piece
+       FROM jsonb_array_elements(spans) AS frag(v)
+     ), grouped AS (
+       SELECT piece,min(start_at) AS position,
+        jsonb_agg(jsonb_build_object('unit',coalesce(pub,item),'start',start_at,'end',end_at,
+         'path',ARRAY['practice']) ORDER BY start_at) AS locations
+       FROM fragments GROUP BY piece
+     ), made AS (
+       INSERT INTO knowledge.passage(workspace,generation,id,source,epoch,ordinal,body,digest,basis,locators)
+       SELECT caller.workspace,gen,gen_random_uuid(),fresh,1,row_number() OVER(ORDER BY position),
+        piece,sha256(convert_to(piece,'UTF8')),proposed.digest,locations FROM grouped
+       RETURNING id,digest
+     )
      INSERT INTO knowledge.job(workspace,generation,passage,source,epoch,digest,state,due,destination,policy)
-      VALUES(caller.workspace,gen,passage_id,fresh,1,hashed,'queued',clock_timestamp(),'isolated',caller.policy);
+      SELECT caller.workspace,gen,id,fresh,1,digest,'queued',clock_timestamp(),'isolated',caller.policy FROM made;
    END IF;
  END IF;
  INSERT INTO knowledge.operation(workspace,actor,key,digest,action,revision,receipt,subject,policy,access_version)

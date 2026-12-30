@@ -39,7 +39,7 @@ export function useManager() {
     }
   }, []);
   useEffect(() => {
-    if (location.port !== '3002') return;
+    if (location.port !== '3003') return;
     void refresh();
     window.addEventListener('focus', refresh);
     const clear = () => {

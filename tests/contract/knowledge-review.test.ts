@@ -99,3 +99,21 @@ test('a shadow cannot cut over after missed, duplicated or out-of-order events',
     );
   assert.throws(() => verifyReplay(6, 5, []));
 });
+
+import { preparePractice } from '../../src/server/knowledge-review.ts';
+import { countTokens } from '../../src/worker/knowledge-tokenizer.ts';
+
+test('approval preparation preserves every grapheme in multi-passage text', () => {
+  const body = 'Check the cafe\u0301 owner. '.repeat(450);
+  const points = Array.from(body);
+  const spans = preparePractice({ revision, body });
+  assert.ok(spans.length > 1);
+  assert.equal(spans.map(([start, end]) => points.slice(start, end).join('')).join(''), body);
+  for (const [start, end] of spans) {
+    const normalized = points.slice(start, end).join('').normalize('NFC');
+    assert.ok(
+      start < end && Array.from(normalized).length <= 2000 && countTokens(normalized) <= 512,
+    );
+    assert.ok(!normalized.startsWith('\u0301'));
+  }
+});

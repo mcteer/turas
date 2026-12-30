@@ -86,7 +86,7 @@ export async function withViewHost<T>(
       clearTimeout(timeout);
     }
   });
-  server.listen(typeof port === 'object' ? (port.ephemeral ? 0 : 3002) : port, host);
+  server.listen(typeof port === 'object' ? (port.ephemeral ? 0 : 3003) : port, host);
   await once(server, 'listening');
   authority = `${host}:${(server.address() as AddressInfo).port}`;
   try {

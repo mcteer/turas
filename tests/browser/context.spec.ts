@@ -7,7 +7,7 @@ export async function contextReview(browser: Browser) {
   const key = readFileSync('/tmp/view-management', 'utf8');
   unlinkSync('/tmp/view-management');
   assert.match(key, /^[a-f0-9]{32}$/);
-  const origin = 'http://127.0.0.1:3002';
+  const origin = 'http://127.0.0.1:3003';
   const context = await browser.newContext({
     serviceWorkers: 'block',
     viewport: { width: 1440, height: 900 },
@@ -74,6 +74,17 @@ export async function contextReview(browser: Browser) {
     await dialog.getByRole('textbox').fill('Superseded');
     await dialog.getByRole('button', { name: 'Remove Context' }).press('Enter');
     await page.getByText('No Results', { exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(async () => {
+        const response = await fetch('/view', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ version: 3, action: 'finish' }),
+        });
+        return response.status;
+      }),
+      200,
+    );
     assert.equal(blocked, false);
   } catch (error) {
     writeFileSync('/tmp/context-failure', stage, { flag: 'wx' });
