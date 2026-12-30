@@ -48,7 +48,9 @@ export function classifyPrompts(
 const childPaths = [
   'agent/tools/coordinate.ts',
   'agent/subagents/customer-recon/agent.ts',
+  'agent/subagents/customer-recon/instructions.md',
   'agent/subagents/product-capabilities/agent.ts',
+  'agent/subagents/product-capabilities/instructions.md',
 ];
 const requiredPaths = [
   'agent/agent.ts',
