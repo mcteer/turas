@@ -46,7 +46,9 @@ export function jobPort(
  AND g.width=1536 AND g.tokenizer='cl100k_base' AND g.parser='unit-v1'
  AND NOT EXISTS(SELECT FROM knowledge.dependency d LEFT JOIN knowledge.source parent
  ON (parent.workspace,parent.id,parent.epoch)=(d.workspace,d.source,d.epoch)
- WHERE d.workspace=s.workspace AND d.consumer=s.id AND (d.stale OR parent.active IS DISTINCT FROM true))
+ LEFT JOIN knowledge.revision original ON (original.workspace,original.id)=(parent.workspace,parent.revision)
+ WHERE d.workspace=s.workspace AND d.consumer=s.id AND (d.stale OR parent.active IS DISTINCT FROM true
+ OR original.state IS DISTINCT FROM 'active' OR original.expires<=clock_timestamp()))
  AND (EXISTS(SELECT FROM knowledge.revision r WHERE (r.workspace,r.id)=(s.workspace,s.revision)
  AND r.state='active' AND (r.expires IS NULL OR r.expires>clock_timestamp()))
  OR EXISTS(SELECT FROM knowledge.observation o WHERE (o.workspace,o.id)=(s.workspace,s.observation)

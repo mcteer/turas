@@ -219,6 +219,10 @@ ALTER TABLE knowledge.operation
  ADD COLUMN access_version integer NOT NULL CHECK(access_version>0),
  ADD FOREIGN KEY(workspace,subject) REFERENCES customer_data.customer(workspace_id,id);
 ALTER TABLE knowledge.revision
+ ADD COLUMN support uuid,
+ ADD COLUMN support_epoch bigint,
+ ADD FOREIGN KEY(workspace,support) REFERENCES knowledge.source(workspace,id),
+ ADD CHECK((support IS NULL)=(support_epoch IS NULL)),
  ADD COLUMN origin text NOT NULL DEFAULT 'original' CHECK(origin IN ('original','relayed','research')),
  ADD COLUMN number integer NOT NULL DEFAULT 1 CHECK(number>0),
  ADD UNIQUE(workspace,series,number),
@@ -227,7 +231,7 @@ ALTER TABLE knowledge.revision
 -- One transaction lock serializes a submitter's retries. A submitted key is never
 -- interpreted as authority to inspect another person's submission.
 CREATE FUNCTION knowledge.submit(capability uuid, requested uuid, intent uuid,
-    channel text, label text, content text, seen timestamptz, prior uuid, poll boolean)
+    channel text, label text, content text, seen timestamptz, prior uuid, poll boolean, evidence_id uuid DEFAULT NULL)
 RETURNS TABLE(receipt uuid,audience text,policy integer,access integer)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
@@ -241,6 +245,7 @@ DECLARE
  customer_key uuid;
  next_number integer:=1;
  initial text;
+ basis knowledge.source%ROWTYPE;
 BEGIN
  IF intent IS NULL OR poll IS NULL THEN RETURN; END IF;
  SELECT * INTO caller FROM knowledge.authority(capability,requested);
@@ -252,7 +257,7 @@ BEGIN
       OR content IS NULL OR length(content)>16000 OR content !~ '[^[:space:]]'
       OR label IS NULL OR length(label)>80 OR label !~ '[^[:space:]]'
       OR seen IS NULL OR NOT isfinite(seen) OR seen>clock_timestamp() THEN RETURN; END IF;
-   fingerprint:=sha256(convert_to(jsonb_build_array(requested,channel,label,content,extract(epoch from seen),prior)::text,'UTF8'));
+   fingerprint:=sha256(convert_to(jsonb_build_array(requested,channel,label,content,extract(epoch from seen),prior,evidence_id)::text,'UTF8'));
  END IF;
  SELECT * INTO existing FROM knowledge.operation o WHERE
  (o.workspace,o.actor,o.key)=(caller.workspace,caller.actor,intent);
@@ -266,7 +271,20 @@ BEGIN
    RETURN;
  END IF;
  IF poll THEN RETURN; END IF;
- IF channel<>'shared' THEN customer_key:=requested; END IF;
+ IF channel<>'shared' THEN
+   IF evidence_id IS NOT NULL THEN RETURN; END IF;
+   customer_key:=requested;
+ ELSE
+   -- The new body is an independently authored projection for human review.
+   -- The original stays in the private series, including its category.
+   SELECT s.* INTO basis FROM knowledge.source s JOIN knowledge.revision r
+     ON (r.workspace,r.id)=(s.workspace,s.revision)
+    WHERE (s.workspace,s.revision,s.customer)=(caller.workspace,evidence_id,requested)
+     AND s.active AND r.state='active' AND (r.expires IS NULL OR r.expires>clock_timestamp())
+     AND normalize(btrim(r.body),NFC)<>normalize(btrim(content),NFC)
+    FOR SHARE OF s,r;
+   IF NOT FOUND THEN RETURN; END IF;
+ END IF;
  IF prior IS NOT NULL THEN
    SELECT r.* INTO older FROM knowledge.revision r JOIN knowledge.operation o
      ON (o.workspace,o.revision)=(r.workspace,r.id)
@@ -282,11 +300,13 @@ BEGIN
    INSERT INTO knowledge.series(workspace,id,customer,audience)
    VALUES(caller.workspace,parent,customer_key,channel);
  END IF;
- initial:=CASE WHEN caller.kind='Admin' AND channel<>'shared' THEN 'preparing' ELSE 'pending' END;
+ -- Browser submissions have no independent proof of authorship. Route them
+ -- through intake even when an Admin relays another person's material.
+ initial:='pending';
  INSERT INTO knowledge.revision(workspace,id,series,customer,audience,author,predecessor,
-    category,body,digest,observed,state,number)
+    category,body,digest,observed,state,number,support,support_epoch,origin)
  VALUES(caller.workspace,item,parent,customer_key,channel,caller.actor,prior,
-    label,content,sha256(convert_to(content,'UTF8')),seen,initial,next_number);
+    label,content,sha256(convert_to(content,'UTF8')),seen,initial,next_number,basis.id,basis.epoch,'relayed');
  INSERT INTO knowledge.operation(workspace,actor,key,digest,action,revision,receipt,subject,policy,access_version)
  VALUES(caller.workspace,caller.actor,intent,fingerprint,'contribute',item,ack,requested,caller.policy,caller.access_version);
  INSERT INTO knowledge.outbox(receipt,effect) VALUES(ack,initial);
@@ -438,7 +458,7 @@ BEGIN
  SELECT to_tsquery('simple',string_agg(quote_literal(t),' | ')) INTO words
  FROM unnest(tsvector_to_array(to_tsvector('simple',terms))) AS tokens(t);
  RETURN QUERY WITH permitted AS MATERIALIZED (
-  SELECT p.id AS pid,s.id AS sid,p.body AS content,coalesce(i.issue_key,r.category) AS label,v.value
+  SELECT p.id AS pid,s.id AS sid,p.body AS content,CASE WHEN s.publication IS NOT NULL THEN 'practice' ELSE coalesce(i.issue_key,r.category) END AS label,v.value
   FROM knowledge.passage p JOIN knowledge.generation g ON (g.workspace,g.id)=(p.workspace,p.generation)
   JOIN knowledge.source s ON (s.workspace,s.id,s.epoch)=(p.workspace,p.source,p.epoch)
   LEFT JOIN knowledge.embedding v ON (v.workspace,v.generation,v.passage)=(p.workspace,p.generation,p.id)
@@ -452,7 +472,9 @@ BEGIN
       (o.status<>'withdrawn' AND knowledge.supported(s.workspace,s.customer,o.support,o.support_digest,s.audience)))
    AND NOT EXISTS(SELECT FROM knowledge.dependency d LEFT JOIN knowledge.source parent
     ON (parent.workspace,parent.id,parent.epoch)=(d.workspace,d.source,d.epoch)
-    WHERE d.workspace=s.workspace AND d.consumer=s.id AND (d.stale OR parent.active IS DISTINCT FROM true))
+    LEFT JOIN knowledge.revision original ON (original.workspace,original.id)=(parent.workspace,parent.revision)
+    WHERE d.workspace=s.workspace AND d.consumer=s.id AND (d.stale OR parent.active IS DISTINCT FROM true
+      OR original.state IS DISTINCT FROM 'active' OR original.expires<=clock_timestamp()))
  ), ranked AS MATERIALIZED (
   SELECT pid,sid,content,label,
    coalesce(ts_rank_cd(to_tsvector('simple',content),words),0::real) AS weight,
@@ -478,3 +500,158 @@ LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION knowledge.current_generation FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION knowledge.current_generation TO turas_service;
+
+ALTER TABLE knowledge.publication ADD COLUMN projection text NOT NULL;
+ALTER TABLE knowledge.decision ADD COLUMN expected uuid;
+
+CREATE FUNCTION knowledge.review(capability uuid, requested uuid, selected uuid)
+RETURNS SETOF jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE caller record;
+BEGIN
+ SELECT * INTO caller FROM knowledge.authority(capability,requested);
+ IF NOT FOUND OR caller.kind<>'Admin' THEN RETURN; END IF;
+ RETURN QUERY
+ SELECT jsonb_build_object('revision',r.id,'subject',requested,'expected',h.id,
+  'digest',encode(r.digest,'hex'),'audience',r.audience,'state',r.state,'author',m.principal_id,
+  'category',r.category,'observed',r.observed,'number',r.number,'body',r.body,
+  'prior',p.body,'support',original.body,
+  'history',coalesce((SELECT jsonb_agg(jsonb_build_object('action',d.action,'reason',d.reason,
+    'at',d.decided,'revision',d.revision) ORDER BY d.decided,d.id)
+    FROM knowledge.decision d JOIN knowledge.revision v ON (v.workspace,v.id)=(d.workspace,d.revision)
+    WHERE (v.workspace,v.series)=(r.workspace,r.series)),'[]'::jsonb))
+ FROM knowledge.revision r
+ JOIN knowledge.operation o ON (o.workspace,o.revision)=(r.workspace,r.id)
+ JOIN customer_data.membership m ON (m.workspace_id,m.id)=(r.workspace,r.author)
+ LEFT JOIN knowledge.revision p ON (p.workspace,p.id)=(r.workspace,r.predecessor)
+ LEFT JOIN knowledge.revision h ON (h.workspace,h.series,h.state)=(r.workspace,r.series,'active')
+ LEFT JOIN knowledge.source b ON (b.workspace,b.id,b.customer)=(r.workspace,r.support,requested)
+ LEFT JOIN knowledge.revision original ON (original.workspace,original.id)=(b.workspace,b.revision)
+ WHERE (o.workspace,o.subject,o.action)=(caller.workspace,requested,'contribute')
+ AND (selected IS NULL OR r.id=selected) AND caller.expires>clock_timestamp()
+ ORDER BY o.recorded DESC,r.id LIMIT 513;
+END $$;
+REVOKE ALL ON FUNCTION knowledge.review FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION knowledge.review TO turas_service;
+
+CREATE TABLE knowledge.purge (
+ workspace uuid NOT NULL, source uuid NOT NULL, epoch bigint NOT NULL, due timestamptz NOT NULL,
+ PRIMARY KEY(workspace,source,epoch), FOREIGN KEY(workspace,source) REFERENCES knowledge.source
+);
+-- Retire the entire downstream closure before scheduling physical erasure.
+CREATE FUNCTION knowledge.retire(w uuid, root uuid) RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+DECLARE affected uuid[];
+BEGIN
+ WITH RECURSIVE tree(id) AS (
+   SELECT root UNION SELECT d.consumer FROM knowledge.dependency d JOIN tree t ON t.id=d.source
+   WHERE d.workspace=w AND NOT d.stale
+ ) SELECT array_agg(id) INTO affected FROM tree;
+ UPDATE knowledge.source SET active=false,epoch=epoch+1 WHERE workspace=w AND id=ANY(affected) AND active;
+ INSERT INTO knowledge.purge(workspace,source,epoch,due)
+ SELECT workspace,id,epoch,clock_timestamp() FROM knowledge.source
+ WHERE workspace=w AND id=ANY(affected) AND NOT active ON CONFLICT DO NOTHING;
+ UPDATE knowledge.dependency SET stale=true WHERE workspace=w AND source=ANY(affected);
+ UPDATE knowledge.revision SET state='suspended' WHERE workspace=w AND state='active' AND id IN
+  (SELECT revision FROM knowledge.source WHERE workspace=w AND id=ANY(affected));
+ UPDATE knowledge.job SET state='obsolete',fence=fence+1 WHERE workspace=w AND source=ANY(affected)
+ AND state IN ('queued','leased');
+END $$;
+REVOKE ALL ON FUNCTION knowledge.retire FROM PUBLIC;
+
+CREATE FUNCTION knowledge.decide(capability uuid, requested uuid, intent uuid, item uuid,
+   displayed text, channel text, prior uuid, choice text, note text)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+ caller record; existing knowledge.operation%ROWTYPE; proposed knowledge.revision%ROWTYPE;
+ head uuid; history_id uuid:=gen_random_uuid(); ack uuid:=gen_random_uuid();
+ pub uuid; gen uuid; fresh uuid; previous uuid; fingerprint bytea; content text; hashed bytea;
+BEGIN
+ SELECT * INTO caller FROM knowledge.authority(capability,requested);
+ IF NOT FOUND OR caller.kind<>'Admin' OR intent IS NULL OR item IS NULL
+    OR choice IS NULL OR choice NOT IN ('approve','return','remove') OR note IS NULL
+    OR length(note)>800 OR (choice<>'approve' AND note !~ '[^[:space:]]') THEN RETURN NULL; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(caller.workspace::text,1));
+ PERFORM pg_advisory_xact_lock(hashtextextended(caller.actor::text,0));
+ fingerprint:=sha256(convert_to(jsonb_build_array(requested,item,displayed,channel,prior,choice,note)::text,'UTF8'));
+ SELECT * INTO existing FROM knowledge.operation o WHERE
+ (o.workspace,o.actor,o.key)=(caller.workspace,caller.actor,intent);
+ IF FOUND THEN
+   IF (existing.digest,existing.action,existing.policy,existing.access_version)=
+     (fingerprint,choice,caller.policy,caller.access_version) AND caller.expires>clock_timestamp()
+   THEN RETURN existing.receipt; END IF;
+   RETURN NULL;
+ END IF;
+ SELECT r.* INTO proposed FROM knowledge.revision r JOIN knowledge.operation o
+  ON (o.workspace,o.revision)=(r.workspace,r.id)
+  WHERE (r.workspace,r.id,r.audience,o.subject,o.action)=(caller.workspace,item,channel,requested,'contribute')
+   AND encode(r.digest,'hex')=displayed FOR UPDATE OF r;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT id INTO head FROM knowledge.revision WHERE workspace=caller.workspace AND series=proposed.series
+ AND state='active' FOR UPDATE;
+ IF head IS DISTINCT FROM prior THEN RETURN NULL; END IF;
+ IF choice='remove' THEN
+   IF head IS DISTINCT FROM item THEN RETURN NULL; END IF;
+ ELSE
+   IF proposed.state<>'pending' OR NOT EXISTS(SELECT FROM customer_data.membership m
+    WHERE (m.workspace_id,m.id)=(caller.workspace,proposed.author) AND m.principal_id<>caller.principal)
+   THEN RETURN NULL; END IF;
+   IF EXISTS(SELECT FROM knowledge.revision r WHERE r.workspace=caller.workspace AND r.series=proposed.series
+     AND (r.number>proposed.number OR (r.state='removed' AND r.number<proposed.number))) THEN RETURN NULL; END IF;
+ END IF;
+ IF choice='approve' THEN
+   content:=normalize(proposed.body,NFC);
+   -- A short plain-text projection fits a single passage even at byte fallback.
+   IF octet_length(content)>512 OR (proposed.expires IS NOT NULL AND proposed.expires<=clock_timestamp())
+   THEN RETURN NULL; END IF;
+   IF channel='shared' THEN
+     PERFORM FROM knowledge.source s JOIN knowledge.revision r ON (r.workspace,r.id)=(s.workspace,s.revision)
+      WHERE (s.workspace,s.id,s.epoch,s.customer)=(caller.workspace,proposed.support,proposed.support_epoch,requested)
+       AND s.active AND r.state='active' AND (r.expires IS NULL OR r.expires>clock_timestamp()) FOR SHARE OF s,r;
+     IF NOT FOUND THEN RETURN NULL; END IF;
+   END IF;
+ END IF;
+ INSERT INTO knowledge.decision(workspace,id,revision,digest,audience,actor,policy,action,reason,expected)
+ VALUES(caller.workspace,history_id,item,proposed.digest,channel,caller.actor,caller.policy,choice,note,prior);
+ IF choice='return' THEN
+   UPDATE knowledge.revision SET state='returned' WHERE workspace=caller.workspace AND id=item;
+ ELSE
+   IF head IS NOT NULL THEN
+     SELECT id INTO STRICT previous FROM knowledge.source WHERE workspace=caller.workspace AND revision=head;
+     PERFORM knowledge.retire(caller.workspace,previous);
+     UPDATE knowledge.revision SET state=CASE WHEN choice='remove' THEN 'removed' ELSE 'replaced' END
+      WHERE workspace=caller.workspace AND id=head;
+   END IF;
+   IF choice='approve' THEN
+     IF channel='shared' THEN
+       pub:=gen_random_uuid();
+       INSERT INTO knowledge.publication(workspace,id,revision,decision,audience,projection)
+       VALUES(caller.workspace,pub,item,history_id,channel,content);
+     END IF;
+     UPDATE knowledge.revision SET state='active',checked=clock_timestamp()
+      WHERE workspace=caller.workspace AND id=item;
+     INSERT INTO knowledge.source(workspace,customer,audience,revision,publication,active)
+      VALUES(caller.workspace,proposed.customer,channel,item,pub,true) RETURNING id INTO fresh;
+     IF pub IS NOT NULL THEN
+       INSERT INTO knowledge.dependency(workspace,source,epoch,consumer,kind)
+        VALUES(caller.workspace,proposed.support,proposed.support_epoch,fresh,'publication');
+     END IF;
+     INSERT INTO knowledge.generation(workspace,id,model,width,metric,tokenizer,parser,ranking,floor,watermark,state)
+      VALUES(caller.workspace,gen_random_uuid(),'openai/text-embedding-3-small',1536,'cosine','cl100k_base','unit-v1','rrf',0.45,1,'active')
+      ON CONFLICT(workspace) WHERE state='active' DO NOTHING;
+     SELECT id INTO STRICT gen FROM knowledge.generation WHERE workspace=caller.workspace AND state='active' FOR SHARE;
+     hashed:=sha256(convert_to(content,'UTF8'));
+     INSERT INTO knowledge.passage(workspace,generation,id,source,epoch,ordinal,body,digest,basis,locators)
+      VALUES(caller.workspace,gen,item,fresh,1,1,content,hashed,proposed.digest,
+       jsonb_build_array(jsonb_build_object('unit',item,'start',0,'end',length(proposed.body),'path',ARRAY['practice'])));
+     INSERT INTO knowledge.job(workspace,generation,passage,source,epoch,digest,state,due,destination,policy)
+      VALUES(caller.workspace,gen,item,fresh,1,hashed,'queued',clock_timestamp(),'isolated',caller.policy);
+   END IF;
+ END IF;
+ INSERT INTO knowledge.operation(workspace,actor,key,digest,action,revision,receipt,subject,policy,access_version)
+ VALUES(caller.workspace,caller.actor,intent,fingerprint,choice,item,ack,requested,caller.policy,caller.access_version);
+ INSERT INTO knowledge.outbox(receipt,effect) VALUES(ack,choice);
+ IF caller.expires<=clock_timestamp() THEN RAISE EXCEPTION 'expired capability' USING ERRCODE='42501'; END IF;
+ RETURN ack;
+END $$;
+REVOKE ALL ON FUNCTION knowledge.decide FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION knowledge.decide TO turas_service;

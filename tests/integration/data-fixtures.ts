@@ -14,7 +14,7 @@ import {
 import { requireCondition as ensure } from './run.ts';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const roles = ['Admin', 'User', 'User', 'User', 'Partner', 'Partner'] as const;
+const roles = ['Admin', 'User', 'User', 'User', 'Partner', 'Partner', 'Admin'] as const;
 function tenant(base: number) {
   const members = roles.map((role, index) => ({
     workspace: id(base),
@@ -22,7 +22,7 @@ function tenant(base: number) {
     principal: id(base + index + 10),
     role,
   }));
-  const [admin, user, contributor, reviewer, assigned, unassigned] = members;
+  const [admin, user, contributor, reviewer, assigned, unassigned, secondAdmin] = members;
   return {
     workspace: id(base),
     members,
@@ -32,6 +32,7 @@ function tenant(base: number) {
     reviewer,
     assigned,
     unassigned,
+    secondAdmin,
     alder: id(1),
     birch: id(base + 20),
   };

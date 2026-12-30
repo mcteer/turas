@@ -10,6 +10,7 @@ export type Contribution = Request &
     text: string;
     observed: string;
     expected?: string;
+    support?: string;
   };
 export type Decision = Request &
   Mutation & {
@@ -93,6 +94,7 @@ export function parseKnowledge(input: unknown): Knowledge | null {
       if (!validId(v.key) || !['delivery', 'internal', 'shared'].includes(v.audience)) return null;
       if (v.action === 'contribute') {
         const edit = Object.hasOwn(v, 'expected');
+        const shared = v.audience === 'shared';
         return exact(
           'key',
           'audience',
@@ -100,7 +102,9 @@ export function parseKnowledge(input: unknown): Knowledge | null {
           'text',
           'observed',
           ...(edit ? ['expected'] : []),
+          ...(shared ? ['support'] : []),
         ) &&
+          (!shared || validId(v.support)) &&
           (!edit || validId(v.expected)) &&
           text(v.category, 80) &&
           text(v.text, 16000) &&

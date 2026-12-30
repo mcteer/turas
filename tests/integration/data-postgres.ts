@@ -160,9 +160,9 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
   AND NOT EXISTS (SELECT FROM pg_namespace n WHERE n.nspname='knowledge' AND
     (n.nspowner <> 'turas_migrator'::regrole OR has_schema_privilege(n.oid,'USAGE') <> ($1 IN ('service','migrator'))))
   AND NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('knowledge')
-    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname NOT IN ('authority','submit','discover','find_issue','supported','search','current_generation')
+    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname NOT IN ('authority','submit','discover','find_issue','supported','search','current_generation','review','decide','retire')
       OR has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') <> ($1='migrator')
-      OR has_function_privilege(f.oid,'EXECUTE') <> ($1='migrator' OR ($1='service' AND f.proname<>'supported'))))
+      OR has_function_privilege(f.oid,'EXECUTE') <> ($1='migrator' OR ($1='service' AND f.proname NOT IN ('supported','retire')))))
   AND NOT EXISTS (SELECT FROM pg_namespace n WHERE n.nspname='turi_run' AND
     (n.nspowner <> 'turas_migrator'::regrole OR has_schema_privilege(n.oid,'USAGE') <> ($1 IN ('service','migrator'))))
   AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace IN (to_regnamespace('turi_run'),to_regnamespace('knowledge'))
