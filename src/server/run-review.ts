@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { Writer } from './data-command.ts';
 import { type Reviewer, reviewIntent, reviewRequirement } from './data-customer.ts';
 import { shape, validateEnvelope, validId } from './data-policy.ts';
@@ -61,5 +62,14 @@ export async function reconcileReview(
     return null;
   const saved = structuredClone(r);
   if (!(await current()) || !(await claim()) || !(await current())) return null;
+  // Claiming a turn can wait on another transaction. Reopen the original
+  // actor- and command-scoped read before handing the receipt to that worker.
+  const fresh = await lookup();
+  if (
+    !validateEnvelope(fresh) ||
+    !isDeepStrictEqual(fresh, { status: 'committed', receipt: saved }) ||
+    !(await current())
+  )
+    return null;
   return saved;
 }
