@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { shape, validateEnvelope, validId } from './data-policy.ts';
 
 type Grant = {
@@ -128,4 +129,69 @@ export function coordinate(
     tasks.set(key, { expires, task });
     return task;
   };
+}
+
+// Replace the parent capability when entering a child. Only the matching
+// isolated model may spend its single reservation. No prompt supplies scope.
+type Binding = { kind: 'root' | Child; claim: (id: string) => Promise<boolean> };
+const key = Symbol.for('turas.isolated.orders.v1');
+const host = globalThis as typeof globalThis & { [key]?: AsyncLocalStorage<Binding> };
+if (!Object.hasOwn(host, key))
+  Object.defineProperty(host, key, { value: new AsyncLocalStorage<Binding>() });
+const local = host[key];
+if (!(local instanceof AsyncLocalStorage)) throw Error('missing work context');
+const orders = local;
+async function bind<T>(
+  kind: Binding['kind'],
+  expected: string,
+  signal: AbortSignal,
+  perform: () => Promise<boolean>,
+  execute: () => Promise<T>,
+) {
+  let open = true,
+    spent = false;
+  const active = () => open && !signal.aborted;
+  const binding = {
+    kind,
+    async claim(id: string) {
+      if (id !== expected || spent || !active()) return false;
+      spent = true;
+      return (await perform()) && active();
+    },
+  };
+  try {
+    return await orders.run(binding, execute);
+  } finally {
+    open = false;
+  }
+}
+export function withCoordinator<T>(
+  session: string,
+  signal: AbortSignal,
+  perform: () => Promise<boolean>,
+  execute: () => Promise<T>,
+) {
+  if (!validId(session) || orders.getStore()) throw Error('invalid coordinator');
+  return bind('root', session, signal, perform, execute);
+}
+export function withChild<T>(
+  owner: Child,
+  signal: AbortSignal,
+  reserve: () => Promise<boolean>,
+  execute: () => Promise<T>,
+) {
+  if (orders.getStore()?.kind !== 'root') throw Error('parent required');
+  return bind(owner, 'Inspect synthetic coverage.', signal, reserve, execute);
+}
+export async function requestCoverage(session: string) {
+  const binding = orders.getStore();
+  return binding?.kind === 'root' && (await binding.claim(session)) ? 'verified' : 'blocked';
+}
+export async function childReply(owner: Child, text: string | null) {
+  const binding = orders.getStore();
+  return binding?.kind === owner && text && (await binding.claim(text)) ? 'fixture' : 'blocked';
+}
+
+export function hasCoordinator() {
+  return orders.getStore()?.kind === 'root';
 }
