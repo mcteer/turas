@@ -458,7 +458,9 @@ BEGIN
  SELECT to_tsquery('simple',string_agg(quote_literal(t),' | ')) INTO words
  FROM unnest(tsvector_to_array(to_tsvector('simple',terms))) AS tokens(t);
  RETURN QUERY WITH permitted AS MATERIALIZED (
-  SELECT p.id AS pid,s.id AS sid,p.body AS content,CASE WHEN s.publication IS NOT NULL THEN 'practice' ELSE coalesce(i.issue_key,r.category) END AS label,v.value,
+  SELECT p.id AS pid,s.id AS sid,p.body AS content,array_remove(ARRAY[
+    CASE WHEN s.publication IS NOT NULL THEN 'practice' ELSE coalesce(i.issue_key,r.category) END,
+    coalesce(pub.id,r.id,o.id)::text,o.affected],NULL) AS exact_keys,v.value,
    CASE WHEN r.state='active' THEN jsonb_build_object('text',coalesce(pub.projection,r.body),
     'epoch',s.epoch,'revision',coalesce(pub.id,r.id),'checked',r.checked,'observed',r.observed,
     'digest',encode(sha256(convert_to(coalesce(pub.projection,r.body),'UTF8')),'hex'),
@@ -481,16 +483,20 @@ BEGIN
     WHERE d.workspace=s.workspace AND d.consumer=s.id AND (d.stale OR parent.active IS DISTINCT FROM true
       OR original.state IS DISTINCT FROM 'active' OR original.expires<=clock_timestamp()))
  ), ranked AS MATERIALIZED (
-  SELECT pid,sid,content,label,proof,
+  SELECT pid,sid,content,proof,
+   -- Match only requested keys. Literal punctuation is data, never a LIKE pattern.
+   ARRAY(SELECT k FROM unnest(identifiers) AS key_list(k)
+    WHERE CASE WHEN left(k,8)='literal:' THEN length(k) BETWEEN 9 AND 256
+      AND strpos(content,substr(k,9))>0 ELSE k=ANY(exact_keys) END) AS matched,
    coalesce(ts_rank_cd(to_tsvector('simple',content),words),0::real) AS weight,
    CASE WHEN probe IS NOT NULL AND value IS NOT NULL THEN 1-(value OPERATOR(public.<=>) probe) END AS similarity
   FROM permitted
  ), chosen AS (
   (SELECT pid FROM ranked WHERE weight>0 ORDER BY weight DESC,pid LIMIT 31)
   UNION (SELECT pid FROM ranked WHERE similarity IS NOT NULL ORDER BY similarity DESC,pid LIMIT 31)
-  UNION (SELECT pid FROM ranked WHERE label=ANY(identifiers) ORDER BY pid LIMIT 31)
+  UNION (SELECT pid FROM ranked WHERE matched && identifiers ORDER BY pid LIMIT 31)
  )
- SELECT ranked.pid,sid,content,ARRAY[label],weight,similarity,proof FROM ranked JOIN chosen USING(pid)
+ SELECT ranked.pid,sid,content,matched,weight,similarity,proof FROM ranked JOIN chosen USING(pid)
  WHERE caller.expires>clock_timestamp() ORDER BY ranked.pid;
 END $$;
 REVOKE ALL ON FUNCTION knowledge.search FROM PUBLIC;

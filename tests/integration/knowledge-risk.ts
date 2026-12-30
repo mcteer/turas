@@ -72,6 +72,25 @@ export async function inspectRisk(
         found.keyed.length === 2 &&
         found.gaps.includes('semantic coverage'),
     );
+    // Exact versions never fall back to their neighbours. A literal error
+    // uses substring semantics, with no SQL wildcard expansion.
+    for (const [key, expected] of [
+      ['1.2.0', 1],
+      ['1.2.1', 1],
+      ['1.2', 0],
+      ['1.2.2', 0],
+      ['literal:OUTAGE-7 Rollback', 2],
+      ['literal:OUTAGE-%', 0],
+    ] as const) {
+      const exact = await searchKnowledge(client, capability, subject, {
+        ...query,
+        query: '',
+        keys: [key],
+      });
+      ensure(
+        exact.keyed.length === expected && exact.gaps.includes('missing key') === (expected === 0),
+      );
+    }
     const stale = await searchKnowledge(client, capability, subject, {
       ...query,
       generation: randomUUID(),
