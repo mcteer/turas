@@ -47,3 +47,7 @@ test('child and parent cannot impersonate one another or reuse a settled order',
     },
   );
 });
+test('the replacement coordinator reuses only a current verified child checkpoint', async () => {
+  const { inspectRestart } = await import('../integration/run-children.ts');
+  await inspectRestart();
+});

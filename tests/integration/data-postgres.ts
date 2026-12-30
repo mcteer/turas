@@ -102,7 +102,7 @@ import { type CrashJob, interrupt } from './data-worker.ts';
 import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
-import { inspectChildren } from './run-children.ts';
+import { inspectChildren, inspectRestart } from './run-children.ts';
 import { inspectFaults, inspectGateway } from './run-faults.ts';
 import {
   exerciseTurns,
@@ -879,6 +879,7 @@ async function exercise(run: DataRun) {
   await inspectGateway();
   await inspectReview();
   await inspectChildren();
+  await inspectRestart();
   await inspectRetrieval();
   const verifyRevoked = await exerciseTurns(run, connect);
   const access = await exerciseAccounts(run);

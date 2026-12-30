@@ -8,6 +8,7 @@ import { tenants } from './data-fixtures.ts';
 import type { DataRun } from './data-run.ts';
 import { interrupt } from './data-worker.ts';
 import { requireCondition as ensure, sha } from './run.ts';
+import { inspectOrder } from './run-progress.ts';
 import { verifyRuntimeStorage } from './run-storage.ts';
 import { runtimeReader } from './run-view.ts';
 
@@ -227,6 +228,49 @@ export async function exerciseTurns(
       (await ask(recovery.chat, recovery.turn, { action: 'finish', expected: 2 })).outcome ===
         'finished',
     );
+  });
+  // Use the same v2 adapter as VIEW and recreate the connection after an
+  // interruption. A delayed synthetic order can resume without a receipt.
+  const order = { version: 2, chat: randomUUID(), turn: randomUUID() } as const;
+  await connect(run, 'service', async (client) => {
+    const begin = { ...order, action: 'start', text: 'Check the controlled work order.' } as const;
+    for (const input of [begin, begin]) {
+      const answer = await inspectOrder(client, user, input);
+      ensure(answer.status === 'progress' && answer.active && answer.generation === 1);
+    }
+    ensure((await inspectOrder(client, user, { ...begin, turn: randomUUID() })).status === 'busy');
+    ensure(
+      (await inspectOrder(client, other, { ...order, action: 'status' })).status === 'unavailable',
+    );
+    ensure(
+      (await turnStore(client, user)(order.chat, order.turn, { action: 'interrupt', expected: 1 }))
+        .outcome === 'interrupted',
+    );
+  });
+  await connect(run, 'service', async (client) => {
+    const page = await inspectOrder(client, user, {
+      version: 2,
+      action: 'history',
+      chat: order.chat,
+    });
+    ensure(
+      page.status === 'history' &&
+        page.entries.length === 1 &&
+        page.entries[0].phase === 'interrupted' &&
+        page.entries[0].turn === order.turn,
+    );
+    const resume = { ...order, action: 'resume', expected: 1 } as const;
+    const resumed = await inspectOrder(client, user, resume);
+    ensure(resumed.status === 'progress' && resumed.active && resumed.generation === 2);
+    ensure((await inspectOrder(client, user, resume)).status === 'unavailable');
+    for (const action of ['cancel', 'cancel', 'status'] as const) {
+      const row = await inspectOrder(
+        client,
+        user,
+        action === 'cancel' ? { ...order, action, expected: 2 } : { ...order, action },
+      );
+      ensure(row.status === 'progress' && row.phase === 'cancelled' && !row.active);
+    }
   });
   // Read only opaque, currently permitted handles through a reopened session.
   const thread = randomUUID();

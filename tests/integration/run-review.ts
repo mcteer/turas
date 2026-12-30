@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import type { Writer } from '../../src/server/data-command.ts';
+import { openBudget } from '../../src/server/run-budget.ts';
+import { applicationStep, fixtureRoute } from '../../src/server/run-inference.ts';
+import type { ReviewTurn } from '../../src/server/run-review.ts';
 import { reconcileReview } from '../../src/server/run-review.ts';
+import { chargeTurn, turnStore } from '../../src/server/run-store.ts';
+import { bindWorker, runTurn } from '../../src/server/run-workflow.ts';
 
 export async function inspectReview() {
   const target = randomUUID();
@@ -57,12 +63,6 @@ export async function inspectReview() {
   }
 }
 
-import type { Writer } from '../../src/server/data-command.ts';
-import { openBudget } from '../../src/server/run-budget.ts';
-import { applicationStep, fixtureRoute } from '../../src/server/run-inference.ts';
-import type { ReviewTurn } from '../../src/server/run-review.ts';
-import { chargeTurn, turnStore } from '../../src/server/run-store.ts';
-
 // The killed reviewer committed before it could acknowledge the operation.
 // Recovery has read access and a claim, never a business command callback.
 export async function inspectRecovery(
@@ -88,68 +88,91 @@ export async function inspectRecovery(
       });
       return result.outcome === 'resumed' && result.generation === 2;
     });
-  const saved = await reconcileReview(target, current, read, claim);
-  assert.ok(saved);
-  assert.equal(await claim(), false);
-  const started = Date.now();
-  for (const revoked of [false, true]) {
-    let active = true;
-    const slots: string[] = [];
-    const step = revoked ? 'withdrawal' : 'synthesis';
-    const result = await applicationStep({
-      request: {
-        owner: 'Turi',
-        purpose: 'posture',
-        output: 128,
-        parts: [
-          {
-            kind: 'tool',
-            classification: 'synthetic',
-            tokens: 32,
-            approved: true,
-            expires: started + 20000,
+  let saved: Awaited<ReturnType<typeof reconcileReview>> = null;
+  const remove = bindWorker(async (reference, phase) => {
+    if (reference.turn !== turn || reference.generation !== 2) return 'blocked';
+    if (phase === 'prepare') {
+      saved = await reconcileReview(target, current, read, claim);
+      assert.ok(saved);
+      assert.equal(await claim(), false);
+      return 'ready';
+    }
+    if (!saved || !(await current())) return 'blocked';
+    if (phase === 'dispatch') {
+      const started = Date.now();
+      let budget = openBudget('account', started);
+      for (const revoked of [false, true]) {
+        let active = true;
+        const slots: string[] = [];
+        const step = revoked ? 'withdrawal' : 'synthesis';
+        const result = await applicationStep({
+          request: {
+            owner: 'Turi',
+            purpose: 'posture',
+            output: 128,
+            parts: [
+              {
+                kind: 'tool',
+                classification: 'synthetic',
+                tokens: 32,
+                approved: true,
+                expires: started + 20000,
+              },
+            ],
           },
-        ],
-      },
-      step,
-      budget: openBudget('account', started),
-      signal: AbortSignal.timeout(5000),
-      now: Date.now,
-      route: (slot) => (active ? fixtureRoute(slot, started + 20000) : null),
-      record: async (phase, route, observation) => {
-        if (phase === 'intent') {
-          if (!active || !(await current())) return false;
-          const latest = await read();
-          if (!isDeepStrictEqual(latest, { status: 'committed', receipt: saved })) return false;
-        }
-        return write(async (client) => {
-          const ledger = chargeTurn(client, capability, chat, turn, 2, step);
-          if (phase === 'intent') {
-            if (route.slot === 'primary') return ledger.reserve([1, 1]);
-            const state = await turnStore(client, capability)(chat, turn, { action: 'status' });
-            return state.outcome === 'active' && state.generation === 2;
-          }
-          return ledger.settle(route.slot === 'primary' ? 1 : 2, observation?.micros ?? 'unknown');
+          step,
+          budget,
+          signal: AbortSignal.timeout(5000),
+          now: Date.now,
+          route: (slot) => (active ? fixtureRoute(slot, started + 20000) : null),
+          record: async (phase, route, observation) => {
+            if (phase === 'intent') {
+              if (!active || !(await current())) return false;
+              const latest = await read();
+              if (!isDeepStrictEqual(latest, { status: 'committed', receipt: saved })) return false;
+            }
+            return write(async (client) => {
+              const ledger = chargeTurn(client, capability, chat, turn, 2, step);
+              if (phase === 'intent') {
+                if (route.slot === 'primary') return ledger.reserve([1, 1]);
+                const state = await turnStore(client, capability)(chat, turn, { action: 'status' });
+                return state.outcome === 'active' && state.generation === 2;
+              }
+              return ledger.settle(
+                route.slot === 'primary' ? 1 : 2,
+                observation?.micros ?? 'unknown',
+              );
+            });
+          },
+          send: async (route) => {
+            slots.push(route.slot);
+            if (revoked) active = false;
+            return {
+              outcome: route.slot === 'primary' ? 'outage' : 'ok',
+              model: route.model,
+              provider: route.provider,
+              attempts: 1,
+              micros: 0,
+            };
+          },
         });
-      },
-      send: async (route) => {
-        slots.push(route.slot);
-        if (revoked) active = false;
-        return {
-          outcome: route.slot === 'primary' ? 'outage' : 'ok',
-          model: route.model,
-          provider: route.provider,
-          attempts: 1,
-          micros: 0,
-        };
-      },
-    });
-    assert.deepEqual(slots, revoked ? ['primary'] : ['primary', 'backup']);
-    assert.equal(result.status, revoked ? 'blocked' : 'complete');
+        budget = result.budget;
+        assert.deepEqual(slots, revoked ? ['primary'] : ['primary', 'backup']);
+        assert.equal(result.status, revoked ? 'blocked' : 'complete');
+      }
+      return 'verified';
+    }
+    const last = await read();
+    if (!isDeepStrictEqual(last, { status: 'committed', receipt: saved })) return 'blocked';
+    const final = await write((client) =>
+      turnStore(client, capability)(chat, turn, { action: 'finish', expected: 2 }),
+    );
+    return final.outcome === 'finished' ? 'finished' : 'blocked';
+  });
+  try {
+    assert.equal(await runTurn({ turn, generation: 2 }), 'finished');
+    return saved;
+  } finally {
+    remove();
   }
-  const final = await write((client) =>
-    turnStore(client, capability)(chat, turn, { action: 'finish', expected: 2 }),
-  );
-  assert.equal(final.outcome, 'finished');
-  return saved;
 }
