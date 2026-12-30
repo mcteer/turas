@@ -40,7 +40,7 @@
     "@ai-sdk/gateway": "4.0.182",
     "@biomejs/biome": "2.6.11",
     "@playwright/test": "1.66.1",
-    "@types/node": "24.19.5",
+    "@types/node": "26.6.12",
     "@types/pg": "8.23.1",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
