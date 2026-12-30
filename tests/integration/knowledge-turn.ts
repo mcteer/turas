@@ -135,7 +135,8 @@ export async function inspectIntake(
     const status = await act({ version: 1, key, subject: t.alder, action: 'receipt' });
     ensure(status.status === 'partial' && status.receipt === first.receipt);
     for (const change of [
-      { audience: 'shared' },
+      { audience: 'internal' },
+      { audience: 'shared', support: randomUUID() },
       { text: 'Other' },
       { subject: t.birch },
       { origin: 'research' },

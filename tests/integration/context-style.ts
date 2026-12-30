@@ -23,8 +23,15 @@ export const contextStyle = `
 #contextAdmin .cmDetail h3{margin:0}
 #contextAdmin #cmForm .cmRemove{background:#bb303b;color:white;border-color:#bb303b}
 .cmNotice:empty{display:none}
-#contextAdmin dialog{max-width:min(500px,90vw);border:1px solid var(--edge);border-radius:16px;background:var(--paper);color:var(--fg)}
-#contextAdmin dialog::backdrop{background:#0007}
+#contextAdmin dialog{width:min(500px,calc(100vw - 36px));max-width:none;max-height:92dvh;border:0;border-radius:16px;padding:0;background:var(--paper);color:var(--fg);overflow-wrap:anywhere}
+.cmDialogBar{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:.8rem;margin:0 -17px 16px;padding:10px 17px;border-bottom:1px solid var(--line)}
+#cmForm .cmDialogBar button{display:grid;place-items:center;width:32px;height:32px;border:none;padding:0;color:inherit}
+#cmForm .cmDialogBar svg{width:15px;height:15px}
+#cmForm h2{margin:0 0 16px;font-size:1.4rem;letter-spacing:-.04em}
+#cmForm .cmButtons button{flex:none;padding-inline:12px}
+#contextAdmin .cmFilters select,#contextAdmin .cmFilters input{width:100%;height:40px}
+#contextAdmin .cmExample svg{width:15px;height:15px}
+#contextAdmin dialog::backdrop{background:#10182855}
 #cmForm textarea{display:block;width:100%}
 [data-page=context] #contextAdmin{display:block;grid-area:2/2;min-height:0;min-width:0;overflow:auto;overflow-anchor:none;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--c-border) transparent}
 #contextAdmin{--ce-card:#fff;--ce-stroke:#dedfe3;--ce-bar:#2274eb;--ce-ok:#09845b;--ce-risk:#c27207;--ce-stop:#d13a35;--ce-shade:#f8f9fa;--ce-ink:#43464d;container-type:inline-size}
@@ -103,7 +110,7 @@ export const contextStyle = `
 .cmEmpty{grid-column:1/-1;text-align:center;padding:65px 18px}
 .cmEmpty .ci{width:24px;height:24px;color:var(--muted)}
 .cmEmpty h2{font-size:1.06rem;margin:15px 0 8px}.cmEmpty p{color:var(--muted)}.cmEmpty .pfBtn{margin:16px auto 0}
-#cmForm{margin-top:18px;line-height:1.55}
+#contextAdmin #cmForm{padding:0 17px 20px;line-height:1.55}
 #cmForm strong{font-size:.94rem}#cmForm p{font-size:.89rem;color:var(--muted);margin-top:7px}
 #cmForm blockquote{font-size:.87rem;margin:15px 0;padding:12px 14px;background:var(--c-soft);border-radius:9px}
 #cmForm textarea{font:inherit;font-weight:400;padding:10px 12px;resize:vertical;color:var(--ink);background:var(--paper);border:1px solid var(--c-border);border-radius:8px;width:100%}

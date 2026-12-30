@@ -115,6 +115,10 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
               ...navigation,
               threads: [...conversation.threads, ...navigation.threads],
               current: conversation.selected ?? navigation.current,
+              select(item) {
+                if (menu) dismiss();
+                navigation.select(item);
+              },
               open(id) {
                 setMenu(false);
                 setDraft('');
