@@ -77,3 +77,25 @@ test('review filters preserve the unfiltered authorized pending total', () => {
     reviewPage(rows, { ...list, filters: { from: '2026-03-02', to: '2026-03-01' } }),
   );
 });
+
+import { verifyReplay } from '../../src/server/knowledge-generation.ts';
+
+test('a shadow cannot cut over after missed, duplicated or out-of-order events', () => {
+  assert.deepEqual(
+    verifyReplay(3, 6, [
+      { sequence: 4, source: 'a' },
+      { sequence: 5, source: 'b' },
+      { sequence: 6, source: 'a' },
+    ]),
+    ['a', 'b'],
+  );
+  for (const changes of [[4, 6], [4, 4, 6], [4, 6, 5], []])
+    assert.throws(() =>
+      verifyReplay(
+        3,
+        6,
+        changes.map((sequence) => ({ sequence, source: 'a' })),
+      ),
+    );
+  assert.throws(() => verifyReplay(6, 5, []));
+});

@@ -655,3 +655,26 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION knowledge.decide FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION knowledge.decide TO turas_service;
+
+-- Count source transitions under a workspace lock. Missing journal entries
+-- are distinguishable from an idle workspace, even at the end of the stream.
+CREATE TABLE knowledge.checkpoint (
+ workspace uuid PRIMARY KEY REFERENCES customer_data.workspace(id) DEFERRABLE INITIALLY DEFERRED,
+ position bigint NOT NULL CHECK(position>0)
+);
+CREATE TABLE knowledge.change (
+ workspace uuid NOT NULL, position bigint NOT NULL, source uuid NOT NULL,
+ PRIMARY KEY(workspace,position), FOREIGN KEY(workspace,source) REFERENCES knowledge.source
+);
+CREATE FUNCTION knowledge.record_change() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+DECLARE n bigint;
+BEGIN
+ INSERT INTO knowledge.checkpoint AS c(workspace,position) VALUES(NEW.workspace,1)
+ ON CONFLICT(workspace) DO UPDATE SET position=c.position+1 RETURNING position INTO n;
+ INSERT INTO knowledge.change VALUES(NEW.workspace,n,NEW.id);
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION knowledge.record_change FROM PUBLIC;
+CREATE TRIGGER source_changed AFTER INSERT OR UPDATE OF active,epoch ON knowledge.source
+ FOR EACH ROW EXECUTE FUNCTION knowledge.record_change();
