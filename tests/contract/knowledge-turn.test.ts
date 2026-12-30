@@ -2,3 +2,72 @@ import { test } from 'node:test';
 import { inspectSearch } from '../integration/knowledge-search.ts';
 
 test('exact keys, stable ties, scope reservation, revision and byte limits', inspectSearch);
+
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { releaseKnowledge } from '../../src/server/knowledge-delivery.ts';
+
+test('solution follow-ups require new discovery and current authority through release', async () => {
+  const now = Date.parse('2026-12-30T12:00Z');
+  const ref = {
+    id: randomUUID(),
+    epoch: 1,
+    text: 'Approved exception',
+    revision: randomUUID(),
+    digest: '0'.repeat(64),
+    version: '1.2.0',
+    verified: now - 60000,
+    expires: now + 60000,
+    conflict: false,
+    applicable: true,
+    warning: 'Only after the drill.',
+  };
+  const question = {
+    scope: randomUUID(),
+    turn: randomUUID(),
+    version: '1.2.0',
+    solution: true,
+    urgent: false,
+  };
+  let current = true;
+  const ports = {
+    clock: () => now,
+    authorized: () => current,
+    discover: async () => ({
+      turn: question.turn,
+      scope: question.scope,
+      complete: true,
+      checked: now,
+    }),
+    load: async () => [ref],
+  };
+  const first = await releaseKnowledge(question, ports);
+  assert.equal(first.status, 'complete');
+  assert.equal(
+    (await releaseKnowledge({ ...question, turn: randomUUID() }, ports)).status,
+    'partial',
+  );
+  assert.equal((await releaseKnowledge({ ...question, scope: null }, ports)).status, 'general');
+  for (const change of [
+    { expires: now },
+    { applicable: false },
+    { version: '1.2.1' },
+    { conflict: true },
+    { verified: now - 8 * 86400000 },
+  ])
+    assert.equal(
+      (await releaseKnowledge(question, { ...ports, load: async () => [{ ...ref, ...change }] }))
+        .status,
+      'partial',
+    );
+  assert.deepEqual(
+    await releaseKnowledge(question, {
+      ...ports,
+      load: async () => {
+        current = false;
+        return [ref];
+      },
+    }),
+    { status: 'blocked' },
+  );
+});

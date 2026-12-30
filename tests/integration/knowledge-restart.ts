@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Client } from 'pg';
 import { jobPort } from '../../src/server/knowledge-jobs.ts';
+import { inspectRanking } from './knowledge-ranking.ts';
 import { requireCondition as ensure } from './run.ts';
 
 /** Use savepoints around each interruption to leave the migration fixture intact. */
@@ -41,6 +42,7 @@ export async function inspectRestart(client: Client, workspace: string) {
     (await client.query('SELECT FROM knowledge.embedding WHERE workspace=$1', [workspace]))
       .rowCount === 1,
   );
+  const ranking = await inspectRanking(client, workspace);
   await client.query('ROLLBACK TO SAVEPOINT after_dispatch');
   ensure(!(await first.settle(next, id, { kind: 'unknown' })));
   ensure(!(await second.claim()));
@@ -54,4 +56,5 @@ export async function inspectRestart(client: Client, workspace: string) {
       .rowCount === 0,
   );
   await client.query('ROLLBACK TO SAVEPOINT before_dispatch');
+  return ranking;
 }

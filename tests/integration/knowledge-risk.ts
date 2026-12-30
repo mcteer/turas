@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Client } from 'pg';
 import { readIssues, recordDiscovery } from '../../src/server/knowledge-issues.ts';
+import { searchKnowledge } from '../../src/server/knowledge-search.ts';
 import { requireCondition as ensure } from './run.ts';
 
 /** Recovery drill evidence is real synthetic 002 evidence. Reuse an issue
@@ -42,6 +43,31 @@ export async function inspectRisk(
     ensure(rows.length === 1 && rows[0].observations === 2 && rows[0].receipts === 2);
     ensure((await readIssues(client, capability, subject, input.key, '1.2.1')).length === 0);
     ensure((await readIssues(client, capability, subject, 'Rollback', input.version)).length === 1);
+    const active = await client.query('SELECT * FROM knowledge.current_generation($1,$2)', [
+      capability,
+      subject,
+    ]);
+    ensure(active.rowCount === 1);
+    const query = { ...active.rows[0], query: 'Rollback', keys: [input.key], scopes: ['delivery'] };
+    const found = await searchKnowledge(client, capability, subject, query);
+    ensure(
+      found.passages.length === 2 &&
+        found.keyed.length === 2 &&
+        found.gaps.includes('semantic coverage'),
+    );
+    const stale = await searchKnowledge(client, capability, subject, {
+      ...query,
+      generation: randomUUID(),
+    });
+    ensure(!stale.passages.length && !stale.keyed.length);
+    const missing = await searchKnowledge(
+      client,
+      capability,
+      subject,
+      { ...query, keys: ['SYN-OUTAGE-8'] },
+      [NaN],
+    );
+    ensure(!missing.keyed.length && missing.gaps.includes('missing key'));
   } finally {
     await client.query('ROLLBACK');
   }

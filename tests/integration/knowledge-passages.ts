@@ -57,7 +57,7 @@ export async function inspectPassages(
   ensure(loaded.text === 'Café' && hydrate(loaded, source, Date.now())?.[0].text === 'Cafe\u0301');
   ensure(!hydrate(loaded, { ...source, supported: false }, Date.now()));
   ensure(!hydrate(loaded, { ...source, permitted: [] }, Date.now()));
-  await inspectRestart(client, workspace);
+  const ranking = await inspectRestart(client, workspace);
   await client.query('UPDATE knowledge.source SET active=false,epoch=epoch+1 WHERE id=$1', [id]);
   let denied = false;
   try {
@@ -66,4 +66,5 @@ export async function inspectPassages(
     denied = error instanceof Error && error.message === 'obsolete source';
   }
   ensure(denied);
+  return ranking;
 }

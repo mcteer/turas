@@ -249,7 +249,7 @@ class Engine:
                     role='migrator', priorReader='passed', duplicate='denied',
                     transition={'a':'atomic','b':'upgrade','rollback':'reverted'}[alias],
                     ambiguousParent='denied', mixedCustomer='denied', invalidPublication='denied',
-                    duplicateHead='denied'))
+                    duplicateHead='denied', ranking=dict(queries=100,rows=512,coldUs=3,medianUs=1,p95Us=2)))
             if 'run-v1' in args:
                 grant = grants[-1]
                 target = grant['target']
@@ -468,7 +468,7 @@ class DataSupervisor(unittest.TestCase):
                    migration='2' * 64, target=hashlib.sha256(b'container').hexdigest(),
                    input='3' * 64, role='migrator', priorReader='passed', transition='upgrade',
                    duplicate='denied', ambiguousParent='denied', mixedCustomer='denied',
-                   invalidPublication='denied', duplicateHead='denied')
+                   invalidPublication='denied', duplicateHead='denied', ranking=dict(queries=100,rows=512,coldUs=3,medianUs=1,p95Us=2))
         self.assertEqual(data.knowledge_report(json.dumps(row), grant, proof), row)
         for key in row:
             with self.assertRaises(ValueError):

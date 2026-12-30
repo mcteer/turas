@@ -369,7 +369,7 @@ BEGIN
  INSERT INTO knowledge.source(workspace,customer,audience,observation,active)
  VALUES(w,requested,'delivery',sample,true) RETURNING id INTO source_id;
  INSERT INTO knowledge.generation(workspace,id,model,width,metric,tokenizer,parser,ranking,floor,watermark,state)
- VALUES(w,gen_random_uuid(),'openai/text-embedding-3-small',1536,'cosine','cl100k_base','unit-v1','rrf',0.25,1,'active')
+ VALUES(w,gen_random_uuid(),'openai/text-embedding-3-small',1536,'cosine','cl100k_base','unit-v1','rrf',0.45,1,'active')
  ON CONFLICT(workspace) WHERE state='active' DO NOTHING;
  SELECT g.id INTO STRICT gen FROM knowledge.generation g WHERE g.workspace=w AND g.state='active' FOR SHARE;
  content:=concat_ws(' ',identifier,product,affected_version);
@@ -414,3 +414,67 @@ ALTER TABLE knowledge.attempt
 ALTER TABLE knowledge.job ADD COLUMN lease_until timestamptz,
  ADD COLUMN dispatches integer NOT NULL DEFAULT 0 CHECK(dispatches BETWEEN 0 AND 4);
 CREATE INDEX waiting_jobs ON knowledge.job(workspace,generation,due) WHERE state IN ('queued','leased');
+
+-- Exact distances only within a freshly authorized customer/audience or a
+-- separately published shared projection. No intermediate origin identifiers.
+CREATE FUNCTION knowledge.search(capability uuid, requested uuid, channel text,
+ active_generation uuid, terms text, query_vector text, identifiers text[])
+RETURNS TABLE(id uuid,revision uuid,body text,keys text[],lexical real,semantic double precision)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE caller record; probe public.vector(1536); words tsquery;
+BEGIN
+ SELECT * INTO caller FROM knowledge.authority(capability,requested);
+ IF NOT FOUND OR channel NOT IN ('delivery','internal','shared')
+ OR (caller.kind='Partner' AND channel='internal')
+ OR length(terms)>500 OR cardinality(identifiers)>30 OR terms IS NULL OR identifiers IS NULL
+ THEN RETURN; END IF;
+ IF query_vector IS NOT NULL AND octet_length(query_vector)<=65536 THEN
+   BEGIN
+    probe:=query_vector::public.vector(1536);
+    IF public.vector_norm(probe)=0 THEN probe:=NULL; END IF;
+   EXCEPTION WHEN data_exception THEN probe:=NULL;
+   END;
+ END IF;
+ SELECT to_tsquery('simple',string_agg(quote_literal(t),' | ')) INTO words
+ FROM unnest(tsvector_to_array(to_tsvector('simple',terms))) AS tokens(t);
+ RETURN QUERY WITH permitted AS MATERIALIZED (
+  SELECT p.id AS pid,s.id AS sid,p.body AS content,coalesce(i.issue_key,r.category) AS label,v.value
+  FROM knowledge.passage p JOIN knowledge.generation g ON (g.workspace,g.id)=(p.workspace,p.generation)
+  JOIN knowledge.source s ON (s.workspace,s.id,s.epoch)=(p.workspace,p.source,p.epoch)
+  LEFT JOIN knowledge.embedding v ON (v.workspace,v.generation,v.passage)=(p.workspace,p.generation,p.id)
+  LEFT JOIN knowledge.revision r ON (r.workspace,r.id)=(s.workspace,s.revision)
+  LEFT JOIN knowledge.observation o ON (o.workspace,o.customer,o.id,o.audience)=(s.workspace,s.customer,s.observation,s.audience)
+  LEFT JOIN knowledge.issue i ON (i.workspace,i.customer,i.id,i.audience)=(o.workspace,o.customer,o.issue,o.audience)
+  WHERE (p.workspace,p.generation)=(caller.workspace,active_generation)
+   AND g.state='active' AND g.model='openai/text-embedding-3-small'
+   AND s.active AND s.audience=channel AND (s.customer=requested OR (channel='shared' AND s.publication IS NOT NULL))
+   AND ((r.state='active' AND (r.expires IS NULL OR r.expires>clock_timestamp())) OR
+      (o.status<>'withdrawn' AND knowledge.supported(s.workspace,s.customer,o.support,o.support_digest,s.audience)))
+   AND NOT EXISTS(SELECT FROM knowledge.dependency d LEFT JOIN knowledge.source parent
+    ON (parent.workspace,parent.id,parent.epoch)=(d.workspace,d.source,d.epoch)
+    WHERE d.workspace=s.workspace AND d.consumer=s.id AND (d.stale OR parent.active IS DISTINCT FROM true))
+ ), ranked AS MATERIALIZED (
+  SELECT pid,sid,content,label,
+   coalesce(ts_rank_cd(to_tsvector('simple',content),words),0::real) AS weight,
+   CASE WHEN probe IS NOT NULL AND value IS NOT NULL THEN 1-(value OPERATOR(public.<=>) probe) END AS similarity
+  FROM permitted
+ ), chosen AS (
+  (SELECT pid FROM ranked WHERE weight>0 ORDER BY weight DESC,pid LIMIT 30)
+  UNION (SELECT pid FROM ranked WHERE similarity IS NOT NULL ORDER BY similarity DESC,pid LIMIT 30)
+  UNION (SELECT pid FROM ranked WHERE label=ANY(identifiers) ORDER BY pid LIMIT 31)
+ )
+ SELECT ranked.pid,sid,content,ARRAY[label],weight,similarity FROM ranked JOIN chosen USING(pid)
+ WHERE caller.expires>clock_timestamp() ORDER BY ranked.pid;
+END $$;
+REVOKE ALL ON FUNCTION knowledge.search FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION knowledge.search TO turas_service;
+
+CREATE FUNCTION knowledge.current_generation(capability uuid, requested uuid)
+RETURNS TABLE(workspace uuid, generation uuid, floor real)
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT a.workspace,g.id,g.floor FROM knowledge.authority(capability,requested) a
+ JOIN knowledge.generation g ON g.workspace=a.workspace
+ WHERE g.state='active' AND a.expires>clock_timestamp()
+$$;
+REVOKE ALL ON FUNCTION knowledge.current_generation FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION knowledge.current_generation TO turas_service;

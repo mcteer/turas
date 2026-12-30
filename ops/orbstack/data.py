@@ -351,7 +351,13 @@ def knowledge_report(raw, grant, proof):
     require(alias in ('a', 'b', 'rollback') and grant['roles'] == ['migrator'] and
             grant['operation'] == ('rollback' if alias == 'rollback' else 'fresh'),
             'wrong knowledge operation')
-    expected = dict(version='knowledge-v1', alias=alias, nonce=grant['nonce'],
+    seen = observation_json(raw, 1024)
+    ranking = seen.get('ranking') if type(seen) is dict else None
+    require(type(ranking) is dict and set(ranking) == {'queries','rows','coldUs','medianUs','p95Us'}
+            and all(type(v) is int and 0 < v < 30000000 for v in ranking.values())
+            and ranking['queries'] == 100 and ranking['rows'] == 512
+            and ranking['medianUs'] <= ranking['p95Us'], 'invalid ranking observations')
+    expected = dict(ranking=ranking, version='knowledge-v1', alias=alias, nonce=grant['nonce'],
                     migration=proof['knowledge_sql'], target=sha(target['container'].encode()),
                     input=proof['input'], role='migrator', priorReader='passed',
                     transition={'a': 'atomic', 'b': 'upgrade', 'rollback': 'reverted'}[alias],

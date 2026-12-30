@@ -41,6 +41,7 @@ export async function inspectKnowledge(client: Client, sql: string) {
     [w, r],
     '23514',
   );
-  await inspectPassages(client, w, c, r);
+  const ranking = await inspectPassages(client, w, c, r);
   await client.query('ROLLBACK TO SAVEPOINT isolated_sources');
+  return ranking;
 }

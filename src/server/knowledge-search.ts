@@ -163,3 +163,49 @@ export function rankFixture(
     input,
   );
 }
+
+import type { Client } from 'pg';
+import type { Audience } from './knowledge-contract.ts';
+/** The service session is supervisor-bound. The DB checks each requested scope.
+ * Only the trusted generation selector can provide the floor and vector. */
+export async function searchKnowledge(
+  client: Client,
+  capability: string,
+  subject: string,
+  input: Query,
+  vector?: number[],
+) {
+  const query = validate(input);
+  if (
+    !input.scopes.length ||
+    input.scopes.some((s) => !['delivery', 'internal', 'shared'].includes(s))
+  )
+    throw Error('missing authority');
+  const probe = vectorOK(vector) ? JSON.stringify(vector) : null;
+  const rows: Candidate[] = [];
+  for (const scope of input.scopes as Audience[]) {
+    const result = await client.query('SELECT * FROM knowledge.search($1,$2,$3,$4,$5,$6,$7)', [
+      capability,
+      subject,
+      scope,
+      input.generation,
+      query,
+      probe,
+      input.keys,
+    ]);
+    for (const r of result.rows)
+      rows.push({
+        workspace: input.workspace,
+        generation: input.generation,
+        id: r.id,
+        revision: r.revision,
+        scope,
+        eligible: true,
+        text: r.body,
+        keys: r.keys,
+        lexical: r.lexical,
+        semantic: r.semantic,
+      });
+  }
+  return rank(rows, input);
+}
