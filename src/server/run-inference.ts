@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
+import { shape, validateEnvelope } from './data-policy.ts';
 import {
   type Budget,
   openBudget,
@@ -248,4 +249,142 @@ export async function applicationStep(step: Step) {
       return blocked();
   }
   return blocked();
+}
+
+type GatewayStep = Omit<Step, 'correction' | 'record' | 'send'> & {
+  record: (phase: 'intent' | 'result', slots: readonly Slot[]) => Promise<boolean>;
+  send: (routes: readonly Route[], signal: AbortSignal) => Promise<unknown>;
+};
+
+// Synthetic Gateway receipt projection only. The controlled adapter supplies
+// classified outcomes and measured charges with its attempt history.
+function attemptsFor(value: unknown, routes: readonly Route[]) {
+  if (
+    !validateEnvelope(value) ||
+    !shape(value, ['enabledZeroDataRetention', 'routing']) ||
+    value.enabledZeroDataRetention !== true
+  )
+    return null;
+  const r = value.routing;
+  if (
+    !shape(r, [
+      'originalModelId',
+      'canonicalSlug',
+      'finalProvider',
+      'modelAttemptCount',
+      'totalProviderAttemptCount',
+      'modelAttempts',
+    ])
+  )
+    return null;
+  const calls = r.modelAttempts;
+  if (
+    !Array.isArray(calls) ||
+    !calls.length ||
+    calls.length > 2 ||
+    calls.length !== r.modelAttemptCount ||
+    calls.length !== r.totalProviderAttemptCount ||
+    r.originalModelId !== routes[0].model
+  )
+    return null;
+  const last = routes[calls.length - 1];
+  if (r.canonicalSlug !== last.model || r.finalProvider !== last.provider) return null;
+  const attempts = [];
+  for (const [index, entry] of calls.entries()) {
+    if (
+      !shape(entry, [
+        'canonicalSlug',
+        'success',
+        'reason',
+        'micros',
+        'providerAttemptCount',
+        'providerAttempts',
+      ]) ||
+      entry.canonicalSlug !== routes[index].model ||
+      entry.providerAttemptCount !== 1 ||
+      !Array.isArray(entry.providerAttempts) ||
+      entry.providerAttempts.length !== 1 ||
+      typeof entry.success !== 'boolean' ||
+      typeof entry.reason !== 'string' ||
+      !(entry.success
+        ? entry.reason === 'ok' && index === calls.length - 1
+        : ['rate', 'outage', 'timeout'].includes(entry.reason)) ||
+      typeof entry.micros !== 'number' ||
+      !Number.isSafeInteger(entry.micros) ||
+      entry.micros < 0 ||
+      entry.micros > routes[index].priceMicros
+    )
+      return null;
+    const p = entry.providerAttempts[0];
+    if (
+      !shape(p, ['provider', 'credentialType', 'success']) ||
+      p.provider !== routes[index].provider ||
+      p.credentialType !== 'system' ||
+      p.success !== entry.success
+    )
+      return null;
+    attempts.push({ slot: routes[index].slot, success: entry.success, charge: entry.micros });
+  }
+  return attempts;
+}
+
+/** One bounded call owns both upstream choices. No application retry or
+ * corrective dispatch follows a Gateway response, including missing metadata. */
+export async function gatewayStep(step: GatewayStep) {
+  let budget = step.budget;
+  const blocked = () => ({ status: 'blocked' as const, budget });
+  const { request, now, signal } = step;
+  const at = now();
+  const route = (slot: Slot) => {
+    const destination = step.route(slot);
+    return destination?.slot === slot ? admitRoute(request, destination, now()) : null;
+  };
+  const first = route('primary'),
+    second = route('backup');
+  if (
+    !first ||
+    !second ||
+    signal.aborted ||
+    !shape(request, ['owner', 'purpose', 'output', 'parts']) ||
+    !Array.isArray(request.parts) ||
+    !request.parts.every((part) => part.kind === 'message')
+  )
+    return blocked();
+  const routes = Object.freeze([Object.freeze(first), Object.freeze(second)]);
+  const current = () => !signal.aborted && routes.every((r) => isDeepStrictEqual(route(r.slot), r));
+  const end = Math.min(at + remaining(budget, at).ms, first.expires, second.expires) - 100;
+  const reserved = reserve(
+    budget,
+    step.step,
+    routes.map((r) => r.priceMicros),
+    0,
+    at,
+  );
+  if (!reserved || end <= at || !current()) return blocked();
+  budget = reserved;
+  if (!(await step.record('intent', ['primary', 'backup'])) || !current()) return blocked();
+  let history = null;
+  try {
+    history = attemptsFor(
+      await bounded(signal, end - now(), (active) => step.send(routes, active)),
+      routes,
+    );
+  } catch {
+    /* Unknown charges retain the reservation. */
+  }
+  if (!(await step.record('result', history?.map((a) => a.slot) ?? [])) || !history)
+    return blocked();
+  for (const [index, attempt] of history.entries()) {
+    const paid = settle(budget, step.step, index + 1, attempt.charge);
+    if (!paid) return blocked();
+    budget = paid;
+  }
+  if (history.length === 1)
+    budget = {
+      ...budget,
+      attempts: budget.attempts.filter((a) => a.step !== step.step || a.ordinal === 1),
+    };
+  return history.at(-1)?.success && current() && now() < end
+    ? { status: 'complete' as const, budget, route: routes[history.length - 1] }
+    : blocked();
 }

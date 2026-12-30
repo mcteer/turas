@@ -103,7 +103,7 @@ import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 import { inspectChildren } from './run-children.ts';
-import { inspectFaults } from './run-faults.ts';
+import { inspectFaults, inspectGateway } from './run-faults.ts';
 import {
   exerciseTurns,
   issueBindings,
@@ -876,6 +876,7 @@ async function exercise(run: DataRun) {
     }),
   );
   await inspectFaults();
+  await inspectGateway();
   await inspectReview();
   await inspectChildren();
   await inspectRetrieval();
