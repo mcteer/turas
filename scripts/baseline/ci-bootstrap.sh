@@ -6,7 +6,7 @@ umask 077
 exec </dev/null >/dev/null 2>&1
 # The provider invokes Bash with -p so startup hooks cannot run before this check.
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD; do
+for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT; do
   [[ -z ${!key+x} ]] || exit 2
 done
 [[ $# == 0 && $(uname -m) == x86_64 ]] || exit 2
@@ -18,7 +18,9 @@ done
 for file in .npmrc npm-shrinkwrap.json; do
   [[ ! -e $file && ! -L $file ]] || exit 2
 done
-echo '10a85aca1a41d51565007acf4a86a8c7fbc9583ddee2ca7963806e097fce5e11  package-lock.json' | sha256sum -c -
+readonly lock_sha256='dea8dbcee2078d947bbf1d832ce98d20002a0ace6ee571519021a1b3b540a245'
+[[ $lock_sha256 =~ ^[0-9a-f]{64}$ ]] || exit 2
+printf '%s  package-lock.json\n' "$lock_sha256" | sha256sum -c -
 for dir in .tools .cache-npm node_modules; do
   [[ ! -L $dir && ( ! -e $dir || -d $dir ) ]] || exit 2
 done

@@ -5,15 +5,18 @@ exec </dev/null >/dev/null 2>&1
 umask 077
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 [[ $# == 0 ]] || exit 2
-for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD; do
+for key in BASH_ENV ENV NODE_OPTIONS NODE_PATH LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT; do
   [[ -z ${!key+x} ]] || exit 2
 done
-echo '10a85aca1a41d51565007acf4a86a8c7fbc9583ddee2ca7963806e097fce5e11  package-lock.json' | sha256sum -c -
-# Match the browser's default Linux cache without forwarding deployment credentials.
+readonly lock_sha256='dea8dbcee2078d947bbf1d832ce98d20002a0ace6ee571519021a1b3b540a245'
+[[ $lock_sha256 =~ ^[0-9a-f]{64}$ ]] || exit 2
+printf '%s  package-lock.json\n' "$lock_sha256" | sha256sum -c -
+# Playwright 0 mode installs inside the freshly locked playwright-core tree.
+# Never reuse a previous browser directory, including a dangling symlink.
 [[ -z ${PLAYWRIGHT_BROWSERS_PATH+x} ]] || exit 2
-clean=(/usr/bin/env -i PATH="$PATH")
-if [[ -n ${HOME:-} ]]; then clean+=(HOME="$HOME"); fi
-if [[ -n ${XDG_CACHE_HOME:-} ]]; then clean+=(XDG_CACHE_HOME="$XDG_CACHE_HOME"); fi
+cache=node_modules/playwright-core/.local-browsers
+[[ ! -e $cache && ! -L $cache ]] || exit 2
+clean=(/usr/bin/env -i PATH="$PATH" PLAYWRIGHT_BROWSERS_PATH=0)
 if [[ -n ${NODE_EXTRA_CA_CERTS:-} ]]; then clean+=(NODE_EXTRA_CA_CERTS="$NODE_EXTRA_CA_CERTS"); fi
 timeout -k 5 10 "${clean[@]}" .tools/bin/node -e '
   const assert = require("node:assert/strict");

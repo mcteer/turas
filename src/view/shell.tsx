@@ -1,61 +1,22 @@
 'use client';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import { Appearance } from './appearance';
 import type { ViewAdapter } from './contracts';
 import { useConversation } from './conversation';
 import { Profiles } from './profile';
 import { Icon, type Navigation, Sidebar } from './sidebar';
 
-const modes = ['light', 'dark', 'system'] as const;
-type Mode = (typeof modes)[number];
-const preference = 'turas.customer-profile.appearance';
-function Appearance() {
-  const [mode, setMode] = useState<Mode>('dark');
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(preference);
-      setMode(modes.find((x) => x === saved) ?? 'dark');
-    } catch {}
-  }, []);
-  useEffect(() => {
-    const media = matchMedia('(prefers-color-scheme: dark)');
-    const paint = () => {
-      document.documentElement.dataset.theme =
-        mode === 'system' ? (media.matches ? 'dark' : 'light') : mode;
-    };
-    paint();
-    media.addEventListener('change', paint);
-    return () => media.removeEventListener('change', paint);
-  }, [mode]);
-  return (
-    <fieldset aria-label="Appearance">
-      {modes.map((m) => {
-        const label = m[0].toUpperCase() + m.slice(1);
-        return (
-          <label key={m} title={label}>
-            <input
-              type="radio"
-              name="appearance"
-              value={m}
-              aria-label={label}
-              checked={mode === m}
-              onChange={() => {
-                setMode(m);
-                try {
-                  localStorage.setItem(preference, m);
-                } catch {}
-              }}
-            />
-            <Icon name={m} />
-          </label>
-        );
-      })}
-    </fieldset>
-  );
-}
-
 export function Shell({ navigation, adapter }: { navigation?: Navigation; adapter?: ViewAdapter }) {
   const path = usePathname();
+  useEffect(() => {
+    // Revalidate after history restoration, including after a sign-out.
+    function restored(event: PageTransitionEvent) {
+      if (event.persisted) location.reload();
+    }
+    window.addEventListener('pageshow', restored);
+    return () => window.removeEventListener('pageshow', restored);
+  }, []);
   const profiles = path === '/customer-profiles' || path === '/customer-profile-details';
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState(false);
@@ -207,6 +168,31 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
           )}
         </span>
         <Appearance />
+        {!navigation && (
+          <form className="logout" method="post" action="/session">
+            <button
+              type="submit"
+              name="action"
+              value="logout"
+              aria-label="Sign out"
+              title="Sign out"
+            >
+              <svg
+                aria-hidden="true"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M10 4H4v16h6M10 12h11m-5-5 5 5-5 5" />
+              </svg>
+            </button>
+          </form>
+        )}
       </header>
       {profiles && (
         <div className="profileViewport" inert={menu}>

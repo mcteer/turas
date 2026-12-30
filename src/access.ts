@@ -1,11 +1,33 @@
 import { createHash, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 import { promisify } from 'node:util';
+import { checkRateLimit } from '@vercel/firewall';
+import { jwtVerify, SignJWT } from 'jose';
 
 const derive = promisify(pbkdf2);
 const id = (name: string) => createHash('sha256').update(name).digest('hex');
 const key = (password: string, salt: string) =>
   derive(password, Buffer.from(salt, 'hex'), 600_000, 32, 'sha256');
 type Account = { name: string; password: string };
+
+// Vercel supplies x-real-ip. Never let a request choose the SDK destination
+// or forward its cookies. Missing rules can return rateLimited=false with an
+// error, and the SDK skips enforcement in development.
+export async function passwordLimit(headers: Headers): Promise<200 | 429 | 503> {
+  const ip = headers.get('x-real-ip');
+  if (process.env.NODE_ENV !== 'production' || !ip || !isIP(ip)) return 503;
+  try {
+    const result = await checkRateLimit('turas-password', {
+      headers: { host: 'www.turas.dev', 'x-real-ip': ip },
+      rateLimitKey: ip,
+      timeout: 2000,
+    });
+    if (result.error !== undefined) return 503;
+    return result.rateLimited === false ? 200 : 429;
+  } catch {
+    return 503;
+  }
+}
 
 // Temporary build-site gate only. No account maps to a domain principal.
 export async function provision(accounts: Account[]) {
@@ -36,15 +58,16 @@ export function localAccounts() {
   }));
 }
 
-export async function allowed(header: string | null, config: string | undefined) {
-  if (!header || header.length > 1376 || !config || config.length > 512) return false;
-  const encoded = /^Basic ([a-z0-9+/]+={0,2})$/i.exec(header)?.[1];
-  if (!encoded) return false;
-  const bytes = Buffer.from(encoded, 'base64');
-  if (bytes.length > 1024 || bytes.toString('base64') !== encoded) return false;
-  const pair = bytes.toString('utf8');
-  const split = pair.indexOf(':');
-  if (!bytes.equals(Buffer.from(pair)) || split < 1 || split === pair.length - 1) return false;
+export async function allowed({ name, password }: Account, config: string | undefined) {
+  if (
+    !name ||
+    !password ||
+    name.includes(':') ||
+    Buffer.byteLength(name + ':' + password) > 1024 ||
+    !config ||
+    config.length > 512
+  )
+    return false;
   const records = config.split(',');
   if (
     records.length !== 3 ||
@@ -55,24 +78,78 @@ export async function allowed(header: string | null, config: string | undefined)
     return false;
   const entries = records.map((row) => row.split(':'));
   if (new Set(entries.map(([name]) => name)).size !== 3) return false;
-  const user = id(pair.slice(0, split));
+  const user = id(name);
   const match = entries.find(([name]) => name === user);
   // Unknown accounts still perform a full derivation.
   const [, salt, digest] = match ?? entries[0];
-  const actual = await key(pair.slice(split + 1), salt);
+  const actual = await key(password, salt);
   return timingSafeEqual(actual, Buffer.from(digest, 'hex')) && !!match;
 }
 
-let development: Promise<string> | undefined;
-export async function authenticated(header: string | null) {
-  if (!header) return false;
+export const lifetime = 8 * 60 * 60;
+export const cookieName = process.env.VERCEL ? '__Host-turas-session' : 'turas-session';
+const issuer = 'turas-build';
+const clock = () => Math.floor(Date.now() / 1000);
+const configured = (secret: string | undefined): secret is string =>
+  !!secret && /^[a-f0-9]{64}$/.test(secret);
+
+// Production only uses the two provisioned secrets. Development sessions
+// are process-local and are discarded on restart.
+export async function configuration() {
+  if (process.env.NODE_ENV === 'development' && !process.env.VERCEL) {
+    const local = globalThis as typeof globalThis & {
+      turasDevelopment?: Promise<{ bundle: string; secret: string }>;
+    };
+    local.turasDevelopment ??= provision(localAccounts())
+      .then((bundle) => ({
+        bundle,
+        secret: randomBytes(32).toString('hex'),
+      }))
+      .catch((error) => {
+        delete local.turasDevelopment;
+        throw error;
+      });
+    return local.turasDevelopment;
+  }
+  return { bundle: process.env.TURAS_BUILD_ACCESS, secret: process.env.TURAS_SESSION_KEY };
+}
+
+// A site admission ticket has no domain identity. Rotation of either secret
+// invalidates every outstanding ticket.
+export async function startSession(
+  account: Account,
+  bundle: string | undefined,
+  secret: string | undefined,
+  now = clock(),
+) {
+  if (!configured(secret) || !bundle || !(await allowed(account, bundle))) return null;
+  return new SignJWT({})
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setIssuedAt(now)
+    .setIssuer(issuer)
+    .setAudience(id(bundle))
+    .setJti(randomBytes(16).toString('hex'))
+    .setExpirationTime(now + lifetime)
+    .sign(Buffer.from(secret, 'hex'));
+}
+export async function validSession(
+  value: string | undefined,
+  bundle: string | undefined,
+  secret: string | undefined,
+  now = clock(),
+) {
+  if (!value || value.length > 1024 || !bundle || !configured(secret)) return false;
   try {
-    let config = process.env.TURAS_BUILD_ACCESS;
-    if (!config && process.env.NODE_ENV === 'development' && !process.env.VERCEL) {
-      development ??= provision(localAccounts());
-      config = await development;
-    }
-    return await allowed(header, config);
+    await jwtVerify(value, Buffer.from(secret, 'hex'), {
+      algorithms: ['HS256'],
+      typ: 'JWT',
+      issuer,
+      audience: id(bundle),
+      maxTokenAge: lifetime,
+      requiredClaims: ['exp', 'iat', 'jti'],
+      currentDate: new Date(now * 1000),
+    });
+    return true;
   } catch {
     return false;
   }

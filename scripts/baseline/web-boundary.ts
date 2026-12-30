@@ -6,13 +6,17 @@ import ts from 'typescript';
 // A new client entry or change to its dependencies requires review of the
 // complete web graph. Keep the inert BASE02 graph for rollback qualification.
 const homeGraph = {
-  'src/access.ts': '019a884bff15094a215a58580fa34591fec82340d66e7708586bb6485138f13d',
-  'src/proxy.ts': '9d3b1be37451911de72834ca4b44c742550ee4bc492649cdc2ce760636929e0e',
-  'src/app/page.tsx': '6633e8b72d3406854655ba8151608d46ab78d2640d539a15fd096bfe500cf356',
+  'src/app/login/page.tsx': '205c90451c07c7f6aeccdd6de9c624cc73a11a7280086dd15ec40136b63eb27d',
+  'src/app/session/route.ts': 'fa7dc4ac01903bc384b944dbc1def48cb98ac2326a97e283dae029a433aa190d',
+  'src/view/password.tsx': '7df6036d1bda7a44958b0b57a190164097abb312a0d6c0ba2a137554ee3a4503',
+  'src/view/appearance.tsx': 'a5a7eddbda66d3ccb9cbc31e6ede50979733bb14225d46fb2414f5d7106b9c1d',
+  'src/access.ts': '070fb5f9eabeb3fa7846481674a4c5067ada9b80396df7c2067a686cddcc26cf',
+  'src/proxy.ts': '31f3d436c888236c7f0f1afec3e23ff00665654e09891d6af1ea5dbd1c21833c',
+  'src/app/page.tsx': '2852be56608db965ac25b723d05aac4f0eb4928a6fd8950e52567ba4066a425c',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
-  'src/app/shell.css': 'c4e50edc9053a1de2eaba62cd7696beecd2a6fff8f83816b1c20cf9b50ae5208',
+  'src/app/shell.css': '0fa3017afe6214fb4ca3ed73a307f65cefce9a5a45b14bb46787c35eb9d95f6c',
   'src/view/contracts.ts': '06596d3bd0233c644b26b5c667978bf2d723576eba0f5aedfcb879e17b84427d',
-  'src/view/shell.tsx': '804cc7ec1e608a94edd1b7cdea5c2dbf222903cdfae89efb1fe8ab3162b11c58',
+  'src/view/shell.tsx': '2ce421bbb01087bf0d048148cac7b5895bfdd76e8d3ba6356c4a5713587ad15e',
   'src/view/sidebar.tsx': '203ccb923fecc86ca350bd5c34533d9090c0e9fce6c15e6225a1fdf49184c7c2',
   'src/app/profile.css': 'a19893700b0cd50bfd4533dd3d2e969339e8979cdac5c3dbc8256f6d949871c2',
   'src/app/customer-profiles/page.tsx':
@@ -28,6 +32,8 @@ function verifyHome(root: string, fail: () => never) {
   for (const directory of [
     'src/app',
     'src/view',
+    'src/app/login',
+    'src/app/session',
     'src/app/customer-profiles',
     'src/app/customer-profile-details',
   ]) {

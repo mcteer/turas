@@ -6,6 +6,14 @@ import { requireCondition as ensure } from './run.ts';
 import { withViewHost } from './view-host.ts';
 import type { viewStore } from './view-store.ts';
 
+// Check the raw target before URL normalization. Only page URLs need queries.
+export function fixtureTarget(path: string) {
+  return (
+    /^\/(?:customer-profiles|customer-profile-details)?(?:\?[^#]*)?$/.test(path) ||
+    /^\/_next\/static\/chunks\/[a-zA-Z0-9_-]+\.(?:js|css)$/.test(path)
+  );
+}
+
 // The supervisor places this one-run marker in the database container only.
 // An ordinary DATA invocation never listens for browser requests.
 export async function joinBrowser(
@@ -28,6 +36,19 @@ export async function joinBrowser(
   };
   bound(intent);
   run.check();
+  const response = await fetch('http://127.0.0.1:3001/session', {
+    method: 'POST',
+    headers: {
+      origin: 'http://127.0.0.1:3001',
+      'content-type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams({ username: 'reader', password: run.run }),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(5000),
+  });
+  await response.body?.cancel();
+  const ticket = response.headers.get('set-cookie')?.split(';')[0];
+  ensure(response.status === 303 && !!ticket && ticket.startsWith('turas-session='));
   await withViewHost(
     read,
     async () => {
@@ -45,11 +66,7 @@ export async function joinBrowser(
       // Fixed loopback only. The disposable run ID is a synthetic fixture.
       // Never forward browser credentials or cookies.
       const path = req.url ?? '';
-      if (
-        !/^\/(?:customer-profiles|customer-profile-details|_next\/static\/[\w./%-]+)?(?:\?[^#]*)?$/.test(
-          path,
-        )
-      ) {
+      if (!fixtureTarget(path)) {
         res.writeHead(404).end();
         return;
       }
@@ -61,7 +78,7 @@ export async function joinBrowser(
           path,
           timeout: 5000,
           headers: {
-            authorization: 'Basic ' + Buffer.from('reader:' + run.run).toString('base64'),
+            cookie: ticket,
           },
         },
         (reply) => {

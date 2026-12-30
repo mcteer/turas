@@ -130,49 +130,36 @@ test('production smoke reads just the approved root, refuses redirects, size and
     await browser.close();
   }
   async function probe(
-    body: string,
-    status = 401,
-    type = 'text/plain',
-    redirected = false,
-    challenge = 'Basic realm="Turas", charset="UTF-8"',
+    body = '',
+    status = 303,
+    location = '/login',
     cache = 'private, no-store',
+    redirected = false,
   ) {
-    return smokeRoot(
-      signal,
-
-      async (url, options) => {
-        calls++;
-        assert.equal(url, 'https://www.turas.dev/');
-        assert.deepEqual(options, {
-          method: 'GET',
-          redirect: 'error',
-          credentials: 'omit',
-          signal,
-        });
-        const response = new Response(body, {
-          status,
-          headers: { 'Content-Type': type, 'WWW-Authenticate': challenge, 'Cache-Control': cache },
-        });
-        return { status, headers: response.headers, body: response.body, url, redirected };
-      },
-    );
+    return smokeRoot(signal, async (url, options) => {
+      calls++;
+      assert.equal(url, 'https://www.turas.dev/');
+      assert.deepEqual(options, { method: 'GET', redirect: 'manual', credentials: 'omit', signal });
+      const response = new Response(body || null, {
+        status,
+        headers: { Location: location, 'Cache-Control': cache },
+      });
+      return { status, headers: response.headers, body: response.body, url, redirected };
+    });
   }
-  const denial = 'Authentication required.';
-  assert.equal(await probe(denial), true);
-  assert.equal(calls, 1);
+  assert.ok(await probe('/login'));
+  assert.ok(await probe('Redirecting...\n'));
   for (const result of [
-    await probe(html, 200, 'text/html'),
-    await probe(denial, 302),
-    await probe(denial, 401, 'text/html'),
-    await probe(denial, 401, 'text/plain', true),
-    await probe(denial, 401, 'text/plain', false, 'Bearer'),
-    await probe(denial, 401, 'text/plain', false, undefined, 'public'),
-    await probe('x'.repeat(1048577)),
-    await probe(denial + 'extra'),
-    await probe(''),
+    await probe(html, 200),
+    await probe('', 401),
+    await probe('', 303, 'https://example.invalid/login'),
+    await probe('', 303, '/login', 'public'),
+    await probe('', 303, '/login', 'no-store', true),
+    await probe('extra'),
+    await probe('Redirecting...\nextra'),
   ])
     assert.equal(result, false);
-  assert.equal(calls, 10);
+  assert.equal(calls, 9);
 });
 test('shared delivery telemetry contains aggregates only and never a report reference', async () => {
   const { telemetry } = await import('../factory-feedback.ts');

@@ -86,7 +86,20 @@ timeout(){
 
 test('bootstrap fixes tool lookup and rejects inherited overrides before preparation', (t) => {
   const f = bootstrap(t);
-  for (const key of ['BASH_ENV', 'ENV', 'NODE_OPTIONS', 'NODE_PATH', 'LD_PRELOAD']) {
+  const setup = readFileSync(f.file('setup'), 'utf8');
+  writeFileSync(f.file('setup'), setup.replace(lock, lock.slice(1)));
+  assert.equal(f.run(), 2);
+  assert.equal(f.calls(), '');
+  writeFileSync(f.file('setup'), setup);
+  for (const key of [
+    'BASH_ENV',
+    'ENV',
+    'NODE_OPTIONS',
+    'NODE_PATH',
+    'LD_PRELOAD',
+    'LD_LIBRARY_PATH',
+    'LD_AUDIT',
+  ]) {
     assert.equal(f.run({ [key]: '' }), 2, key);
     assert.equal(f.calls(), '');
   }
@@ -183,7 +196,11 @@ function installer(t: TestContext) {
 
 test('the separate WebKit installer uses the reviewed CLI without forwarding credentials', (t) => {
   const f = installer(t);
-  assert.equal(f.run(), 0);
+  assert.equal(f.run([], { HOME: 'ambient-home', XDG_CACHE_HOME: 'ambient-cache' }), 0);
+  assert.doesNotMatch(f.calls(), /ambient-home|ambient-cache/);
+  assert.match(f.calls(), /PLAYWRIGHT_BROWSERS_PATH=0 /);
+  mkdirSync(f.file('node_modules/playwright-core/.local-browsers'), { recursive: true });
+  assert.notEqual(f.run(), 0);
   assert.match(
     f.calls(),
     /install-deps --dry-run webkit[\s\S]*install-deps webkit[\s\S]*install webkit/,
@@ -192,8 +209,14 @@ test('the separate WebKit installer uses the reviewed CLI without forwarding cre
 });
 test('WebKit rejects tool substitution and unexpected invocation before installation', (t) => {
   const f = installer(t);
+  const setup = readFileSync(f.file('setup'), 'utf8');
+  writeFileSync(f.file('setup'), setup.replace(lock, lock.slice(1)));
+  assert.equal(f.run(), 2);
+  assert.equal(f.calls(), '');
+  writeFileSync(f.file('setup'), setup);
   assert.notEqual(f.run(['--prepare']), 0);
-  assert.notEqual(f.run([], { NODE_OPTIONS: 'private-marker' }), 0);
+  for (const key of ['NODE_OPTIONS', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT'])
+    assert.notEqual(f.run([], { [key]: 'private-marker' }), 0);
   assert.notEqual(f.run([], { PLAYWRIGHT_BROWSERS_PATH: 'override' }), 0);
   for (const name of ['bad-lock', 'bad-tool']) {
     writeFileSync(f.file(name), '');

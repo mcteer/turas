@@ -146,41 +146,46 @@ type RootRead = (
   options: RequestInit,
 ) => Promise<Pick<Response, 'status' | 'body' | 'url' | 'redirected' | 'headers'>>;
 
-/** Only the exact anonymous challenge can pass. Never retry or follow a redirect. */
+// An anonymous request must go only to this site's login. Never follow it.
 export async function smokeRoot(signal: AbortSignal, read: RootRead = fetch) {
   const root = 'https://www.turas.dev/';
-
   signal.throwIfAborted();
   const response = await read(root, {
     method: 'GET',
-    redirect: 'error',
+    redirect: 'manual',
     credentials: 'omit',
     signal,
   });
   const stream = response.body?.getReader();
-  if (!stream) return false;
   try {
+    const location = response.headers.get('location');
     if (
-      response.status !== 401 ||
+      response.status !== 303 ||
       response.redirected !== false ||
       response.url !== root ||
+      (location !== '/login' && location !== root + 'login') ||
+      response.headers.has('www-authenticate') ||
       response.headers.has('set-cookie') ||
-      response.headers.get('www-authenticate') !== 'Basic realm="Turas", charset="UTF-8"' ||
-      !/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') ?? '') ||
-      !/^text\/plain(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')
+      !/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') ?? '')
     )
       return false;
-    const expected = Buffer.from('Authentication required.');
+    if (!stream) return true;
+    const bytes = Buffer.alloc(root.length + 5);
     let used = 0;
     for (;;) {
-      signal.throwIfAborted();
       const { done, value } = await stream.read();
-      if (done) return used === expected.length;
-      if (!expected.subarray(used, used + value.length).equals(value)) return false;
+      signal.throwIfAborted();
+      if (done) break;
+      if (used + value.length > bytes.length) return false;
+      bytes.set(value, used);
       used += value.length;
     }
+    const body = bytes.toString('utf8', 0, used);
+    return (
+      body === '' || body === 'Redirecting...\n' || body === '/login' || body === root + 'login'
+    );
   } finally {
-    await stream.cancel().catch(() => undefined);
+    await stream?.cancel().catch(() => undefined);
   }
 }
 
@@ -196,7 +201,7 @@ export function inspectHome(text: string) {
     doc.title === 'Turas' &&
     doc.querySelectorAll('main').length === 1 &&
     !doc.querySelector(
-      'a, iframe, object, embed, [contenteditable], form[action], [formaction], main [hidden], main input:not([name="appearance"],[aria-label="Search Chats"]:disabled), main script, main style, main template, main img, #chatAccount, #sections, #historyItems',
+      'a, iframe, object, embed, [contenteditable], form[action]:not(.logout[method="post"][action="/session"]), [formaction], main [hidden], main input:not([name="appearance"],[aria-label="Search Chats"]:disabled), main script, main style, main template, main img, #chatAccount, #sections, #historyItems',
     ) &&
     doc.querySelectorAll('textarea').length === 1 &&
     [...main.querySelectorAll('input[name="appearance"]')]

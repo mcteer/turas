@@ -542,7 +542,7 @@ function coverageFixture() {
     'tests/contract/view-parity.test.ts': 1,
     'tests/contract/view-host.test.ts': 1,
     'tests/contract/worker.test.ts': 7,
-    'tests/unit/basic-auth.test.ts': 3,
+    'tests/unit/basic-auth.test.ts': 4,
     'tests/unit/view-turn.test.ts': 5,
     'tests/unit/ci-browser.test.ts': 6,
     'tests/unit/ci-deepsec.test.ts': 26,
