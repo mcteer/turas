@@ -37,6 +37,8 @@ export function coordinate(
     work: Pick<Order, 'owner' | 'intent' | 'revision'>,
     signal: AbortSignal,
   ) => Promise<unknown>,
+  // Private ledger only. The caller must fence its writes on generation.
+  ledger?: { load(key: string): string | undefined; save(key: string, record: string): void },
 ) {
   const root = structuredClone(grant);
   const tasks = new Map<string, { expires: number; task: Promise<Answer | null> }>();
@@ -106,7 +108,35 @@ export function coordinate(
         const ms = expires - now();
         if (ms <= 0 || ms > 180000) return null;
         const signal = AbortSignal.timeout(ms);
-        const answer = await execute({ owner, intent, revision }, signal);
+        const identity = JSON.stringify([
+          root.root,
+          root.actor,
+          root.workspace,
+          root.subject,
+          revision,
+          root.purpose,
+          root.audience,
+          owner,
+          intent,
+        ]);
+        const saved = ledger?.load(identity);
+        let answer: unknown;
+        if (saved !== undefined) {
+          if (saved.length > 512) return null;
+          const previous = JSON.parse(saved);
+          if (
+            !shape(previous, ['generation', 'expires', 'answer']) ||
+            previous.expires !== expires ||
+            typeof previous.generation !== 'number' ||
+            !Number.isSafeInteger(previous.generation) ||
+            previous.generation < 1 ||
+            previous.generation > root.generation
+          )
+            return null;
+          answer = previous.answer;
+        } else {
+          answer = await execute({ owner, intent, revision }, signal);
+        }
         if (
           signal.aborted ||
           !valid() ||
@@ -118,7 +148,18 @@ export function coordinate(
           answer.outcome !== 'complete'
         )
           return null;
-        return Object.freeze({ owner, revision, coverage: 'fixture', outcome: 'complete' });
+        const verified = Object.freeze({
+          owner,
+          revision,
+          coverage: 'fixture',
+          outcome: 'complete',
+        } as const);
+        if (saved === undefined)
+          ledger?.save(
+            identity,
+            JSON.stringify({ generation: root.generation, expires, answer: verified }),
+          );
+        return valid() ? verified : null;
       } catch {
         return null;
       } finally {

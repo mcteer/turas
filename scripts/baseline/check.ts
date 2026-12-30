@@ -152,7 +152,7 @@ const minimum = {
   'tests/unit/view-turn.test.ts': 5,
   'tests/unit/ci-browser.test.ts': 6,
   'tests/unit/ci-changes.test.ts': 1,
-  'tests/unit/ci-deepsec.test.ts': 26,
+  'tests/unit/ci-deepsec.test.ts': 31,
   'tests/unit/ci-prompt.test.ts': 10,
   'tests/unit/ci-webkit.test.ts': 4,
   'tests/unit/ci-report.test.ts': 7,
