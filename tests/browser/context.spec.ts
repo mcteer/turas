@@ -44,6 +44,12 @@ export async function contextReview(browser: Browser) {
     await press('Context Management, 2 submissions pending review');
     await page.getByRole('heading', { name: 'Context Management' }).waitFor();
     assert.equal(await page.locator('#cmPendingCount').textContent(), '2');
+    await press('Filters');
+    await page.getByLabel('Scope', { exact: true }).selectOption('shared');
+    await page.getByText('No Results', { exact: true }).waitFor();
+    assert.equal(await page.locator('#cmPendingCount').textContent(), '2');
+    await press('Clear');
+    await press('Filters');
     stage = 'cm-dialog';
     await press('Return For Revision');
     await page.keyboard.press('Escape');
@@ -64,6 +70,15 @@ export async function contextReview(browser: Browser) {
     assert.equal(await page.locator('#cmPendingCount').count(), 0);
     stage = 'cm-search';
     await press('Search Context');
+    const idle = page.getByText('Find Customer Or Shared Context', { exact: true });
+    await idle.waitFor();
+    await press('Filters');
+    await page.getByLabel('From', { exact: true }).fill('2026-03-02');
+    await page.getByLabel('To', { exact: true }).fill('2026-03-01');
+    await page.getByText('Check Date Range', { exact: true }).waitFor();
+    await press('Clear');
+    await idle.waitFor();
+    await press('Filters');
     await page.getByRole('searchbox', { name: 'Search Reviewed Notes' }).fill('Procurement');
     await page.keyboard.press('Enter');
     stage = 'cm-history';
@@ -71,13 +86,19 @@ export async function contextReview(browser: Browser) {
     await dialog.getByText('approve', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     stage = 'cm-retrieval';
-    await inspectKnowledgeTurn(browser, async () => {
-      stage = 'cm-remove';
-      await press('Remove Context');
-      await dialog.getByRole('textbox').fill('Superseded');
-      await dialog.getByRole('button', { name: 'Remove Context' }).press('Enter');
-      await page.getByText('No Results', { exact: true }).waitFor();
-    });
+    await inspectKnowledgeTurn(
+      browser,
+      async () => {
+        stage = 'cm-remove';
+        await press('Remove Context');
+        await dialog.getByRole('textbox').fill('Superseded');
+        await dialog.getByRole('button', { name: 'Remove Context' }).press('Enter');
+        await page.getByText('No Results', { exact: true }).waitFor();
+      },
+      (value) => {
+        stage = value;
+      },
+    );
     assert.equal(
       await page.evaluate(async () => {
         const response = await fetch('/view', {

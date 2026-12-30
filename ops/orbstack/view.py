@@ -328,7 +328,9 @@ def observe(instance, package, linux, approved):
                 known = {'directory', 'tabs', 'milestone', 'second', 'review', 'reload',
                          'switch', 'chat', 'follow', 'subject', 'return', 'home',
                          'cm-launch', 'cm-session', 'cm-navigation', 'cm-dialog', 'cm-approve',
-                         'cm-retrieval', 'cm-refresh', 'cm-return', 'cm-search', 'cm-history', 'cm-remove'}
+                         'cm-no-proof','cm-unavailable','cm-blocked',
+                         'cm-home','cm-profile','cm-staff','cm-home-ask','cm-profile-ask',
+                         'cm-staff-ask','cm-withdrawn','cm-submit','cm-retrieval', 'cm-refresh', 'cm-return', 'cm-search', 'cm-history', 'cm-remove'}
                 save(root / 'failure.json', dict(simulated=True, run=run,
                      stage=step if step in known else 'startup'))
                 raise
