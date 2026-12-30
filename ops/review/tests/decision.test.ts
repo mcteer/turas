@@ -6,8 +6,13 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { tools } from '../../../scripts/baseline/ci-summary.ts';
 import { reviewsV2, routineReference } from '../../../scripts/baseline/reviews.ts';
-import { promptDecision, routineEvidence } from '../decision.ts';
-import { type Coverage, compareInventory, runtimeWording } from '../inventory.ts';
+import { activationTarget, promptDecision, routineEvidence } from '../decision.ts';
+import {
+  type Coverage,
+  compareInventory,
+  runtimeDependencies,
+  runtimeWording,
+} from '../inventory.ts';
 import { candidateId } from '../records.ts';
 import { aggregateReview, attemptId, nativeSecurity } from '../release.ts';
 
@@ -346,6 +351,7 @@ test('protected wording-only class permits evaluated edits without a human, neve
         },
       ],
     };
+    coverage.uses[0].binding = runtimeDependencies(coverage);
     return {
       root,
       coverage,
@@ -354,7 +360,7 @@ test('protected wording-only class permits evaluated edits without a human, neve
   };
   const base = snapshots(candidate.base, 'prior:edited'),
     head = snapshots(candidate.head, 'submitted:edited');
-  const { inventory, projection } = compareInventory(base, head, {
+  const { inventory, projection, uses } = compareInventory(base, head, {
     ...candidate,
     publicKey,
     now: a.now,
@@ -399,6 +405,86 @@ test('protected wording-only class permits evaluated edits without a human, neve
   const decision = decide();
   assert.equal(decision.status, 'pass');
   assert.equal(decision.expires, 170);
+  // The protected promotion runs against the currently active revision. A
+  // rejected comparison must leave that revision in place, even after merge.
+  let active = current.base;
+  const promote = (input: typeof authority) => {
+    active = activationTarget(active, current, attempt, input, []);
+  };
+  for (const invalid of [
+    { assessments: [] },
+    { assessments: [{ ...item, eligible: false }] },
+    { assessments: [{ ...item, restored: sha('wrong rollback') }] },
+    { changed: [] },
+    { now: 181 },
+    { attempt: sha('stale') },
+    { candidate: sha('different') },
+    { withdrawn: [item.comparison] },
+  ]) {
+    assert.throws(() => promote({ ...authority, ...invalid }));
+    assert.equal(active, current.base);
+  }
+  // A non-routine promotion needs an independent decision on all effective
+  // inputs, even if a single Markdown slot happens to contain the edit.
+  const effective = uses[0];
+  const full = {
+    ...item,
+    revision: effective.edit as string,
+    rollback: effective.control,
+    restored: effective.control,
+  };
+  const reviewed = { ...authority, routine: undefined, assessments: [full] };
+  const body = {
+    ...decisions[0].body,
+    candidate: reviewed.candidate,
+    revision: full.revision,
+    rollback: full.rollback,
+  };
+  const signed = { body, signature: sign(null, Buffer.from(JSON.stringify(body)), privateKey) };
+  assert.throws(() => activationTarget(active, current, attempt, reviewed, []));
+  assert.throws(() => activationTarget(active, current, attempt, reviewed, decisions));
+  assert.equal(activationTarget(active, current, attempt, reviewed, [signed]), current.head);
+  promote(authority);
+  assert.equal(active, current.head);
+  assert.throws(() => promote(authority));
+  // The disabled state has no agent in its signed baseline. Reusing the
+  // same approval against a different dependency snapshot must fail.
+  const empty = snapshots(candidate.base, 'disabled');
+  rmSync(join(empty.root, 'agent'), { recursive: true });
+  writeFileSync(join(empty.root, 'package.json'), '{}');
+  empty.coverage.files = [
+    { path: 'package.json', kind: 'source', mode: '100644', publish: true, digest: sha('{}') },
+  ];
+  empty.coverage.uses = [];
+  empty.signature = sign(null, Buffer.from(JSON.stringify(empty.coverage)), privateKey);
+  function firstPromotion() {
+    const diff = compareInventory(empty, head, { ...candidate, publicKey, now: a.now });
+    const first = { ...candidate, inventory: diff.inventory, projection: diff.projection };
+    const submission = {
+      ...reviewed,
+      candidate: candidateId(first),
+      snapshots: { base: empty, head, publicKey },
+      assessments: [
+        { ...full, revision: diff.uses[0].edit as string, rollback: null, restored: null },
+      ],
+    };
+    const approval = {
+      ...body,
+      candidate: submission.candidate,
+      revision: submission.assessments[0].revision,
+      rollback: null,
+    };
+    const signature = sign(null, Buffer.from(JSON.stringify(approval)), privateKey);
+    return activationTarget(null, first, attempt, submission, [{ body: approval, signature }]);
+  }
+  assert.equal(firstPromotion(), current.head);
+  writeFileSync(join(head.root, 'package.json'), '{}');
+  head.coverage.files.push(empty.coverage.files[0]);
+  head.signature = sign(null, Buffer.from(JSON.stringify(head.coverage)), privateKey);
+  assert.throws(firstPromotion);
+  rmSync(join(head.root, 'package.json'));
+  head.coverage.files.pop();
+  head.signature = sign(null, Buffer.from(JSON.stringify(head.coverage)), privateKey);
   const proof = routineEvidence(current, attempt, authority);
   assert.equal(proof.prompt, decision.reference);
   assert.notEqual(proof.policy, proof.evaluation);

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deepsecContextDigest, deepsecContextPath } from '../../scripts/baseline/ci-deepsec.ts';
-import { classifyPrompts, nativePromptLine } from '../../scripts/baseline/ci-prompt.ts';
+import {
+  classifyPrompts,
+  nativePromptLine,
+  stagingDecision,
+} from '../../scripts/baseline/ci-prompt.ts';
 import { knownPromptPath } from '../../scripts/baseline/prepare.ts';
 
 const digest = (n: number) => `${n}`.padStart(64, '0');
@@ -127,4 +131,43 @@ test('the published line is bounded machine output', () => {
   assert.ok(line.startsWith('TURAS_PROMPT_V1 '));
   assert.ok(Buffer.byteLength(line) < 65_536);
   assert.equal(JSON.parse(line.slice('TURAS_PROMPT_V1 '.length)).changed, true);
+});
+
+test('only isolated Turi candidates with behavior suites can be staged', () => {
+  const agent = [
+    'agent/agent.ts',
+    'agent/instructions.md',
+    'agent/skills/customer-posture/SKILL.md',
+    'agent/skills/customer-maturity-journey/SKILL.md',
+    'agent/tools/posture.ts',
+  ];
+  const required = [...agent, 'tests/contract/run-turn.test.ts', 'tests/integration/run-turn.ts'];
+  const files: [string, string][] = required.map((name, i) => [name, digest(i + 1)]);
+  const stage = (changes: string[], entries = files) => stagingDecision(entries, changes);
+  assert.equal(stage([agent[1]]), 'inactive');
+  assert.equal(stage(['src/server/run-route.ts']), 'inactive');
+  assert.equal(stage(['package-lock.json']), 'inactive');
+  assert.equal(stage(['src/app/page.tsx']), 'unchanged');
+  for (const name of required)
+    assert.throws(() =>
+      stage(
+        [agent[1]],
+        files.filter(([path]) => path !== name),
+      ),
+    );
+  for (const name of [
+    'agent/other.ts',
+    'tests/contract/run-turn.test.ts',
+    'package.json',
+    'tsconfig.json',
+    'biome.json',
+    'src/worker/prompt.ts',
+    'ops/review/decision.ts',
+    'scripts/baseline/ci-prompt.ts',
+    'turbo.json',
+  ]) {
+    assert.throws(() => stage([agent[1], name]));
+  }
+  assert.throws(() => stage(['agent/removed.md'], []));
+  assert.equal(stage(['package-lock.json'], []), 'unchanged');
 });

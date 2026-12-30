@@ -160,6 +160,20 @@ function domain(path: string) {
   if (/^(ops\/review|scripts)\//.test(path)) return 'operator';
   return 'private';
 }
+/** Conservatively bind the installed runtime, procedures and service code.
+ * Markdown wording is covered by the ordered use parts. A code change requires
+ * fresh assessment even if the visible text remains byte-identical. */
+export function runtimeDependencies(coverage: Coverage) {
+  return hash(
+    coverage.files
+      .filter(({ path }) =>
+        /^(?:agent\/.*\.ts$|src\/server\/|package(?:-lock)?\.json$|tsconfig\.json$)/.test(path),
+      )
+      .map(({ path, digest }) => [path, digest])
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
+}
+
 function classify(input: Signed, revision: string, pin: Authority) {
   const signed = JSON.stringify(input.coverage);
   assert(

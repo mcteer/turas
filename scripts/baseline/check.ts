@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { tap } from 'node:test/reporters';
 import { nativeSteps } from './ci-summary.ts';
@@ -133,6 +133,7 @@ const minimum = {
   'tests/contract/inventory.test.ts': 2,
   'tests/contract/postgres.test.ts': 13,
   'tests/contract/recovery.test.ts': 14,
+  'tests/contract/run-storage.test.ts': 3,
   'tests/contract/references.test.ts': 9,
   'tests/contract/scope.test.ts': 11,
   'tests/contract/storage-proof.test.ts': 3,
@@ -147,7 +148,7 @@ const minimum = {
   'tests/unit/ci-browser.test.ts': 6,
   'tests/unit/ci-changes.test.ts': 1,
   'tests/unit/ci-deepsec.test.ts': 26,
-  'tests/unit/ci-prompt.test.ts': 6,
+  'tests/unit/ci-prompt.test.ts': 10,
   'tests/unit/ci-webkit.test.ts': 4,
   'tests/unit/ci-report.test.ts': 7,
   'tests/unit/ci-request.test.ts': 9,
@@ -160,16 +161,17 @@ const minimum = {
   'tests/unit/sources.test.ts': 1,
   'tests/unit/web-boundary.test.ts': 3,
 };
-export function testSummary(output: string) {
-  return coverage(output).summary;
+export function testSummary(output: string, agent = false) {
+  return coverage(output, agent).summary;
 }
 
-function coverage(output: string) {
+function coverage(output: string, agent: boolean) {
   const { counts, passed, deliberate } = JSON.parse(output);
   const { tests, failed: failures, skipped, todo, cancelled } = counts;
   const byFile = new Map<string, number>(passed);
   const numbers = [tests, failures, skipped, todo, cancelled, counts.passed, ...byFile.values()];
   if (
+    (agent && (byFile.get('tests/contract/run-turn.test.ts') ?? 0) < 5) ||
     !Array.isArray(passed) ||
     byFile.size !== passed.length ||
     typeof deliberate !== 'boolean' ||
@@ -249,7 +251,7 @@ async function execute(cwd: string, name: Name, hosted?: HostedReport): Promise<
   }
   try {
     if (name === 'test') {
-      const { summary, byFile } = coverage(output);
+      const { summary, byFile } = coverage(output, existsSync(join(cwd, 'agent')));
       if (hosted) {
         // On a verified all-pass run every per-file non-pass counter is zero.
         if (

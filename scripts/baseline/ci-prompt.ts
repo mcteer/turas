@@ -9,12 +9,8 @@ import { knownPromptPath } from './prepare.ts';
 // before the browser task, which is the only ordering `orderedChecks` accepts:
 // max(prerequisites, deepsec) <= prompt <= browser.
 //
-// The step classifies; it never tunes. A diff with no changed prompt path costs
-// no model call, even when the projection has unchanged prompt dependencies. A
-// diff with a changed prompt path requires the DSPy/GEPA evaluation the protected
-// worker issues, so an unevaluated change fails the attempt instead of silently
-// passing. That gate is deliberately coarse until the worker's evaluation is
-// wired to this task; revisit when a prompt file first lands in the projection.
+// A PR can stage the isolated Turi package after deterministic checks.
+// Selection for actual model use is a separate protected promotion.
 // DeepSec's own instruction context is recorded separately: the prerequisite
 // scan evaluates it with GLM 5.2, and its reviewed content digest is pinned.
 //
@@ -49,6 +45,56 @@ export function classifyPrompts(
   };
 }
 
+const stagedPaths = new Set([
+  'agent/agent.ts',
+  'agent/instructions.md',
+  'agent/skills/customer-posture/SKILL.md',
+  'agent/skills/customer-maturity-journey/SKILL.md',
+  'agent/tools/posture.ts',
+]);
+
+/** This result can never authorize activation. Require the complete isolated
+ * package and both test surfaces. Unknown instruction locations stay blocked. */
+export function stagingDecision(files: [string, string][], changedPaths: string[]) {
+  const paths = new Set(files.map(([path]) => path));
+  const hasAgent = files.some(([path]) => path.startsWith('agent/'));
+  const changed = changedPaths.filter(
+    (path) => path !== deepsecContextPath && knownPromptPath(path),
+  );
+  assert.ok(changed.every((path) => stagedPaths.has(path)));
+  if (!hasAgent && !changed.length) return 'unchanged';
+  for (const path of paths) if (path.startsWith('agent/')) assert.ok(stagedPaths.has(path));
+  for (const path of [
+    ...stagedPaths,
+    'tests/contract/run-turn.test.ts',
+    'tests/integration/run-turn.ts',
+  ])
+    assert.ok(paths.has(path));
+  if (changed.length)
+    assert.ok(
+      !changedPaths.some((path) =>
+        /^(?:package(?:-lock)?\.json|tsconfig\.json|biome\.json|next\.config\.ts|tests\/.*)$/.test(
+          path,
+        ),
+      ),
+    );
+  if (
+    !changed.length &&
+    !changedPaths.some(
+      (path) =>
+        path.startsWith('src/server/') ||
+        ['package.json', 'package-lock.json', 'tsconfig.json'].includes(path),
+    )
+  )
+    return 'unchanged';
+  assert.ok(
+    !changedPaths.some((path) =>
+      /^(ops\/review\/|scripts\/baseline\/|turbo\.json$|vercel\.json$)/.test(path),
+    ),
+  );
+  return 'inactive';
+}
+
 /** Bounded machine output. Never relay a Git or model diagnostic. */
 export function nativePromptLine(classification: PromptClassification) {
   const line = `TURAS_PROMPT_V1 ${JSON.stringify(classification)}`;
@@ -63,9 +109,8 @@ if (import.meta.main) {
     const changedPaths = changedPathsForCi(process.cwd(), application);
     const classification = classifyPrompts(application, changedPaths);
     console.log(nativePromptLine(classification));
-    // An unevaluated prompt change fails the attempt; the protected worker
-    // issues the evaluation, and only then may the attempt be resubmitted.
-    process.exitCode = classification.changed ? 1 : 0;
+    const decision = stagingDecision(application, changedPaths);
+    console.log(`TURAS_STAGE_V1 ${decision}`);
   } catch {
     console.error('Prompt check failed: classification');
     process.exitCode = 2;
