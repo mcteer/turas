@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import test from 'node:test';
+import {
+  approvedReferences,
+  parseRun,
+  resolveSubject,
+  sameBinding,
+} from '../../src/server/run-session.ts';
+import { parseRequest } from '../../src/server/view-contract.ts';
+
+const chat = 'a02be65e-7443-4f3e-83af-1041a1245bbb';
+const turn = 'ac7ecce7-6017-443a-b8db-a3dd50124299';
+const start = { version: 2, action: 'start', chat, turn, text: 'What proof is missing?' };
+const actor = {
+  workspace: chat,
+  principal: turn,
+  purpose: 'review',
+  audience: 'internal',
+  epoch: 1,
+  policy: 'R1',
+};
+
+test('isolated starts normalize identity, preserve the v1 boundary and reject client claims', () => {
+  assert.equal(parseRequest(start), null);
+  assert.deepEqual(
+    parseRun({
+      ...start,
+      turn: turn.toUpperCase(),
+      chat: chat.toUpperCase(),
+      text: ` ${start.text} `,
+    }),
+    start,
+  );
+  for (const change of [
+    { version: 1 },
+    { action: 'turn' },
+    { chat: 'invalid' },
+    { owner: chat },
+    { purpose: 'write' },
+    { audience: 'internal' },
+    { role: 'Admin' },
+    { model: 'provider' },
+    { digest: turn },
+    { text: '  ' },
+    { text: '😀'.repeat(2001) },
+  ])
+    assert.equal(parseRun({ ...start, ...change }), null);
+  assert.ok(parseRun({ ...start, text: '😀'.repeat(2000) }));
+});
+
+test('status, resume, cancel and history accept only the designated messages', () => {
+  for (const action of ['cancel', 'resume']) {
+    const value = { version: 2, action, chat, turn, expected: 1 };
+    assert.deepEqual(parseRun(value), value);
+    for (const expected of [0, -1, 1.5, undefined, Number.MAX_SAFE_INTEGER + 1])
+      assert.equal(parseRun({ ...value, expected }), null);
+  }
+  const status = { version: 2, action: 'status', chat, turn };
+  const history = { version: 2, action: 'history', chat, cursor: turn };
+  for (const value of [status, history]) {
+    assert.deepEqual(parseRun(value), value);
+    assert.equal(parseRun({ ...value, text: 'extra' }), null);
+  }
+  assert.equal(parseRun({ ...history, turn }), null);
+});
+
+test('attachment admission requires distinct opaque IDs and fresh, safe references', () => {
+  for (const attachments of [
+    [turn, turn.toUpperCase()],
+    ['https://example.test/'],
+    [{ bytes: 'text' }],
+    ['file'],
+  ])
+    assert.equal(parseRun({ ...start, attachments }), null);
+  const ref = {
+    id: turn,
+    revision: chat,
+    scan: 'safe',
+    approved: true,
+    provenance: 'synthetic',
+    expires: 41,
+  };
+  assert.deepEqual(
+    approvedReferences([turn], () => ref, 40),
+    [{ id: turn, revision: chat }],
+  );
+  for (const change of [
+    { approved: false },
+    { expires: 40 },
+    { scan: 'pending' },
+    { scan: 'unsafe' },
+    { scan: 'unknown' },
+    { provenance: 'unknown' },
+    { id: chat },
+  ])
+    assert.equal(
+      approvedReferences([turn], () => ({ ...ref, ...change }), 40),
+      null,
+    );
+  assert.equal(
+    approvedReferences([turn], () => null, 40),
+    null,
+  );
+});
+
+test('fresh bindings deny adoption, policy drift and purpose changes', () => {
+  assert.ok(sameBinding(actor, { ...actor, principal: turn.toUpperCase() }));
+  for (const change of [
+    { principal: chat },
+    { workspace: turn },
+    { purpose: 'write' },
+    { audience: 'partner' },
+    { epoch: 2 },
+    { policy: 'R2' },
+  ])
+    assert.equal(sameBinding(actor, { ...actor, ...change }), false);
+});
+
+test('explicit scope takes precedence and an ambiguous or denied subject cannot fall through', () => {
+  const allowed = (id: string) => id === turn;
+  assert.equal(resolveSubject('general', [], turn, turn, allowed), null);
+  assert.equal(resolveSubject('customer', [chat, turn], turn, turn, allowed), 'needs_input');
+  assert.equal(resolveSubject('customer', [chat], turn, turn, allowed), 'unavailable');
+  assert.equal(resolveSubject('customer', [], chat, turn, allowed), 'unavailable');
+  assert.equal(resolveSubject('customer', [], null, turn, allowed), turn);
+  assert.equal(resolveSubject('customer', [], null, null, allowed), 'needs_input');
+});
+
+test('both registered skills must be observed through the loader only when needed', async () => {
+  const { verifySkills } = await import('../integration/run-turn.ts');
+  const inventory = ['customer-maturity-journey', 'customer-posture'].map((name) => ({
+    name,
+    owner: 'Turi',
+  }));
+  const loads = [{ tool: 'eve__skill', name: 'customer-posture', loaded: true }];
+  verifySkills(0, inventory, loads);
+  verifySkills(3, inventory, []);
+  assert.throws(() => verifySkills(0, inventory, []));
+  assert.throws(() => verifySkills(0, inventory, [...loads, ...loads]));
+  assert.throws(() => verifySkills(0, inventory, [{ ...loads[0], loaded: false }]));
+  assert.throws(() => verifySkills(0, inventory.slice(1), loads));
+  assert.throws(() => verifySkills(3, inventory, loads));
+  assert.throws(() =>
+    verifySkills(
+      3,
+      inventory.map((i) => ({ ...i, owner: 'other' })),
+      [],
+    ),
+  );
+});
+
+test('both readers must preserve all maturity pairs and match authorized profile observations', async () => {
+  const { verifyMaturity, verifyAnswer } = await import('../integration/run-turn.ts');
+  const pairs = [
+    [null, 1],
+    [1, null],
+    [2, 1],
+    [3, 2],
+    [4, 3],
+    [5, 4],
+    [6, 3],
+    [7, 6],
+  ];
+  verifyMaturity(pairs, pairs);
+  assert.throws(() => verifyMaturity(pairs.slice(1), pairs));
+  const altered = pairs.with(6, [6, 5]);
+  assert.throws(() => verifyMaturity(altered, altered));
+  const card = {
+    status: 'complete',
+    delivery: [
+      { status: 'recovery-closed', observedAt: '2026-02-02T12:00:00Z', proofNeeded: 'Rollback' },
+    ],
+  } as const;
+  verifyAnswer('engineering', card, card, card);
+  assert.throws(() => verifyAnswer('engineering', card, card, { status: 'unavailable' }));
+  assert.throws(() => verifyAnswer('procurement', card, card, card));
+});
+
+test('the isolated posture tool uses the current session once, rechecks before release and discards late results', async () => {
+  const { boundPosture, withPosture } = await import('../../src/server/run-binding.ts');
+  const fact = {
+    status: 'complete',
+    delivery: [
+      { status: 'recovery-closed', observedAt: '2026-02-02T12:00:00Z', proofNeeded: 'Rollback' },
+    ],
+  } as const;
+  let current: typeof fact | { status: 'unavailable' } = fact;
+  const read = async (release: (answer: typeof current) => void) => release(current);
+  const answers: unknown[] = [];
+  const signal = new AbortController();
+  const run = async (change: () => void) =>
+    withPosture(
+      chat,
+      signal.signal,
+      read,
+      async () => {
+        assert.equal(await boundPosture(turn), 'unavailable');
+        assert.equal(await boundPosture(chat), 'verified');
+        assert.equal(await boundPosture(chat), 'unavailable');
+        change();
+        return true;
+      },
+      (r) => answers.push(r),
+    );
+  assert.equal(await boundPosture(chat), 'unavailable');
+  await run(() => {
+    current = { status: 'unavailable' };
+  });
+  assert.equal(answers.length, 0);
+  current = fact;
+  let retained: ((answer: typeof fact) => void) | undefined;
+  const late = await withPosture(
+    chat,
+    signal.signal,
+    async (release) => {
+      if (retained) retained = release;
+      else {
+        retained = release;
+        release(fact);
+      }
+    },
+    async () => (await boundPosture(chat)) === 'verified',
+    (r) => answers.push(r),
+  );
+  assert.equal(late, false);
+  assert.ok(retained);
+  retained(fact);
+  assert.equal(answers.length, 0);
+  await run(() => {});
+  assert.deepEqual(answers, [fact]);
+  await run(() => signal.abort());
+  assert.deepEqual(answers, [fact]);
+});
+
+if (existsSync('agent'))
+  test('every staged Turi package exercises real skill calls and a scoped posture read', async (t) => {
+    // Even a mock model triggers an optional catalog request on compilation.
+    // Block fetch before importing eve and fail on any inference request.
+    const outbound = t.mock.method(globalThis, 'fetch', async () => {
+      throw Error('offline rehearsal');
+    });
+
+    const { controlledTurn, registeredSkills } = await import('../browser/run-eve.ts');
+    const { runOracle } = await import('../integration/run-oracle.ts');
+    const { verifySkills } = await import('../integration/run-turn.ts');
+    const inventory = registeredSkills().map(({ name, owner }) => ({ name, owner }));
+    for (const [index, [question, expected]] of runOracle.triggers.entries()) {
+      let reads = 0;
+      let sent = 0;
+      const { verified, general, skills, steps } = await controlledTurn(
+        question,
+        AbortSignal.timeout(5000),
+        async (release) => {
+          reads++;
+          release({
+            status: 'complete',
+            delivery: [
+              {
+                status: 'recovery-open',
+                observedAt: '2026-02-02T12:00:00Z',
+                proofNeeded: 'Rollback',
+              },
+            ],
+          });
+        },
+        () => {
+          sent++;
+        },
+      );
+      verifySkills(
+        index,
+        inventory,
+        skills.map((name) => ({ tool: 'eve__skill', name, loaded: true })),
+      );
+      assert.equal(verified, expected.length > 0);
+      assert.equal(general, !expected.length);
+      assert.equal(steps, expected.length ? expected.length + 2 : 1);
+      assert.equal(reads, expected.length ? 2 : 0);
+      assert.equal(sent, expected.length ? 1 : 0);
+    }
+    for (const { arguments: args } of outbound.mock.calls)
+      assert.equal(String(args[0]), 'https://ai-gateway.vercel.sh/v1/models/catalog');
+  });
