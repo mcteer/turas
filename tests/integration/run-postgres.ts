@@ -35,6 +35,12 @@ export function assignedCapability(run: DataRun) {
   ensure(token);
   return token;
 }
+const discoveryReaders = new WeakMap<DataRun, string>();
+export function discoveryCapability(run: DataRun) {
+  const token = discoveryReaders.get(run);
+  ensure(token);
+  return token;
+}
 const actors = [
   tenants[0].admin,
   tenants[0].user,
@@ -42,6 +48,7 @@ const actors = [
   tenants[0].admin,
   tenants[0].assigned,
   tenants[0].assigned,
+  tenants[0].admin,
 ];
 
 /** Only the separate migration process may preauthorize these synthetic actors. */
@@ -57,7 +64,7 @@ export async function issueBindings(client: Client, run: DataRun) {
         member.workspace,
         member.principal,
         index === 3 ? 0 : run.expires,
-        index === 5 ? 2 : 1,
+        index === 5 ? 2 : index === 6 ? 3 : 1,
       ],
     );
   }
@@ -102,7 +109,7 @@ export async function exerciseTurns(
       st.uid === 1001 &&
       st.nlink === 1 &&
       (st.mode & 0o7777) === 0o400 &&
-      st.size < 256,
+      st.size === 1 + actors.length * 39,
   );
   const tokens: string[] = JSON.parse(fs.readFileSync(ticket, 'utf8'));
   fs.unlinkSync(ticket);
@@ -113,6 +120,7 @@ export async function exerciseTurns(
   );
   const [owner, user, other, expired, partner] = tokens;
   assignedReaders.set(run, tokens[5]);
+  discoveryReaders.set(run, tokens[6]);
   reviewers.set(run, user);
   readers.set(run, (access, list, read) => {
     const identity = actors[1];

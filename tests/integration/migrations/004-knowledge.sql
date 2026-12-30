@@ -120,7 +120,7 @@ CREATE TABLE knowledge.outbox (
  delivered timestamptz, PRIMARY KEY(receipt,effect)
 );
 CREATE TABLE knowledge.generation (
- workspace uuid NOT NULL REFERENCES customer_data.workspace(id), id uuid NOT NULL,
+ workspace uuid NOT NULL REFERENCES customer_data.workspace(id) DEFERRABLE INITIALLY DEFERRED, id uuid NOT NULL,
  model text NOT NULL, width integer NOT NULL CHECK(width=1536), metric text NOT NULL CHECK(metric='cosine'),
  tokenizer text NOT NULL, parser text NOT NULL, ranking text NOT NULL, floor real NOT NULL CHECK(floor BETWEEN -1 AND 1),
  watermark bigint NOT NULL, state text NOT NULL CHECK(state IN ('building','active','retired')),
@@ -131,6 +131,7 @@ CREATE TABLE knowledge.passage (
  workspace uuid NOT NULL, generation uuid NOT NULL, id uuid NOT NULL,
  source uuid NOT NULL, epoch bigint NOT NULL, ordinal integer NOT NULL CHECK(ordinal>0),
  body text NOT NULL CHECK(length(body) BETWEEN 1 AND 2000), digest bytea NOT NULL CHECK(octet_length(digest)=32),
+ basis bytea NOT NULL CHECK(octet_length(basis)=32), CHECK(digest=sha256(convert_to(body,'UTF8'))),
  locators jsonb NOT NULL CHECK(jsonb_typeof(locators)='array' AND jsonb_array_length(locators)>0),
  PRIMARY KEY(workspace,generation,id), UNIQUE(workspace,generation,source,ordinal),
  UNIQUE(workspace,generation,id,source,epoch,digest),
@@ -294,3 +295,111 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION knowledge.submit FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION knowledge.submit TO turas_service;
+
+ALTER TABLE knowledge.discovery ADD COLUMN request_hash bytea NOT NULL CHECK(octet_length(request_hash)=32);
+ALTER TABLE knowledge.observation
+ ADD COLUMN support_digest bytea NOT NULL CHECK(octet_length(support_digest)=32),
+ ADD UNIQUE(workspace,customer,turn,scope_digest,issue),
+ ADD CHECK(status IN ('lead','verified','withdrawn'));
+CREATE UNIQUE INDEX one_observation_source ON knowledge.source(workspace,observation);
+
+-- Invoker rights. Only locked, migration-owned operations can read evidence.
+CREATE FUNCTION knowledge.supported(w uuid,c uuid,ref uuid,hash bytea,channel text)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
+ SELECT EXISTS(
+ SELECT FROM customer_data.evidence_revision r
+ JOIN customer_data.evidence e ON (e.workspace_id,e.customer_id,e.id,e.head_revision_id)=
+  (r.workspace_id,r.customer_id,r.parent_id,r.id)
+ JOIN customer_data.capability_scope sc ON (sc.workspace_id,sc.customer_id,sc.id,sc.head_revision_id)=
+  (r.workspace_id,r.customer_id,r.scope_id,r.scope_revision_id)
+ JOIN LATERAL (SELECT s.state,s.approved_audience,s.effective_at FROM customer_data.evidence_state s
+  WHERE (s.workspace_id,s.customer_id,s.revision_id)=(w,c,ref) ORDER BY s.generation DESC LIMIT 1) latest ON true
+ WHERE (r.workspace_id,r.customer_id,r.id,r.audience)=(w,c,ref,channel)
+ AND decode(r.content_digest,'hex')=hash AND latest.state='admitted'
+ AND latest.approved_audience=channel AND latest.effective_at<=clock_timestamp()
+ AND (r.expires_at IS NULL OR r.expires_at>clock_timestamp())
+ AND NOT EXISTS(SELECT FROM customer_data.evidence_tombstone t
+  WHERE (t.workspace_id,t.customer_id,t.revision_id)=(w,c,ref)))
+$$;
+REVOKE ALL ON FUNCTION knowledge.supported FROM PUBLIC;
+
+CREATE FUNCTION knowledge.discover(capability uuid,requested uuid,turn_id uuid,
+ supplier text,product text,context_key text,identifier text,affected_version text,
+ remedy text,ref uuid,ref_digest text)
+RETURNS TABLE(issue uuid,observation uuid,coverage text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+ caller record; w uuid; scope_hash bytea; payload bytea; previous knowledge.discovery%ROWTYPE;
+ problem uuid; sample uuid; source_id uuid; gen uuid; content text; hashed bytea; allowed boolean;
+BEGIN
+ SELECT * INTO caller FROM knowledge.authority(capability,requested);
+ IF NOT FOUND OR caller.kind<>'Admin' OR turn_id IS NULL OR ref IS NULL OR ref_digest IS NULL
+ OR ref_digest !~ '^[0-9a-f]{64}$' OR EXISTS(SELECT FROM unnest(ARRAY[supplier,product,context_key,identifier,affected_version,remedy]) AS fields(v)
+ WHERE v IS NULL OR length(v)>512 OR btrim(v)='') THEN RETURN; END IF;
+ w:=caller.workspace;
+ scope_hash:=sha256(convert_to(jsonb_build_array(caller.principal,caller.access_version,caller.policy,
+ requested,supplier,product,context_key)::text,'UTF8'));
+ payload:=sha256(convert_to(jsonb_build_array(identifier,affected_version,remedy,ref,ref_digest)::text,'UTF8'));
+ PERFORM pg_advisory_xact_lock(hashtextextended(turn_id::text,1));
+ allowed:=knowledge.supported(w,requested,ref,decode(ref_digest,'hex'),'delivery');
+ SELECT * INTO previous FROM knowledge.discovery d WHERE
+  (d.workspace,d.customer,d.turn,d.scope_digest)=(w,requested,turn_id,scope_hash);
+ IF FOUND THEN
+   IF previous.request_hash<>payload OR (previous.coverage='complete' AND NOT allowed) THEN RETURN; END IF;
+   RETURN QUERY SELECT o.issue,o.id,previous.coverage FROM knowledge.discovery d
+    LEFT JOIN knowledge.observation o USING(workspace,customer,turn,scope_digest)
+    WHERE (d.workspace,d.customer,d.turn,d.scope_digest)=(w,requested,turn_id,scope_hash);
+   RETURN;
+ END IF;
+ INSERT INTO knowledge.discovery(workspace,customer,turn,scope_digest,request_hash,coverage,checked,gaps)
+ VALUES(w,requested,turn_id,scope_hash,payload,CASE WHEN allowed THEN 'complete' ELSE 'gap' END,
+ clock_timestamp(),CASE WHEN allowed THEN ARRAY[]::text[] ELSE ARRAY['missing support'] END);
+ IF NOT allowed THEN RETURN QUERY SELECT NULL::uuid,NULL::uuid,'gap'::text; RETURN; END IF;
+ INSERT INTO knowledge.issue(workspace,customer,id,audience,vendor,component,issue_key,conditions)
+ VALUES(w,requested,gen_random_uuid(),'delivery',supplier,product,identifier,context_key)
+ ON CONFLICT(workspace,customer,audience,vendor,component,issue_key,conditions)
+ DO UPDATE SET issue_key=excluded.issue_key RETURNING id INTO problem;
+ sample:=gen_random_uuid();
+ -- A reference alone cannot prove that the claimed issue applies.
+ INSERT INTO knowledge.observation(workspace,customer,id,audience,issue,turn,scope_digest,affected,
+ mitigation,status,support,support_digest)
+ VALUES(w,requested,sample,'delivery',problem,turn_id,scope_hash,affected_version,remedy,'lead',ref,decode(ref_digest,'hex'));
+ INSERT INTO knowledge.source(workspace,customer,audience,observation,active)
+ VALUES(w,requested,'delivery',sample,true) RETURNING id INTO source_id;
+ INSERT INTO knowledge.generation(workspace,id,model,width,metric,tokenizer,parser,ranking,floor,watermark,state)
+ VALUES(w,gen_random_uuid(),'openai/text-embedding-3-small',1536,'cosine','cl100k_base','unit-v1','rrf',0.25,1,'active')
+ ON CONFLICT(workspace) WHERE state='active' DO NOTHING;
+ SELECT g.id INTO STRICT gen FROM knowledge.generation g WHERE g.workspace=w AND g.state='active' FOR SHARE;
+ content:=concat_ws(' ',identifier,product,affected_version);
+ IF octet_length(content)>512 OR content<>normalize(content,NFC) THEN RAISE EXCEPTION 'unsupported issue projection'; END IF;
+ hashed:=sha256(convert_to(content,'UTF8'));
+ INSERT INTO knowledge.passage(workspace,generation,id,source,epoch,ordinal,body,digest,basis,locators)
+ VALUES(w,gen,sample,source_id,1,1,content,hashed,payload,jsonb_build_array(jsonb_build_object('unit',sample,'start',0,'end',length(content),'path',ARRAY['lead'])));
+ INSERT INTO knowledge.job(workspace,generation,passage,source,epoch,digest,state,due,destination,policy)
+ VALUES(w,gen,sample,source_id,1,hashed,'queued',clock_timestamp(),'isolated',caller.policy);
+ IF caller.expires<=clock_timestamp() THEN RAISE EXCEPTION 'expired capability'; END IF;
+ RETURN QUERY SELECT problem,sample,'complete'::text;
+END $$;
+REVOKE ALL ON FUNCTION knowledge.discover FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION knowledge.discover TO turas_service;
+
+CREATE FUNCTION knowledge.find_issue(capability uuid, requested uuid, term text, version_key text)
+RETURNS TABLE(issue uuid,observations integer,receipts integer,status text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE caller record;
+BEGIN
+ SELECT * INTO caller FROM knowledge.authority(capability,requested);
+ IF NOT FOUND OR length(btrim(term)) NOT BETWEEN 1 AND 512 OR length(btrim(version_key)) NOT BETWEEN 1 AND 512 THEN RETURN; END IF;
+ RETURN QUERY SELECT i.id,count(DISTINCT o.id)::integer,count(DISTINCT (o.turn,o.scope_digest))::integer,
+ CASE WHEN bool_and(o.status='verified' AND o.verified IS NOT NULL) THEN 'verified' ELSE 'lead' END
+ FROM knowledge.issue i JOIN knowledge.observation o
+ ON (i.workspace,i.customer,i.id,i.audience)=(o.workspace,o.customer,o.issue,o.audience)
+ JOIN knowledge.source s ON (s.workspace,s.customer,s.observation,s.audience)=(o.workspace,o.customer,o.id,o.audience)
+ WHERE (i.workspace,i.customer,i.audience,o.affected)=(caller.workspace,requested,'delivery',version_key)
+ AND s.active AND o.status<>'withdrawn' AND caller.expires>clock_timestamp()
+ AND knowledge.supported(o.workspace,o.customer,o.support,o.support_digest,o.audience)
+ AND (i.issue_key=term OR to_tsvector('simple',i.component||' '||i.conditions) @@ plainto_tsquery('simple',term))
+ GROUP BY i.id ORDER BY i.id LIMIT 30;
+END $$;
+REVOKE ALL ON FUNCTION knowledge.find_issue FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION knowledge.find_issue TO turas_service;
