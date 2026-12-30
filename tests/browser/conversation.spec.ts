@@ -15,7 +15,13 @@ export async function converse(page: Page, accepted: boolean, step: (id: string)
     /2 → 1 days/,
   );
   const log = page.getByRole('log');
-  assert.match(await log.innerText(), /20 → 20 minutes/);
+  const current = await log.innerText();
+  assert.match(current, /20 → 20 minutes/);
+  assert.doesNotMatch(
+    current,
+    /saved (?:hours|minutes)|labou?r savings|promoted|S2\.monitor · passed/i,
+  );
+  assert.match(current, /S2\.monitor/);
   assert.equal((await log.innerText()).includes('S2.recovery'), !accepted);
   step('follow');
   await page.reload();
@@ -23,7 +29,7 @@ export async function converse(page: Page, accepted: boolean, step: (id: string)
   await ask('What proof is still missing?', /S2.monitor/);
   step('subject');
   await ask('What about Alder Engineering?', /Rollback/);
-  assert.doesNotMatch(await log.innerText(), /Procurement/);
+  assert.doesNotMatch(await log.innerText(), /Procurement|2 → 1 days|20 → 20 minutes/);
   await ask('What is a rollback?', /previous working version/);
   assert.doesNotMatch(await log.innerText(), /S2\.|Alder/);
   await ask('What proof is still missing?', /Which customer and workload/);
