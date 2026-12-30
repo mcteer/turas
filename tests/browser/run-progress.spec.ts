@@ -42,7 +42,30 @@ export async function inspectProgress(page: Page) {
       { timeout: 15000 },
     );
     assert.ok(Date.now() - started >= 10000);
-    await peer.press('Enter');
+    const cancelled = (tab: Page, action: string) =>
+      tab.waitForResponse(async (response) => {
+        const request = response.request();
+        if (
+          request.method() !== 'POST' ||
+          new URL(response.url()).pathname !== '/view' ||
+          request.postDataJSON().action !== action ||
+          !response.ok()
+        )
+          return false;
+        const body = await response.json();
+        return (
+          body.status === 'progress' &&
+          body.phase === 'cancelled' &&
+          body.active === false &&
+          body.generation === 1 &&
+          body.turn === requests.find((r) => r.action === 'start')?.turn
+        );
+      });
+    await Promise.all([
+      cancelled(second, 'cancel'),
+      cancelled(page, 'status'),
+      peer.press('Enter'),
+    ]);
     await cancel.waitFor({ state: 'hidden' });
     await peer.waitFor({ state: 'hidden' });
     assert.equal(requests.filter((r) => r.action === 'start').length, 1);
