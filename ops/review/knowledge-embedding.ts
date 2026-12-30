@@ -203,18 +203,25 @@ export class ReceiptPending extends Error {}
 export async function reconcileEmbedding(
   ports: Pick<Ports, 'apiKey' | 'fetch'>,
   pending: Pending,
-  approved: Approved,
+  approved: Approved & { recordDigest: string; generation: string; started: number },
   signal: AbortSignal,
 ) {
   check(
     !signal.aborted &&
+      createHash('sha256').update(JSON.stringify(pending)).digest('hex') ===
+        approved.recordDigest &&
+      pending.generation === approved.generation &&
+      Date.parse(pending.date) >= approved.started &&
+      Date.parse(pending.date) - approved.started <= (approved.kind === 'query' ? 2000 : 10000) &&
       pending.item.kind === approved.kind &&
       pending.item.digest === approved.digest &&
       pending.model === model &&
       pending.provider === 'azure' &&
       pending.vector.length === 1536 &&
-      pending.vector.every((n) => Number.isFinite(Math.fround(n))) &&
-      Number.isFinite(Date.parse(pending.date)),
+      pending.vector.every((n) => typeof n === 'number' && Number.isFinite(Math.fround(n))) &&
+      Date.parse(pending.date) <= Date.now() &&
+      Number.isSafeInteger(pending.tokens) &&
+      pending.tokens > 0,
   );
   const norm = Math.fround(pending.vector.reduce((sum, n) => sum + Math.fround(n) ** 2, 0));
   check(norm > 0 && Number.isFinite(norm));

@@ -2,9 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { score, chooseFloor } from '../knowledge-quality.ts';
 const labels = [
-  { id: 'one', gold: ['a', 'b'], keyGold: ['b'], forbidden: ['c'] },
-  { id: 'two', gold: ['d'], keyGold: [], forbidden: [] },
-  { id: 'three', gold: [], keyGold: [], forbidden: ['b'] },
+  {
+    allowed: ['a', 'b'],
+    kind: 'literal',
+    id: 'one',
+    gold: ['a', 'b'],
+    keyGold: ['b'],
+    forbidden: ['c'],
+  },
+  { allowed: ['d'], kind: 'text-only', id: 'two', gold: ['d'], keyGold: [], forbidden: [] },
+  { allowed: [], kind: 'denied', id: 'three', gold: [], keyGold: [], forbidden: ['b'] },
 ];
 const answers = [
   { id: 'one', passages: ['a', 'b'], keys: ['b'], asserted: false },
@@ -14,6 +21,10 @@ const answers = [
 test('distinct per-query recall, explicit keys and hard safety gates', () => {
   const full = score(labels, answers);
   assert.equal(full.pass, true);
+  assert.equal(
+    score(labels, [{ ...answers[0], passages: ['a', 'b', 'unknown'] }, ...answers.slice(1)]).pass,
+    false,
+  );
   const missed = score(labels, [answers[0], { ...answers[1], passages: [] }, answers[2]]);
   assert.equal(missed.recall, 0.5);
   assert.equal(missed.pass, false);

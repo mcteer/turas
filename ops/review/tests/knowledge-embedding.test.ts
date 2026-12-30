@@ -154,13 +154,24 @@ test('offline scoring requires an independent exact generation read after staged
     },
   });
   await assert.rejects(route('query', text, signal), ReceiptPending);
-  assert.equal(records.length, 1);
-  await assert.rejects(reconcileEmbedding(ports, records[0], { ...item, kind: 'passage' }, signal));
+  const proof = {
+    ...item,
+    recordDigest: createHash('sha256').update(JSON.stringify(records[0])).digest('hex'),
+    generation,
+    started: Date.parse(records[0].date),
+  };
   await assert.rejects(
-    reconcileEmbedding(ports, { ...records[0], vector: Array(1536).fill(1e-32) }, item, signal),
+    reconcileEmbedding(ports, { ...records[0], vector: Array(1536).fill(0.7) }, proof, signal),
+  );
+  assert.equal(records.length, 1);
+  await assert.rejects(
+    reconcileEmbedding(ports, records[0], { ...proof, kind: 'passage' }, signal),
+  );
+  await assert.rejects(
+    reconcileEmbedding(ports, { ...records[0], vector: Array(1536).fill(1e-32) }, proof, signal),
   );
   assert.deepEqual(methods, ['POST']);
-  const usage = await reconcileEmbedding(ports, records[0], item, signal);
+  const usage = await reconcileEmbedding(ports, records[0], proof, signal);
   assert.equal(usage.tokens, 14);
   assert.deepEqual(methods, ['POST', 'GET']);
 });
