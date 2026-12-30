@@ -177,7 +177,7 @@ export async function exerciseTurns(
             rows[0].actor === member.actor,
         );
       }
-      await inspectWithdrawal(a, owner, user, tokens[7]);
+      await inspectWithdrawal(a, b, owner, user, tokens[7]);
       await inspectIntake(a, owner, 'Admin', run.expires);
       await inspectIntake(a, user, 'User', run.expires);
       const directTableWrite = await denied(a);

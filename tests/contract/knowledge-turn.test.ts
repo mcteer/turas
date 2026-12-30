@@ -14,7 +14,7 @@ test('solution follow-ups require new discovery and current authority through re
     epoch: 1,
     text: 'Approved exception',
     revision: randomUUID(),
-    digest: '0'.repeat(64),
+    digest: 'f19d07fa152380536376394db017a21a41962dc36e518246186c2efaf6e2d57b',
     version: '1.2.0',
     verified: now - 60000,
     expires: now + 60000,
@@ -50,6 +50,8 @@ test('solution follow-ups require new discovery and current authority through re
   assert.equal((await releaseKnowledge({ ...question, scope: null }, ports)).status, 'general');
   for (const change of [
     { expires: now },
+    { text: 'Substituted wording' },
+    { digest: '0'.repeat(64) },
     { applicable: false },
     { version: '1.2.1' },
     { conflict: true },
@@ -60,6 +62,23 @@ test('solution follow-ups require new discovery and current authority through re
         .status,
       'partial',
     );
+  // A withdrawal between selection and release invalidates the entire answer.
+  const selected = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let removed = false;
+  const delivery = releaseKnowledge(question, {
+    ...ports,
+    load: async () => {
+      const found = removed ? [] : [ref];
+      selected.resolve();
+      await resume.promise;
+      return found;
+    },
+  });
+  await selected.promise;
+  removed = true;
+  resume.resolve();
+  assert.deepEqual(await delivery, { status: 'blocked' });
   assert.deepEqual(
     await releaseKnowledge(question, {
       ...ports,

@@ -7,6 +7,7 @@ import { requireCondition as ensure } from './run.ts';
 /** Scoped service calls under one rollback boundary. No table access or role switching. */
 export async function inspectWithdrawal(
   client: Client,
+  contender: Client,
   admin: string,
   user: string,
   second: string,
@@ -46,9 +47,10 @@ export async function inspectWithdrawal(
     note = '',
     key: string = randomUUID(),
     spans: number[][] | null = null,
+    connection = client,
   ) =>
     (
-      await client.query('SELECT knowledge.decide($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS receipt', [
+      await connection.query('SELECT knowledge.decide($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS receipt', [
         token,
         alder,
         key,
@@ -84,6 +86,32 @@ export async function inspectWithdrawal(
     const key = randomUUID();
     const receipt = await decide(admin, corrected, 'approve', '', key);
     ensure(receipt && receipt === (await decide(admin, corrected, 'approve', '', key)));
+    // Hold the winning write open while another authorized session tries to
+    // return this exact version. A timeout is a refusal, never an approval.
+    await contender.query('BEGIN');
+    try {
+      await contender.query("SET LOCAL lock_timeout='200ms'");
+      const conflict = await decide(
+        second,
+        corrected,
+        'return',
+        'Competing review',
+        randomUUID(),
+        null,
+        contender,
+      ).then(
+        () => false,
+        (error: unknown) => (error as { code?: string }).code === '55P03',
+      );
+      ensure(conflict);
+    } finally {
+      await contender.query('ROLLBACK');
+    }
+    const winner = (await queue(admin)).find((item) => item.revision === corrected.revision);
+    ensure(
+      winner?.state === 'active' &&
+        winner.history.filter((x) => x.revision === corrected.revision).length === 1,
+    );
     ensure(
       !(await decide(admin, corrected, 'approve', 'altered', key)) &&
         !(await decide(second, corrected, 'return', 'late')),
@@ -128,5 +156,43 @@ export async function inspectWithdrawal(
     ensure((await search('delivery')).length > 0);
   } finally {
     await client.query('ROLLBACK');
+  }
+}
+
+/** Hold synthetic downstream work across suspension and verify the source
+ * epoch blocks release even when the physical passage still exists. */
+export async function inspectConsumers(client: Client, workspace: string, source: string) {
+  const draft = randomUUID(),
+    exported = randomUUID();
+  await client.query('SAVEPOINT downstream');
+  try {
+    await client.query(
+      `INSERT INTO knowledge.dependency(workspace,source,epoch,consumer,kind)
+       VALUES($1,$2,1,$3,'draft'),($1,$2,1,$4,'export')`,
+      [workspace, source, draft, exported],
+    );
+    const visible = async () =>
+      (
+        await client.query(
+          `SELECT d.consumer FROM knowledge.dependency d JOIN knowledge.source s
+       ON (s.workspace,s.id,s.epoch)=(d.workspace,d.source,d.epoch)
+       WHERE d.workspace=$1 AND d.source=$2 AND NOT d.stale AND s.active`,
+          [workspace, source],
+        )
+      ).rowCount;
+    ensure((await visible()) === 2);
+    await client.query('SELECT knowledge.retire($1,$2)', [workspace, source]);
+    ensure((await visible()) === 0);
+    const stale = await client.query(
+      `SELECT d.kind FROM knowledge.dependency d WHERE d.workspace=$1 AND d.source=$2 AND d.stale
+       AND EXISTS(SELECT FROM knowledge.passage p WHERE p.workspace=d.workspace AND p.source=d.source)
+       ORDER BY d.kind`,
+      [workspace, source],
+    );
+    ensure(
+      stale.rowCount === 2 && stale.rows[0].kind === 'draft' && stale.rows[1].kind === 'export',
+    );
+  } finally {
+    await client.query('ROLLBACK TO SAVEPOINT downstream');
   }
 }

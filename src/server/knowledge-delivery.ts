@@ -66,7 +66,8 @@ export async function releaseKnowledge(q: Question, ports: Ports) {
           !Number.isSafeInteger(x.epoch) ||
           x.epoch < 1 ||
           !x.text.trim() ||
-          !/^[a-f0-9]{64}$/.test(x.digest) ||
+          !x.text.isWellFormed() ||
+          createHash('sha256').update(x.text, 'utf8').digest('hex') !== x.digest ||
           x.conflict !== false ||
           x.applicable !== true ||
           !q.version ||
