@@ -25,9 +25,17 @@ type Request = {
   action: 'prepare' | 'switch' | 'rollback';
 };
 
+async function lockWorkspace(client: Client, workspace: string, policy: number) {
+  const auth = await client.query(
+    "SELECT FROM customer_data.workspace WHERE id=$1 AND state='active' AND policy_revision=$2 FOR SHARE",
+    [workspace, policy],
+  );
+  return auth.rowCount === 1;
+}
+
 /** The only supported rebuild reuses identical vector space and parser settings.
  * Each operation runs in a separate trusted transaction. No provider work here. */
-export function rebuild(write: Writer, request: Request) {
+export function rebuild(write: Writer, request: Request, lockPolicy = lockWorkspace) {
   const { workspace, current, target, policy, action } = request;
   if (
     ![workspace, current, target].every(validId) ||
@@ -37,11 +45,7 @@ export function rebuild(write: Writer, request: Request) {
     throw Error('invalid generation request');
   return write(async (client) => {
     const args = [workspace, current, target];
-    const auth = await client.query(
-      "SELECT FROM customer_data.workspace WHERE id=$1 AND state='active' AND policy_revision=$2 FOR SHARE",
-      [workspace, policy],
-    );
-    if (auth.rowCount !== 1) throw Error('policy drift');
+    if (!(await lockPolicy(client, workspace, policy))) throw Error('policy drift');
     const lock = await client.query(
       'SELECT position::int FROM knowledge.checkpoint WHERE workspace=$1 FOR UPDATE',
       [workspace],

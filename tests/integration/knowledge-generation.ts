@@ -12,17 +12,21 @@ export async function inspectGeneration(
   await client.query('SAVEPOINT rebuilding');
   const target = randomUUID();
   const swap = (action: 'prepare' | 'switch' | 'rollback', policy = 1) =>
-    rebuild((work) => work(client), {
-      workspace,
-      current: action === 'rollback' ? target : current,
-      target: action === 'rollback' ? current : target,
-      action,
-      policy,
-    });
-  await client.query(
-    "INSERT INTO customer_data.workspace(id,name,state,run_id) VALUES($1,'Rebuild','active','00000000-0000-0000-0000-000000000000')",
-    [workspace],
-  );
+    rebuild(
+      (work) => work(client),
+      {
+        workspace,
+        current: action === 'rollback' ? target : current,
+        target: action === 'rollback' ? current : target,
+        action,
+        policy,
+      },
+      async (tx, id, expected) => {
+        // Migration fixtures have deferred parents. Exercise the real shadow
+        // protocol with an isolated policy reader, without using the control run.
+        return tx === client && id === workspace && expected === 1;
+      },
+    );
   ensure((await swap('prepare')) === 1);
   await client.query('SAVEPOINT before_switch');
   const refuse = async (action: 'switch' | 'rollback', reason: string, policy = 1) => {
