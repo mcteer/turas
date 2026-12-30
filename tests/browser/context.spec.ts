@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { Browser } from 'playwright-core';
+import { inspectKnowledgeTurn } from './knowledge-turn.spec.ts';
 
 export async function contextReview(browser: Browser) {
   let stage = 'cm-launch';
@@ -69,11 +70,14 @@ export async function contextReview(browser: Browser) {
     await press('Record History');
     await dialog.getByText('approve', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
-    stage = 'cm-remove';
-    await press('Remove Context');
-    await dialog.getByRole('textbox').fill('Superseded');
-    await dialog.getByRole('button', { name: 'Remove Context' }).press('Enter');
-    await page.getByText('No Results', { exact: true }).waitFor();
+    stage = 'cm-retrieval';
+    await inspectKnowledgeTurn(browser, async () => {
+      stage = 'cm-remove';
+      await press('Remove Context');
+      await dialog.getByRole('textbox').fill('Superseded');
+      await dialog.getByRole('button', { name: 'Remove Context' }).press('Enter');
+      await page.getByText('No Results', { exact: true }).waitFor();
+    });
     assert.equal(
       await page.evaluate(async () => {
         const response = await fetch('/view', {

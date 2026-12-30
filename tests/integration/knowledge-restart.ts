@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Client } from 'pg';
 import { jobPort } from '../../src/server/knowledge-jobs.ts';
+import { inspectEmbedding } from './knowledge-embedding.ts';
 import { inspectRanking } from './knowledge-ranking.ts';
 import { requireCondition as ensure } from './run.ts';
 
 /** Use savepoints around each interruption to leave the migration fixture intact. */
 export async function inspectRestart(client: Client, workspace: string) {
+  await inspectEmbedding(client, workspace);
   const worker = () =>
     jobPort(
       (work) => work(client),

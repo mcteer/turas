@@ -439,7 +439,7 @@ CREATE INDEX waiting_jobs ON knowledge.job(workspace,generation,due) WHERE state
 -- separately published shared projection. No intermediate origin identifiers.
 CREATE FUNCTION knowledge.search(capability uuid, requested uuid, channel text,
  active_generation uuid, terms text, query_vector text, identifiers text[])
-RETURNS TABLE(id uuid,revision uuid,body text,keys text[],lexical real,semantic double precision)
+RETURNS TABLE(id uuid,revision uuid,body text,keys text[],lexical real,semantic double precision,citation jsonb)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE caller record; probe public.vector(1536); words tsquery;
 BEGIN
@@ -458,9 +458,14 @@ BEGIN
  SELECT to_tsquery('simple',string_agg(quote_literal(t),' | ')) INTO words
  FROM unnest(tsvector_to_array(to_tsvector('simple',terms))) AS tokens(t);
  RETURN QUERY WITH permitted AS MATERIALIZED (
-  SELECT p.id AS pid,s.id AS sid,p.body AS content,CASE WHEN s.publication IS NOT NULL THEN 'practice' ELSE coalesce(i.issue_key,r.category) END AS label,v.value
+  SELECT p.id AS pid,s.id AS sid,p.body AS content,CASE WHEN s.publication IS NOT NULL THEN 'practice' ELSE coalesce(i.issue_key,r.category) END AS label,v.value,
+   CASE WHEN r.state='active' THEN jsonb_build_object('text',coalesce(pub.projection,r.body),
+    'epoch',s.epoch,'revision',coalesce(pub.id,r.id),'checked',r.checked,'observed',r.observed,
+    'digest',encode(sha256(convert_to(coalesce(pub.projection,r.body),'UTF8')),'hex'),
+    'expires',r.expires,'locations',p.locators) END AS proof
   FROM knowledge.passage p JOIN knowledge.generation g ON (g.workspace,g.id)=(p.workspace,p.generation)
   JOIN knowledge.source s ON (s.workspace,s.id,s.epoch)=(p.workspace,p.source,p.epoch)
+  LEFT JOIN knowledge.publication pub ON (pub.workspace,pub.id)=(s.workspace,s.publication)
   LEFT JOIN knowledge.embedding v ON (v.workspace,v.generation,v.passage)=(p.workspace,p.generation,p.id)
   LEFT JOIN knowledge.revision r ON (r.workspace,r.id)=(s.workspace,s.revision)
   LEFT JOIN knowledge.observation o ON (o.workspace,o.customer,o.id,o.audience)=(s.workspace,s.customer,s.observation,s.audience)
@@ -476,7 +481,7 @@ BEGIN
     WHERE d.workspace=s.workspace AND d.consumer=s.id AND (d.stale OR parent.active IS DISTINCT FROM true
       OR original.state IS DISTINCT FROM 'active' OR original.expires<=clock_timestamp()))
  ), ranked AS MATERIALIZED (
-  SELECT pid,sid,content,label,
+  SELECT pid,sid,content,label,proof,
    coalesce(ts_rank_cd(to_tsvector('simple',content),words),0::real) AS weight,
    CASE WHEN probe IS NOT NULL AND value IS NOT NULL THEN 1-(value OPERATOR(public.<=>) probe) END AS similarity
   FROM permitted
@@ -485,7 +490,7 @@ BEGIN
   UNION (SELECT pid FROM ranked WHERE similarity IS NOT NULL ORDER BY similarity DESC,pid LIMIT 31)
   UNION (SELECT pid FROM ranked WHERE label=ANY(identifiers) ORDER BY pid LIMIT 31)
  )
- SELECT ranked.pid,sid,content,ARRAY[label],weight,similarity FROM ranked JOIN chosen USING(pid)
+ SELECT ranked.pid,sid,content,ARRAY[label],weight,similarity,proof FROM ranked JOIN chosen USING(pid)
  WHERE caller.expires>clock_timestamp() ORDER BY ranked.pid;
 END $$;
 REVOKE ALL ON FUNCTION knowledge.search FROM PUBLIC;

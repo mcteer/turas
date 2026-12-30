@@ -1,9 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import type { Client } from 'pg';
 import type { Writer } from '../../src/server/data-command.ts';
 import { shape } from '../../src/server/data-policy.ts';
 import { intake, postgresIntake } from '../../src/server/knowledge-context.ts';
+import { parseKnowledge } from '../../src/server/knowledge-contract.ts';
+import { lookupPractice } from '../../src/server/knowledge-delivery.ts';
 import type { KnowledgeGrant } from '../../src/server/knowledge-policy.ts';
 import { reviewKnowledge } from '../../src/server/knowledge-review.ts';
+import { parseRun } from '../../src/server/run-session.ts';
 import { tenants } from './data-fixtures.ts';
 import { type KnowledgeTurn, knowledgeTurn } from './knowledge-turn.ts';
 import { requireCondition as ensure } from './run.ts';
@@ -47,14 +51,60 @@ export async function managementSession(
         expires,
         permissions: manager
           ? ['list', 'inspect', 'contribute', 'decide', 'receipt']
-          : ['contribute', 'receipt'],
+          : ['contribute', 'receipt', 'search'],
         audiences: ['delivery', 'internal', 'shared'],
       };
       const submit = intake(grant, Date.now, postgresIntake(write, token, grant));
-      return knowledgeTurn(
+      const service = knowledgeTurn(
         submit,
         manager ? { subject: t.alder, read: reviewKnowledge(write, token, grant) } : undefined,
       );
+      if (manager) return service;
+      const used = new Map<string, { key: string; observed: string }>();
+      const user: KnowledgeTurn = async (raw, signal) => {
+        const input = parseRun(raw);
+        if (input?.action !== 'start') return service(raw, signal);
+        if (input.attachments || input.hint || signal.aborted || closed) return null;
+        const blocked = { status: 'blocked' } as const;
+        const find = /^Find approved Alder context for (.{1,500})$/u.exec(input.text);
+        if (find) {
+          const cmd = parseKnowledge({
+            version: 1,
+            subject: grant.subject,
+            action: 'search',
+            query: find[1],
+            keys: [],
+          });
+          if (!cmd || cmd.action !== 'search') return blocked;
+          const rows = await write((client) => lookupPractice(client, token, grant, cmd, signal));
+          if (signal.aborted) return blocked;
+          return {
+            status: 'complete',
+            general: rows
+              ? rows.map((r) => 'Reviewed ' + r.checked.slice(0, 10) + ' · ' + r.text).join('\n')
+              : 'No current approved context.',
+          };
+        }
+        const add = /^Submit Alder context: (.+)$/u.exec(input.text);
+        if (!add) return null;
+        const prior = used.get(input.turn);
+        if (!prior && used.size >= 128) return blocked;
+        const intent = prior ?? { key: randomUUID(), observed: new Date().toISOString() };
+        used.set(input.turn, intent);
+        const result = await submit({
+          version: 1,
+          subject: grant.subject,
+          action: 'contribute',
+          ...intent,
+          audience: 'delivery',
+          category: 'Process',
+          text: add[1],
+        });
+        return !signal.aborted && result.status === 'partial'
+          ? { status: 'complete', general: 'Submitted for review.' }
+          : blocked;
+      };
+      return user;
     };
     const user = session(contributor, false);
     for (const text of [

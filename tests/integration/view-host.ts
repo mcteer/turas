@@ -73,8 +73,12 @@ export async function withViewHost<T>(
           .end(body);
       };
       if (request) await read(request, send, cancel.signal);
-      else if (start && run) await start(run, send, cancel.signal);
-      else if (knowledge) {
+      else if (start && run) {
+        const result =
+          knowledge && run.action === 'start' ? await knowledge(run, cancel.signal) : null;
+        if (result) send(result);
+        else await start(run, send, cancel.signal);
+      } else if (knowledge) {
         const result = await knowledge(raw, cancel.signal);
         if (!result) return deny(400);
         send(result);

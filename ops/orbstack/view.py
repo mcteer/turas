@@ -165,7 +165,7 @@ def prepare(package, approved, expires, app, browser):
     bundle = subprocess.check_output(['tar', '--no-xattrs', '-cf', '-', 'node_modules/playwright-core',
                                       'tests/browser/view-run.ts', 'tests/browser/profiles.spec.ts',
                                       'tests/browser/milestones.spec.ts','tests/browser/conversation.spec.ts',
-                                      'tests/browser/run-progress.spec.ts', 'tests/browser/context.spec.ts'], cwd=package, timeout=30)
+                                      'tests/browser/run-progress.spec.ts', 'tests/browser/context.spec.ts','tests/browser/knowledge-turn.spec.ts'], cwd=package, timeout=30)
     require(fingerprint(package) == approved and time.monotonic() < expires)
     docker('exec', '-i', browser, 'tar', '-C', '/tmp', '-xf', '-', data=bundle)
 
@@ -328,7 +328,7 @@ def observe(instance, package, linux, approved):
                 known = {'directory', 'tabs', 'milestone', 'second', 'review', 'reload',
                          'switch', 'chat', 'follow', 'subject', 'return', 'home',
                          'cm-launch', 'cm-session', 'cm-navigation', 'cm-dialog', 'cm-approve',
-                         'cm-refresh', 'cm-return', 'cm-search', 'cm-history', 'cm-remove'}
+                         'cm-retrieval', 'cm-refresh', 'cm-return', 'cm-search', 'cm-history', 'cm-remove'}
                 save(root / 'failure.json', dict(simulated=True, run=run,
                      stage=step if step in known else 'startup'))
                 raise

@@ -11,6 +11,7 @@ export type KnowledgeTurn = (
   raw: unknown,
   signal: AbortSignal,
 ) => Promise<
+  | { status: 'complete'; general: string }
   | ReceiptReply
   | { key: string }
   | { subject: string; pending: number }
