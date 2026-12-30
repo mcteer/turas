@@ -147,15 +147,30 @@ test('freeze includes transitive code, policy, tools, seeds, SQL, dispatcher and
   for (const [p, text] of inputs) put(p, text);
   for (const [name, version] of [
     ['pg', '8.23.1'],
+    ['gpt-tokenizer', '4.1.2'],
     ['typescript', '6.0.3'],
   ])
     put(`node_modules/${name}/package.json`, JSON.stringify({ name, version }));
   const frozen = storageManifest(root);
+  const codec = 'src/worker/knowledge-tokenizer.ts';
+  const exact = "import { encode } from 'gpt-tokenizer/encoding/cl100k_base'";
+  for (const [file, source] of [
+    [codec, exact.replace('cl100k_base', 'o200k_base')],
+    [codec, "import('gpt-tokenizer/encoding/cl100k_base')"],
+    ['src/server/other.ts', exact],
+  ] as const) {
+    put(file, source);
+    assert.throws(() => storageManifest(root));
+    rmSync(join(root, file));
+  }
+  put(codec, exact);
+  assert.throws(() => storageManifest(root), /tokenizer lock/);
+  rmSync(join(root, codec));
   put('src/view/contracts.ts', "import './runtime.ts'");
   put('src/view/runtime.ts', 'export {}');
   assert.throws(() => storageManifest(root), /unapproved storage dependency/);
   put('src/view/contracts.ts', 'export {}');
-  for (const name of ['pg', 'typescript']) {
+  for (const name of ['pg', 'typescript', 'gpt-tokenizer']) {
     const file = `node_modules/${name}/package.json`;
     const original = readFileSync(join(root, file), 'utf8');
     put(file, JSON.stringify({ name, version: '0.0.0' }));

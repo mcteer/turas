@@ -29,8 +29,8 @@ class Archive(unittest.TestCase):
             self.write(name)
         (self.package / 'package-lock.json').write_text(json.dumps({'packages': {
             'node_modules/pg': {'dependencies': {'pg-types': '*'}},
-            'node_modules/pg-types': {}, 'node_modules/typescript': {}}}))
-        self.deps = ('node_modules/pg/index.js', 'node_modules/pg-types/index.js',
+            'node_modules/pg-types': {}, 'node_modules/gpt-tokenizer': {}, 'node_modules/typescript': {}}}))
+        self.deps = ('node_modules/gpt-tokenizer/index.js', 'node_modules/pg/index.js', 'node_modules/pg-types/index.js',
                      'node_modules/typescript/index.js')
         for name in (*self.deps, 'node_modules/unused/index.js', '.next/out.js',
                      '.turbo/cache', 'next-env.d.ts'):

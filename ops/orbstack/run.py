@@ -150,7 +150,7 @@ def archive(package, tools):
         for name in sources:
             add(package / name, 'app/' + name)
         lock = json.loads((package / 'package-lock.json').read_bytes())['packages']
-        todo, seen = ['pg', 'typescript'], set()
+        todo, seen = ['pg', 'typescript', 'gpt-tokenizer'], set()
         while todo:
             name = todo.pop()
             if name in seen:
