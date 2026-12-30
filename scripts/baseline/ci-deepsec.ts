@@ -259,19 +259,21 @@ export function revalidatedSummary(report: unknown, paths: string[]): DeepsecLau
           finding.lineNumbers[0] > 0
             ? `:L${finding.lineNumbers[0]}`
             : '';
-        const slug =
-          typeof finding.vulnSlug === 'string' && /^[a-z0-9-]{1,64}$/.test(finding.vulnSlug)
-            ? finding.vulnSlug
-            : 'unknown';
-        // The model's title is untrusted. Allow only a short, single-line
-        // diagnostic so operators can investigate without publishing reports.
-        const title =
-          typeof finding.title === 'string' &&
-          finding.title.length <= 160 &&
-          /^[A-Za-z0-9][A-Za-z0-9 ,.:;()/_'-]*$/.test(finding.title)
-            ? `: ${finding.title}`
-            : '';
-        outstanding.push(`${file.filePath}${line} (${slug}, ${verdict})${title}`);
+        const slug = [
+          'missing-auth',
+          'other-info-disclosure',
+          'other-ci-gate-bypass',
+          'sql-injection',
+          'xss',
+          'ssrf',
+          'path-traversal',
+          'command-injection',
+        ].includes(finding.vulnSlug)
+          ? finding.vulnSlug
+          : 'unknown';
+        // Publish only the selected source location, category and verdict.
+        // Free-form titles can contain sensitive text even without punctuation.
+        outstanding.push(`${file.filePath}${line} (${slug}, ${verdict})`);
       }
     }
   }

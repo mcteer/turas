@@ -460,13 +460,23 @@ test('revalidation clears only explicit resolved verdicts', () => {
     revalidatedSummary(report('true-positive'), [filePath]).comment,
     /src\/worker\/main\.ts:L23 \(missing-auth, true-positive\)/,
   );
-  assert.match(
-    revalidatedSummary(report('true-positive'), [filePath]).comment,
-    /Missing authorization check/,
-  );
-  const unsafe = report('true-positive');
-  unsafe.files[0].findings[0].title = 'Injected\nSECRET=sample';
-  assert.doesNotMatch(revalidatedSummary(unsafe, [filePath]).comment, /Injected|SECRET/);
+  const unknown = report('true-positive');
+  unknown.files[0].findings[0].vulnSlug = 'private-value';
+  assert.doesNotMatch(revalidatedSummary(unknown, [filePath]).comment, /private-value/);
+  for (const title of [
+    'Missing authorization check',
+    'Injected\nSECRET=sample',
+    'Local path./private/example',
+    'Read /etc/example',
+    'Model provided text',
+  ]) {
+    const unsafe = report('true-positive');
+    unsafe.files[0].findings[0].title = title;
+    assert.deepEqual(revalidatedSummary(unsafe, [filePath]), {
+      code: 1,
+      comment: `1 unresolved DeepSec findings: ${filePath}:L23 (missing-auth, true-positive)`,
+    });
+  }
   for (const verdict of [undefined, 'unknown'])
     assert.equal(revalidatedSummary(report(verdict), [filePath]).code, null);
   assert.equal(revalidatedSummary(report('false-positive'), ['another/file.ts']).code, null);
