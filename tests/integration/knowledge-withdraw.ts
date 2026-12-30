@@ -64,7 +64,7 @@ export async function inspectWithdrawal(
   const search = async (scope: string) =>
     (
       await client.query(
-        `SELECT body FROM knowledge.current_generation($1,$2) g
+        `SELECT body,citation FROM knowledge.current_generation($1,$2) g
  CROSS JOIN LATERAL knowledge.search($1,$2,$3,g.generation,'rehearsal',NULL,ARRAY[]::text[])`,
         [user, alder, scope],
       )
@@ -88,7 +88,12 @@ export async function inspectWithdrawal(
       !(await decide(admin, corrected, 'approve', 'altered', key)) &&
         !(await decide(second, corrected, 'return', 'late')),
     );
-    const shared = await submit(admin, 'Verify every rehearsal.', undefined, corrected.revision);
+    const shared = await submit(
+      admin,
+      'Verify every cafe\u0301 rehearsal.',
+      undefined,
+      corrected.revision,
+    );
     ensure(
       shared.support === corrected.body &&
         !(await decide(admin, shared, 'approve')) &&
@@ -97,7 +102,11 @@ export async function inspectWithdrawal(
     ensure(!(await decide(second, { ...shared, digest: '0'.repeat(64) }, 'approve')));
     ensure(await decide(second, shared, 'approve'));
     const safe = await search('shared');
-    ensure(safe.length === 1 && safe[0].body === shared.body);
+    ensure(safe.length === 1 && safe[0].body === shared.body.normalize('NFC'));
+    const proof = safe[0].citation;
+    ensure(proof.text === shared.body && proof.locations.length === 1);
+    const [span] = proof.locations;
+    ensure(span.start === 0 && span.end === Array.from(shared.body).length);
     const updated = await submit(user, 'Alder rehearsal replaced', corrected.revision);
     ensure(!(await decide(admin, { ...updated, expected: null }, 'approve')));
     ensure((await search('delivery'))[0].body === corrected.body);

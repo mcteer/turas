@@ -644,7 +644,9 @@ BEGIN
      IF channel='shared' THEN
        pub:=gen_random_uuid();
        INSERT INTO knowledge.publication(workspace,id,revision,decision,audience,projection)
-       VALUES(caller.workspace,pub,item,history_id,channel,content);
+       -- Locators address the approved, independently sanitized original.
+       -- Only the search passages use normalized Unicode.
+       VALUES(caller.workspace,pub,item,history_id,channel,proposed.body);
      END IF;
      UPDATE knowledge.revision SET state='active',checked=clock_timestamp()
       WHERE workspace=caller.workspace AND id=item;
