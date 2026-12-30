@@ -26,6 +26,7 @@ test('embedding fences reject malformed vectors, invalid delays and old backlog 
     [NaN, ...valid.slice(1)],
     Array(1536).fill(0),
     Array(1536).fill(1e80),
+    Array(1536).fill(1e-32),
     new Array(1536),
   ])
     assert.ok(!vectorOK(bad));

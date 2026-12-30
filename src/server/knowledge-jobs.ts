@@ -6,7 +6,7 @@ export function vectorOK(input: unknown): input is number[] {
     if (typeof n !== 'number' || !Number.isFinite(Math.fround(n))) return false;
     norm += Math.fround(n) ** 2;
   }
-  return norm > 0 && Number.isFinite(Math.fround(norm));
+  return Math.fround(norm) > 0 && Number.isFinite(Math.fround(norm));
 }
 
 export function retryAt(now: number, attempt: number, jitter: number) {
