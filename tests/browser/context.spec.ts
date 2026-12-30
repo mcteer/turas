@@ -45,7 +45,7 @@ export async function contextReview(browser: Browser) {
     await page.getByRole('heading', { name: 'Context Management' }).waitFor();
     assert.equal(await page.locator('#cmPendingCount').textContent(), '2');
     await press('Filters');
-    await page.getByLabel('Scope', { exact: true }).selectOption('shared');
+    await page.getByRole('combobox', { name: 'Scope', exact: true }).selectOption('shared');
     await page.getByText('No Results', { exact: true }).waitFor();
     assert.equal(await page.locator('#cmPendingCount').textContent(), '2');
     await press('Clear');
