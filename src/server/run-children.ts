@@ -38,7 +38,7 @@ export function coordinate(
   ) => Promise<unknown>,
 ) {
   const root = structuredClone(grant);
-  const tasks = new Map<string, Promise<Answer | null>>();
+  const tasks = new Map<string, { expires: number; task: Promise<Answer | null> }>();
   let active = 0;
   return async function dispatch(
     raw: unknown,
@@ -89,10 +89,12 @@ export function coordinate(
       Object.entries(root).some(([key, value]) => key !== 'expires' && raw[key] !== value)
     )
       return null;
-    const key = JSON.stringify([owner, intent, expires]);
+    const key = JSON.stringify([owner, intent]);
     const existing = tasks.get(key);
     if (existing) {
-      const prior = await existing;
+      // A changed deadline cannot create a second reservation or extend the first.
+      if (existing.expires !== expires) return null;
+      const prior = await existing.task;
       return valid() ? prior : null;
     }
     if (active >= 2 || tasks.size >= 4) return null;
@@ -123,7 +125,7 @@ export function coordinate(
       }
     };
     const task = work();
-    tasks.set(key, task);
+    tasks.set(key, { expires, task });
     return task;
   };
 }
