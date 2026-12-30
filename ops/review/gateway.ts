@@ -326,7 +326,13 @@ export function gateway({ apiKey, fetch }: Ports) {
     async usage(input: Receipt & { signal: AbortSignal }): Promise<GatewayUsage> {
       try {
         const { model, provider, generation, signal } = usageRequest.parse(input);
-        check(allowed(model, provider, true) || allowed(model, provider, false));
+        // The pinned Azure embedding route can inspect its own bill. This
+        // does not change the permitted generation or judge routes.
+        check(
+          allowed(model, provider, true) ||
+            allowed(model, provider, false) ||
+            (model === 'openai/text-embedding-3-small' && provider === 'azure'),
+        );
         const info = await operation(ports, signal, { generation }, (sdk) =>
           sdk.getGenerationInfo({ id: generation }),
         );

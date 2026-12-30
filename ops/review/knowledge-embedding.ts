@@ -7,7 +7,7 @@ import { bounded, gateway, generationFor } from './gateway.ts';
 const model = 'openai/text-embedding-3-small';
 const endpoint = 'https://ai-gateway.vercel.sh/v4/ai';
 const providerOptions = {
-  gateway: { only: ['openai'], zeroDataRetention: true, sessionAffinity: false },
+  gateway: { only: ['azure'], zeroDataRetention: true, sessionAffinity: false },
 };
 type Approved = { digest: string; kind: 'query' | 'passage' };
 type Ports = {
@@ -119,7 +119,7 @@ export function embeddingRoute(ports: Ports) {
     signal.addEventListener('abort', stop, { once: true });
     try {
       const { vectors, metadata, tokens } = await Promise.race([request(), promise]);
-      const generation = generationFor(metadata, model, 'openai');
+      const generation = generationFor(metadata, model, 'azure');
       await Promise.race([ports.received(item, generation), promise]);
       const vector = vectors[0];
       check(
@@ -133,7 +133,7 @@ export function embeddingRoute(ports: Ports) {
       );
       const usage = await gateway(ports).usage({
         model,
-        provider: 'openai',
+        provider: 'azure',
         generation,
         signal,
       });

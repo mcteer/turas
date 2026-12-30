@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { embeddingRoute } from '../knowledge-embedding.ts';
-const model = { model: 'openai/text-embedding-3-small', provider: 'openai' };
+const model = { model: 'openai/text-embedding-3-small', provider: 'azure' };
 const generation = 'gen_01JAV7N53RW9MQV1PGWYGC2QFZ';
 function metadata({ model: slug, provider }: typeof model) {
   return {
