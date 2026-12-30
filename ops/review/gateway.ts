@@ -130,7 +130,7 @@ function allowed(model: string, provider: string, judge: boolean) {
 
 // Read before the SDK materializes JSON. The transport can ignore a signal,
 // so the outer deadline also covers a hung fetch or an incomplete response.
-async function bounded(response: Response, signal: AbortSignal) {
+export async function bounded(response: Response, signal: AbortSignal) {
   const reader = response.body?.getReader();
   check(reader);
   const cancel = () => {

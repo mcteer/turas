@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createHash } from 'node:crypto';
+import { embeddingRoute } from '../knowledge-embedding.ts';
+const model = { model: 'openai/text-embedding-3-small', provider: 'openai' };
+const generation = 'gen_01JAV7N53RW9MQV1PGWYGC2QFZ';
+function metadata({ model: slug, provider }: typeof model) {
+  return {
+    generationId: generation,
+    enabledZeroDataRetention: true,
+    routing: {
+      originalModelId: slug,
+      resolvedProvider: provider,
+      canonicalSlug: slug,
+      finalProvider: provider,
+      modelAttemptCount: 1,
+      totalProviderAttemptCount: 1,
+      modelAttempts: [
+        {
+          canonicalSlug: slug,
+          success: true,
+          providerAttemptCount: 1,
+          providerAttempts: [{ provider, credentialType: 'system', success: true }],
+        },
+      ],
+    },
+  };
+}
+function meter(overrides: Record<string, unknown> = {}) {
+  return Response.json({
+    data: {
+      id: generation,
+      model: model.model,
+      provider_name: model.provider,
+      total_cost: 0.0000217,
+      usage: 0.0000217,
+      upstream_inference_cost: 0,
+      created_at: '2026-12-23T00:00:00Z',
+      is_byok: false,
+      streamed: false,
+      finish_reason: 'stop',
+      latency: 15,
+      generation_time: 58,
+      native_tokens_prompt: 10,
+      native_tokens_completion: 4,
+      native_tokens_reasoning: 0,
+      native_tokens_cached: 0,
+      native_tokens_cache_creation: 0,
+      billable_web_search_calls: 0,
+      ...overrides,
+    },
+  });
+}
+for (const kind of ['query', 'passage'] as const)
+  test(
+    'only the frozen ' + kind + ' payload reaches the approved embedding route once',
+    async () => {
+      const text = 'Synthetic rollback check';
+      const digest = createHash('sha256').update(text).digest('hex');
+      const signal = new AbortController().signal;
+      for (const mode of ['ok', 'denied', 'fallback', 'width', 'usage', 'empty']) {
+        const calls: string[] = [];
+        const route = embeddingRoute({
+          apiKey: 'only-a-synthetic-fixture',
+          approved: [{ kind, digest }],
+          reserve: async () => mode !== 'denied',
+          received: async (item, id) => {
+            assert.equal(id, generation);
+            assert.equal(item.digest, digest);
+          },
+          fetch: async (url, init) => {
+            calls.push(String(url));
+            assert.equal(init?.redirect, 'error');
+            if (init?.method === 'POST') {
+              assert.deepEqual(JSON.parse(String(init.body)).values, [text]);
+              const proof = metadata(model);
+              if (mode === 'fallback') proof.routing.totalProviderAttemptCount++;
+              return Response.json({
+                embeddings: [
+                  Array(mode === 'width' ? 1535 : 1536).fill(mode === 'empty' ? 0 : 0.25),
+                ],
+                usage: { tokens: 3 },
+                providerMetadata: { gateway: proof },
+                warnings: [],
+              });
+            }
+            return meter(mode === 'usage' ? { provider_name: 'other' } : {});
+          },
+        });
+        await assert.rejects(route(kind, text + ' extra', signal));
+        assert.equal(calls.length, 0);
+        if (mode === 'ok') {
+          const result = await route(kind, text, signal);
+          assert.equal(result.vector.length, 1536);
+          assert.equal(result.usage.cost, 22);
+        } else await assert.rejects(route(kind, text, signal));
+        assert.equal(
+          calls.length,
+          mode === 'denied' ? 0 : mode === 'ok' || mode === 'usage' ? 2 : 1,
+        );
+        await assert.rejects(route(kind, text, signal));
+      }
+    },
+  );
