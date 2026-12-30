@@ -1,0 +1,35 @@
+import { defineAgent } from 'eve';
+import { mockModel } from 'eve/evals';
+import { createMaxStepsHarness } from 'eve/experimental/harness';
+
+// Controlled routing fixture only. No fallback to a network provider. Mount
+// the step ceiling around eve's loader so the declared skills remain usable.
+export default defineAgent({
+  defaultTools: false,
+  tool: false,
+  experimental: { harness: createMaxStepsHarness(4) },
+  model: mockModel(({ lastUserMessage, tools, toolResults }) => {
+    if (
+      !lastUserMessage ||
+      tools.length !== 2 ||
+      !tools.every((t) => ['eve__skill', 'posture'].includes(t.name)) ||
+      toolResults.some((r) => r.isError)
+    )
+      return 'blocked';
+    const skills: string[] = [];
+    if (/\b(brief|changed|owner|runs|what about)\b/i.test(lastUserMessage))
+      skills.push('customer-posture');
+    if (/\b(maturity|proof|missing)\b/i.test(lastUserMessage))
+      skills.push('customer-maturity-journey');
+    if (!skills.length)
+      return /^what is (?:a )?rollback\??$|^explain HTTP caching\.?$/i.test(lastUserMessage)
+        ? 'general'
+        : 'blocked';
+    const name = skills[toolResults.length];
+    if (name) return { toolCalls: [{ name: 'eve__skill', input: { name } }] };
+    if (toolResults.length === skills.length)
+      return { toolCalls: [{ name: 'posture', input: {} }] };
+    const last = toolResults.at(-1);
+    return last?.name === 'posture' && last.output === 'verified' ? 'verified' : 'blocked';
+  }),
+});
