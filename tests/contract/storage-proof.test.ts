@@ -128,6 +128,7 @@ test('freeze includes transitive code, policy, tools, seeds, SQL, dispatcher and
     ['tests/integration/migrations/001-baseline.sql', 'select 1'],
     ['tests/integration/migrations/002-customer.sql', 'select 2'],
     ['tests/integration/migrations/003-runtime.sql', 'select 3'],
+    ['tests/integration/migrations/004-knowledge.sql', 'select 4'],
     ...[
       'tests/contract/cases',
       'tests/contract/storage-proof.test',

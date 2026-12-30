@@ -118,6 +118,25 @@ export async function exerciseTurns(
   const fixtureWrite = await connect(run, 'fixture', denied);
   await connect(run, 'service', (a) =>
     connect(run, 'service', async (b) => {
+      // Before assignment, even an authentic Partner capability has no customer.
+      const resolve = async (token: string, subject: string) =>
+        (await a.query('SELECT workspace,actor FROM knowledge.authority($1,$2)', [token, subject]))
+          .rows;
+      const t = tenants[0];
+      for (const token of [expired, partner, randomUUID()])
+        ensure((await resolve(token, t.alder)).length === 0);
+      ensure((await resolve(other, t.birch)).length === 0);
+      for (const [token, member] of [
+        [owner, t.admin],
+        [user, t.user],
+      ] as const) {
+        const rows = await resolve(token, t.alder);
+        ensure(
+          rows.length === 1 &&
+            rows[0].workspace === member.workspace &&
+            rows[0].actor === member.actor,
+        );
+      }
       const directTableWrite = await denied(a);
       const clients = [a, b];
       const sessions = await Promise.all(

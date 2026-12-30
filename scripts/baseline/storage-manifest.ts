@@ -9,6 +9,7 @@ import type { Manifest } from './proofs.ts';
 const baseline = 'tests/integration/migrations/001-baseline.sql';
 const customer = 'tests/integration/migrations/002-customer.sql';
 const runtime = 'tests/integration/migrations/003-runtime.sql';
+const knowledge = 'tests/integration/migrations/004-knowledge.sql';
 const codec = 'src/worker/knowledge-tokenizer.ts';
 const dispatcher = 'tests/integration/dispatch.ts';
 // Non-import edges: child process entries, policy, fixed SQL and independent oracle.
@@ -20,6 +21,7 @@ const roots = [
   baseline,
   customer,
   runtime,
+  knowledge,
   'tests/contract/cases.ts',
   'tests/contract/storage-proof.test.ts',
   'src/worker/main.ts',
@@ -216,6 +218,7 @@ function migrationCheck(path: string, failure: string) {
 export const assertMigration = migrationCheck(baseline, 'unreviewed migration');
 export const assertDataMigration = migrationCheck(customer, 'unreviewed customer migration');
 export const assertRuntimeMigration = migrationCheck(runtime, 'unreviewed runtime migration');
+export const assertKnowledgeMigration = migrationCheck(knowledge, 'unreviewed knowledge migration');
 export function assertFrozen(approved: Manifest, root = process.cwd()) {
   if (approved?.version !== 1 || !sameFingerprint(approved.digest, storageManifest(root).digest))
     throw Error('storage inputs changed; stop and obtain independent review');

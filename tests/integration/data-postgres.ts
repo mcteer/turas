@@ -99,6 +99,7 @@ import {
 } from './data-proof.ts';
 import { consumeAdmission, controlledCallers, type DataRun, RehearsalFailure } from './data-run.ts';
 import { type CrashJob, interrupt } from './data-worker.ts';
+import { installKnowledge } from './knowledge-postgres.ts';
 import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
@@ -147,14 +148,20 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
   AND NOT EXISTS (SELECT FROM pg_database d, LATERAL aclexplode(coalesce(d.datacl,acldefault('d', d.datdba))) a
     WHERE d.datname = current_database() AND a.grantee = 0)
   AND NOT EXISTS (SELECT FROM pg_namespace n WHERE has_schema_privilege(n.oid,'USAGE WITH GRANT OPTION')
-    AND NOT ($1 = 'migrator' AND n.nspname IN ('customer_data','turi_run') AND n.nspowner = r.oid))
+    AND NOT ($1 = 'migrator' AND n.nspname IN ('customer_data','turi_run','knowledge') AND n.nspowner = r.oid))
   AND NOT EXISTS (SELECT FROM pg_namespace n WHERE has_schema_privilege(n.oid,'CREATE')
-    AND NOT ($1 = 'migrator' AND n.nspname IN ('customer_data','turi_run')))
+    AND NOT ($1 = 'migrator' AND n.nspname IN ('customer_data','turi_run','knowledge')))
   AND NOT EXISTS (SELECT FROM pg_namespace n, LATERAL aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a
-    WHERE n.nspname IN ('customer_data','turi_run','public') AND a.grantee = 0)
+    WHERE n.nspname IN ('customer_data','turi_run','knowledge','public') AND a.grantee = 0)
+  AND NOT EXISTS (SELECT FROM pg_namespace n WHERE n.nspname='knowledge' AND
+    (n.nspowner <> 'turas_migrator'::regrole OR has_schema_privilege(n.oid,'USAGE') <> ($1 IN ('service','migrator'))))
+  AND NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('knowledge')
+    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname <> 'authority'
+      OR has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') <> ($1='migrator')
+      OR has_function_privilege(f.oid,'EXECUTE') <> ($1 IN ('service','migrator'))))
   AND NOT EXISTS (SELECT FROM pg_namespace n WHERE n.nspname='turi_run' AND
     (n.nspowner <> 'turas_migrator'::regrole OR has_schema_privilege(n.oid,'USAGE') <> ($1 IN ('service','migrator'))))
-  AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace=to_regnamespace('turi_run')
+  AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace IN (to_regnamespace('turi_run'),to_regnamespace('knowledge'))
     AND (c.relowner <> 'turas_migrator'::regrole OR ($1 <> 'migrator' AND
       CASE WHEN c.relkind='S' THEN has_sequence_privilege(c.oid,'SELECT,UPDATE,USAGE')
       WHEN c.relkind='r' THEN has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
@@ -337,6 +344,7 @@ async function migrate(run: DataRun) {
       run.check();
       await client.query('SAVEPOINT prior_reader');
       await client.query(runtime.toString());
+      if (run.target.alias !== 'b') await installKnowledge(client, run);
       if (run.operation === 'rollback') {
         await client.query('ROLLBACK TO SAVEPOINT prior_reader');
         const prior = await client.query(
@@ -368,6 +376,9 @@ async function migrate(run: DataRun) {
       );
       await connect(run, 'migrator', (client) =>
         transaction(client, run, 'migrator', () => installRuntime(client)),
+      );
+      await connect(run, 'migrator', (client) =>
+        transaction(client, run, 'migrator', () => installKnowledge(client, run)),
       );
     } else {
       await connect(run, 'migrator', (client) =>
