@@ -1410,6 +1410,29 @@ function grantFor(a: Reviewer, q: CustomerRequest) {
   );
   return matching.length === 1 ? matching[0] : null;
 }
+// A saved runtime approval is specific to the exact command and qualification.
+// Reuse the service's canonical digest and fresh grant selection on recovery.
+export function reviewIntent(actor: Reviewer, command: unknown, target: string) {
+  if (
+    !validId(target) ||
+    !validateCustomerRequest(command) ||
+    command.action !== 'reviewRequirement'
+  )
+    return null;
+  const grant = grantFor(actor, command);
+  if (!grant) return null;
+  return JSON.stringify([
+    1,
+    command.key,
+    target,
+    actor.principal,
+    actor.access,
+    grant.id,
+    grant.version,
+    customerDigest(actor.workspace, actor.actor, command),
+  ]);
+}
+
 /** The identity adapter selects intake or review. A missing qualification never falls back to intake. */
 export async function readReviewBasis(
   read: Writer,

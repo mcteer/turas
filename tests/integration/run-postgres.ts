@@ -12,6 +12,12 @@ import { verifyRuntimeStorage } from './run-storage.ts';
 import { runtimeReader } from './run-view.ts';
 
 type Args = Parameters<typeof runtimeReader>;
+const reviewers = new WeakMap<DataRun, string>();
+export function reviewerCapability(run: DataRun) {
+  const token = reviewers.get(run);
+  ensure(token);
+  return token;
+}
 const readers = new WeakMap<
   DataRun,
   (access: Access, list: Args[3], read: Args[4]) => ReturnType<typeof runtimeReader> | undefined
@@ -90,6 +96,7 @@ export async function exerciseTurns(
       new Set(tokens).size === tokens.length,
   );
   const [owner, user, other, expired, partner] = tokens;
+  reviewers.set(run, user);
   readers.set(run, (access, list, read) => {
     const identity = actors[1];
     if (

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import type { AssignmentCommand } from '../../src/server/data-command.ts';
+import type { ReviewTurn } from '../../src/server/run-review.ts';
 import type { Lease } from '../../src/worker/data-delivery.ts';
 import type { DataRun } from './data-run.ts';
 import { requireCondition as ensure } from './run.ts';
@@ -10,7 +11,7 @@ export type CrashJob =
   | { kind: 'run-resume'; capability: string; chat: string; turn: string }
   | { kind: 'command'; command: AssignmentCommand }
   | { kind: 'consumer'; lease: Lease }
-  | { kind: 'review'; command: unknown }
+  | { kind: 'review'; command: unknown; ref: ReviewTurn }
   | { kind: 'review-posture' | 'review-draft'; lease: Lease };
 
 /** Same root-owned descriptor, fixed child entry and one IPC job. The parent
