@@ -162,6 +162,31 @@ test('only isolated Turi candidates with behavior suites can be staged', () => {
     assert.throws(() => stage([path, 'src/server/run-store.ts']));
     assert.throws(() => stage([path, agent[1]]));
   }
+  const roles = [
+    'agent/tools/coordinate.ts',
+    'agent/subagents/customer-recon/agent.ts',
+    'agent/subagents/product-capabilities/agent.ts',
+  ];
+  const harness = [
+    'tests/browser/run-roles.ts',
+    'tests/integration/run-children.ts',
+    'tests/unit/run-children.test.ts',
+    'src/server/run-children.ts',
+  ];
+  const complete: [string, string][] = [
+    ...files,
+    ...[...roles, ...harness].map((path, i): [string, string] => [path, digest(i + 20)]),
+  ];
+  assert.equal(stage(roles, complete), 'inactive');
+  for (const path of [...roles, ...harness])
+    assert.throws(() =>
+      stage(
+        roles,
+        complete.filter(([name]) => name !== path),
+      ),
+    );
+  assert.throws(() => stage([...roles, 'tests/browser/run-roles.ts'], complete));
+  assert.throws(() => stage(roles, files));
   assert.equal(stage([agent[1]]), 'inactive');
   assert.equal(stage(['src/server/run-route.ts']), 'inactive');
   assert.equal(stage(['package-lock.json']), 'inactive');

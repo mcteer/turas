@@ -537,7 +537,11 @@ function coverageFixture() {
     'tests/contract/postgres.test.ts': 13,
     'tests/contract/recovery.test.ts': 14,
     'tests/contract/run-storage.test.ts': 3,
-    'tests/contract/run-turn.test.ts': 8,
+    'tests/contract/run-turn.test.ts': 11,
+    'tests/unit/run-children.test.ts': 1,
+    'tests/unit/run-workflow.test.ts': 1,
+    'tests/unit/run-budget.test.ts': 5,
+    'tests/unit/run-route.test.ts': 6,
     'tests/contract/references.test.ts': 9,
     'tests/contract/scope.test.ts': 11,
     'tests/contract/storage-proof.test.ts': 3,
@@ -586,18 +590,18 @@ for (const [file, floor] of Object.entries(regressionFloors)) {
 test('the pinned Node summary must be complete, unique and consistent', async () => {
   const { testSummary } = await import('../../scripts/baseline/check.ts');
   const { counts, passed } = coverageFixture();
-  assert.equal(passed.length, 39);
-  for (const n of [0, 1, 4, 5, 8, 9]) {
+  assert.equal(passed.length, 43);
+  for (const n of [0, 1, 4, 5, 8, 9, 10, 11, 12, 13]) {
     const report = JSON.stringify({
-      counts: { ...counts, passed: counts.passed + n - 8, tests: counts.tests + n - 8 },
+      counts: { ...counts, passed: counts.passed + n - 11, tests: counts.tests + n - 11 },
       passed: passed.map(([file, count]) => [
         file,
         file === 'tests/contract/run-turn.test.ts' ? n : count,
       ]),
       deliberate: false,
     });
-    if (n < 9) assert.throws(() => testSummary(report, true));
-    else assert.equal(testSummary(report, true).tests, counts.tests + n - 8);
+    if (n < 13) assert.throws(() => testSummary(report, true));
+    else assert.equal(testSummary(report, true).tests, counts.tests + n - 11);
   }
   const summary = JSON.stringify({ counts, passed, deliberate: false });
   assert.deepEqual(testSummary(summary), {
