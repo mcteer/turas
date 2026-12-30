@@ -34,6 +34,7 @@ CREATE TABLE turi_run.conversation (
     workspace_id uuid NOT NULL,
     principal_id uuid NOT NULL,
     epoch integer NOT NULL,
+    revision bigint NOT NULL DEFAULT 0,
     expires timestamptz NOT NULL CHECK (isfinite(expires)),
     FOREIGN KEY (run_id,workspace_id) REFERENCES customer_data.workspace(run_id,id) ON DELETE CASCADE,
     FOREIGN KEY (run_id,principal_id) REFERENCES customer_data.principal(run_id,id) ON DELETE CASCADE,
@@ -45,6 +46,11 @@ CREATE TABLE turi_run.turn (
     id uuid NOT NULL,
     ordinal bigint GENERATED ALWAYS AS IDENTITY,
     intent bytea NOT NULL CHECK (octet_length(intent) = 32),
+    subject_id uuid,
+    subject_revision uuid,
+    CHECK ((subject_id IS NULL) = (subject_revision IS NULL)),
+    page_token uuid UNIQUE,
+    page_revision bigint,
     generation integer NOT NULL DEFAULT 1 CHECK (generation > 0),
     state text NOT NULL CHECK (state IN ('active','interrupted','cancelled','finished','failed','expired')),
     deadline timestamptz NOT NULL CHECK (isfinite(deadline)),
@@ -53,31 +59,20 @@ CREATE TABLE turi_run.turn (
 );
 CREATE UNIQUE INDEX one_live_turn ON turi_run.turn(chat) WHERE state IN ('active','interrupted');
 
--- No direct relation access. Lock a conversation before its turn, including
--- for cancellation and recovery. No provider call may hold this lock.
-CREATE FUNCTION turi_run.transition(
-    capability uuid, conversation_id uuid, turn_id uuid, action text,
-    request_digest bytea, expected integer
-) RETURNS TABLE(outcome text, generation integer)
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+-- Invoker rights only, reachable solely by the migration-owned functions.
+CREATE FUNCTION turi_run.lock_chat(capability uuid, conversation_id uuid, create_chat boolean)
+RETURNS timestamptz LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     caller turi_run.binding%ROWTYPE;
     owner turi_run.conversation%ROWTYPE;
-    current_turn turi_run.turn%ROWTYPE;
-    next_state text;
 BEGIN
-    IF session_user <> 'turas_service' OR current_database() NOT IN ('turas_a','turas_b')
-       OR conversation_id IS NULL OR turn_id IS NULL OR action IS NULL
-       OR action NOT IN ('start','status','interrupt','resume','cancel','finish','fail')
-       OR (action = 'start' AND (request_digest IS NULL OR octet_length(request_digest) <> 32))
-       OR (action <> 'start' AND request_digest IS NOT NULL)
-       OR (action IN ('start','status') AND expected IS NOT NULL)
-       OR (action NOT IN ('start','status') AND (expected IS NULL OR expected < 1))
-    THEN RETURN; END IF;
+    IF session_user <> 'turas_service' OR current_user <> 'turas_migrator'
+       OR current_database() NOT IN ('turas_a','turas_b') OR conversation_id IS NULL
+    THEN RETURN NULL; END IF;
     SELECT * INTO caller FROM turi_run.binding b
         WHERE b.token_hash = sha256(uuid_send(capability)) AND b.expires > clock_timestamp()
         FOR SHARE;
-    IF NOT FOUND THEN RETURN; END IF;
+    IF NOT FOUND THEN RETURN NULL; END IF;
     -- The validated binding, never a caller-provided setting, selects 002's run.
     PERFORM set_config('turas.run',caller.run_id::text,true);
     PERFORM 1 FROM customer_data.membership m
@@ -85,9 +80,9 @@ BEGIN
         WHERE w.state='active' AND (m.run_id,m.workspace_id,m.principal_id,m.access_version) =
               (caller.run_id,caller.workspace_id,caller.principal_id,caller.access_version)
           AND m.state='active' FOR SHARE;
-    IF NOT FOUND THEN RETURN; END IF;
-    IF action='start' THEN
-        INSERT INTO turi_run.conversation
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    IF create_chat THEN
+        INSERT INTO turi_run.conversation(chat,run_id,workspace_id,principal_id,epoch,expires)
             VALUES (conversation_id,caller.run_id,caller.workspace_id,caller.principal_id,
                     caller.access_version,caller.expires)
             ON CONFLICT DO NOTHING;
@@ -96,7 +91,35 @@ BEGIN
         WHERE (c.chat,c.run_id,c.workspace_id,c.principal_id,c.epoch) =
               (conversation_id,caller.run_id,caller.workspace_id,caller.principal_id,caller.access_version)
         FOR UPDATE;
-    IF NOT FOUND OR least(caller.expires,owner.expires) <= clock_timestamp() THEN RETURN; END IF;
+    IF NOT FOUND OR least(caller.expires,owner.expires) <= clock_timestamp() THEN RETURN NULL; END IF;
+    RETURN least(caller.expires,owner.expires);
+END
+$$;
+REVOKE ALL ON FUNCTION turi_run.lock_chat FROM PUBLIC;
+
+-- No direct relation access. Lock a conversation before its turn, including
+-- for cancellation and recovery. No provider call may hold this lock.
+CREATE FUNCTION turi_run.transition(
+    capability uuid, conversation_id uuid, turn_id uuid, action text,
+    request_digest bytea, expected integer, subject_key uuid DEFAULT NULL, source_key uuid DEFAULT NULL
+) RETURNS TABLE(outcome text, generation integer)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    horizon timestamptz;
+    current_turn turi_run.turn%ROWTYPE;
+    next_state text;
+BEGIN
+    IF session_user <> 'turas_service' OR current_database() NOT IN ('turas_a','turas_b')
+       OR conversation_id IS NULL OR turn_id IS NULL OR action IS NULL
+       OR action NOT IN ('start','status','interrupt','resume','cancel','finish','fail')
+       OR (action = 'start' AND (request_digest IS NULL OR octet_length(request_digest) <> 32))
+       OR (subject_key IS NULL) <> (source_key IS NULL)
+       OR (action <> 'start' AND (request_digest IS NOT NULL OR subject_key IS NOT NULL))
+       OR (action IN ('start','status') AND expected IS NOT NULL)
+       OR (action NOT IN ('start','status') AND (expected IS NULL OR expected < 1))
+    THEN RETURN; END IF;
+    horizon := turi_run.lock_chat(capability,conversation_id,action='start');
+    IF horizon IS NULL THEN RETURN; END IF;
     UPDATE turi_run.turn t SET state='expired'
         WHERE t.chat=conversation_id AND t.state IN ('active','interrupted')
           AND t.deadline<=clock_timestamp();
@@ -106,14 +129,16 @@ BEGIN
         IF action<>'start' THEN RETURN; END IF;
         IF EXISTS (SELECT FROM turi_run.turn t WHERE t.chat=conversation_id AND t.state IN ('active','interrupted'))
         THEN RETURN QUERY SELECT 'busy'::text,NULL::integer; RETURN; END IF;
-        INSERT INTO turi_run.turn(chat,id,intent,state,deadline)
-            VALUES (conversation_id,turn_id,request_digest,'active',
-                least(caller.expires,owner.expires,clock_timestamp()+interval '20 seconds'));
+        INSERT INTO turi_run.turn(chat,id,intent,state,subject_id,subject_revision,deadline)
+            VALUES (conversation_id,turn_id,request_digest,'active',subject_key,source_key,
+                least(horizon,clock_timestamp()+interval '20 seconds'));
+        UPDATE turi_run.conversation c SET revision=c.revision+1 WHERE c.chat=conversation_id;
         RETURN QUERY SELECT 'started'::text,1;
         RETURN;
     END IF;
     IF action='start' THEN
-        IF current_turn.intent<>request_digest THEN RETURN QUERY SELECT 'conflict'::text,NULL::integer;
+        IF current_turn.intent<>request_digest OR
+           (current_turn.subject_id,current_turn.subject_revision) IS DISTINCT FROM (subject_key,source_key) THEN RETURN QUERY SELECT 'conflict'::text,NULL::integer;
         ELSE RETURN QUERY SELECT 'replay'::text,current_turn.generation; END IF;
         RETURN;
     END IF;
@@ -145,3 +170,43 @@ $$;
 REVOKE ALL ON FUNCTION turi_run.transition FROM PUBLIC;
 GRANT USAGE ON SCHEMA turi_run TO turas_service;
 GRANT EXECUTE ON FUNCTION turi_run.transition TO turas_service;
+
+-- Cursor tokens are random, chat-local and bound to the latest insertion.
+-- Scope references are for server-side reauthorization only. Never return text.
+CREATE FUNCTION turi_run.history(capability uuid, conversation_id uuid, page uuid)
+RETURNS TABLE(turn_id uuid, state text, generation integer, subject_id uuid,
+              subject_revision uuid, next_page uuid)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    horizon timestamptz;
+    anchor bigint;
+    version_no bigint;
+    boundary bigint;
+    token uuid;
+BEGIN
+    horizon := turi_run.lock_chat(capability,conversation_id,false);
+    IF horizon IS NULL THEN RETURN; END IF;
+    SELECT c.revision INTO version_no FROM turi_run.conversation c WHERE c.chat=conversation_id;
+    IF page IS NOT NULL THEN
+        SELECT t.ordinal INTO anchor FROM turi_run.turn t WHERE t.chat=conversation_id
+            AND t.page_token=page AND t.page_revision=version_no;
+        IF NOT FOUND THEN RETURN; END IF;
+    END IF;
+    SELECT t.ordinal INTO boundary FROM turi_run.turn t
+        WHERE t.chat=conversation_id AND (anchor IS NULL OR t.ordinal<=anchor)
+        ORDER BY t.ordinal DESC OFFSET 20 LIMIT 1;
+    IF FOUND THEN
+        UPDATE turi_run.turn t SET page_token=CASE WHEN t.page_revision=version_no
+            THEN t.page_token ELSE gen_random_uuid() END, page_revision=version_no
+            WHERE t.chat=conversation_id AND t.ordinal=boundary RETURNING t.page_token INTO token;
+    END IF;
+    IF clock_timestamp()>=horizon THEN RETURN; END IF;
+    RETURN QUERY SELECT t.id,CASE WHEN t.state IN ('active','interrupted') AND
+        t.deadline<=clock_timestamp() THEN 'expired' ELSE t.state END,t.generation,
+        t.subject_id,t.subject_revision,token
+        FROM turi_run.turn t WHERE t.chat=conversation_id AND (anchor IS NULL OR t.ordinal<=anchor)
+        ORDER BY t.ordinal DESC LIMIT 20;
+END
+$$;
+REVOKE ALL ON FUNCTION turi_run.history FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION turi_run.history TO turas_service;
