@@ -195,5 +195,5 @@ export const contextStyle = `
  .cmFilters.cmAdvanced{grid-template-columns:1fr}
  .cmQuery .ceSearch input{font-size:.78rem}
 }
-@media(max-width:840px){[data-page=context] #contextAdmin{grid-column:1}.cmWrap{width:calc(100% - 32px);margin-top:23px}.cmWrap h1{font-size:1.47rem}}
+@media(max-width:840px){.cmWrap{width:calc(100% - 32px);margin-top:23px}.cmWrap h1{font-size:1.47rem}}
 `;
