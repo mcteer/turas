@@ -1,12 +1,14 @@
 'use client';
 import { usePathname } from 'next/navigation';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Shell as SharedShell } from '../../src/view/shell';
 import type { Navigation } from '../../src/view/sidebar';
 import { useProgress } from './run-client';
 
 export function Shell() {
   const { read, controls } = useProgress();
+  const [ready, markReady] = useState(false);
+  useEffect(() => markReady(true), []);
   const path = usePathname();
   const [active, setActive] = useState<Navigation['active']>();
   const settings = useRef<HTMLDialogElement>(null);
@@ -36,6 +38,7 @@ export function Shell() {
       />
       {controls}
       <dialog
+        data-ready={ready}
         ref={settings}
         aria-label="Account"
         onClose={() => document.getElementById('chatAccount')?.focus()}
