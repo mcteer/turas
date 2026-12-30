@@ -53,6 +53,8 @@ export async function inspectKnowledgeTurn(
       assert.equal(await page.getByRole('button', { name: /Context Management/ }).count(), 0);
       step(`cm-${stage}-ask`);
       await ask(query, /Verify the approver before the Procurement rehearsal/);
+      assert.match(await log.innerText(), /Alder · Reviewed/);
+      assert.match(await log.innerText(), /Keyword results only/);
       assert.doesNotMatch(await log.innerText(), /Check the rollback procedure/);
     }
     await withdraw();

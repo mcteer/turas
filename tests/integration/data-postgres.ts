@@ -740,10 +740,21 @@ async function exerciseAccounts(run: DataRun) {
           return { grant, revision: await change(writer, grant) };
         });
       let beforeQueries = 0;
+      // A genuine change of assignment while a delivery is held also
+      // invalidates the previously valid knowledge capability on a fresh read.
+      const canRetrieve = async () =>
+        (
+          await reader.query('SELECT FROM knowledge.authority($1,$2)', [
+            assignedCapability(run),
+            t.alder,
+          ])
+        ).rowCount === 1;
+      ensure(await canRetrieve());
       const delivery = await observe(assigned, request, denied, async () => {
         beforeQueries = service.payloads() - boundary;
         await revoke(original, overlap.revision);
       });
+      ensure(!(await canRetrieve()));
       // Every delayed derivative requires the same current account read. Never
       // construct a citation, count, suggestion or export from the earlier buffer.
       const retry = (
@@ -4216,17 +4227,26 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   const main = await stage(121, () => fx.start('main', 1));
   const denied = await stage(123, () => deniedReviews(run, fx, main));
   const actor = main.actor;
-  const before = await stage(128, () => comparePosture(run, actor, f));
-  const read = customerCallers(run, actor, undefined, f).views(viewScopes(actor, f), 'internal');
+  const reader = () =>
+    customerCallers(run, actor, undefined, f).views(viewScopes(actor, f), 'internal');
+  const browser = reader();
   async function inspect(accepted: boolean) {
-    await inspectViews(read, false, accepted);
-    await joinBrowser(run, read, accepted ? 'after' : 'before');
+    // Each reader owns its selections and chats. Drain every check in the
+    // fixed posture before allowing the next mutation or cleanup.
+    const [posture, views, web] = await Promise.allSettled([
+      stage(128, () => comparePosture(run, actor, f)),
+      inspectViews(reader(), false, accepted),
+      joinBrowser(run, browser, accepted ? 'after' : 'before'),
+    ]);
+    if (posture.status === 'rejected') throw posture.reason;
+    if (views.status === 'rejected') throw views.reason;
+    if (web.status === 'rejected') throw web.reason;
+    return posture.value;
   }
-  await stage(114, () => inspect(false));
+  const before = await stage(114, () => inspect(false));
   const snapshot = reviewItems(before[0])[0].assessment;
   const primary = await stage(127, () => primaryReview(run, fx, main));
-  const after = await stage(128, () => comparePosture(run, actor, f));
-  await stage(115, () => inspect(true));
+  const after = await stage(115, () => inspect(true));
   const a = after.map((r) => reviewItems(r)[0]);
   const b = before.map((r) => reviewItems(r)[0]);
   for (const [i, r] of after.entries())

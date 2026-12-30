@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Client } from 'pg';
 import { readIssues, recordDiscovery } from '../../src/server/knowledge-issues.ts';
 import { searchKnowledge } from '../../src/server/knowledge-search.ts';
+import { knowledgeOracle } from './knowledge-oracle.ts';
 import { requireCondition as ensure } from './run.ts';
 
 /** Recovery drill evidence is real synthetic 002 evidence. Reuse an issue
@@ -21,7 +22,7 @@ export async function inspectRisk(
       vendor: 'Synthetic',
       component: 'Rollback',
       conditions: 'isolated restore',
-      key: 'SYN-OUTAGE-7',
+      key: knowledgeOracle.risk.key,
       version: '1.2.0',
       mitigation: 'Test restoration',
       support,
@@ -58,6 +59,12 @@ export async function inspectRisk(
         revised[0].observations === 1 &&
         revised[0].receipts === 1,
     );
+    const all = [...rows, ...revised];
+    ensure(
+      new Set(all.map((row) => row.issue)).size === knowledgeOracle.risk.issues &&
+        all.reduce((n, row) => n + row.observations, 0) === knowledgeOracle.risk.observations &&
+        all.reduce((n, row) => n + row.receipts, 0) === knowledgeOracle.risk.discoveryReceipts,
+    );
     ensure((await readIssues(client, capability, subject, input.key, '1.2.2')).length === 0);
     ensure((await readIssues(client, capability, subject, 'Rollback', input.version)).length === 1);
     const active = await client.query('SELECT * FROM knowledge.current_generation($1,$2)', [
@@ -72,6 +79,25 @@ export async function inspectRisk(
         found.keyed.length === 2 &&
         found.gaps.includes('semantic coverage'),
     );
+    // Exact versions never fall back to their neighbours. A literal error
+    // uses substring semantics, with no SQL wildcard expansion.
+    for (const [key, expected] of [
+      ['1.2.0', 1],
+      ['1.2.1', 1],
+      ['1.2', 0],
+      ['1.2.2', 0],
+      ['literal:OUTAGE-7 Rollback', 2],
+      ['literal:OUTAGE-%', 0],
+    ] as const) {
+      const exact = await searchKnowledge(client, capability, subject, {
+        ...query,
+        query: '',
+        keys: [key],
+      });
+      ensure(
+        exact.keyed.length === expected && exact.gaps.includes('missing key') === (expected === 0),
+      );
+    }
     const stale = await searchKnowledge(client, capability, subject, {
       ...query,
       generation: randomUUID(),

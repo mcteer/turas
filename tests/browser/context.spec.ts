@@ -11,7 +11,7 @@ export async function contextReview(browser: Browser) {
   const origin = 'http://127.0.0.1:3003';
   const context = await browser.newContext({
     serviceWorkers: 'block',
-    viewport: { width: 1440, height: 900 },
+    viewport: { width: 390, height: 844 },
     timezoneId: 'UTC',
     locale: 'en-US',
   });
@@ -41,16 +41,20 @@ export async function contextReview(browser: Browser) {
       await page.keyboard.press('Enter');
     };
     stage = 'cm-navigation';
+    await press('Open Menu');
     await press('Context Management, 2 submissions pending review');
     await page.getByRole('heading', { name: 'Context Management' }).waitFor();
+    assert.equal(await page.locator('main.shell').getAttribute('data-drawer'), 'closed');
     assert.equal(await page.locator('#cmPendingCount').textContent(), '2');
     stage = 'cm-layout';
     await page.locator('.cmDetail').waitFor();
+    await page.locator('.cmBy').getByText('Synthetic user', { exact: true }).waitFor();
     for (const [width, height] of [
       [390, 844],
       [1440, 900],
     ]) {
       await page.setViewportSize({ width, height });
+      await page.locator('.cmCrumb strong').waitFor();
       const boxes = await page
         .locator('#contextAdmin, .cmWrap, .cmList, .cmDetail')
         .evaluateAll((elements) =>
@@ -63,7 +67,9 @@ export async function contextReview(browser: Browser) {
       assert.ok(boxes.every((box) => box.width >= 320 && box.overflow === 0));
     }
     await press('Filters');
-    await page.getByRole('combobox', { name: 'Scope', exact: true }).selectOption('shared');
+    await page
+      .getByRole('combobox', { name: 'Customer Or Shared', exact: true })
+      .selectOption('shared');
     await page.getByText('No Results', { exact: true }).waitFor();
     assert.equal(await page.locator('#cmPendingCount').textContent(), '2');
     await press('Clear');
@@ -91,8 +97,8 @@ export async function contextReview(browser: Browser) {
     const idle = page.getByText('Find Customer Or Shared Context', { exact: true });
     await idle.waitFor();
     await press('Filters');
-    await page.getByLabel('From', { exact: true }).fill('2026-03-02');
-    await page.getByLabel('To', { exact: true }).fill('2026-03-01');
+    await page.getByLabel('Updated From', { exact: true }).fill('2026-03-02');
+    await page.getByLabel('Updated Through', { exact: true }).fill('2026-03-01');
     await page.getByText('Check Date Range', { exact: true }).waitFor();
     await press('Clear');
     await idle.waitFor();

@@ -1164,3 +1164,18 @@ class DataSupervisor(unittest.TestCase):
         self.refused(self.approval())
         self.assertTrue(self.engine.removed)
         self.assertGreater(len(self.engine.volumes), 1)
+
+
+class KnowledgeInventory(unittest.TestCase):
+    def test_exact_knowledge_journals(self):
+        from data_review import knowledge_inventory
+        with TemporaryDirectory() as root:
+            out = Path(root)
+            for name in ('rollback-rollback', 'a-fresh', 'b-fresh'):
+                with self.assertRaises(ValueError):
+                    knowledge_inventory(out)
+                (out / (name + '.knowledge.json')).touch()
+            knowledge_inventory(out)
+            (out / 'b-fresh.knowledge.json.old').touch()
+            with self.assertRaises(ValueError):
+                knowledge_inventory(out)

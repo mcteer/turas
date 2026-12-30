@@ -554,7 +554,17 @@ function coverageFixture() {
     'tests/contract/view.test.ts': 4,
     'tests/contract/view-posture.test.ts': 6,
     'tests/contract/view-parity.test.ts': 1,
-    'tests/contract/view-host.test.ts': 1,
+    'tests/contract/view-host.test.ts': 4,
+    'tests/unit/context-navigation.test.ts': 1,
+    'tests/unit/knowledge-intake.test.ts': 2,
+    'tests/unit/knowledge-parser.test.ts': 2,
+    'tests/unit/knowledge-passages.test.ts': 1,
+    'tests/unit/knowledge-worker.test.ts': 3,
+    'tests/contract/knowledge-review.test.ts': 4,
+    'tests/contract/knowledge-storage.test.ts': 2,
+    'tests/contract/knowledge-tokenizer.test.ts': 1,
+    'tests/contract/knowledge-turn.test.ts': 4,
+    'tests/contract/knowledge.test.ts': 4,
     'tests/contract/worker.test.ts': 7,
     'tests/unit/basic-auth.test.ts': 4,
     'tests/unit/view-turn.test.ts': 5,
@@ -595,7 +605,7 @@ for (const [file, floor] of Object.entries(regressionFloors)) {
 test('the pinned Node summary must be complete, unique and consistent', async () => {
   const { testSummary } = await import('../../scripts/baseline/check.ts');
   const { counts, passed } = coverageFixture();
-  assert.equal(passed.length, 45);
+  assert.equal(passed.length, 55);
   for (const n of [0, 1, 4, 5, 8, 9, 10, 11, 12, 13, 14]) {
     const report = JSON.stringify({
       counts: { ...counts, passed: counts.passed + n - 11, tests: counts.tests + n - 11 },

@@ -186,6 +186,8 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
   verifyWeb(root);
   for (const name of [
     'src/view/extra.ts',
+    'src/view/context-management.tsx',
+    'src/app/context-management.css',
     'src/view/route.ts',
     'src/app/unapproved.css',
     'src/app/customer-profiles/route.ts',
@@ -196,6 +198,7 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     rmSync(path);
   }
   for (const [file, change] of [
+    ['src/view/sidebar.tsx', "import '../../tests/browser/context-management';"],
     ['src/proxy.ts', '/* unreviewed policy */'],
     ['src/access.ts', '/* unreviewed auth change */'],
     ['src/app/shell.css', '@import url(https://example.invalid);'],

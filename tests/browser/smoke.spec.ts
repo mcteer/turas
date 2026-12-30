@@ -17,6 +17,11 @@ const excluded = [
   '/tests/browser/smoke.spec.ts',
   '/src/worker/main.ts',
   '/view',
+  '/context-management',
+  '/context-management.css',
+  '/api/knowledge',
+  '/tests/browser/context-management.tsx',
+  '/tests/integration/migrations/004-knowledge.sql',
   '/worker',
   '/reset',
   '/test',
@@ -33,6 +38,19 @@ export async function assertHomePage(
   report?: (stage: string) => void,
   localCredentials: { name: string; password: string }[] = [],
 ) {
+  const inspectHosted = (body: Buffer) => {
+    inspectAsset(body);
+    for (const marker of [
+      'x-view-ticket',
+      '/private/view-management',
+      'Synthetic reviewer',
+      'Verify the approver before the Procurement rehearsal.',
+      'knowledge.decide(',
+      'knowledge.authority(',
+    ]) {
+      assert.equal(body.includes(marker), false, 'isolated knowledge fixture in hosted response');
+    }
+  };
   const { webkit } = await import('playwright');
   const { assertNoUnexpectedContent, registerSmokeSelector } = await import(
     '../../scripts/baseline/empty-page.ts'
@@ -70,7 +88,7 @@ export async function assertHomePage(
         timeout: 5000,
       });
       assert.equal(result.status(), 404, `unexpected route: ${path}`);
-      inspectAsset(await result.body());
+      inspectHosted(await result.body());
     }
     // Expose fixed categories only, never page messages, paths or response content.
     const violations = new Set<string>();
@@ -111,7 +129,7 @@ export async function assertHomePage(
         reason = 'asset status';
         assert.equal(response.status(), 200);
         reason = 'asset inspection';
-        inspectAsset(await response.body());
+        inspectHosted(await response.body());
         reason = 'fulfillment';
         await route.fulfill({ response });
       } catch {
@@ -181,7 +199,7 @@ export async function assertHomePage(
         maxRedirects: 0,
       });
       assert.equal(reply.status(), 200);
-      inspectAsset(await reply.body());
+      inspectHosted(await reply.body());
     }
     documentPath = '/';
     if (!violations.size) report?.('navigation');
@@ -208,7 +226,7 @@ export async function assertHomePage(
       timeout: 10000,
     });
     assert.equal(second.status(), 200);
-    inspectAsset(await second.body());
+    inspectHosted(await second.body());
     const secondNonce = nonce(second.headers());
     assert.notEqual(secondNonce, firstNonce);
     assert.equal(response.headers()['referrer-policy'], 'strict-origin-when-cross-origin');

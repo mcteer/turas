@@ -42,6 +42,12 @@ def admit(repo, revision, package, tools, preflight, output):
                              nonce=str(uuid.uuid4()), expires=data.now() + 900000))
 
 
+def knowledge_inventory(out):
+    expected = {'rollback-rollback.knowledge.json', 'a-fresh.knowledge.json',
+                'b-fresh.knowledge.json'}
+    check({p.name for p in out.iterdir() if '.knowledge' in p.name} == expected)
+
+
 def reconcile(out, proof):
     """Compare the ordered journal against the independently completed DATA oracle."""
     validate_shape(proof)
@@ -91,6 +97,7 @@ def reconcile(out, proof):
                 check(read(name + '.jobs') == dict(nonce=nonce, jobs=dict.fromkeys(jobs, sha(raw.encode()))))
             nonces.add(nonce)
             records.append(observation)
+    knowledge_inventory(out)
     check(len(nonces) == 14 and len(containers) == len(volumes) == 3)
     payload = json.dumps(dict(expected=expected, records=records), separators=(',', ':')).encode()
     check(read('oracle') == dict(verified=True, evidence=sha(payload)))

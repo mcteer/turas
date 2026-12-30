@@ -4,6 +4,14 @@ import { createPortal } from 'react-dom';
 import type { ReviewRow } from '../../src/server/knowledge-review';
 import { Icon } from '../../src/view/sidebar';
 
+function stamp(value: string, year = false) {
+  return new Date(value).toLocaleDateString('en-US', {
+    day: 'numeric',
+    month: 'short',
+    year: year ? 'numeric' : undefined,
+    timeZone: 'UTC',
+  });
+}
 type Item = Pick<ReviewRow, 'revision' | 'audience' | 'observed' | 'category' | 'state'> & {
   title: string;
 };
@@ -172,7 +180,8 @@ export function ContextManagement({
     <section id="contextAdmin" aria-label="Context Management">
       {createPortal(
         <span className="cmCrumb">
-          Administration / <strong>Context Management</strong>
+          <span>Administration / </span>
+          <strong>Context Management</strong>
         </span>,
         header,
       )}
@@ -248,9 +257,9 @@ export function ContextManagement({
           </form>
         </div>
         {expanded && (
-          <div className="cmFilters cmAdvanced">
+          <div className="cePanel cmFilters cmAdvanced">
             {Object.entries({
-              scope: 'Scope',
+              scope: 'Customer Or Shared',
               category: 'Category',
               ...(search
                 ? {
@@ -258,8 +267,8 @@ export function ContextManagement({
                     tech: 'Technology',
                     author: 'Contributor',
                     status: 'Status',
-                    from: 'From',
-                    to: 'To',
+                    from: 'Updated From',
+                    to: 'Updated Through',
                   }
                 : {}),
             }).map(([key, title]) => (
@@ -283,6 +292,7 @@ export function ContextManagement({
                   </select>
                 ) : (
                   <input
+                    placeholder="All"
                     type={key === 'from' || key === 'to' ? 'date' : 'text'}
                     id={key}
                     value={filters[key] ?? ''}
@@ -291,6 +301,13 @@ export function ContextManagement({
                 )}
               </label>
             ))}
+            <button
+              type="button"
+              className="pfLink"
+              onClick={() => change({ query: filters.query ?? '' })}
+            >
+              Clear Filters
+            </button>
           </div>
         )}
         <div className="cmNotice" role="status">
@@ -299,16 +316,25 @@ export function ContextManagement({
         <div id="cmPanels">
           {idle ? (
             <div className="cePanel cmStart">
-              <h2>Find Customer Or Shared Context</h2>
-              <button
-                type="button"
-                onClick={() => {
-                  setDraft('Procurement');
-                  change({ query: 'Procurement' });
-                }}
-              >
-                Procurement
-              </button>
+              <div>
+                <h2>Find Customer Or Shared Context</h2>
+                <p>
+                  Search active notes by topic or use filters to narrow the results. Include removed
+                  or returned notes with the Status filter.
+                </p>
+                <div className="cmExamples">
+                  <button
+                    type="button"
+                    className="cmExample"
+                    onClick={() => {
+                      setDraft('Procurement');
+                      change({ query: 'Procurement' });
+                    }}
+                  >
+                    <Icon name="search" /> Procurement
+                  </button>
+                </div>
+              </div>
             </div>
           ) : invalid ? (
             <h2>Check Date Range</h2>
@@ -329,7 +355,7 @@ export function ContextManagement({
                   >
                     <span className="cmLine">
                       <strong>{row.audience === 'shared' ? 'Shared' : 'Alder'}</strong>
-                      <time>{row.observed.slice(0, 10)}</time>
+                      <time dateTime={row.observed}>{stamp(row.observed)}</time>
                     </span>
                     <b>{row.title}</b>
                     <span className="cmMeta">{row.category}</span>
@@ -371,6 +397,18 @@ export function ContextManagement({
                       </span>
                     </div>
                     <h2 id="cmTitle">{entry.category}</h2>
+                    <div className="cmBy">
+                      <span aria-hidden="true">
+                        <Icon name="chat" />
+                      </span>
+                      <div>
+                        <b>{entry.author}</b>
+                        <small>
+                          Observed{' '}
+                          <time dateTime={entry.observed}>{stamp(entry.observed, true)}</time>
+                        </small>
+                      </div>
+                    </div>
 
                     {entry.prior && (
                       <section className="cmOld">
@@ -442,16 +480,46 @@ export function ContextManagement({
               void decide(choice, field.value.trim());
             }}
           >
+            <div className="cmDialogBar">
+              Context Management / Sample Data
+              <button
+                type="button"
+                aria-label="Close dialog"
+                disabled={busy}
+                onClick={() => dialog.current?.close()}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
             <h2 id="context-heading">{labels[choice]}</h2>
+            <strong>
+              {entry.audience === 'shared' ? 'Shared' : 'Alder'} · {entry.category}
+            </strong>
+            {choice !== 'history' && (
+              <p>
+                {choice === 'return'
+                  ? `Record the changes needed from ${entry.author}. This submission will stay out of active context. No message will be sent.`
+                  : choice === 'remove'
+                    ? 'Turi will stop using this note. The source record and decision history will remain intact.'
+                    : entry.audience === 'shared'
+                      ? 'Turi can use this note as shared context.'
+                      : 'Turi can use this context for Alder only.'}
+              </p>
+            )}
             <blockquote>{entry.body}</blockquote>
             {choice === 'history' ? (
-              <ol>
-                {entry.history.map((event) => (
-                  <li key={event.at}>
-                    <b>{event.action}</b> {event.reason} <time>{event.at}</time>
-                  </li>
-                ))}
-              </ol>
+              <div className="cmTimeline">
+                <ol>
+                  {entry.history.map((event) => (
+                    <li key={event.revision + event.at}>
+                      <b>{event.action}</b> {event.reason}{' '}
+                      <small>
+                        <time dateTime={event.at}>{stamp(event.at, true)}</time>
+                      </small>
+                    </li>
+                  ))}
+                </ol>
+              </div>
             ) : (
               <label>
                 {choice === 'approve'
@@ -460,6 +528,13 @@ export function ContextManagement({
                     ? 'Requested Changes'
                     : 'Reason For Removal'}
                 <textarea
+                  placeholder={
+                    choice === 'remove'
+                      ? 'What is out of date or incorrect?'
+                      : choice === 'approve'
+                        ? 'What did you verify?'
+                        : 'What should the contributor clarify?'
+                  }
                   name="reason"
                   maxLength={800}
                   rows={3}
@@ -473,7 +548,11 @@ export function ContextManagement({
                 Cancel
               </button>
               {choice !== 'history' && (
-                <button type="submit" disabled={busy}>
+                <button
+                  type="submit"
+                  className={choice === 'remove' ? 'pfBtn cmRemove' : 'pfBtn pfPrimary'}
+                  disabled={busy}
+                >
                   {labels[choice]}
                 </button>
               )}

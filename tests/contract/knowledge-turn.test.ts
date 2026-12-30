@@ -4,7 +4,7 @@ import { inspectSearch } from '../integration/knowledge-search.ts';
 test('exact keys, stable ties, scope reservation, revision and byte limits', inspectSearch);
 
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { releaseKnowledge } from '../../src/server/knowledge-delivery.ts';
 
 test('solution follow-ups require new discovery and current authority through release', async () => {
@@ -92,7 +92,8 @@ test('solution follow-ups require new discovery and current authority through re
 });
 
 import type { Client } from 'pg';
-import { searchKnowledge } from '../../src/server/knowledge-search.ts';
+import { rankFixture, searchKnowledge } from '../../src/server/knowledge-search.ts';
+import { knowledgeOracle } from '../integration/knowledge-oracle.ts';
 
 test('a full key window discloses truncation even without a text query', async () => {
   const client = {
@@ -117,4 +118,71 @@ test('a full key window discloses truncation even without a text query', async (
   });
   assert.equal(result.keyed.length, 30);
   assert.ok(result.gaps.includes('overflow'));
+});
+
+test('solution turns combine scoped practice and delivery evidence despite stronger excluded matches', async () => {
+  const { required, forbidden, text } = knowledgeOracle.question;
+  const scope = randomUUID();
+  const now = Date.parse('2026-12-30T00:00Z');
+  const vector = (second: number) => [1, second, ...Array(1534).fill(0)];
+  const docs = [...required, ...forbidden].map((name, i) => ({
+    id: randomUUID(),
+    name,
+    scope: i === 1 ? 'shared' : 'delivery',
+    eligible: i < 2,
+    keys: [],
+    vector: vector(i < 2 ? 1 : 0),
+    text:
+      i === 0
+        ? 'Procurement requires a second approver.'
+        : i === 1
+          ? 'Rehearse escalation first.'
+          : text,
+  }));
+  const generation = randomUUID();
+  const load = async () => {
+    const { passages } = rankFixture(
+      docs,
+      {
+        workspace: scope,
+        generation,
+        scopes: ['delivery', 'shared'],
+        query: text,
+        keys: [],
+        floor: 0.45,
+      },
+      vector(0),
+    );
+    return passages.map(({ id, revision, text }) => ({
+      id,
+      revision,
+      text,
+      digest: createHash('sha256').update(text).digest('hex'),
+      epoch: 1,
+      version: '1.2.0',
+      verified: now,
+      expires: null,
+      conflict: false,
+      applicable: true,
+      warning: '',
+    }));
+  };
+  for (const turn of [randomUUID(), randomUUID()]) {
+    const question = { scope, turn, solution: true, version: '1.2.0', urgent: false };
+    const ports = {
+      clock: () => now,
+      authorized: () => true,
+      load,
+      discover: async () => ({ turn, scope, checked: now, complete: true }),
+    };
+    const answer = await releaseKnowledge(question, ports);
+    assert.equal(answer.status, 'complete');
+    assert.deepEqual(
+      answer.items.map((item) => docs.find((d) => d.id === item.id)?.name).sort(),
+      [...required].sort(),
+    );
+    assert.deepEqual(await releaseKnowledge({ ...question, scope: null }, ports), {
+      status: 'general',
+    });
+  }
 });
