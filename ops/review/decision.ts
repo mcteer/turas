@@ -1,7 +1,7 @@
 import { createHash, type KeyObject, verify } from 'node:crypto';
 import { fingerprint } from '../../scripts/baseline/evidence.ts';
 import { type ReviewBundleV2, routineReference } from '../../scripts/baseline/reviews.ts';
-import { compareInventory, runtimeWording } from './inventory.ts';
+import { compareInventory, runtimeDependencies, runtimeWording } from './inventory.ts';
 import { type Candidate, candidateId } from './records.ts';
 
 /** Protected assessment of the submitted arm, never the optimized variant.
@@ -360,4 +360,51 @@ export function routineEvidence(candidate: Candidate, attempt: string, a: Prompt
   check(routine && decision.status === 'pass');
   const { policy, evaluation } = routine;
   return { candidate: decision.candidate, attempt, prompt: decision.reference, policy, evaluation };
+}
+
+/** Private promotion only. Read authority (including time, evaluator results and
+ * verification keys) from the protected reviewer. Never accept it from a PR.
+ * The caller must compare and swap the active base in the same transaction.
+ * Throwing cannot activate a candidate or replace the last approved revision. */
+export function activationTarget(
+  activeBase: string | null,
+  candidate: Candidate,
+  attempt: string,
+  authority: PromptAuthority,
+  decisions: readonly SignedDecision[],
+): string {
+  check(candidate.head !== candidate.base);
+  check(authority.snapshots);
+  const { base, head, publicKey } = authority.snapshots;
+  const diff = compareInventory(base, head, { ...candidate, publicKey, now: authority.now });
+  check(diff.inventory === candidate.inventory && diff.projection === candidate.projection);
+  for (const snapshot of [base, head]) {
+    const dependency = runtimeDependencies(snapshot.coverage);
+    for (const use of snapshot.coverage.uses) {
+      if (use.parts[0].path.startsWith('agent/')) check(use.binding === dependency);
+    }
+  }
+  const initial = !base.coverage.uses.some((u) => u.parts[0].path.startsWith('agent/'));
+  check(initial ? activeBase === null : activeBase === candidate.base);
+  check(head.coverage.uses.some((u) => u.parts[0].path.startsWith('agent/')));
+  check(diff.changed.length > 0 && diff.changed.length === authority.changed.length);
+  check(!authority.withdrawn.includes(hash(publicKey.export({ format: 'der', type: 'spki' }))));
+  for (const id of diff.changed) {
+    check(authority.changed.includes(id));
+    const assessment = authority.assessments.find((entry) => entry.use === id);
+    check(assessment?.eligible && assessment.expires > authority.now);
+    // Routine wording checks bind the specific Markdown slot in runtimeWording.
+    // Other releases must evaluate the whole rendered use, including dependencies.
+    if (!authority.routine) {
+      const use = diff.uses.find((entry) => entry.id === id);
+      check(
+        use &&
+          assessment.revision === (use.edit ?? hash('')) &&
+          assessment.rollback === use.control,
+      );
+    }
+  }
+  const decision = promptDecision(candidate, attempt, authority, decisions);
+  check(decision.status === 'pass');
+  return candidate.head;
 }
