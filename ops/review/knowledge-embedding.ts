@@ -101,18 +101,26 @@ export function embeddingRoute(ports: Ports) {
     const request = async () => {
       if (kind === 'query') {
         const r = await embed({ ...options, value: text });
-        return { vectors: [r.embedding], metadata: r.providerMetadata?.gateway };
+        return {
+          vectors: [r.embedding],
+          metadata: r.providerMetadata?.gateway,
+          tokens: r.usage.tokens,
+        };
       }
       const r = await embedMany({ ...options, values: [text], maxParallelCalls: 1 });
-      return { vectors: r.embeddings, metadata: r.providerMetadata?.gateway };
+      return {
+        vectors: r.embeddings,
+        metadata: r.providerMetadata?.gateway,
+        tokens: r.usage.tokens,
+      };
     };
     const { promise, reject } = Promise.withResolvers<never>();
     const stop = () => reject(Error('Embedding deadline'));
     signal.addEventListener('abort', stop, { once: true });
     try {
-      const { vectors, metadata } = await Promise.race([request(), promise]);
+      const { vectors, metadata, tokens } = await Promise.race([request(), promise]);
       const generation = generationFor(metadata, model, 'openai');
-      await ports.received(item, generation);
+      await Promise.race([ports.received(item, generation), promise]);
       const vector = vectors[0];
       check(
         sent &&
@@ -120,14 +128,16 @@ export function embeddingRoute(ports: Ports) {
           vectors.length === 1 &&
           vector.length === 1536 &&
           vector.every((n) => Number.isFinite(Math.fround(n))) &&
-          vector.some((n) => Math.fround(n) !== 0),
+          vector.some((n) => Math.fround(n) !== 0) &&
+          Number.isFinite(Math.fround(vector.reduce((sum, n) => sum + Math.fround(n) ** 2, 0))),
       );
       const usage = await gateway(ports).usage({
         model,
         provider: 'openai',
         generation,
-        signal: input,
+        signal,
       });
+      check(!signal.aborted && usage.tokens === tokens);
       return { vector, usage };
     } catch {
       throw Error('Embedding unavailable');

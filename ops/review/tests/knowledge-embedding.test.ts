@@ -58,7 +58,16 @@ for (const kind of ['query', 'passage'] as const)
       const text = 'Synthetic rollback check';
       const digest = createHash('sha256').update(text).digest('hex');
       const signal = new AbortController().signal;
-      for (const mode of ['ok', 'denied', 'fallback', 'width', 'usage', 'empty']) {
+      for (const mode of [
+        'ok',
+        'denied',
+        'fallback',
+        'width',
+        'usage',
+        'empty',
+        'overflow',
+        'meter',
+      ]) {
         const calls: string[] = [];
         const route = embeddingRoute({
           apiKey: 'only-a-synthetic-fixture',
@@ -77,9 +86,11 @@ for (const kind of ['query', 'passage'] as const)
               if (mode === 'fallback') proof.routing.totalProviderAttemptCount++;
               return Response.json({
                 embeddings: [
-                  Array(mode === 'width' ? 1535 : 1536).fill(mode === 'empty' ? 0 : 0.25),
+                  Array(mode === 'width' ? 1535 : 1536).fill(
+                    mode === 'empty' ? 0 : mode === 'overflow' ? 1e30 : 0.25,
+                  ),
                 ],
-                usage: { tokens: 3 },
+                usage: { tokens: mode === 'meter' ? 3 : 14 },
                 providerMetadata: { gateway: proof },
                 warnings: [],
               });
@@ -96,7 +107,7 @@ for (const kind of ['query', 'passage'] as const)
         } else await assert.rejects(route(kind, text, signal));
         assert.equal(
           calls.length,
-          mode === 'denied' ? 0 : mode === 'ok' || mode === 'usage' ? 2 : 1,
+          mode === 'denied' ? 0 : mode === 'ok' || mode === 'usage' || mode === 'meter' ? 2 : 1,
         );
         await assert.rejects(route(kind, text, signal));
       }
