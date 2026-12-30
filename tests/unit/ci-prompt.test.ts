@@ -165,7 +165,9 @@ test('only isolated Turi candidates with behavior suites can be staged', () => {
   const roles = [
     'agent/tools/coordinate.ts',
     'agent/subagents/customer-recon/agent.ts',
+    'agent/subagents/customer-recon/instructions.md',
     'agent/subagents/product-capabilities/agent.ts',
+    'agent/subagents/product-capabilities/instructions.md',
   ];
   const harness = [
     'tests/browser/run-roles.ts',
