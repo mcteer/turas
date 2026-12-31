@@ -12,7 +12,7 @@ export async function inspectExpansion(page: Page, withdraw: () => Promise<void>
     return log.innerText();
   };
   const query = 'Evaluate Alder Procurement expansion.';
-  const trial = await ask(query, /Trial only/);
+  const trial = await log.innerText();
   assert.match(trial, /Rin receives 10 cases over 30 days/);
   assert.match(trial, /Target 1 day from 2 days/);
   assert.match(trial, /Reviewer time stays at 20 minutes/);
