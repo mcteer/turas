@@ -287,3 +287,159 @@ export async function childReply(owner: Child, text: string | null) {
 export function hasCoordinator() {
   return orders.getStore()?.kind === 'root';
 }
+
+import type { SearchApproval } from './research-policy.ts';
+import { contextRequest } from './research-search.ts';
+import { openBudget, remaining, reserveLookup, settle } from './run-budget.ts';
+
+type Compiled = NonNullable<ReturnType<typeof contextRequest>>;
+type Step = Readonly<{ order: SearchApproval; facts: readonly unknown[]; source?: unknown }>;
+type Reply = Readonly<{
+  operation: string;
+  cost: number;
+  rows: readonly unknown[];
+  next: readonly Step[];
+}>;
+/** Isolated coordinator. Only the trusted replay adapter may mint follow-up
+ * options from independently checked leads. The reasoner sees opaque choices.
+ * Neither a route switch nor duplicate callers get a fresh budget. */
+export function researchSteps(
+  root: SearchApproval,
+  directory: readonly unknown[],
+  ports: {
+    clock(): number;
+    scope(): unknown;
+    signal: AbortSignal;
+    select(
+      actions: readonly { handle: string; purpose: string }[],
+      signal: AbortSignal,
+    ): Promise<string | null>;
+    replay(request: Compiled, signal: AbortSignal): Promise<Reply | null>;
+  },
+) {
+  const initial = structuredClone({ order: root, facts: directory });
+  const signal = AbortSignal.any([ports.signal, AbortSignal.timeout(100000)]);
+  const available = new Map<string, Step>();
+  const keys = new Set<string>();
+  const receipts = new Set<string>();
+  const used: Step[] = [];
+  const sources = new Set<string>();
+  let budget = openBudget('research', ports.clock());
+  let sequence = 0;
+  const compile = (step: Step) =>
+    !signal.aborted &&
+    step.order.intent.investigation === initial.order.intent.investigation &&
+    step.order.intent.claim === initial.order.intent.claim &&
+    step.order.intent.start === initial.order.intent.start &&
+    step.order.intent.end === initial.order.intent.end
+      ? contextRequest(step.order, ports.scope(), ports.clock(), step.facts, step.source)
+      : null;
+  const authorized = () =>
+    remaining(budget, ports.clock()).ms > 0 &&
+    !!compile(initial) &&
+    used.every((step) => !!compile(step));
+  function offer(step: Step, parent?: string) {
+    const action = step.order.intent;
+    if ((action.action !== 'discovery' && (!parent || action.receipt !== parent)) || !compile(step))
+      return false;
+    available.set('choice-' + ++sequence, structuredClone(step));
+    return true;
+  }
+  async function run() {
+    if (initial.order.intent.action !== 'discovery' || !offer(initial)) return null;
+    const rows: unknown[] = [];
+    while (available.size) {
+      if (!authorized()) return null;
+      const selected = await ports.select(
+        [...available].map(([handle, step]) => {
+          const action = step.order.intent;
+          return {
+            handle,
+            purpose:
+              action.action === 'discovery'
+                ? action.group
+                : action.action === 'read'
+                  ? action.proof
+                  : action.impact,
+          };
+        }),
+        signal,
+      );
+      if (selected === null) break;
+      const step = available.get(selected);
+      if (!step || !authorized()) return null;
+      available.delete(selected);
+      const request = compile(step);
+      if (!request) return null;
+      const key = createHash('sha256').update(request.endpoint).update(request.body).digest('hex');
+      if (keys.has(key)) return null;
+      if (step.order.intent.action === 'read') {
+        if (sources.has(step.order.intent.source)) return null;
+        sources.add(step.order.intent.source);
+      }
+      keys.add(key);
+      const reserved = reserveLookup(
+        budget,
+        selected,
+        step.order.intent.action === 'read' ? 'read' : 'search',
+        200000,
+        ports.clock(),
+      );
+      if (!reserved || !authorized() || !compile(step)) return null;
+      budget = reserved;
+      used.push(step);
+      const reply = await ports.replay(request, signal);
+      if (
+        !reply ||
+        !validateEnvelope(reply) ||
+        !shape(reply, ['operation', 'cost', 'rows', 'next']) ||
+        !validId(reply.operation) ||
+        receipts.has(reply.operation) ||
+        !Array.isArray(reply.rows) ||
+        reply.rows.length > 10 ||
+        !Array.isArray(reply.next) ||
+        reply.next.length > 10 ||
+        sequence + reply.next.length > 10 ||
+        Buffer.byteLength(JSON.stringify(reply)) > 65536
+      )
+        return null;
+      const settled = settle(budget, selected, 1, reply.cost);
+      if (!settled || typeof reply.cost !== 'number' || !authorized()) return null;
+      budget = settled;
+      receipts.add(reply.operation);
+      for (const row of reply.rows) {
+        if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+        const intent = step.order.intent;
+        // A changed locator cannot become trusted by updating the resolver too.
+        if (
+          intent.action === 'read' &&
+          (!('source' in row) ||
+            row.source !== intent.source ||
+            !('url' in row) ||
+            row.url !== JSON.parse(request.body).url)
+        )
+          return null;
+        rows.push({
+          ...structuredClone(row),
+          scope: initial.order.scope,
+          claim: intent.claim,
+          operation: reply.operation,
+          parent: intent.action === 'read' ? intent.receipt : null,
+          proof: intent.action === 'read' ? intent.proof : 'search',
+          locator: intent.action === 'read' ? intent.source : null,
+        });
+      }
+      // An ineligible follow-up cannot erase independently verified prior rows.
+      // Loss of scope still invalidates the entire report via authorized().
+      for (const next of reply.next) offer(next, reply.operation);
+    }
+    return authorized() ? rows : null;
+  }
+  let flight: Promise<unknown[] | null> | undefined;
+  return async () => {
+    if (!authorized()) return null;
+    flight ??= run().catch(() => null);
+    const result = await flight;
+    return authorized() ? structuredClone(result) : null;
+  };
+}

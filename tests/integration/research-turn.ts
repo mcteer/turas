@@ -278,3 +278,224 @@ export async function trialExpansion(
     return null;
   return `Alder Procurement · Trial only. Compare enablement with no change. ${decision.receiver} receives ${decision.cases} cases over ${decision.windowDays} days. Target 1 day from 2 days. Reviewer time stays at 20 minutes. No labor savings or maturity gain verified. Stop on duplicate approval or missing reconciliation.`;
 }
+
+import { releaseWorkloads } from '../../src/server/knowledge-delivery.ts';
+import { workloadEvidence } from '../../src/server/research-recon.ts';
+import { researchSteps } from '../../src/server/run-children.ts';
+import { publicGraph } from './research-oracle.ts';
+
+/** In-memory source directory, with no fetch or fallback. Workloads and
+ * recording handles enter the investigation only through returned leads. */
+export function broadTrial(
+  current: () => boolean,
+  interrupt = false,
+  identity?: Pick<
+    import('../../src/server/knowledge-policy.ts').KnowledgeGrant,
+    'actor' | 'workspace' | 'principal' | 'role' | 'subject' | 'policy' | 'access'
+  >,
+  scenario:
+    | 'broad'
+    | 'recording'
+    | 'missing'
+    | 'conflict'
+    | 'ambiguous'
+    | 'denied'
+    | 'foreign'
+    | 'forged'
+    | 'expired'
+    | 'moved'
+    | 'substituted'
+    | 'redirected'
+    | 'switch' = 'broad',
+) {
+  const now = Date.parse('2026-12-02T00:00:00Z');
+  let clock = now;
+  const expires = now + 120000;
+  const subject = { ...scope, ...identity, expires };
+  const root = {
+    intent: claim,
+    scope: subject,
+    primary: 'none',
+    validUntil: expires,
+    approved: true,
+  } as const;
+  const fact = {
+    scope: subject,
+    handle: id(2),
+    term: 'Alder',
+    classification: 'public-name',
+    verified: true,
+    expires,
+  };
+  const searches: string[] = [],
+    reads: string[] = [];
+  const locations = new Map<string, { revision: string; origin: string; url: string }>();
+  let route: 'primary' | 'backup' | undefined;
+  const decisions: string[] = [];
+  const controller = new AbortController();
+  const event = 'https://events.example/ledger';
+  const video = 'https://www.youtube.com/watch?v=abcdefghijk';
+  const request = researchSteps(root, [fact], {
+    clock: () => clock,
+    scope: () => (current() && scenario !== 'ambiguous' ? subject : null),
+    signal: controller.signal,
+    select: async (choices) => {
+      const order =
+        route === 'primary'
+          ? ['organization', 'workload', 'teams', 'contrary', 'original', 'recording']
+          : ['organization', 'workload', 'original', 'teams', 'contrary', 'recording'];
+      const chosen = order.find((key) => choices.some((x) => x.purpose === key));
+
+      decisions.push(route + '-' + chosen);
+      return choices.find((x) => x.purpose === chosen)?.handle ?? null;
+    },
+    replay: async (request) => {
+      const { query, url } = JSON.parse(request.body);
+      const operation = id(300 + searches.length + reads.length);
+      const response = { operation, cost: 0, rows: [] as unknown[] };
+      const evidence = (index: number, location: string) => {
+        const { origin, link: _link, ...row } = publicGraph[index];
+        const source = index === 3 ? id(81) : id(400 + index);
+        const revision = id(600 + index);
+        locations.set(source, { revision, origin: id(500 + origin), url: location });
+        return {
+          ...row,
+          url: location,
+          revision,
+          origin: id(500 + origin),
+          source,
+          original: index !== 1,
+          verified: true,
+          ...(row.stage === 'production' ? { caption: 'matched', attributed: true } : {}),
+        };
+      };
+      const lead = {
+        ...fact,
+        term: publicGraph[0].workload,
+        handle: id(3),
+        classification: 'public-product',
+      };
+      const read = (target: string, proof: 'original' | 'recording') => {
+        const { group: _group, ...base } = claim;
+        const source = proof === 'original' ? id(80) : id(81);
+        return {
+          order: {
+            ...root,
+            primary: 'settled',
+            intent: {
+              ...base,
+              action: 'read',
+              receipt: operation,
+              missing: id(90),
+              source,
+              proof,
+              facts: [fact.handle, lead.handle],
+            },
+          },
+          facts: [fact, lead],
+          source: {
+            scope: subject,
+            receipt: operation,
+            source,
+            proof,
+            url: target,
+            expires,
+            verified: true,
+            redirect: false,
+          },
+        } as const;
+      };
+      if (query) {
+        searches.push(query);
+        if (query === 'Alder Vercel' && scenario !== 'broad' && scenario !== 'switch') {
+          const rows: unknown[] = [
+            evidence(0, 'https://alder.example/ledger'),
+            evidence(1, 'https://copy.example/ledger'),
+          ];
+          if (scenario === 'forged') rows.push(evidence(3, video));
+          const action = read(video, 'recording');
+          if (scenario === 'foreign')
+            return {
+              ...response,
+              rows,
+              next: [{ ...action, source: { ...action.source, receipt: id(777) } }],
+            };
+          return {
+            ...response,
+            rows,
+            next: scenario === 'denied' || scenario === 'forged' ? [] : [action],
+          };
+        }
+        if (query === 'Alder Vercel')
+          return {
+            ...response,
+            rows: [
+              evidence(0, 'https://alder.example/ledger'),
+              evidence(1, 'https://copy.example/ledger'),
+            ],
+            next: [
+              {
+                order: {
+                  ...root,
+                  intent: { ...claim, group: 'workload', facts: [fact.handle, lead.handle] },
+                },
+                facts: [fact, lead],
+              },
+              { order: { ...root, intent: { ...claim, group: 'teams' } }, facts: [fact] },
+              { order: { ...root, intent: { ...claim, group: 'contrary' } }, facts: [fact] },
+            ],
+          };
+        if (query === 'Alder Ledger') return { ...response, next: [read(event, 'original')] };
+        if (query === 'Alder other teams')
+          return { ...response, rows: [evidence(2, 'https://alder.example/campaigns')], next: [] };
+        if (query === 'Alder Vercel limitations') return { ...response, next: [] };
+        return null;
+      }
+      reads.push(url);
+      if (url === event) {
+        if (scenario === 'switch') route = route === 'primary' ? 'backup' : 'primary';
+        if (interrupt) controller.abort();
+        return { ...response, next: [read(video, 'recording')] };
+      }
+      if (url === video) {
+        if (scenario === 'expired') clock += 100001;
+        const rows: unknown[] = [
+          {
+            ...evidence(
+              3,
+              scenario === 'redirected' ? video.replace('abcdefghijk', 'bcdefghijkl') : video,
+            ),
+            caption: scenario === 'missing' ? 'absent' : 'matched',
+          },
+        ];
+        if (scenario === 'conflict')
+          rows[0] = { ...evidence(3, video), caption: 'conflicting dates' };
+        if (scenario === 'moved' || scenario === 'substituted')
+          locations.set(id(81), {
+            revision: id(603),
+            origin: id(503),
+            url:
+              scenario === 'substituted'
+                ? video.replace('abcdefghijk', 'bcdefghijkl')
+                : video + '&token=private',
+          });
+        return { ...response, rows, next: [] };
+      }
+      return null;
+    },
+  });
+  return {
+    searches,
+    reads,
+    decisions,
+    async request(reasoner: 'primary' | 'backup') {
+      route ??= reasoner;
+      const rows = await request();
+      const findings =
+        rows && workloadEvidence({ scope: subject, claim }, fact.term, rows, now, current);
+      return (
+        findings && releaseWorkloads(findings, (source) => locations.get(source) ?? null, current)
+      );
+    },
+  };
+}

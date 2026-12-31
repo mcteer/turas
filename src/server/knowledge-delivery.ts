@@ -222,3 +222,44 @@ export async function releasePublicFinding(
     return null;
   }
 }
+
+import { replayLocator } from './research-search.ts';
+/** Re-resolve every cited origin before releasing even a cached report. */
+export function releaseWorkloads(
+  rows: readonly {
+    workload: string;
+    stage: string;
+    date: string;
+    citation: string;
+    support: readonly { url: string; source: string; revision: string; origin: string }[];
+    source: string;
+  }[],
+  resolve: (source: string) => { revision: string; origin: string; url: string } | null,
+  current: () => boolean,
+) {
+  if (!current() || !rows.length) return null;
+  const lines: string[] = [];
+  for (const row of rows) {
+    const urls: string[] = [];
+    for (const ref of row.support) {
+      const live = resolve(ref.source);
+      if (
+        !live ||
+        live.revision !== ref.revision ||
+        live.origin !== ref.origin ||
+        live.url !== ref.url ||
+        !replayLocator(live.url) ||
+        !current()
+      )
+        return null;
+      if (ref.source === row.source || row.stage === 'disputed') urls.push(live.url);
+    }
+    if (!urls.length) return null;
+    const url = urls.join(' · ');
+    const gap = row.stage === 'production' ? '' : 'Deployment unverified';
+    lines.push(
+      [row.workload, row.stage, row.date, row.citation, url, gap].filter(Boolean).join(' · '),
+    );
+  }
+  return current() ? lines.join('\n') + '\nLimited to the evidence reviewed.' : null;
+}

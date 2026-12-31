@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { Browser } from 'playwright-core';
-import { inspectExpansion } from './research.spec.ts';
+import { inspectBroad, inspectExpansion } from './research.spec.ts';
 
 export async function inspectKnowledgeTurn(
   browser: Browser,
@@ -58,6 +58,7 @@ export async function inspectKnowledgeTurn(
       assert.match(await log.innerText(), /Alder · Reviewed/);
       assert.match(await log.innerText(), /Keyword results only/);
       assert.doesNotMatch(await log.innerText(), /Check the rollback procedure/);
+      await inspectBroad(page);
       await ask('Evaluate Alder Procurement expansion.', /Trial only/);
       decisions.push(await log.getByText(/Trial only/).innerText());
     }
