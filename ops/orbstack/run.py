@@ -74,6 +74,8 @@ def application_files(package):
                   'tests/integration/migrations/002-customer.sql',
                   'tests/integration/migrations/003-runtime.sql',
                   'tests/integration/migrations/004-knowledge.sql'}
+    research_sql = 'tests/integration/migrations/005-research.sql'
+    research_trial = 'tests/integration/research-postgres.ts'
     styles = {'src/app/shell.css', 'src/app/profile.css'}
     ci_inputs = {'scripts/baseline/ci-bootstrap.sh',
                  'scripts/baseline/ci-dependencies.sh',
@@ -103,7 +105,7 @@ def application_files(package):
                 yield from walk(path)
                 continue
             extensions = ('.md', '.ts') if relative.startswith('agent/') else ('.ts', '.tsx')
-            if not relative.endswith(extensions) and relative not in migrations | ci_inputs | styles:
+            if not relative.endswith(extensions) and relative not in migrations | ci_inputs | styles | {research_sql}:
                 raise ValueError('unexpected source')
             yield relative
 
@@ -122,6 +124,8 @@ def application_files(package):
     for root in (*roots, 'agent'):
         if root in names:
             files.extend(walk(package / root))
+    if (research_sql in files) != (research_trial in files):
+        raise ValueError('incomplete research rehearsal')
     if not (migrations | ci_inputs).issubset(files):
         raise ValueError('missing migration or CI input')
     return files

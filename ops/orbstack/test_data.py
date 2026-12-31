@@ -470,6 +470,21 @@ class DataSupervisor(unittest.TestCase):
                    duplicate='denied', ambiguousParent='denied', mixedCustomer='denied',
                    invalidPublication='denied', duplicateHead='denied', ranking=dict(queries=100,rows=512,coldUs=3,medianUs=1,p95Us=2))
         self.assertEqual(data.knowledge_report(json.dumps(row), grant, proof), row)
+        upgraded = dict(proof, research_sql='4' * 64)
+        checks = dict(migration='4' * 64, prior='2' * 64, priorReader='passed',
+                      transition='upgrade', extraGrant='denied', foreignScope='denied',
+                      duplicateCharge='denied', concurrentClaim='single')
+        report = dict(row, research=checks)
+        with self.assertRaises(ValueError):
+            data.knowledge_report(json.dumps(row), grant, upgraded)
+        self.assertEqual(data.knowledge_report(json.dumps(report), grant, upgraded), report)
+        for key in checks:
+            with self.assertRaises(ValueError):
+                data.knowledge_report(json.dumps(dict(row, research={**checks, key: 'drift'})), grant, upgraded)
+        with self.assertRaises(ValueError):
+            data.knowledge_report(json.dumps(report), grant, proof)
+        with self.assertRaises(ValueError):
+            data.knowledge_report(json.dumps(report), {**grant, 'target': dict(alias='a', container='other')}, upgraded)
         for key in row:
             with self.assertRaises(ValueError):
                 data.knowledge_report(json.dumps({**row, key: 'drift'}), grant, proof)

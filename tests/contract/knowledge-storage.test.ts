@@ -42,3 +42,16 @@ test('foreign keys into the pinned customer schema use its declared columns', ()
       assert.match(definition, new RegExp('\\b' + column.trim() + '\\s+uuid\\b'), table);
   }
 });
+
+test('only the named research migration enters the fifth slot and DeepSec receives it', () => {
+  const path = 'tests/integration/migrations/005-research.sql';
+  assert.ok(buildInput(path));
+  assert.equal(buildInput(path.replace('research', 'other')), false);
+  const digest = createHash('sha256').update('select 5').digest('hex');
+  const scan = deepsecScan([[path, digest]], [path], (paths) => {
+    assert.deepEqual(paths, [path]);
+    return { code: 1, comment: 'fixture finding' };
+  });
+  assert.deepEqual(scan.scanned, [path]);
+  assert.equal(scan.code, 1);
+});

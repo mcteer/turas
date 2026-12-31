@@ -332,13 +332,14 @@ test('CI compares the full approved package in both directions, not only submitt
   );
 });
 
-test('DATA clean projection admits only the three reviewed SQL paths and no private inputs', async () => {
+test('DATA clean projection admits only the reviewed SQL paths and no private inputs', async () => {
   const { buildInput } = await import('../../scripts/baseline/prepare.ts');
   for (const path of [
     'tests/integration/migrations/001-baseline.sql',
     'tests/integration/migrations/002-customer.sql',
     'tests/integration/migrations/003-runtime.sql',
     'tests/integration/migrations/004-knowledge.sql',
+    'tests/integration/migrations/005-research.sql',
   ])
     assert.equal(buildInput(path), true, path);
   for (const path of [
@@ -417,7 +418,7 @@ test('Dependabot control bytes never enter the clean or installed application pa
   assert.equal(inputs(root), original);
 });
 
-test('the active package includes all four migrations and the DATA rehearsal boundary', async () => {
+test('the active package includes the complete migration chain and the DATA rehearsal boundary', async () => {
   const { sourceEntries } = await import('../../scripts/baseline/prepare.ts');
   const paths = sourceEntries(process.cwd(), true).map(([path]) => path);
   assert.deepEqual(paths.filter((path) => path.endsWith('.sql')).sort(), [
@@ -425,6 +426,9 @@ test('the active package includes all four migrations and the DATA rehearsal bou
     'tests/integration/migrations/002-customer.sql',
     'tests/integration/migrations/003-runtime.sql',
     'tests/integration/migrations/004-knowledge.sql',
+    ...(paths.includes('tests/integration/research-postgres.ts')
+      ? ['tests/integration/migrations/005-research.sql']
+      : []),
   ]);
   for (const name of ['data-run', 'data-postgres', 'data-proof']) {
     assert.ok(paths.includes(`tests/integration/${name}.ts`), name);
@@ -545,8 +549,8 @@ function coverageFixture() {
     'tests/contract/run-output.test.ts': 2,
     'tests/unit/run-faults.test.ts': 5,
     'tests/unit/run-workflow.test.ts': 1,
-    'tests/unit/run-budget.test.ts': 5,
-    'tests/unit/run-route.test.ts': 6,
+    'tests/unit/run-budget.test.ts': 6,
+    'tests/unit/run-route.test.ts': 7,
     'tests/contract/references.test.ts': 9,
     'tests/contract/scope.test.ts': 11,
     'tests/contract/storage-proof.test.ts': 3,
@@ -561,7 +565,10 @@ function coverageFixture() {
     'tests/unit/knowledge-passages.test.ts': 1,
     'tests/unit/knowledge-worker.test.ts': 3,
     'tests/contract/knowledge-review.test.ts': 4,
-    'tests/contract/knowledge-storage.test.ts': 2,
+    'tests/contract/knowledge-storage.test.ts': 3,
+    'tests/contract/research.test.ts': 4,
+    'tests/contract/research-routing.test.ts': 6,
+    'tests/unit/research-recon.test.ts': 3,
     'tests/contract/knowledge-tokenizer.test.ts': 1,
     'tests/contract/knowledge-turn.test.ts': 4,
     'tests/contract/knowledge.test.ts': 4,
@@ -605,7 +612,7 @@ for (const [file, floor] of Object.entries(regressionFloors)) {
 test('the pinned Node summary must be complete, unique and consistent', async () => {
   const { testSummary } = await import('../../scripts/baseline/check.ts');
   const { counts, passed } = coverageFixture();
-  assert.equal(passed.length, 55);
+  assert.equal(passed.length, 58);
   for (const n of [0, 1, 4, 5, 8, 9, 10, 11, 12, 13, 14]) {
     const report = JSON.stringify({
       counts: { ...counts, passed: counts.passed + n - 11, tests: counts.tests + n - 11 },
@@ -956,6 +963,7 @@ test('eve runtime files and all reviewed migrations enter the exact reviewed pac
     'tests/integration/migrations/002-customer.sql',
     'tests/integration/migrations/003-runtime.sql',
     'tests/integration/migrations/004-knowledge.sql',
+    'tests/integration/migrations/005-research.sql',
     'tsconfig.json',
   ];
   for (const path of paths) {

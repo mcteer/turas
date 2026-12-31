@@ -10,6 +10,7 @@ import { compareStarts, finalize, reviewedInputs } from '../../scripts/baseline/
 import {
   assertFrozen,
   assertMigration,
+  assertResearchMigration,
   storageManifest,
 } from '../../scripts/baseline/storage-manifest.ts';
 import { seedDigest } from '../integration/fixtures.ts';
@@ -191,6 +192,20 @@ test('freeze includes transitive code, policy, tools, seeds, SQL, dispatcher and
   for (const sql of ['', 'select 1', 'select 2;'])
     assert.throws(() => assertDataMigration(frozen, Buffer.from(sql), root));
   const data = 'tests/integration/migrations/002-customer.sql';
+  const research = 'tests/integration/migrations/005-research.sql';
+  const trial = 'tests/integration/research-postgres.ts';
+  assert.throws(() => assertResearchMigration(frozen, Buffer.from('select 5'), root));
+  put(research, 'select 5');
+  assert.throws(() => storageManifest(root));
+  put(trial, 'export {}');
+  const upgraded = storageManifest(root);
+  assertResearchMigration(upgraded, Buffer.from('select 5'), root);
+  assert.throws(() => assertResearchMigration(upgraded, Buffer.from('select 4'), root));
+  assert.throws(() => assertResearchMigration(frozen, Buffer.from('select 5'), root));
+  rmSync(join(root, research));
+  assert.throws(() => storageManifest(root));
+  rmSync(join(root, trial));
+  assert.deepEqual(storageManifest(root), frozen);
   const extra = 'tests/integration/migrations/003-unreviewed.sql';
   put(extra, 'select 3');
   assert.throws(() => storageManifest(root));
