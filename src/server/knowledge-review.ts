@@ -190,3 +190,93 @@ export function preparePractice(item: Pick<ReviewRow, 'body' | 'revision'>) {
     .flatMap((p) => p.locations.map((l) => [l.start, l.end]))
     .sort((a, b) => a[0] - b[0]);
 }
+
+import { shape, validateEnvelope } from './data-policy.ts';
+import { handle } from './research-contract.ts';
+
+/** Accept only a reviewed, generic rendering. Resolve the outcome and
+ * permission to share under the intake lock before submitting for review.
+ * The caller must still submit through intake, which cannot publish. */
+export function lessonProposal(raw: unknown, authorized: (record: unknown) => boolean) {
+  if (
+    !validateEnvelope(raw) ||
+    !shape(raw, [
+      'key',
+      'subject',
+      'support',
+      'author',
+      'operator',
+      'outcome',
+      'observed',
+      'lesson',
+    ]) ||
+    ![raw.key, raw.subject, raw.support, raw.author, raw.operator, raw.outcome].every(handle) ||
+    raw.author === raw.operator ||
+    raw.lesson !== 'duplicate-approval' ||
+    !authorized(raw)
+  )
+    return null;
+  return parseKnowledge({
+    version: 1,
+    action: 'contribute',
+    key: raw.key,
+    subject: raw.subject,
+    support: raw.support,
+    audience: 'shared',
+    category: 'Process',
+    observed: raw.observed,
+    text: 'Reconcile the original approval by reference before retrying a request with an unknown outcome.',
+  });
+}
+
+/** Count distinct later outcomes only. Approval and source health are
+ * resolved from the protected service again after reading reuse records. */
+export function verifiedReuse(
+  publication: unknown,
+  rows: readonly unknown[],
+  current: (record: unknown) => boolean,
+) {
+  if (
+    !validateEnvelope(publication) ||
+    !shape(publication, ['revision', 'author', 'approver', 'outcome', 'approved', 'team']) ||
+    ![
+      publication.team,
+      publication.revision,
+      publication.author,
+      publication.approver,
+      publication.outcome,
+    ].every(handle) ||
+    publication.author === publication.approver ||
+    typeof publication.approved !== 'number' ||
+    !Number.isSafeInteger(publication.approved) ||
+    publication.approved < 0 ||
+    !Array.isArray(rows) ||
+    !validateEnvelope(rows) ||
+    !current(publication)
+  )
+    return null;
+  const outcomes = new Set<string>();
+  const used = [];
+  for (const row of rows) {
+    if (
+      !shape(row, ['revision', 'operator', 'outcome', 'verified', 'team', 'success', 'assisted']) ||
+      row.revision !== publication.revision ||
+      !handle(row.team) ||
+      row.team === publication.team ||
+      row.success !== true ||
+      row.assisted !== false ||
+      !handle(row.operator) ||
+      row.operator === publication.author ||
+      !handle(row.outcome) ||
+      row.outcome === publication.outcome ||
+      typeof row.verified !== 'number' ||
+      !Number.isSafeInteger(row.verified) ||
+      row.verified <= publication.approved ||
+      !current(row)
+    )
+      continue;
+    outcomes.add(row.outcome);
+    used.push(row);
+  }
+  return used.every((row) => current(row)) && current(publication) ? outcomes.size : null;
+}

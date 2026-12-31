@@ -32,18 +32,26 @@ CREATE TABLE knowledge.research_attempt (
  ceiling integer NOT NULL CHECK(ceiling BETWEEN 1 AND 2000000),
  actual integer CHECK(actual BETWEEN 0 AND ceiling),
  status text NOT NULL DEFAULT 'reserved' CHECK(status IN ('reserved','dispatched','unknown','settled')),
+ confirmed bytea CHECK(confirmed IS NULL OR (octet_length(confirmed)=32 AND status='settled' AND provider IN ('exa','context'))),
  CHECK((status='settled')=(actual IS NOT NULL)),
  PRIMARY KEY(workspace,chat,turn_id,scope,operation),
+ UNIQUE(workspace,chat,turn_id,scope,operation,confirmed),
  FOREIGN KEY(workspace,chat,turn_id,scope) REFERENCES knowledge.research_check ON DELETE CASCADE
 );
 CREATE TABLE knowledge.research_source (
  workspace uuid NOT NULL, chat uuid NOT NULL, turn_id uuid NOT NULL, scope bytea NOT NULL,
  operation uuid NOT NULL, revision uuid NOT NULL, origin uuid NOT NULL, passage uuid NOT NULL,
  digest bytea NOT NULL CHECK(octet_length(digest)=32),
+ -- Only a settled search attempt can supply this exact source. Compute
+ -- the commitment here so a caller cannot substitute different evidence.
+ confirmation bytea GENERATED ALWAYS AS
+   (sha256(uuid_send(operation)||uuid_send(revision)||uuid_send(passage)||uuid_send(origin)||digest)) STORED NOT NULL,
  checked timestamptz NOT NULL, expires timestamptz NOT NULL, withdrawn timestamptz,
+ CHECK(withdrawn IS NULL OR (isfinite(withdrawn) AND withdrawn>=checked)),
  CHECK(isfinite(checked) AND isfinite(expires) AND checked<expires),
  PRIMARY KEY(workspace,chat,turn_id,scope,revision,passage),
- FOREIGN KEY(workspace,chat,turn_id,scope,operation) REFERENCES knowledge.research_attempt ON DELETE CASCADE
+ FOREIGN KEY(workspace,chat,turn_id,scope,operation,confirmation)
+   REFERENCES knowledge.research_attempt(workspace,chat,turn_id,scope,operation,confirmed) ON DELETE CASCADE
 );
 -- Public findings remain restricted to the approved scope. They never
 -- acquire a customer or enter shared guidance implicitly.
@@ -98,7 +106,7 @@ GRANT EXECUTE ON FUNCTION turi_run.charge TO turas_service;
 -- Public synthetic class only. The digest covers approved work coordinates.
 -- This ledger records expenditure. It never grants destination or data access.
 CREATE FUNCTION turi_run.research_charge(capability uuid, conversation_id uuid, request_id uuid,
- expected integer, projection bytea, op uuid, supplier text, price integer, action text, amount integer)
+ expected integer, projection bytea, op uuid, supplier text, price integer, action text, amount integer, confirmation bytea DEFAULT NULL)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
  horizon timestamptz;
@@ -108,7 +116,8 @@ DECLARE
  used bigint;
  maximum integer;
 BEGIN
- IF op IS NULL OR octet_length(projection) IS DISTINCT FROM 32
+ IF (confirmation IS NOT NULL AND (octet_length(confirmation)<>32 OR action<>'settle' OR supplier NOT IN ('exa','context')))
+ OR op IS NULL OR octet_length(projection) IS DISTINCT FROM 32
  OR supplier IS NULL OR supplier NOT IN ('exa','context','embedding','model')
  OR price IS NULL OR price NOT BETWEEN 1 AND 2000000
  OR action IS NULL OR action NOT IN ('reserve','dispatch','unknown','settle')
@@ -118,10 +127,12 @@ BEGIN
  IF horizon IS NULL THEN RETURN false; END IF;
  SELECT c.workspace_id,least(horizon,t.deadline) INTO tenant,cutoff
  FROM turi_run.turn t JOIN turi_run.conversation c ON c.chat=t.chat
+ JOIN customer_data.membership m ON (m.run_id,m.workspace_id,m.principal_id,m.access_version)=
+    (c.run_id,c.workspace_id,c.principal_id,c.epoch)
  WHERE t.chat=conversation_id AND t.id=request_id AND t.generation=expected
- AND t.state='active' AND t.subject_id IS NULL
+ AND t.state='active' AND t.subject_id IS NULL AND m.role='Admin' AND m.state='active'
  AND t.intent=sha256(convert_to('research-v1:'||encode(projection,'hex'),'UTF8'))
- FOR UPDATE OF t;
+ FOR UPDATE OF t FOR SHARE OF m;
  IF NOT FOUND OR cutoff<=clock_timestamp() OR EXISTS
  (SELECT FROM turi_run.attempt WHERE chat=conversation_id AND turn_id=request_id)
  THEN RETURN false; END IF;
@@ -145,7 +156,7 @@ BEGIN
    VALUES(tenant,conversation_id,request_id,projection,op,supplier,price) ON CONFLICT DO NOTHING;
    RETURN FOUND;
  END IF;
- UPDATE knowledge.research_attempt SET actual=amount,
+ UPDATE knowledge.research_attempt SET actual=amount,confirmed=confirmation,
    status=CASE action WHEN 'dispatch' THEN 'dispatched' WHEN 'unknown' THEN 'unknown' ELSE 'settled' END
  WHERE workspace=tenant AND chat=conversation_id AND turn_id=request_id AND scope=projection
  AND operation=op AND provider=supplier AND ceiling=price AND
@@ -156,3 +167,138 @@ END
 $$;
 REVOKE ALL ON FUNCTION turi_run.research_charge FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION turi_run.research_charge TO turas_service;
+
+-- The protected adapter supplies permitted public passage digests only.
+-- Each operation is serialized on the authenticated turn. A finding is
+-- restricted evidence and cannot publish guidance or claim applicability.
+CREATE FUNCTION turi_run.public_finding(capability uuid, conversation_id uuid, request_id uuid,
+ expected integer, projection bytea, op uuid, source_id uuid, fragment uuid, original uuid,
+ content_digest bytea, issue_digest bytea, verdict text)
+RETURNS TABLE(issue uuid, observation uuid)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+ tenant uuid;
+ horizon timestamptz;
+ cutoff timestamptz;
+ stamp timestamptz;
+ payload bytea;
+BEGIN
+ IF octet_length(content_digest) IS DISTINCT FROM 32 OR octet_length(issue_digest) IS DISTINCT FROM 32
+ OR source_id IS NULL OR fragment IS NULL OR original IS NULL OR verdict IS NULL
+ OR verdict NOT IN ('affected','mitigated','fixed','disputed','unknown') THEN RETURN; END IF;
+ horizon:=turi_run.lock_chat(capability,conversation_id,false);
+ IF horizon IS NULL THEN RETURN; END IF;
+ SELECT c.workspace_id,least(horizon,t.deadline,r.expires) INTO tenant,cutoff
+ FROM turi_run.conversation c JOIN turi_run.turn t ON t.chat=c.chat
+ JOIN customer_data.membership m ON (m.run_id,m.workspace_id,m.principal_id,m.access_version)=
+    (c.run_id,c.workspace_id,c.principal_id,c.epoch)
+ JOIN knowledge.research_check r ON (r.workspace,r.chat,r.turn_id)=(c.workspace_id,c.chat,t.id)
+ JOIN knowledge.research_attempt a ON (a.workspace,a.chat,a.turn_id,a.scope)=
+    (r.workspace,r.chat,r.turn_id,r.scope)
+ WHERE c.chat=conversation_id AND t.id=request_id AND t.generation=expected
+ AND t.state='active' AND t.subject_id IS NULL AND m.role='Admin' AND m.state='active'
+ AND t.intent=sha256(convert_to('research-v1:'||encode(projection,'hex'),'UTF8'))
+ AND r.scope=projection AND r.state='open' AND a.operation=op
+ AND a.confirmed=sha256(uuid_send(op)||uuid_send(source_id)||uuid_send(fragment)||uuid_send(original)||content_digest)
+ AND a.status='settled' AND a.provider IN ('exa','context') FOR UPDATE OF r,t FOR SHARE OF m,a;
+ IF NOT FOUND OR cutoff<=clock_timestamp() THEN RETURN; END IF;
+ IF EXISTS (SELECT FROM knowledge.research_source s WHERE s.workspace=tenant
+ AND s.chat=conversation_id AND s.scope=projection AND s.revision=source_id
+ AND s.withdrawn IS NOT NULL) THEN RETURN; END IF;
+ stamp:=clock_timestamp();
+ payload:=sha256(content_digest||issue_digest||uuid_send(fragment)||convert_to(verdict,'UTF8'));
+ INSERT INTO knowledge.research_source(workspace,chat,turn_id,scope,operation,revision,origin,passage,digest,checked,expires)
+ VALUES(tenant,conversation_id,request_id,projection,op,source_id,original,fragment,content_digest,stamp,cutoff)
+ ON CONFLICT DO NOTHING;
+ PERFORM 1 FROM knowledge.research_source s WHERE s.workspace=tenant AND s.scope=projection
+ AND s.chat=conversation_id AND s.turn_id=request_id AND s.operation=op AND s.revision=source_id
+ AND s.passage=fragment AND s.origin=original AND s.digest=content_digest AND s.withdrawn IS NULL
+ AND s.expires>clock_timestamp() FOR SHARE;
+ IF NOT FOUND THEN RETURN; END IF;
+ INSERT INTO knowledge.research_issue VALUES(tenant,projection,gen_random_uuid(),issue_digest)
+ ON CONFLICT DO NOTHING;
+ SELECT i.id INTO STRICT issue FROM knowledge.research_issue i
+ WHERE i.workspace=tenant AND i.scope=projection AND i.identity_digest=issue_digest;
+ INSERT INTO knowledge.research_observation(workspace,chat,turn_id,scope,id,revision,passage,public_issue,verified,finding,status)
+ VALUES(tenant,conversation_id,request_id,projection,gen_random_uuid(),source_id,fragment,issue,stamp,payload,verdict)
+ ON CONFLICT DO NOTHING;
+ SELECT o.id INTO observation FROM knowledge.research_observation o
+ WHERE o.workspace=tenant AND o.scope=projection AND o.chat=conversation_id AND o.turn_id=request_id
+ AND o.public_issue=issue AND o.revision=source_id AND o.passage=fragment AND o.finding=payload AND o.status=verdict;
+ IF NOT FOUND THEN RETURN; END IF;
+ INSERT INTO knowledge.research_outbox(workspace,scope,observation)
+ VALUES(tenant,projection,observation) ON CONFLICT DO NOTHING;
+ IF cutoff<=clock_timestamp() THEN RAISE EXCEPTION 'expired evidence' USING ERRCODE='42501'; END IF;
+ RETURN NEXT;
+END
+$$;
+REVOKE ALL ON FUNCTION turi_run.public_finding FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION turi_run.public_finding TO turas_service;
+
+-- Exact, restricted lookup while indexing is pending. A follow-up may read
+-- committed observations from an interrupted investigation, but only through
+-- the same live conversation and scope. No prior result proves fresh coverage.
+CREATE FUNCTION turi_run.public_history(capability uuid, conversation_id uuid, request_id uuid,
+ expected integer, projection bytea, issue_digest bytea)
+RETURNS TABLE(issue uuid, observation uuid, revision uuid, passage uuid, origin uuid,
+ verified timestamptz, status text, fresh boolean)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+ horizon timestamptz;
+BEGIN
+ horizon:=turi_run.lock_chat(capability,conversation_id,false);
+ IF horizon IS NULL OR octet_length(projection) IS DISTINCT FROM 32
+ OR octet_length(issue_digest) IS DISTINCT FROM 32 THEN RETURN; END IF;
+ RETURN QUERY
+ SELECT i.id,o.id,s.revision,s.passage,s.origin,o.verified,o.status,o.turn_id=request_id
+ FROM turi_run.conversation c JOIN turi_run.turn t ON t.chat=c.chat
+ JOIN customer_data.membership m ON (m.run_id,m.workspace_id,m.principal_id,m.access_version)=
+    (c.run_id,c.workspace_id,c.principal_id,c.epoch)
+ JOIN knowledge.research_issue i ON i.workspace=c.workspace_id
+ JOIN knowledge.research_observation o ON (o.workspace,o.scope,o.public_issue)=(i.workspace,i.scope,i.id)
+ JOIN knowledge.research_source s ON (s.workspace,s.chat,s.turn_id,s.scope,s.revision,s.passage)=
+    (o.workspace,o.chat,o.turn_id,o.scope,o.revision,o.passage)
+ WHERE c.chat=conversation_id AND t.id=request_id AND t.generation=expected
+ AND t.state='active' AND t.subject_id IS NULL AND m.role='Admin' AND m.state='active'
+ AND t.intent=sha256(convert_to('research-v1:'||encode(projection,'hex'),'UTF8'))
+ AND o.chat=c.chat AND i.scope=projection AND i.identity_digest=issue_digest
+ AND s.withdrawn IS NULL AND least(s.expires,horizon,t.deadline)>clock_timestamp()
+ -- One overflow sentinel prevents an unseen contradiction on release.
+ ORDER BY o.verified DESC,o.id LIMIT 21 FOR SHARE OF t,s,m;
+END
+$$;
+REVOKE ALL ON FUNCTION turi_run.public_history FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION turi_run.public_history TO turas_service;
+
+-- The same authenticated Admin who can resolve this passage may withdraw
+-- it in this conversation. The ledger remains intact for reconciliation.
+CREATE FUNCTION turi_run.withdraw_public(capability uuid, conversation_id uuid, request_id uuid,
+ expected integer, projection bytea, issue_digest bytea, source_id uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+ horizon timestamptz;
+BEGIN
+ -- Withdrawal must reach expired and older revisions without returning
+ -- their contents or relying on a page of current search results.
+ horizon:=turi_run.lock_chat(capability,conversation_id,false);
+ IF horizon IS NULL OR octet_length(projection) IS DISTINCT FROM 32
+ OR octet_length(issue_digest) IS DISTINCT FROM 32 THEN RETURN false; END IF;
+ UPDATE knowledge.research_source s SET withdrawn=clock_timestamp()
+ FROM turi_run.conversation c JOIN turi_run.turn t ON t.chat=c.chat
+ JOIN customer_data.membership m ON (m.run_id,m.workspace_id,m.principal_id,m.access_version)=
+    (c.run_id,c.workspace_id,c.principal_id,c.epoch)
+ WHERE c.chat=conversation_id AND t.id=request_id AND t.generation=expected
+ AND t.state='active' AND t.subject_id IS NULL AND m.role='Admin' AND m.state='active'
+ AND t.intent=sha256(convert_to('research-v1:'||encode(projection,'hex'),'UTF8'))
+ AND least(horizon,t.deadline)>clock_timestamp()
+ AND s.workspace=c.workspace_id AND s.chat=c.chat AND s.scope=projection
+ AND s.revision=source_id AND s.withdrawn IS NULL
+ AND EXISTS (SELECT FROM knowledge.research_observation o
+   JOIN knowledge.research_issue i ON (i.workspace,i.scope,i.id)=(o.workspace,o.scope,o.public_issue)
+   WHERE i.identity_digest=issue_digest AND o.workspace=s.workspace AND o.chat=s.chat
+   AND o.scope=s.scope AND o.revision=s.revision);
+ RETURN FOUND;
+END
+$$;
+REVOKE ALL ON FUNCTION turi_run.withdraw_public FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION turi_run.withdraw_public TO turas_service;

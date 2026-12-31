@@ -60,7 +60,9 @@ test('the parent refuses premature synthesis, duplicate work and late access los
   assert.equal(await job.execute('product-capabilities'), false);
   assert.ok(await job.execute('best-practices'));
   assert.ok(await job.execute('solution-builder'));
+  assert.deepEqual(job.summaries(), ['pilot-only', 'eligible', 'current', 'exposed']);
   authorized = false;
+  assert.deepEqual(job.summaries(), []);
   assert.equal(await researchExercise(() => authorized).execute('customer-recon'), false);
 });
 
@@ -86,4 +88,94 @@ test('pending expansion is suppressed on changed proof and an interrupted check'
   );
   assert.equal(await trialExpansion(async () => null, current), null);
   assert.equal(await trialExpansion(read, () => false), null);
+});
+
+test('lessons require independent outcomes and later verified reuse of the active revision', async () => {
+  const { inspectLesson } = await import('../integration/research-learning.ts');
+  await inspectLesson();
+});
+
+test('the parent accepts only the current specialist and its exact service references', async () => {
+  const { specialistResult } = await import('../../src/server/run-result.ts');
+  const source = { id: id(2), revision: id(3), observed: '2026-03-01', checked: '2026-12-10' };
+  const order = {
+    turn: id(1),
+    owner: 'customer-recon' as const,
+    generation: 1,
+    scope: id(4),
+    expires: 200,
+  };
+  const basis = {
+    ...order,
+    summary: 'pilot-only' as const,
+    sources: [source],
+    receipts: [id(5)],
+    required: [source.id],
+    today: source.checked,
+  };
+  const result = {
+    ...order,
+    schemaVersion: 1,
+    outcome: 'complete',
+    summary: 'pilot-only',
+    data: { passages: [source.id] },
+    evidence: [source],
+    receipts: [id(5)],
+    coverage: 'full',
+    uncertainty: 'none',
+    gaps: [],
+    actions: [],
+    reasons: [],
+  };
+  const inspect = (raw: unknown) =>
+    specialistResult(
+      raw,
+      basis,
+      () => true,
+      () => 100,
+    );
+  assert.deepEqual(inspect(result)?.data, result.data);
+  const denied = {
+    ...result,
+    outcome: 'blocked',
+    coverage: 'none',
+    uncertainty: 'incomplete',
+    gaps: ['access'],
+    actions: [],
+    reasons: ['unavailable'],
+    receipts: [],
+    evidence: [],
+    data: { passages: [] },
+  };
+  assert.equal(inspect(denied), null);
+  assert.equal(inspect({ ...denied, summary: 'blocked' })?.summary, 'blocked');
+  for (const patch of [
+    { owner: 'solution-builder' },
+    { generation: 2 },
+    { scope: id(6) },
+    { evidence: [] },
+    { summary: 'supported' },
+    { data: { passages: [id(8)] } },
+    { data: { passages: [source.id], text: 'untrusted' } },
+  ]) {
+    assert.equal(inspect({ ...result, ...patch }), null);
+  }
+  assert.equal(
+    specialistResult(
+      result,
+      basis,
+      () => false,
+      () => 100,
+    ),
+    null,
+  );
+  assert.equal(
+    specialistResult(
+      result,
+      basis,
+      () => true,
+      () => 200,
+    ),
+    null,
+  );
 });

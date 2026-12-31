@@ -1,4 +1,6 @@
 import { expansionDecision } from '../../src/server/run-binding.ts';
+import type { Order } from '../../src/server/run-children.ts';
+import { specialistResult } from '../../src/server/run-result.ts';
 import { researchOwners } from '../../src/server/run-session.ts';
 import { id, oracle } from './research-oracle.ts';
 export const expansion = {
@@ -17,11 +19,11 @@ export const expansion = {
 };
 
 import { practiceReview } from '../../src/server/research-practice.ts';
-import { assembleCapabilityReport } from '../../src/server/research-product.ts';
+import { assembleCapabilityReport, compareWorkflow } from '../../src/server/research-product.ts';
 import { reconcileAdoption } from '../../src/server/research-recon.ts';
 import { solutionCoverage } from '../../src/server/research-solution.ts';
 import { claim, scope } from './research-oracle.ts';
-import { entitlement, history } from './research-product.ts';
+import { entitlement, history, trials, workflow } from './research-product.ts';
 import { rehearse } from './research-transport.ts';
 
 /** Use real deterministic services behind isolated eve orders. Only a
@@ -29,6 +31,54 @@ import { rehearse } from './research-transport.ts';
 export function researchExercise(current: () => boolean, interrupted = false) {
   const now = Date.parse('2026-12-10T00:00:00Z');
   const checked = new Set<string>();
+  const judgments = new Map<string, string>();
+  const summaries = () =>
+    current()
+      ? ['customer-recon', 'product-capabilities', 'best-practices', 'solution-builder'].flatMap(
+          (k) => judgments.get(k) ?? [],
+        )
+      : [];
+  function accept(
+    owner: Order['owner'],
+    summary: string,
+    field: string,
+    source: string,
+    revision: string,
+    observed: string,
+  ) {
+    const today = '2026-12-10',
+      ref = { id: source, revision, observed, checked: today };
+    const order = {
+      turn: scope.turn,
+      owner,
+      generation: 1,
+      scope: scope.projection,
+      expires: now + 100,
+    };
+    const basis = { ...order, summary, sources: [ref], required: [source], receipts: [], today };
+    const result = specialistResult(
+      {
+        ...order,
+        schemaVersion: 1,
+        summary,
+        data: { [field]: [source] },
+        outcome: 'complete',
+        evidence: [ref],
+        receipts: [],
+        coverage: 'full',
+        uncertainty: 'none',
+        gaps: [],
+        actions: [],
+        reasons: [],
+      },
+      basis,
+      current,
+      () => now,
+    );
+    if (!result || result.summary !== summary) return false;
+    judgments.set(owner, summary);
+    return true;
+  }
   async function execute(owner: string) {
     if (!current() || checked.has(owner)) return false;
     switch (owner) {
@@ -77,6 +127,8 @@ export function researchExercise(current: () => boolean, interrupted = false) {
         );
         if (result?.pilot.length !== 1 || result.status !== 'unknown' || result.production.length)
           return false;
+        if (!accept(owner, 'pilot-only', 'passages', result.pilot[0], id(24), '2026-03-01'))
+          return false;
         break;
       }
       case 'product-capabilities': {
@@ -88,6 +140,27 @@ export function researchExercise(current: () => boolean, interrupted = false) {
           current,
         );
         if (!report?.eligible || report.sections.length !== 6) return false;
+        const matrix = compareWorkflow(workflow.id, trials, current, {
+          attempts: 10,
+          checks: 1,
+          recoverySeconds: 300,
+        });
+        if (
+          matrix?.find((x) => x.option === 'native')?.result !== 'passes' ||
+          matrix.find((x) => x.option === 'competitor')?.result !== 'trial'
+        )
+          return false;
+        if (
+          !accept(
+            owner,
+            'eligible',
+            'releases',
+            id(103),
+            history[2].revision,
+            history[2].effective.slice(0, 10),
+          )
+        )
+          return false;
         break;
       }
       case 'best-practices': {
@@ -104,6 +177,34 @@ export function researchExercise(current: () => boolean, interrupted = false) {
           current,
         );
         if (!result?.research) return false;
+        const topic = id(103),
+          version = entitlement.version;
+        const routine = practiceReview(
+          { turn: scope.turn, subject: scope.subject, topic, version, urgency: 'routine' },
+          [
+            {
+              topic,
+              version,
+              subject: null,
+              source: id(50),
+              revision: id(51),
+              state: 'active',
+              observed: now - 86400000,
+              checked: now,
+              reviewAfter: null,
+              position: 'use',
+            },
+          ],
+          now,
+          current,
+        );
+        if (
+          !routine ||
+          routine.research ||
+          !routine.shared.includes(id(51)) ||
+          !accept(owner, 'current', 'practices', id(50), id(51), '2026-12-09')
+        )
+          return false;
         break;
       }
       case 'solution-builder': {
@@ -128,6 +229,7 @@ export function researchExercise(current: () => boolean, interrupted = false) {
           },
         });
         if (!result?.complete || !receipts.has(id(43)) || result.issues.length !== 1) return false;
+        if (!accept(owner, 'exposed', 'issues', id(43), id(44), '2026-12-10')) return false;
         break;
       }
       default:
@@ -137,7 +239,7 @@ export function researchExercise(current: () => boolean, interrupted = false) {
     checked.add(owner);
     return true;
   }
-  return { execute, checked };
+  return { execute, checked, summaries };
 }
 
 /** In the isolated browser, require both an authorized original and fresh

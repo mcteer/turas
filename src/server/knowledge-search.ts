@@ -215,3 +215,41 @@ export async function searchKnowledge(
   }
   return result;
 }
+
+import { handle } from './research-contract.ts';
+
+export type PublicObservation = {
+  fresh: boolean;
+  issue: string;
+  observation: string;
+  revision: string;
+  passage: string;
+  origin: string;
+  verified: Date;
+  status: 'affected' | 'mitigated' | 'fixed' | 'disputed' | 'unknown';
+};
+/** Resolve restricted history by exact issue conditions. Re-read inside
+ * the delivery transaction. An empty lookup never certifies absence of risk. */
+export async function publicHistory(
+  client: Client,
+  capability: string,
+  chat: string,
+  turn: string,
+  generation: number,
+  scope: string,
+  identity: string,
+): Promise<PublicObservation[]> {
+  if (
+    ![capability, chat, turn].every(handle) ||
+    !Number.isSafeInteger(generation) ||
+    generation < 1 ||
+    generation > 2147483647 ||
+    ![scope, identity].every((d) => typeof d === 'string' && /^[a-f0-9]{64}$/.test(d))
+  )
+    return [];
+  const { rows } = await client.query<PublicObservation>(
+    "SELECT issue,observation,revision,passage,origin,verified,status,fresh FROM turi_run.public_history($1,$2,$3,$4,decode($5,'hex'),decode($6,'hex'))",
+    [capability, chat, turn, generation, scope, identity],
+  );
+  return rows;
+}

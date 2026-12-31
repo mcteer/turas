@@ -32,3 +32,117 @@ export function investigation(
     return current() ? result : 'unavailable';
   };
 }
+
+import { shape, validateEnvelope } from './data-policy.ts';
+import { handle } from './research-contract.ts';
+import type { SearchApproval } from './research-policy.ts';
+import { publicQuestion } from './research-search.ts';
+
+type Provider = ResearchAttempt['provider'];
+type SearchPorts = {
+  clock(): number;
+  scope(): unknown;
+  signal: AbortSignal;
+  attempt(
+    provider: Provider,
+    ordinal: number,
+  ): {
+    operation: string;
+    ceiling: number;
+    reserve(): Promise<boolean>;
+    dispatch(): Promise<boolean>;
+    settle(amount: number | 'unknown'): Promise<boolean>;
+  };
+  transport(
+    provider: Provider,
+    query: string,
+    operation: string,
+    signal: AbortSignal,
+  ): Promise<unknown>;
+};
+
+/** Session-owned ports allocate stable operation IDs under the original
+ * investigation. Only the public query goes to the selected supplier.
+ * The local adapter must attest one request and its independently metered
+ * cost. Missing receipts stay charged and never trigger another route. */
+export function searchClaim(
+  order: SearchApproval,
+  rows: readonly unknown[],
+  ports: SearchPorts,
+  follow?: SearchApproval,
+) {
+  const grant = structuredClone(order),
+    facts = structuredClone(rows),
+    gap = structuredClone(follow);
+  let expires = grant.validUntil;
+  const active = () =>
+    !ports.signal.aborted &&
+    ports.clock() < expires &&
+    grant.intent.action === 'initial' &&
+    publicQuestion(grant.intent, grant, ports.scope(), ports.clock(), facts) !== null;
+  let previous: { receipt: string; missing: string } | undefined;
+  const attempted = new Set<string>();
+  return investigation(active, async (provider, history) => {
+    const query = () => {
+      if (!active() || !grant.scope.destinations.includes(provider)) return null;
+      if (provider === 'context' && history.at(-1)?.status === 'gap') {
+        if (!previous || !gap) return null;
+        expires = Math.min(expires, gap.validUntil);
+        return publicQuestion(
+          { ...grant.intent, action: 'gap', ...previous },
+          gap,
+          ports.scope(),
+          ports.clock(),
+          facts,
+        );
+      }
+      return publicQuestion(grant.intent, grant, ports.scope(), ports.clock(), facts);
+    };
+    const term = query();
+    if (!term) return 'denied';
+    const charge = ports.attempt(provider, history.length + 1);
+    const { operation, ceiling } = charge;
+    if (
+      !handle(operation) ||
+      attempted.has(operation) ||
+      !Number.isSafeInteger(ceiling) ||
+      ceiling < 1 ||
+      ceiling > 2000000 ||
+      !(await charge.reserve())
+    )
+      return 'denied';
+    attempted.add(operation);
+    if (query() !== term || !(await charge.dispatch())) return 'denied';
+    if (query() !== term) {
+      await charge.settle(0);
+      return 'denied';
+    }
+    const raw = await Promise.resolve()
+      .then(() =>
+        query() === term ? ports.transport(provider, term, operation, ports.signal) : null,
+      )
+      .catch(() => null);
+    if (
+      !validateEnvelope(raw) ||
+      !shape(raw, ['operation', 'provider', 'status', 'cost', 'missing']) ||
+      raw.operation !== operation ||
+      raw.provider !== provider ||
+      typeof raw.cost !== 'number' ||
+      !Number.isSafeInteger(raw.cost) ||
+      raw.cost < 0 ||
+      raw.cost > ceiling ||
+      (raw.status !== 'sufficient' &&
+        raw.status !== 'gap' &&
+        raw.status !== 'transient' &&
+        raw.status !== 'denied') ||
+      (raw.status === 'gap' ? !handle(raw.missing) : raw.missing !== null)
+    ) {
+      await charge.settle('unknown');
+      return 'uncertain';
+    }
+    const { status, cost, missing } = raw;
+    if (!(await charge.settle(cost)) || query() !== term) return 'uncertain';
+    if (status === 'gap' && handle(missing)) previous = { receipt: operation, missing };
+    return status;
+  });
+}

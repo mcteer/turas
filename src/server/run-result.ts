@@ -119,3 +119,104 @@ export function traceSummary(result: unknown) {
       : undefined;
   return { version: 1, status: status ?? 'blocked' } as const;
 }
+
+import { handle } from './research-contract.ts';
+import type { Order } from './run-children.ts';
+
+const projections = {
+  'customer-recon': {
+    field: 'passages',
+    codes: ['pilot-only', 'production', 'unknown', 'disputed'],
+  },
+  'product-capabilities': {
+    field: 'releases',
+    codes: ['eligible', 'ineligible', 'unknown', 'disputed'],
+  },
+  'best-practices': { field: 'practices', codes: ['current', 'research-required', 'disputed'] },
+  'solution-builder': { field: 'issues', codes: ['checked', 'exposed', 'unresolved'] },
+} as const;
+type SpecialistBasis = Basis &
+  Pick<Order, 'owner' | 'generation' | 'expires'> & {
+    turn: string;
+    scope: string;
+    summary: string;
+  };
+
+/** The parent resolves the business judgment from trusted service output.
+ * A completed worker can only refer to that judgment and its checked sources.
+ * No generated prose or instructions cross the child boundary. */
+export function specialistResult(
+  raw: unknown,
+  basis: SpecialistBasis,
+  current: () => boolean,
+  clock: () => number,
+) {
+  const live = () => {
+    const now = clock();
+    return Number.isSafeInteger(now) && now >= 0 && now < basis.expires && current() === true;
+  };
+  if (
+    !validateEnvelope(raw) ||
+    !shape(raw, [
+      'schemaVersion',
+      'owner',
+      'turn',
+      'generation',
+      'scope',
+      'expires',
+      'summary',
+      'data',
+      'outcome',
+      'evidence',
+      'receipts',
+      'coverage',
+      'uncertainty',
+      'gaps',
+      'actions',
+      'reasons',
+    ]) ||
+    raw.schemaVersion !== 1 ||
+    !Object.hasOwn(projections, basis.owner) ||
+    raw.owner !== basis.owner ||
+    !handle(raw.turn) ||
+    raw.turn !== basis.turn ||
+    !handle(raw.scope) ||
+    raw.scope !== basis.scope ||
+    raw.generation !== basis.generation ||
+    !Number.isSafeInteger(basis.generation) ||
+    basis.generation < 1 ||
+    raw.expires !== basis.expires ||
+    !Number.isSafeInteger(basis.expires) ||
+    !live()
+  )
+    return null;
+  const { field, codes } = projections[basis.owner];
+  const { schemaVersion, owner, turn, scope, generation, expires, summary, data, ...answer } = raw;
+  if (!shape(data, [field])) return null;
+  // A denial or partial result cannot carry a positive conclusion from a
+  // previously authorized record, even when the evidence array is empty.
+  if (answer.outcome === 'complete') {
+    if (summary !== basis.summary || !codes.some((code) => code === summary)) return null;
+  } else if (summary !== answer.outcome) return null;
+  const verified = checkedResult({ ...answer, version: schemaVersion, owner: 'Turi' }, basis, live);
+  if (!verified) return null;
+  const refs = verified.evidence.map((row) => row.id);
+  if (!isDeepStrictEqual(data[field], refs) || !refs.every(handle) || !live()) return null;
+  return {
+    schemaVersion,
+    owner,
+    turn,
+    scope,
+    generation,
+    expires,
+    summary,
+    data: { [field]: refs },
+    ...answer,
+    outcome: verified.outcome,
+    evidence: verified.evidence,
+    receipts: verified.receipts,
+    gaps: verified.gaps,
+    actions: verified.actions,
+    reasons: verified.reasons,
+  };
+}
