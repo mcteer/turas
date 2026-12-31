@@ -474,6 +474,7 @@ test('both replay selectors reject invalid recording proof and stop on revocatio
       ['foreign', 1, 0, null],
       ['expired', 1, 1, null],
       ['moved', 1, 1, null],
+      ['substituted', 1, 1, null],
       ['switch', 4, 2, 'production'],
     ] as const) {
       const trial = broadTrial(() => true, false, undefined, scenario);

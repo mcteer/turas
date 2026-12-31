@@ -77,7 +77,10 @@ export function reconcileAdoption(
   };
 }
 
+import { replayLocator } from './research-search.ts';
+
 type Finding = {
+  url: string;
   revision: string;
   origin: string;
   workload: string;
@@ -116,6 +119,7 @@ export function workloadEvidence(
       'parent',
       'proof',
       'locator',
+      'url',
       'revision',
       'workload',
       'date',
@@ -132,6 +136,8 @@ export function workloadEvidence(
       !isDeepStrictEqual(row.scope, scope) ||
       row.claim !== claim.claim ||
       !handle(row.operation) ||
+      typeof row.url !== 'string' ||
+      !replayLocator(row.url) ||
       !handle(row.revision) ||
       (recording
         ? row.proof !== 'recording' ||
@@ -180,6 +186,7 @@ export function workloadEvidence(
     seen.add(key);
     const group = groups.get(row.workload) ?? [];
     group.push({
+      url: row.url,
       revision: row.revision,
       origin: row.origin,
       workload: row.workload,
@@ -193,7 +200,12 @@ export function workloadEvidence(
   if (!current()) return null;
   return [...groups.values()].map((group) => {
     const sorted = group.sort((a, b) => b.date.localeCompare(a.date));
-    const support = sorted.map(({ source, revision, origin }) => ({ source, revision, origin }));
+    const support = sorted.map(({ source, revision, origin, url }) => ({
+      source,
+      revision,
+      origin,
+      url,
+    }));
     if (
       sorted.some((x) => x.stage === 'production') &&
       sorted.some((x) => x.stage === 'no-production')

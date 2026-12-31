@@ -231,7 +231,7 @@ export function releaseWorkloads(
     stage: string;
     date: string;
     citation: string;
-    support: readonly { source: string; revision: string; origin: string }[];
+    support: readonly { url: string; source: string; revision: string; origin: string }[];
     source: string;
   }[],
   resolve: (source: string) => { revision: string; origin: string; url: string } | null,
@@ -247,6 +247,7 @@ export function releaseWorkloads(
         !live ||
         live.revision !== ref.revision ||
         live.origin !== ref.origin ||
+        live.url !== ref.url ||
         !replayLocator(live.url) ||
         !current()
       )

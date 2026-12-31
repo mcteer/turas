@@ -304,6 +304,7 @@ export function broadTrial(
     | 'forged'
     | 'expired'
     | 'moved'
+    | 'substituted'
     | 'switch' = 'broad',
 ) {
   const now = Date.parse('2026-12-02T00:00:00Z');
@@ -358,6 +359,7 @@ export function broadTrial(
         locations.set(source, { revision, origin: id(500 + origin), url: location });
         return {
           ...row,
+          url: location,
           revision,
           origin: id(500 + origin),
           source,
@@ -461,11 +463,14 @@ export function broadTrial(
         ];
         if (scenario === 'conflict')
           rows[0] = { ...evidence(3, video), caption: 'conflicting dates' };
-        if (scenario === 'moved')
+        if (scenario === 'moved' || scenario === 'substituted')
           locations.set(id(81), {
             revision: id(603),
             origin: id(503),
-            url: video + '&token=private',
+            url:
+              scenario === 'substituted'
+                ? video.replace('abcdefghijk', 'bcdefghijkl')
+                : video + '&token=private',
           });
         return { ...response, rows, next: [] };
       }
