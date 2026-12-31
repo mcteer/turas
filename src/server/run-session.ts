@@ -208,3 +208,38 @@ export function generalAnswer(phrase: string) {
       return null;
   }
 }
+
+/** Only the trusted intent classifier selects the work. Neither a page hint
+ * nor the result of earlier retrieval can remove a fresh solution check. */
+export function researchOwners(kind: string) {
+  switch (kind) {
+    case 'status':
+      return { fresh: false, waves: [] };
+    case 'adoption':
+      return { fresh: false, waves: [['customer-recon']] };
+    case 'capability':
+      return { fresh: false, waves: [['product-capabilities']] };
+    case 'practice':
+      return { fresh: false, waves: [['best-practices']] };
+    case 'general-solution':
+      return {
+        fresh: true,
+        waves: [['product-capabilities', 'best-practices'], ['solution-builder']],
+      };
+    case 'solution':
+    case 'comparison':
+    case 'troubleshooting':
+    case 'follow-up':
+    case 'expansion':
+      return {
+        fresh: true,
+        waves: [
+          ['customer-recon', 'product-capabilities'],
+          ['best-practices'],
+          ['solution-builder'],
+        ],
+      };
+    default:
+      return null;
+  }
+}

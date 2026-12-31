@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { solutionCoverage, upgradePath } from '../../src/server/research-solution.ts';
+import { id } from '../integration/research-oracle.ts';
+
+const revision = id(12);
+const first = { turn: id(1), scope: id(2), version: '1.2.0' };
+const prior = { issue: id(10), version: first.version };
+const finding = { ...first, ...prior, revision, status: 'affected' } as const;
+test('fresh work starts independently and a short follow-up requires its own observations', async () => {
+  const writes: unknown[] = [];
+  for (const n of [1, 3]) {
+    const request = { ...first, turn: id(n) };
+    const gate = Promise.withResolvers<void>();
+    const result = await solutionCoverage(request, {
+      current: () => true,
+      previous: async () => {
+        await gate.promise;
+        return [prior];
+      },
+      discover: async (emit) => {
+        await emit({ ...finding, turn: id(n) });
+        assert.equal(writes.length, n === 1 ? 1 : 2);
+        gate.resolve();
+        return true;
+      },
+      record: async (item) => {
+        writes.push(item);
+        return true;
+      },
+    });
+    assert.equal(result?.complete, true);
+    assert.deepEqual(result?.issues, [id(10)]);
+  }
+  assert.equal(writes.length, 2);
+});
+test('newer fixed versions, an old receipt and failed lookup never clear an earlier risk', async () => {
+  for (const item of [
+    { ...finding, version: '1.2.1', status: 'fixed' },
+    { ...finding, turn: id(4) },
+    null,
+  ]) {
+    const result = await solutionCoverage(first, {
+      current: () => true,
+      previous: async () => [prior],
+      discover: async (emit) => {
+        if (item) await emit(item);
+        return true;
+      },
+      record: async () => true,
+    });
+    assert.equal(result?.complete, false);
+    assert.deepEqual(result?.unresolved, [prior.issue]);
+  }
+});
+test('upgrade requires a supported chain, owner and restore evidence', () => {
+  const proposal = {
+    start: '1.2.0',
+    requested: '2.0.0',
+    recommended: '2.0.0',
+    owner: id(45),
+    restore: id(41),
+    hops: [
+      { from: '1.2.0', to: '1.2.1', proof: id(42) },
+      { from: '1.2.1', to: '2.0.0', proof: id(43) },
+    ],
+  };
+  const permit = () => true;
+  assert.equal(upgradePath(proposal, permit)?.sections.length, 8);
+  assert.equal(upgradePath({ ...proposal, hops: [proposal.hops[1]] }, permit), null);
+  assert.equal(
+    upgradePath(proposal, (key) => key !== id(41)),
+    null,
+  );
+  assert.equal(upgradePath({ ...proposal, owner: null }, permit), null);
+});
+
+test('opposing current reports preserve observations and block resolution', async () => {
+  const writes: string[] = [];
+  const result = await solutionCoverage(first, {
+    current: () => true,
+    previous: async () => [prior],
+    discover: async (emit) => {
+      await emit(finding);
+      await emit({ ...finding, status: 'fixed', revision: id(88) });
+      return true;
+    },
+    record: async (row) => {
+      writes.push(row.status);
+      return true;
+    },
+  });
+  assert.deepEqual(writes, ['affected', 'fixed']);
+  assert.equal(result?.complete, false);
+  assert.deepEqual(result?.unresolved, [prior.issue]);
+});
+test('revocation during path assembly discards the whole upgrade', () => {
+  let active = true;
+  const candidate = {
+    owner: id(1),
+    start: 'a',
+    recommended: 'b',
+    requested: 'b',
+    restore: id(2),
+    hops: [{ from: 'a', to: 'b', proof: id(3) }],
+  };
+  assert.equal(
+    upgradePath(candidate, (key) => {
+      if (key === id(3)) active = false;
+      return key !== id(2) || active;
+    }),
+    null,
+  );
+});

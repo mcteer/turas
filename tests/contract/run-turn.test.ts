@@ -272,6 +272,7 @@ if (existsSync('agent'))
         index,
         inventory,
         skills.map((name) => ({ tool: 'eve__skill', name, loaded: true })),
+        existsSync('agent/skills/product-expansion/SKILL.md'),
       );
       assert.equal(verified, expected.length > 0);
       assert.equal(general, !expected.length);
@@ -428,6 +429,7 @@ if (existsSync('agent/subagents'))
     });
     const { inspectRoles } = await import('../browser/run-roles.ts');
     await inspectRoles();
+    if (existsSync('agent/skills/product-expansion/SKILL.md')) await inspectRoles(true);
     for (const { arguments: args } of outbound.mock.calls)
       assert.equal(String(args[0]), 'https://ai-gateway.vercel.sh/v1/models/catalog');
   });

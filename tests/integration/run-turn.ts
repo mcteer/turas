@@ -11,8 +11,13 @@ export function verifySkills(
   index: number,
   discovered: readonly { name: string; owner: string }[],
   loads: unknown,
+  expansion = false,
 ) {
-  const names = ['customer-maturity-journey', 'customer-posture'];
+  const names = [
+    'customer-maturity-journey',
+    'customer-posture',
+    ...(expansion ? ['product-expansion'] : []),
+  ];
   ensure(Number.isInteger(index) && index >= 0 && index < runOracle.triggers.length);
   ensure(
     isDeepStrictEqual(

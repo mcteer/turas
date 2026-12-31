@@ -151,6 +151,8 @@ export async function inspectRestart() {
   const outstanding = parent(slow, []);
   const verified = await parent(first, []);
   assert.equal(verified?.owner, first.owner);
+  assert.equal(saved.size, 1);
+  for (const key of saved.keys()) assert.match(key, /^[a-f0-9]{64}$/);
   assert.equal(remaining, 2);
   generation = 2;
   skill.resolve();
@@ -162,7 +164,8 @@ export async function inspectRestart() {
   assert.deepEqual(await resumed({ ...first, generation: 2 }, []), verified);
   assert.equal(remaining, 2);
   assert.equal(await resumed({ ...slow, generation: 2 }, [first.owner, slow.owner]), null);
-  const done = await resumed({ ...slow, generation: 2 }, [first.owner]);
+  assert.equal(await resumed({ ...slow, generation: 2 }, [first.owner]), null);
+  const done = await resumed({ ...slow, generation: 2 }, []);
   assert.equal(done?.owner, slow.owner);
   assert.equal(remaining, 1);
   generation = 3;

@@ -37,7 +37,14 @@ export async function releaseKnowledge(q: Question, ports: Ports) {
   if (!validId(q.scope) || !validId(q.turn) || !ports.authorized()) return blocked;
   try {
     const start = ports.clock();
-    const receipt = q.solution ? await ports.discover() : null;
+    // A missing prior must not prevent a fresh check, or vice versa.
+    const [lookup, check] = await Promise.allSettled([
+      (async () => structuredClone(await ports.load()))(),
+      (async () => (q.solution && ports.authorized() ? ports.discover() : null))(),
+    ]);
+    if (!ports.authorized()) return blocked;
+    if (lookup.status !== 'fulfilled' || check.status !== 'fulfilled') return partial;
+    const receipt = check.value;
     if (!ports.authorized()) return blocked;
     if (
       q.solution &&
@@ -50,7 +57,7 @@ export async function releaseKnowledge(q: Question, ports: Ports) {
         receipt.checked > ports.clock())
     )
       return partial;
-    const items = structuredClone(await ports.load());
+    const items = lookup.value;
     if (!ports.authorized()) return blocked;
     const final = await ports.load();
     const now = ports.clock();

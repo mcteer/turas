@@ -99,11 +99,12 @@ import {
 } from './data-proof.ts';
 import { consumeAdmission, controlledCallers, type DataRun, RehearsalFailure } from './data-run.ts';
 import { type CrashJob, interrupt } from './data-worker.ts';
-import { installKnowledge } from './knowledge-postgres.ts';
+import { installKnowledge, recordUpgrade } from './knowledge-postgres.ts';
 import { inspectRisk } from './knowledge-risk.ts';
 import { inspectIntake } from './knowledge-turn.ts';
 import { freshness, installed } from './migrate.ts';
 import { localTLS } from './postgres.ts';
+import { contendResearch, inspectResearch } from './research-postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 import { inspectChildren, inspectRestart } from './run-children.ts';
 import { inspectFaults, inspectGateway } from './run-faults.ts';
@@ -171,9 +172,9 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
       WHEN c.relkind='r' THEN has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
         OR has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES') ELSE false END)))
   AND NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('turi_run')
-    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname NOT IN ('transition','history','charge','lock_chat')
+    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname NOT IN ('transition','history','charge','lock_chat','research_charge','account_charge')
       OR has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') <> ($1='migrator')
-      OR has_function_privilege(f.oid,'EXECUTE') <> ($1='migrator' OR ($1='service' AND f.proname<>'lock_chat'))))
+      OR has_function_privilege(f.oid,'EXECUTE') <> ($1='migrator' OR ($1='service' AND f.proname NOT IN ('lock_chat','account_charge')))))
   AND NOT EXISTS (SELECT FROM pg_class c, LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
     WHERE c.relnamespace = to_regnamespace('customer_data') AND c.relkind = 'r' AND a.grantee = 0)
   AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace=to_regnamespace('customer_data')
@@ -341,6 +342,8 @@ async function migrate(run: DataRun) {
         ).rowCount === 1,
       );
     };
+    let knowledge: Awaited<ReturnType<typeof installKnowledge>> | undefined;
+    let migration: string | undefined;
     const installRuntime = async (client: Client) => {
       const runtime = fs.readFileSync(new URL('./migrations/003-runtime.sql', import.meta.url));
       assertRuntimeMigration({ version: 1, digest: run.storage }, runtime);
@@ -348,7 +351,12 @@ async function migrate(run: DataRun) {
       run.check();
       await client.query('SAVEPOINT prior_reader');
       await client.query(runtime.toString());
-      if (run.target.alias !== 'b') await installKnowledge(client, run);
+      if (run.target.alias !== 'b') {
+        knowledge = await installKnowledge(client, run, async () => {
+          migration = await inspectResearch(client, run);
+        });
+        if (run.operation !== 'rollback') migration = await inspectResearch(client, run);
+      }
       if (run.operation === 'rollback') {
         await client.query('ROLLBACK TO SAVEPOINT prior_reader');
         const prior = await client.query(
@@ -360,6 +368,8 @@ async function migrate(run: DataRun) {
           runtimeSchema: false,
           priorRevision: prior.rowCount,
         });
+        if (!knowledge || !migration) throw Error('missing rollback evidence');
+        recordUpgrade(run, knowledge, migration, 'reverted');
         throw injected;
       }
       await client.query('SAVEPOINT duplicate_schema');
@@ -381,8 +391,12 @@ async function migrate(run: DataRun) {
       await connect(run, 'migrator', (client) =>
         transaction(client, run, 'migrator', () => installRuntime(client)),
       );
-      await connect(run, 'migrator', (client) =>
+      knowledge = await connect(run, 'migrator', (client) =>
         transaction(client, run, 'migrator', () => installKnowledge(client, run)),
+      );
+      // Upgrade the committed 004 schema on a fresh connection.
+      migration = await connect(run, 'migrator', (client) =>
+        transaction(client, run, 'migrator', () => inspectResearch(client, run)),
       );
     } else {
       await connect(run, 'migrator', (client) =>
@@ -393,6 +407,9 @@ async function migrate(run: DataRun) {
       );
     }
     ensure(run.operation === 'fresh');
+    if (!knowledge || !migration) throw Error('missing upgrade evidence');
+    await connect(run, 'migrator', (a) => connect(run, 'migrator', (b) => contendResearch(a, b)));
+    recordUpgrade(run, knowledge, migration, 'single');
   } catch (error) {
     if (run.operation === 'rollback' && error === injected) return;
     if (run.operation === 'reapply' && error === initialized) return;

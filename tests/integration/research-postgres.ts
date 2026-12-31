@@ -1,0 +1,163 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import type { Client } from 'pg';
+import { assertResearchMigration } from '../../scripts/baseline/storage-manifest.ts';
+import { chargeResearch, chargeTurn, turnStore } from '../../src/server/run-store.ts';
+import type { DataRun } from './data-run.ts';
+import { requireCondition as ensure, sha } from './run.ts';
+
+const question =
+  "INSERT INTO knowledge.research_check(workspace,chat,turn_id,scope,expires) VALUES($1,$2,$3,sha256(uuid_send($4::uuid)),clock_timestamp()+interval '60 seconds')";
+
+/** A deferred turn parent may be absent only inside a never-committed probe. */
+export async function inspectResearch(client: Client, run: DataRun) {
+  const bytes = readFileSync(new URL('./migrations/005-research.sql', import.meta.url));
+  assertResearchMigration({ version: 1, digest: run.storage }, bytes);
+  ensure(Buffer.from(bytes.toString()).equals(bytes));
+  run.check();
+  // 004's synthetic source fixture has already rolled back. Read its
+  // original columns on both sides of 005 and the forced rollback.
+  const priorReader = async () => {
+    const result = await client.query(
+      'SELECT count(issue_key)::int AS issues FROM knowledge.issue',
+    );
+    ensure(result.rows[0].issues === 0);
+  };
+  await priorReader();
+  await client.query('SAVEPOINT before_research');
+  await client.query(bytes.toString());
+  const denied = async (sql: string, args: string[], code: string) => {
+    await client.query('SAVEPOINT negative');
+    try {
+      await client.query(sql, args);
+      throw Error('missing research constraint');
+    } catch (error) {
+      ensure((error as { code?: string }).code === code);
+    }
+    await client.query('ROLLBACK TO SAVEPOINT negative');
+  };
+  await denied(bytes.toString(), [], '42P07');
+  const tables = [
+    'research_check',
+    'research_attempt',
+    'research_source',
+    'research_issue',
+    'research_observation',
+    'research_outbox',
+  ];
+  const rows = await client.query(
+    `SELECT c.relname FROM pg_class c WHERE c.relnamespace='knowledge'::regnamespace
+ AND c.relname=ANY($1) AND c.relkind='r' AND c.relowner='turas_migrator'::regrole
+ AND NOT EXISTS (SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE a.grantee<>c.relowner)
+ AND NOT EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attacl IS NOT NULL)`,
+    [tables],
+  );
+  ensure(rows.rowCount === tables.length);
+  await client.query('SAVEPOINT research_probe');
+  const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  await client.query(question, ids);
+  await denied(question, ids, '23505');
+  const attempt = `INSERT INTO knowledge.research_attempt(workspace,chat,turn_id,scope,operation,provider,ceiling)
+ VALUES($1,$2,$3,sha256(uuid_send($4::uuid)),$5,'exa',1)`;
+  const bound = [...ids, randomUUID()];
+  await denied(attempt, [...ids.slice(0, 3), randomUUID(), bound[4]], '23503');
+  await client.query(attempt, bound);
+  await denied(attempt, bound, '23505');
+  await client.query('ROLLBACK TO SAVEPOINT research_probe');
+  if (run.operation === 'rollback') await client.query('ROLLBACK TO SAVEPOINT before_research');
+  await priorReader();
+  ensure(
+    (
+      await client.query("SELECT (to_regclass('knowledge.research_check') IS NULL)=$1 AS ok", [
+        run.operation === 'rollback',
+      ])
+    ).rows[0].ok,
+  );
+  run.check();
+  return sha(bytes);
+}
+
+/** Hold the unique claim on one session and observe the other timing out
+ * on that same key. Both sessions roll back their deferred fixture rows. */
+export async function contendResearch(owner: Client, other: Client) {
+  const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  await owner.query('BEGIN');
+  try {
+    await owner.query(question, ids);
+    await other.query('BEGIN');
+    try {
+      await other.query("SET LOCAL lock_timeout='750ms'");
+      const waiter = (await other.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+      const result = other.query(question, ids).then(
+        () => null,
+        (error) => error.code,
+      );
+      let blocked = false;
+      const deadline = Date.now() + 650;
+      while (!blocked && Date.now() < deadline)
+        blocked = (
+          await owner.query('SELECT pg_backend_pid()=ANY(pg_blocking_pids($1)) AS blocked', [
+            waiter,
+          ])
+        ).rows[0].blocked;
+      ensure((await result) === '55P03' && blocked);
+    } finally {
+      await other.query('ROLLBACK');
+    }
+  } finally {
+    await owner.query('ROLLBACK');
+  }
+}
+
+/** Use real service sessions and replace the worker after a lost acknowledgement. */
+export async function inspectReservations(a: Client, b: Client, owner: string, foreign: string) {
+  const chat = randomUUID(),
+    turn = randomUUID();
+  const scope = createHash('sha256').update(randomUUID()).digest('hex');
+  const ask = turnStore(a, owner);
+  ensure(
+    (await ask(chat, turn, { action: 'start', canonicalRequest: `research-v1:${scope}` }))
+      .outcome === 'started',
+  );
+  const request = (client: Client, key: string, generation = 1, token = owner, digest = scope) =>
+    chargeResearch(client, token, chat, turn, generation, digest, key, 'exa', 200000);
+  const first = randomUUID();
+  ensure(!(await request(a, first, 1, foreign).reserve()));
+  ensure(!(await request(a, first, 1, owner, '0'.repeat(64)).reserve()));
+  const won = await Promise.all([a, b].map((c) => request(c, first).reserve()));
+  ensure(won.filter(Boolean).length === 1);
+  ensure(!(await chargeTurn(a, owner, chat, turn, 1, 'extra').reserve([1])));
+  ensure(!(await request(a, first).settle(0)));
+  ensure(await request(a, first).dispatch());
+  ensure(!(await request(b, first).dispatch()));
+  ensure(await request(a, first).settle('unknown'));
+  ensure((await ask(chat, turn, { action: 'interrupt', expected: 1 })).outcome === 'interrupted');
+  ensure(!(await request(b, first).settle(0)));
+  ensure((await ask(chat, turn, { action: 'resume', expected: 1 })).outcome === 'resumed');
+  ensure(!(await request(a, first).settle(0)));
+  const retry = request(b, first, 2);
+  ensure(!(await retry.reserve()) && !(await retry.dispatch()));
+  for (let i = 0; i < 8; i++) ensure(await request(a, randomUUID(), 2).reserve());
+  ensure(
+    !(await chargeResearch(
+      b,
+      owner,
+      chat,
+      turn,
+      2,
+      scope,
+      randomUUID(),
+      'model',
+      200001,
+    ).reserve()),
+  );
+  const last = await Promise.all([a, b].map((c) => request(c, randomUUID(), 2).reserve()));
+  ensure(last.filter(Boolean).length === 1);
+  ensure(await retry.settle(100));
+  ensure(!(await retry.settle(0)));
+  ensure(!(await request(a, randomUUID(), 2).reserve()));
+  ensure((await ask(chat, turn, { action: 'cancel', expected: 2 })).outcome === 'cancelled');
+  ensure(
+    !(await chargeResearch(b, owner, chat, turn, 2, scope, randomUUID(), 'model', 1).reserve()),
+  );
+}

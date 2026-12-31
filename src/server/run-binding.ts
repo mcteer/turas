@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import type { ViewResult } from '../view/contracts.ts';
-import { validId } from './data-policy.ts';
+import { shape, validateEnvelope, validId } from './data-policy.ts';
 
 type Read = (release: (answer: ViewResult) => void) => Promise<void>;
 type Capability = (session: string) => Promise<'verified' | 'unavailable'>;
@@ -91,4 +91,59 @@ export async function remotePosture(
   } finally {
     open = false;
   }
+}
+
+/** Only propose a bounded trial. The business owner accepts outcomes after
+ * independent evidence, never from a change in elapsed time alone. */
+export function expansionDecision(raw: unknown, permitted: (revision: string) => boolean) {
+  if (
+    !validateEnvelope(raw) ||
+    !shape(raw, [
+      'receiver',
+      'cases',
+      'minutes',
+      'days',
+      'need',
+      'eligibility',
+      'risk',
+      'disposition',
+      'alternatives',
+      'windowDays',
+      'stop',
+      'verified',
+    ]) ||
+    raw.verified !== false ||
+    !validId(raw.need) ||
+    !validId(raw.eligibility) ||
+    !validId(raw.risk) ||
+    ![raw.need, raw.eligibility, raw.risk].every((key) => permitted(key)) ||
+    typeof raw.receiver !== 'string' ||
+    !raw.receiver.trim() ||
+    typeof raw.stop !== 'string' ||
+    !raw.stop.trim() ||
+    ![raw.cases, raw.windowDays].every(
+      (n) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0,
+    ) ||
+    !Array.isArray(raw.alternatives) ||
+    !raw.alternatives.includes('no-change') ||
+    !raw.alternatives.includes('enablement') ||
+    !Array.isArray(raw.days) ||
+    !Array.isArray(raw.minutes) ||
+    ![raw.days, raw.minutes].every(
+      (pair) => pair.length === 2 && pair.every((n) => Number.isSafeInteger(n) && n >= 0),
+    ) ||
+    !['deferred', 'dismissed', 'open'].some((state) => state === raw.disposition)
+  )
+    return null;
+  const recommendation =
+    raw.disposition === 'open' && raw.days[1] < raw.days[0] ? 'test-enablement' : 'hold';
+  return {
+    recommendation,
+    receiver: raw.receiver,
+    stop: raw.stop,
+    cases: raw.cases,
+    windowDays: raw.windowDays,
+    laborSaved: Math.max(0, raw.minutes[0] - raw.minutes[1]),
+    verified: false,
+  };
 }

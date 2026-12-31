@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import { shape, validateEnvelope, validId } from './data-policy.ts';
 
 type Grant = {
@@ -12,7 +13,8 @@ type Grant = {
   audience: 'internal';
   expires: number;
 };
-type Child = 'customer-recon' | 'product-capabilities';
+type Extension = 'best-practices' | 'solution-builder';
+type Child = 'customer-recon' | 'product-capabilities' | Extension;
 export type Order = Grant & {
   owner: Child;
   intent: 'inspect' | 'verify';
@@ -39,8 +41,32 @@ export function coordinate(
   ) => Promise<unknown>,
   // Private ledger only. The caller must fence its writes on generation.
   ledger?: { load(key: string): string | undefined; save(key: string, record: string): void },
+  staged: readonly Extension[] = [],
 ) {
-  const root = structuredClone(grant);
+  const extensions = new Set(staged);
+  const admitted =
+    validateEnvelope(grant) &&
+    shape(grant, [
+      'actor',
+      'workspace',
+      'root',
+      'subject',
+      'revision',
+      'generation',
+      'expires',
+      'purpose',
+      'audience',
+    ]) &&
+    grant.purpose === 'fixture' &&
+    grant.audience === 'internal' &&
+    Number.isSafeInteger(grant.expires) &&
+    Number.isSafeInteger(grant.generation) &&
+    grant.generation > 0 &&
+    [grant.actor, grant.root, grant.workspace, grant.subject, grant.revision].every(validId);
+  if (!admitted)
+    return async (_raw: unknown, _ancestors: readonly Child[]): Promise<Answer | null> => null;
+  // Only validated primitives survive admission. Never copy rejected input.
+  const root = Object.freeze({ ...grant });
   const tasks = new Map<string, { expires: number; task: Promise<Answer | null> }>();
   let active = 0;
   return async function dispatch(
@@ -75,10 +101,12 @@ export function coordinate(
       expires <= root.expires &&
       expires > now();
     if (
-      (owner !== 'customer-recon' && owner !== 'product-capabilities') ||
+      (owner !== 'customer-recon' &&
+        owner !== 'product-capabilities' &&
+        !((owner === 'best-practices' || owner === 'solution-builder') && extensions.has(owner))) ||
       (intent !== 'inspect' && intent !== 'verify') ||
-      ancestors.includes(owner) ||
-      ancestors.length >= 2 ||
+      !Array.isArray(ancestors) ||
+      ancestors.length !== 0 ||
       !Array.isArray(tools) ||
       tools.length !== 1 ||
       tools[0] !== 'read' ||
@@ -86,9 +114,6 @@ export function coordinate(
       raw.attempts !== 1 ||
       typeof expires !== 'number' ||
       !valid() ||
-      ![root.actor, root.root, root.workspace, root.subject, root.revision].every(validId) ||
-      !Number.isSafeInteger(root.generation) ||
-      root.generation < 1 ||
       Object.entries(root).some(([key, value]) => key !== 'expires' && raw[key] !== value)
     )
       return null;
@@ -108,17 +133,24 @@ export function coordinate(
         const ms = expires - now();
         if (ms <= 0 || ms > 180000) return null;
         const signal = AbortSignal.timeout(ms);
-        const identity = JSON.stringify([
-          root.root,
-          root.actor,
-          root.workspace,
-          root.subject,
-          revision,
-          root.purpose,
-          root.audience,
-          owner,
-          intent,
-        ]);
+        // Keep private scope identifiers out of ledger keys. Generation
+        // changes on resume, while the logical reservation stays the same.
+        const identity = createHash('sha256')
+          .update(
+            JSON.stringify([
+              'fixture-child-v1',
+              root.root,
+              root.actor,
+              root.workspace,
+              root.subject,
+              revision,
+              root.purpose,
+              root.audience,
+              owner,
+              intent,
+            ]),
+          )
+          .digest('hex');
         const saved = ledger?.load(identity);
         let answer: unknown;
         if (saved !== undefined) {
@@ -166,15 +198,21 @@ export function coordinate(
         active--;
       }
     };
-    const task = work();
-    tasks.set(key, { expires, task });
-    return task;
+    // Reserve before entering any worker callback, including synchronous re-entry.
+    const pending = Promise.withResolvers<Answer | null>();
+    tasks.set(key, { expires, task: pending.promise });
+    void work().then(pending.resolve, pending.reject);
+    return pending.promise;
   };
 }
 
 // Replace the parent capability when entering a child. Only the matching
 // isolated model may spend its single reservation. No prompt supplies scope.
-type Binding = { kind: 'root' | Child; claim: (id: string) => Promise<boolean> };
+type Binding = {
+  kind: 'root' | Child;
+  allows: (owner: Child) => boolean;
+  claim: (id: string) => Promise<boolean>;
+};
 const key = Symbol.for('turas.isolated.orders.v1');
 const host = globalThis as typeof globalThis & { [key]?: AsyncLocalStorage<Binding> };
 if (!Object.hasOwn(host, key))
@@ -188,12 +226,21 @@ async function bind<T>(
   signal: AbortSignal,
   perform: () => Promise<boolean>,
   execute: () => Promise<T>,
+  staged: readonly Extension[] = [],
+  parentActive: () => boolean = () => true,
 ) {
+  const extensions = new Set(staged);
   let open = true,
     spent = false;
-  const active = () => open && !signal.aborted;
+  const active = () => open && !signal.aborted && parentActive();
   const binding = {
     kind,
+    allows: (owner: Child) =>
+      kind === 'root' &&
+      active() &&
+      (owner === 'customer-recon' ||
+        owner === 'product-capabilities' ||
+        ((owner === 'best-practices' || owner === 'solution-builder') && extensions.has(owner))),
     async claim(id: string) {
       if (id !== expected || spent || !active()) return false;
       spent = true;
@@ -211,9 +258,10 @@ export function withCoordinator<T>(
   signal: AbortSignal,
   perform: () => Promise<boolean>,
   execute: () => Promise<T>,
+  staged: readonly Extension[] = [],
 ) {
   if (!validId(session) || orders.getStore()) throw Error('invalid coordinator');
-  return bind('root', session, signal, perform, execute);
+  return bind('root', session, signal, perform, execute, staged);
 }
 export function withChild<T>(
   owner: Child,
@@ -221,8 +269,11 @@ export function withChild<T>(
   reserve: () => Promise<boolean>,
   execute: () => Promise<T>,
 ) {
-  if (orders.getStore()?.kind !== 'root') throw Error('parent required');
-  return bind(owner, 'Inspect synthetic coverage.', signal, reserve, execute);
+  const parent = orders.getStore();
+  if (!parent?.allows(owner)) throw Error('active parent required');
+  return bind(owner, 'Inspect synthetic coverage.', signal, reserve, execute, [], () =>
+    parent.allows(owner),
+  );
 }
 export async function requestCoverage(session: string) {
   const binding = orders.getStore();
