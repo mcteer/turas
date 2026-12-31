@@ -86,9 +86,12 @@ export function searchClaim(
     refined = structuredClone(refinement);
   let retry: string | undefined;
   let expires = grant.validUntil;
+  let refinedUsed = false;
   const active = () =>
     !ports.signal.aborted &&
     ports.clock() < expires &&
+    (!refinedUsed ||
+      (!!gap && publicQuestion(gap.intent, gap, ports.scope(), ports.clock(), refined) !== null)) &&
     grant.intent.action === 'discovery' &&
     publicQuestion(grant.intent, grant, ports.scope(), ports.clock(), facts) !== null;
   let previous: { receipt: string; missing: string } | undefined;
@@ -104,6 +107,7 @@ export function searchClaim(
         )
           return null;
         const { group: _group, ...base } = grant.intent;
+        refinedUsed = true;
         expires = Math.min(expires, gap.validUntil);
         return publicQuestion(
           {

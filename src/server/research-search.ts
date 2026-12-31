@@ -126,12 +126,7 @@ export function contextRequest(
     record.url.length > 2048
   )
     return null;
-  // Only reserved synthetic origins and canonical replay video IDs are routable here.
-  if (
-    !/^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.(?:example|invalid)\/[a-zA-Z0-9_/-]+$/.test(record.url) &&
-    !/^https:\/\/www\.youtube\.com\/watch\?v=[a-zA-Z0-9_-]{11}$/.test(record.url)
-  )
-    return null;
+  if (!replayLocator(record.url)) return null;
   return Object.freeze({
     endpoint: 'https://api.context.dev/v1/web/scrape',
     body: JSON.stringify({
@@ -141,4 +136,12 @@ export function contextRequest(
       zdr: 'enabled',
     }),
   });
+}
+
+export function replayLocator(url: string) {
+  return (
+    url.length <= 2048 &&
+    (/^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.(?:example|invalid)\/[a-zA-Z0-9_/-]+$/.test(url) ||
+      /^https:\/\/www\.youtube\.com\/watch\?v=[a-zA-Z0-9_-]{11}$/.test(url))
+  );
 }

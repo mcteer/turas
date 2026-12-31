@@ -214,45 +214,48 @@ test('the public adapter binds cost receipts and never retries ambiguous dispatc
 
 test('a completed gap cannot be delivered after its shorter approval expires', async () => {
   const { searchClaim } = await import('../../src/server/research-store.ts');
-  let now = 110;
-  const request = searchClaim(
-    grant,
-    [fact],
-    {
-      clock: () => now,
-      scope: () => scope,
-      signal: AbortSignal.timeout(1000),
-      attempt: (_, index) => ({
-        operation: id(20 + index),
-        ceiling: 1,
-        reserve: async () => true,
-        dispatch: async () => true,
-        settle: async () => true,
-      }),
-      transport: async (provider, _query, operation) => ({
-        provider,
-        operation,
-        status: operation === id(21) ? 'gap' : 'sufficient',
-        cost: 0,
-        missing: operation === id(21) ? id(71) : null,
-      }),
-    },
-    {
-      ...grant,
-      validUntil: 120,
-      primary: 'supported-gap',
-      intent: {
-        ...base,
-        action: 'evidence_gap',
-        impact: 'stage',
-        receipt: id(21),
-        missing: id(71),
+  for (const shorter of ['approval', 'fact']) {
+    let now = 110;
+    const request = searchClaim(
+      grant,
+      [fact],
+      {
+        clock: () => now,
+        scope: () => scope,
+        signal: AbortSignal.timeout(1000),
+        attempt: (_, index) => ({
+          operation: id(20 + index),
+          ceiling: 1,
+          reserve: async () => true,
+          dispatch: async () => true,
+          settle: async () => true,
+        }),
+        transport: async (provider, _query, operation) => ({
+          provider,
+          operation,
+          status: operation === id(21) ? 'gap' : 'sufficient',
+          cost: 0,
+          missing: operation === id(21) ? id(71) : null,
+        }),
       },
-    },
-  );
-  assert.equal(await request(), 'verified');
-  now = 120;
-  assert.equal(await request(), 'unavailable');
+      {
+        ...grant,
+        validUntil: shorter === 'approval' ? 120 : 180,
+        primary: 'supported-gap',
+        intent: {
+          ...base,
+          action: 'evidence_gap',
+          impact: 'stage',
+          receipt: id(21),
+          missing: id(71),
+        },
+      },
+      [{ ...fact, expires: shorter === 'fact' ? 120 : 160 }],
+    );
+    assert.equal(await request(), 'verified');
+    now = 120;
+    assert.equal(await request(), 'unavailable');
+  }
 });
 
 test('a verification flag cannot authorize a different publisher in isolated replay', async () => {
