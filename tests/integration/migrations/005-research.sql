@@ -31,7 +31,7 @@ CREATE TABLE knowledge.research_attempt (
  operation uuid NOT NULL, provider text NOT NULL CHECK(provider IN ('exa','context','embedding','model')),
  ceiling integer NOT NULL CHECK(ceiling BETWEEN 1 AND 2000000),
  actual integer CHECK(actual BETWEEN 0 AND ceiling),
- status text NOT NULL DEFAULT 'reserved' CHECK(status IN ('reserved','unknown','settled')),
+ status text NOT NULL DEFAULT 'reserved' CHECK(status IN ('reserved','dispatched','unknown','settled')),
  CHECK((status='settled')=(actual IS NOT NULL)),
  PRIMARY KEY(workspace,chat,turn_id,scope,operation),
  FOREIGN KEY(workspace,chat,turn_id,scope) REFERENCES knowledge.research_check ON DELETE CASCADE
@@ -74,3 +74,83 @@ CREATE TABLE knowledge.research_outbox (
  PRIMARY KEY(workspace,scope,observation),
  FOREIGN KEY(workspace,scope,observation) REFERENCES knowledge.research_observation ON DELETE CASCADE
 );
+
+-- Both paths serialize on the same authenticated chat. A turn may consume
+-- exactly one class, even if a stale worker tries the old account API.
+ALTER FUNCTION turi_run.charge RENAME TO account_charge;
+REVOKE EXECUTE ON FUNCTION turi_run.account_charge FROM turas_service;
+CREATE FUNCTION turi_run.charge(capability uuid, conversation_id uuid, request_id uuid,
+ expected integer, step_key text, prices integer[], position_no integer, amount integer)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+ IF turi_run.lock_chat(capability,conversation_id,false) IS NULL
+ THEN RETURN false; END IF;
+ IF EXISTS (SELECT FROM knowledge.research_check WHERE chat=conversation_id AND turn_id=request_id)
+ THEN RETURN false; END IF;
+ RETURN turi_run.account_charge(capability,conversation_id,request_id,expected,step_key,prices,position_no,amount);
+END
+$$;
+REVOKE ALL ON FUNCTION turi_run.charge FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION turi_run.charge TO turas_service;
+
+-- Public synthetic class only. The digest covers approved work coordinates.
+-- This ledger records expenditure. It never grants destination or data access.
+CREATE FUNCTION turi_run.research_charge(capability uuid, conversation_id uuid, request_id uuid,
+ expected integer, projection bytea, op uuid, supplier text, price integer, action text, amount integer)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+ horizon timestamptz;
+ tenant uuid;
+ cutoff timestamptz;
+ held bigint;
+ used bigint;
+ maximum integer;
+BEGIN
+ IF op IS NULL OR octet_length(projection) IS DISTINCT FROM 32
+ OR supplier IS NULL OR supplier NOT IN ('exa','context','embedding','model')
+ OR price IS NULL OR price NOT BETWEEN 1 AND 2000000
+ OR action IS NULL OR action NOT IN ('reserve','dispatch','unknown','settle')
+ OR (action='settle')<>(amount IS NOT NULL) OR amount<0 OR amount>price
+ THEN RETURN false; END IF;
+ horizon:=turi_run.lock_chat(capability,conversation_id,false);
+ IF horizon IS NULL THEN RETURN false; END IF;
+ SELECT c.workspace_id,least(horizon,t.deadline) INTO tenant,cutoff
+ FROM turi_run.turn t JOIN turi_run.conversation c ON c.chat=t.chat
+ WHERE t.chat=conversation_id AND t.id=request_id AND t.generation=expected
+ AND t.state='active' AND t.subject_id IS NULL
+ AND t.intent=sha256(convert_to('research-v1:'||encode(projection,'hex'),'UTF8'))
+ FOR UPDATE OF t;
+ IF NOT FOUND OR cutoff<=clock_timestamp() OR EXISTS
+ (SELECT FROM turi_run.attempt WHERE chat=conversation_id AND turn_id=request_id)
+ THEN RETURN false; END IF;
+ IF action='reserve' THEN
+   INSERT INTO knowledge.research_check(workspace,chat,turn_id,scope,expires)
+   VALUES(tenant,conversation_id,request_id,projection,cutoff) ON CONFLICT DO NOTHING;
+ END IF;
+ PERFORM 1 FROM knowledge.research_check
+ WHERE workspace=tenant AND chat=conversation_id AND turn_id=request_id AND scope=projection
+ AND state='open' AND expires>clock_timestamp() FOR UPDATE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ IF action='reserve' THEN
+   maximum:=CASE supplier WHEN 'model' THEN 12 WHEN 'embedding' THEN 1 ELSE 10 END;
+   SELECT coalesce(sum(coalesce(actual,ceiling)),0),
+     count(*) FILTER(WHERE CASE WHEN supplier IN ('exa','context')
+       THEN provider IN ('exa','context') ELSE provider=supplier END)
+   INTO held,used FROM knowledge.research_attempt
+   WHERE workspace=tenant AND chat=conversation_id AND turn_id=request_id AND scope=projection;
+   IF used>=maximum OR held+price>2000000 THEN RETURN false; END IF;
+   INSERT INTO knowledge.research_attempt(workspace,chat,turn_id,scope,operation,provider,ceiling)
+   VALUES(tenant,conversation_id,request_id,projection,op,supplier,price) ON CONFLICT DO NOTHING;
+   RETURN FOUND;
+ END IF;
+ UPDATE knowledge.research_attempt SET actual=amount,
+   status=CASE action WHEN 'dispatch' THEN 'dispatched' WHEN 'unknown' THEN 'unknown' ELSE 'settled' END
+ WHERE workspace=tenant AND chat=conversation_id AND turn_id=request_id AND scope=projection
+ AND operation=op AND provider=supplier AND ceiling=price AND
+ ((action='dispatch' AND status='reserved') OR (action='unknown' AND status='dispatched')
+ OR (action='settle' AND status IN ('dispatched','unknown')));
+ RETURN FOUND;
+END
+$$;
+REVOKE ALL ON FUNCTION turi_run.research_charge FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION turi_run.research_charge TO turas_service;

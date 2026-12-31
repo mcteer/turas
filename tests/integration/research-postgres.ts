@@ -1,7 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Client } from 'pg';
 import { assertResearchMigration } from '../../scripts/baseline/storage-manifest.ts';
+import { chargeResearch, chargeTurn, turnStore } from '../../src/server/run-store.ts';
 import type { DataRun } from './data-run.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 
@@ -106,4 +107,57 @@ export async function contendResearch(owner: Client, other: Client) {
   } finally {
     await owner.query('ROLLBACK');
   }
+}
+
+/** Use real service sessions and replace the worker after a lost acknowledgement. */
+export async function inspectReservations(a: Client, b: Client, owner: string, foreign: string) {
+  const chat = randomUUID(),
+    turn = randomUUID();
+  const scope = createHash('sha256').update(randomUUID()).digest('hex');
+  const ask = turnStore(a, owner);
+  ensure(
+    (await ask(chat, turn, { action: 'start', canonicalRequest: `research-v1:${scope}` }))
+      .outcome === 'started',
+  );
+  const request = (client: Client, key: string, generation = 1, token = owner, digest = scope) =>
+    chargeResearch(client, token, chat, turn, generation, digest, key, 'exa', 200000);
+  const first = randomUUID();
+  ensure(!(await request(a, first, 1, foreign).reserve()));
+  ensure(!(await request(a, first, 1, owner, '0'.repeat(64)).reserve()));
+  const won = await Promise.all([a, b].map((c) => request(c, first).reserve()));
+  ensure(won.filter(Boolean).length === 1);
+  ensure(!(await chargeTurn(a, owner, chat, turn, 1, 'extra').reserve([1])));
+  ensure(!(await request(a, first).settle(0)));
+  ensure(await request(a, first).dispatch());
+  ensure(!(await request(b, first).dispatch()));
+  ensure(await request(a, first).settle('unknown'));
+  ensure((await ask(chat, turn, { action: 'interrupt', expected: 1 })).outcome === 'interrupted');
+  ensure(!(await request(b, first).settle(0)));
+  ensure((await ask(chat, turn, { action: 'resume', expected: 1 })).outcome === 'resumed');
+  ensure(!(await request(a, first).settle(0)));
+  const retry = request(b, first, 2);
+  ensure(!(await retry.reserve()) && !(await retry.dispatch()));
+  for (let i = 0; i < 8; i++) ensure(await request(a, randomUUID(), 2).reserve());
+  ensure(
+    !(await chargeResearch(
+      b,
+      owner,
+      chat,
+      turn,
+      2,
+      scope,
+      randomUUID(),
+      'model',
+      200001,
+    ).reserve()),
+  );
+  const last = await Promise.all([a, b].map((c) => request(c, randomUUID(), 2).reserve()));
+  ensure(last.filter(Boolean).length === 1);
+  ensure(await retry.settle(100));
+  ensure(!(await retry.settle(0)));
+  ensure(!(await request(a, randomUUID(), 2).reserve()));
+  ensure((await ask(chat, turn, { action: 'cancel', expected: 2 })).outcome === 'cancelled');
+  ensure(
+    !(await chargeResearch(b, owner, chat, turn, 2, scope, randomUUID(), 'model', 1).reserve()),
+  );
 }

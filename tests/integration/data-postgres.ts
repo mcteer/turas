@@ -172,9 +172,9 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
       WHEN c.relkind='r' THEN has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
         OR has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES') ELSE false END)))
   AND NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('turi_run')
-    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname NOT IN ('transition','history','charge','lock_chat')
+    AND (f.proowner <> 'turas_migrator'::regrole OR f.proname NOT IN ('transition','history','charge','lock_chat','research_charge','account_charge')
       OR has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') <> ($1='migrator')
-      OR has_function_privilege(f.oid,'EXECUTE') <> ($1='migrator' OR ($1='service' AND f.proname<>'lock_chat'))))
+      OR has_function_privilege(f.oid,'EXECUTE') <> ($1='migrator' OR ($1='service' AND f.proname NOT IN ('lock_chat','account_charge')))))
   AND NOT EXISTS (SELECT FROM pg_class c, LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
     WHERE c.relnamespace = to_regnamespace('customer_data') AND c.relkind = 'r' AND a.grantee = 0)
   AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace=to_regnamespace('customer_data')

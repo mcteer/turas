@@ -212,3 +212,60 @@ export function chargeTurn(
     },
   };
 }
+
+/** One authenticated server operation in the isolated public research class.
+ * Commit dispatch before egress. Never dispatch after an ambiguous response. */
+export function chargeResearch(
+  client: Client,
+  capability: string,
+  chat: string,
+  turn: string,
+  generation: number,
+  scope: string,
+  operation: string,
+  provider: 'exa' | 'context' | 'embedding' | 'model',
+  ceiling: number,
+) {
+  async function apply(
+    action: 'reserve' | 'dispatch' | 'unknown' | 'settle',
+    amount: number | null = null,
+  ) {
+    if (
+      ![capability, chat, turn, operation].every(validId) ||
+      !Number.isSafeInteger(generation) ||
+      generation < 1 ||
+      generation > 2147483647 ||
+      typeof scope !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(scope) ||
+      !['exa', 'context', 'embedding', 'model'].includes(provider) ||
+      !Number.isSafeInteger(ceiling) ||
+      ceiling < 1 ||
+      ceiling > 2000000 ||
+      (action === 'settle' &&
+        (amount === null || !Number.isSafeInteger(amount) || amount < 0 || amount > ceiling))
+    )
+      return false;
+    const { rows } = await client.query<{ accepted: boolean }>(
+      'SELECT turi_run.research_charge($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS accepted',
+      [
+        capability,
+        chat,
+        turn,
+        generation,
+        Buffer.from(scope, 'hex'),
+        operation,
+        provider,
+        ceiling,
+        action,
+        amount,
+      ],
+    );
+    return rows.length === 1 && rows[0].accepted === true;
+  }
+  return {
+    reserve: () => apply('reserve'),
+    dispatch: () => apply('dispatch'),
+    settle: (amount: number | 'unknown') =>
+      amount === 'unknown' ? apply('unknown') : apply('settle', amount),
+  };
+}
