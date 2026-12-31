@@ -206,15 +206,21 @@ BEGIN
  AND s.chat=conversation_id AND s.scope=projection AND s.revision=source_id
  AND s.withdrawn IS NOT NULL) THEN RETURN; END IF;
  stamp:=clock_timestamp();
+ IF stamp>=cutoff THEN RETURN; END IF;
  payload:=sha256(content_digest||issue_digest||uuid_send(fragment)||convert_to(verdict,'UTF8'));
  INSERT INTO knowledge.research_source(workspace,chat,turn_id,scope,operation,revision,origin,passage,digest,checked,expires)
  VALUES(tenant,conversation_id,request_id,projection,op,source_id,original,fragment,content_digest,stamp,cutoff)
  ON CONFLICT DO NOTHING;
- PERFORM 1 FROM knowledge.research_source s WHERE s.workspace=tenant AND s.scope=projection
- AND s.chat=conversation_id AND s.turn_id=request_id AND s.operation=op AND s.revision=source_id
- AND s.passage=fragment AND s.origin=original AND s.digest=content_digest AND s.withdrawn IS NULL
- AND s.expires>clock_timestamp() FOR SHARE;
- IF NOT FOUND THEN RETURN; END IF;
+ -- Only a conflicting insert needs to resolve an existing source. A
+ -- newly inserted row must reach the final expiry check, which aborts
+ -- the entire write if its lease elapsed during insertion.
+ IF NOT FOUND THEN
+   PERFORM 1 FROM knowledge.research_source s WHERE s.workspace=tenant AND s.scope=projection
+   AND s.chat=conversation_id AND s.turn_id=request_id AND s.operation=op AND s.revision=source_id
+   AND s.passage=fragment AND s.origin=original AND s.digest=content_digest AND s.withdrawn IS NULL
+   AND s.expires>clock_timestamp() FOR SHARE;
+   IF NOT FOUND THEN RETURN; END IF;
+ END IF;
  INSERT INTO knowledge.research_issue VALUES(tenant,projection,gen_random_uuid(),issue_digest)
  ON CONFLICT DO NOTHING;
  SELECT i.id INTO STRICT issue FROM knowledge.research_issue i

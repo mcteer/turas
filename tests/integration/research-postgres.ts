@@ -241,11 +241,59 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
     revision: randomUUID(),
     passage: randomUUID(),
   };
-  const followup = chargeResearch(a, owner, chat, next, 1, scope, fresh.operation, 'exa', 200000);
+  // The issue is the public subject. Each worker starts with a fresh
+  // coordinator, so only PostgreSQL can prevent the second dispatch.
+  const grant = {
+    root: next,
+    actor: tenants[0].admin.actor,
+    workspace: tenants[0].admin.workspace,
+    subject: prior[0].issue,
+    revision: prior[0].revision,
+    generation: 1,
+    purpose: 'fixture',
+    audience: 'internal',
+    expires: Date.now() + 10000,
+  } as const;
+  const order = {
+    ...grant,
+    owner: 'product-capabilities',
+    intent: 'verify',
+    tools: ['read'],
+    output: 'coverage',
+    attempts: 1,
+  };
+  let effects = 0;
+  const dispatch = (client: Client) =>
+    coordinate(
+      grant,
+      Date.now,
+      () => Date.now() < grant.expires,
+      async (work) => {
+        const followup = chargeResearch(
+          client,
+          owner,
+          chat,
+          next,
+          1,
+          scope,
+          fresh.operation,
+          'exa',
+          200000,
+        );
+        if (!(await followup.reserve()) || !(await followup.dispatch())) return null;
+        effects++;
+        if (!(await followup.confirm(100, fresh))) return null;
+        return {
+          owner: work.owner,
+          revision: work.revision,
+          coverage: 'fixture',
+          outcome: 'complete',
+        };
+      },
+    )(order, []);
+  const workers = await Promise.all([dispatch(a), dispatch(b)]);
   ensure(
-    (await followup.reserve()) &&
-      (await followup.dispatch()) &&
-      (await followup.confirm(100, fresh)),
+    workers.filter(Boolean).length === 1 && effects === 1 && !(await dispatch(b)) && effects === 1,
   );
   const change = await recordPublicFinding(a, owner, {
     ...event,
@@ -260,6 +308,33 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
   const updated = await lookup();
   ensure(
     updated.length === 2 && updated[0].status === 'fixed' && updated[1].status === event.status,
+  );
+  // Resolve permitted observations before local lexical scoring. There is
+  // no embedding receipt, so the index must remain explicitly incomplete.
+  const findFixed = async () =>
+    rankFixture(
+      (await lookup()).map((row) => ({
+        id: row.observation,
+        scope,
+        eligible: row.issue === grant.subject,
+        text: row.status,
+        keys: [row.issue],
+      })),
+      {
+        workspace: grant.workspace,
+        generation: next,
+        scopes: [scope],
+        keys: [change.issue],
+        query: 'fixed',
+        floor: 0.5,
+      },
+    );
+  const pendingIndex = await findFixed();
+  ensure(
+    pendingIndex.keyed.length === 2 &&
+      pendingIndex.passages.length === 1 &&
+      pendingIndex.passages[0].id === change.observation &&
+      pendingIndex.gaps.includes('semantic coverage'),
   );
   const withdraw = async (token: string, identity = event.identity) =>
     (
@@ -284,6 +359,12 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
   );
 
   ensure(!(await releasePublicFinding(change, lookup)));
+  const rechecked = await findFixed();
+  ensure(
+    rechecked.keyed.length === 1 &&
+      rechecked.keyed[0].id === prior[0].observation &&
+      !rechecked.passages.length,
+  );
   const remaining = await lookup();
   ensure(remaining.length === 1 && remaining[0].observation === prior[0].observation);
   ensure((await ask(chat, next, { action: 'cancel', expected: 1 })).outcome === 'cancelled');
@@ -291,8 +372,10 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
 }
 
 import { releasePublicFinding } from '../../src/server/knowledge-delivery.ts';
-import { publicHistory } from '../../src/server/knowledge-search.ts';
+import { publicHistory, rankFixture } from '../../src/server/knowledge-search.ts';
 import { recordPublicFinding } from '../../src/server/research-risk.ts';
+import { coordinate } from '../../src/server/run-children.ts';
+import { tenants } from './data-fixtures.ts';
 
 async function inspectPublic(
   a: Client,
