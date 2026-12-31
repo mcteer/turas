@@ -148,3 +148,100 @@ test('gap authority cannot start an investigation or carry over from another rec
     );
   }
 });
+
+test('the public adapter binds cost receipts and never retries ambiguous dispatch', async () => {
+  const { searchClaim } = await import('../../src/server/research-store.ts');
+  for (const fault of [
+    'ok',
+    'expired',
+    'foreign',
+    'overcharge',
+    'lost',
+    'unconfirmed',
+    'duplicate',
+  ]) {
+    let now = 110;
+    const sent: string[] = [];
+    const charges: unknown[] = [];
+    const request = searchClaim(grant, [fact], {
+      clock: () => now,
+      scope: () => scope,
+      signal: AbortSignal.timeout(1000),
+      attempt: () => ({
+        operation: id(70),
+        ceiling: 10,
+        reserve: async () => fault !== 'duplicate',
+        dispatch: async () => {
+          if (fault === 'expired') now = 180;
+          return true;
+        },
+        settle: async (amount) => {
+          charges.push(amount);
+          return fault !== 'unconfirmed';
+        },
+      }),
+      transport: async (provider, query) => {
+        sent.push(provider);
+        assert.equal(query, 'Alder deployment 2026-01-01 2026-12-01');
+        if (fault === 'lost') throw Error('uncertain');
+        return {
+          operation: fault === 'foreign' ? id(80) : id(70),
+          provider,
+          status: 'sufficient',
+          cost: fault === 'overcharge' ? 11 : 5,
+          missing: null,
+        };
+      },
+    });
+    assert.equal(await request(), fault === 'ok' ? 'verified' : 'unavailable');
+    assert.equal(await request(), fault === 'ok' ? 'verified' : 'unavailable');
+    assert.deepEqual(sent, ['expired', 'duplicate'].includes(fault) ? [] : ['exa']);
+    assert.deepEqual(
+      charges,
+      fault === 'duplicate'
+        ? []
+        : fault === 'expired'
+          ? [0]
+          : ['lost', 'foreign', 'overcharge'].includes(fault)
+            ? ['unknown']
+            : [5],
+    );
+  }
+});
+
+test('a completed gap cannot be delivered after its shorter approval expires', async () => {
+  const { searchClaim } = await import('../../src/server/research-store.ts');
+  let now = 110;
+  const request = searchClaim(
+    grant,
+    [fact],
+    {
+      clock: () => now,
+      scope: () => scope,
+      signal: AbortSignal.timeout(1000),
+      attempt: (_, index) => ({
+        operation: id(20 + index),
+        ceiling: 1,
+        reserve: async () => true,
+        dispatch: async () => true,
+        settle: async () => true,
+      }),
+      transport: async (provider, _query, operation) => ({
+        provider,
+        operation,
+        status: provider === 'exa' ? 'gap' : 'sufficient',
+        cost: 0,
+        missing: provider === 'exa' ? id(71) : null,
+      }),
+    },
+    {
+      ...grant,
+      validUntil: 120,
+      primary: 'supported-gap',
+      intent: { ...claim, action: 'gap', receipt: id(21), missing: id(71) },
+    },
+  );
+  assert.equal(await request(), 'verified');
+  now = 120;
+  assert.equal(await request(), 'unavailable');
+});
