@@ -211,9 +211,7 @@ export function generalAnswer(phrase: string) {
 
 /** Only the trusted intent classifier selects the work. Neither a page hint
  * nor the result of earlier retrieval can remove a fresh solution check. */
-export function researchOwners(
-  kind: string,
-): { fresh: boolean; waves: import('./run-children.ts').Order['owner'][][] } | null {
+export function researchOwners(kind: string) {
   switch (kind) {
     case 'status':
       return { fresh: false, waves: [] };

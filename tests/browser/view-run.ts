@@ -52,6 +52,7 @@ export async function exercise(suites: readonly Suite[], required: readonly stri
           management = completion;
           await Promise.all([completion, suite.run(page)]);
           results.push({ id: 'knowledge', version: 1, status: 'passed' });
+          results.push({ id: 'research', version: 1, status: 'passed' });
         } else await suite.run(page);
         assert.equal(blocked, false);
       } finally {

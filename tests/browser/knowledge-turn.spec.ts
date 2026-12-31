@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import type { Browser } from 'playwright-core';
+import { inspectExpansion } from './research.spec.ts';
 
 export async function inspectKnowledgeTurn(
   browser: Browser,
@@ -57,7 +58,7 @@ export async function inspectKnowledgeTurn(
       assert.match(await log.innerText(), /Keyword results only/);
       assert.doesNotMatch(await log.innerText(), /Check the rollback procedure/);
     }
-    await withdraw();
+    await inspectExpansion(page, withdraw);
     step('cm-withdrawn');
     await ask(query, /No current approved context/);
     assert.doesNotMatch(await log.innerText(), /Verify the approver/);

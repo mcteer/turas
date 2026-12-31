@@ -25,3 +25,26 @@ test('workflow carries only an opaque generation and never retries unresolved wo
   }
   assert.equal(await runTurn(ref), 'blocked');
 });
+
+test('revocation after dispatch prevents release and stale generation retries', async () => {
+  const ref = { turn: randomUUID(), generation: 1 };
+  let active = true;
+  const sent: number[] = [];
+  const remove = bindWorker(async (input, phase) => {
+    if (!active || input.generation !== 1) return 'blocked';
+    if (phase === 'prepare') return 'ready';
+    if (phase === 'dispatch') {
+      sent.push(input.generation);
+      active = false;
+      return 'verified';
+    }
+    return 'finished';
+  });
+  try {
+    assert.equal(await runTurn(ref), 'blocked');
+    assert.equal(await runTurn({ ...ref, generation: 2 }), 'blocked');
+    assert.deepEqual(sent, [1]);
+  } finally {
+    remove();
+  }
+});

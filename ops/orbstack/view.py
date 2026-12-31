@@ -165,7 +165,8 @@ def prepare(package, approved, expires, app, browser):
     bundle = subprocess.check_output(['tar', '--no-xattrs', '-cf', '-', 'node_modules/playwright-core',
                                       'tests/browser/view-run.ts', 'tests/browser/profiles.spec.ts',
                                       'tests/browser/milestones.spec.ts','tests/browser/conversation.spec.ts',
-                                      'tests/browser/run-progress.spec.ts', 'tests/browser/context.spec.ts','tests/browser/knowledge-turn.spec.ts'], cwd=package, timeout=30)
+                                      'tests/browser/run-progress.spec.ts', 'tests/browser/context.spec.ts','tests/browser/knowledge-turn.spec.ts',
+                                      'tests/browser/research.spec.ts'], cwd=package, timeout=30)
     require(fingerprint(package) == approved and time.monotonic() < expires)
     docker('exec', '-i', browser, 'tar', '-C', '/tmp', '-xf', '-', data=bundle)
 
@@ -316,7 +317,7 @@ def observe(instance, package, linux, approved):
                 if phase == 'after':
                     result = docker('exec', browser, 'head', '-c', '256', '/tmp/view-result')
                     suites = json.loads(result)
-                    check_results(['knowledge', 'review'], suites)
+                    check_results(['knowledge', 'research', 'review'], suites)
                 save(root / (phase + '.json'), dict(**binding, run=run, phase=phase, version=1, simulated=True,
                      seconds=time.monotonic()-started, passed=True,
                      suites=suites if phase == 'after' else []))

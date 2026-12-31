@@ -20,7 +20,6 @@ import { practiceReview } from '../../src/server/research-practice.ts';
 import { assembleCapabilityReport } from '../../src/server/research-product.ts';
 import { reconcileAdoption } from '../../src/server/research-recon.ts';
 import { solutionCoverage } from '../../src/server/research-solution.ts';
-import type { Order } from '../../src/server/run-children.ts';
 import { claim, scope } from './research-oracle.ts';
 import { entitlement, history } from './research-product.ts';
 import { rehearse } from './research-transport.ts';
@@ -29,8 +28,8 @@ import { rehearse } from './research-transport.ts';
  * verified status leaves the binding. All source material is synthetic. */
 export function researchExercise(current: () => boolean, interrupted = false) {
   const now = Date.parse('2026-12-10T00:00:00Z');
-  const checked = new Set<Order['owner']>();
-  async function execute(owner: Order['owner']) {
+  const checked = new Set<string>();
+  async function execute(owner: string) {
     if (!current() || checked.has(owner)) return false;
     switch (owner) {
       case 'customer-recon': {
@@ -159,7 +158,7 @@ export async function trialExpansion(
     return true;
   };
   const [prior, fresh] = await Promise.all([read(), evaluate()]);
-  if (!prior || !fresh || !current()) return null;
+  if (!prior || !fresh || job.checked.size !== 4 || !current()) return null;
   const decision = expansionDecision(expansion, current);
   if (
     decision?.recommendation !== 'test-enablement' ||

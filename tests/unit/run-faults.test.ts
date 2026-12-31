@@ -27,3 +27,39 @@ test('the evidence oracle rejects omitted, added and reordered observations', as
   assert.throws(() => verifyFaults([...report, report[0]]));
   assert.throws(() => verifyFaults(report.toReversed()));
 });
+
+test('cancellation fences a pending coordinator and both outstanding children', async () => {
+  const { randomUUID } = await import('node:crypto');
+  const { withCoordinator, requestCoverage, withChild, childReply } = await import(
+    '../../src/server/run-children.ts'
+  );
+  const controller = new AbortController();
+  const session = randomUUID();
+  const gate = Promise.withResolvers<boolean>();
+  let claims = 0;
+  const pending = withCoordinator(
+    session,
+    controller.signal,
+    async () => {
+      const tasks = (['customer-recon', 'product-capabilities'] as const).map((owner) =>
+        withChild(
+          owner,
+          controller.signal,
+          async () => {
+            claims++;
+            return gate.promise;
+          },
+          () => childReply(owner, 'Inspect synthetic coverage.'),
+        ),
+      );
+      const results = await Promise.all(tasks);
+      assert.deepEqual(results, ['blocked', 'blocked']);
+      return true;
+    },
+    () => requestCoverage(session),
+  );
+  assert.equal(claims, 2);
+  controller.abort();
+  gate.resolve(true);
+  assert.equal(await pending, 'blocked');
+});
