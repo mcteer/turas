@@ -1,7 +1,7 @@
 import type { SearchApproval } from '../../src/server/research-policy.ts';
-import type { ResearchAttempt } from '../../src/server/research-search.ts';
+import { publicQuestion, type ResearchAttempt } from '../../src/server/research-search.ts';
 import { searchClaim } from '../../src/server/research-store.ts';
-import { id } from './research-oracle.ts';
+import { id, oracle } from './research-oracle.ts';
 
 /** Deterministic isolated replay. No fetch, credentials, timers or supplier SDK. */
 export function rehearse(
@@ -10,7 +10,10 @@ export function rehearse(
   results: readonly ResearchAttempt['status'][],
   gap?: SearchApproval,
 ) {
-  let active = true;
+  // Check the independently frozen publisher before any reservation.
+  let active =
+    publicQuestion(grant.intent, grant, grant.scope, 110, [fact]) ===
+    `${oracle.pilot.publisher} deployment 2026-01-01 2026-12-01`;
   const calls: { provider: ResearchAttempt['provider']; query: string }[] = [];
   const trial = searchClaim(
     grant,
