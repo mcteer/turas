@@ -44,6 +44,7 @@ export async function inspectKnowledgeTurn(
       }
     };
     const query = 'Find approved Alder context for Procurement';
+    const decisions: string[] = [];
     for (const [i, route] of ['/', '/customer-profiles', '/'].entries()) {
       const stage = ['home', 'profile', 'staff'][i];
       step(`cm-${stage}`);
@@ -57,7 +58,11 @@ export async function inspectKnowledgeTurn(
       assert.match(await log.innerText(), /Alder · Reviewed/);
       assert.match(await log.innerText(), /Keyword results only/);
       assert.doesNotMatch(await log.innerText(), /Check the rollback procedure/);
+      await ask('Evaluate Alder Procurement expansion.', /Trial only/);
+      decisions.push(await log.getByText(/Trial only/).innerText());
     }
+    assert.equal(decisions.length, 3);
+    assert.equal(new Set(decisions).size, 1);
     await inspectExpansion(page, withdraw);
     step('cm-withdrawn');
     await ask(query, /No current approved context/);
