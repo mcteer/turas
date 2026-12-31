@@ -214,6 +214,9 @@ def preflight(package, tools, registry, journal=None):
             # Bind both migrations without expanding the bounded journal.
             proof['research_sql'] = sha(bytes.fromhex(proof['research_sql']) +
                                         hashlib.sha256(followups.read_bytes()).digest())
+            delivery = integration / 'migrations/007-delivery.sql'
+            if delivery.is_file():
+                proof['delivery_sql'] = sha(delivery.read_bytes())
     proof.update(version='DATA-v1', config=config, registry=sha(bytes(registry)),
                  operator=sha(Path(__file__).read_bytes()), bootstrap=sha(bootstrap),
                  launcher=sha((integration / 'data-run.ts').read_bytes()),
@@ -377,6 +380,9 @@ def knowledge_report(raw, grant, proof):
                                     extraGrant='denied', foreignScope='denied',
                                     duplicateCharge='denied',
                                     concurrentClaim='single' if alias != 'rollback' else 'reverted')
+    if 'delivery_sql' in proof:
+        require('research_sql' in proof, 'missing delivery predecessor')
+        expected['delivery'] = proof['delivery_sql']
     return exact(raw, expected)
 
 

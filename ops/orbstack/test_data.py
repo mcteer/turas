@@ -484,6 +484,17 @@ class DataSupervisor(unittest.TestCase):
         self.assertEqual(data.knowledge_report(json.dumps(reverted), rollback, upgraded), reverted)
         with self.assertRaises(ValueError):
             data.knowledge_report(json.dumps(dict(reverted, research=checks)), rollback, upgraded)
+        delivery = dict(upgraded, delivery_sql='5' * 64)
+        for record, identity in ((report, grant), (reverted, rollback)):
+            complete = dict(record, delivery=delivery['delivery_sql'])
+            def encode(row):
+                return json.dumps(row, separators=(',', ':'))
+            self.assertEqual(data.knowledge_report(encode(complete), identity, delivery), complete)
+            for bad in (record, dict(complete, delivery='6' * 64), dict(complete, extra=True)):
+                with self.assertRaises(ValueError):
+                    data.knowledge_report(encode(bad), identity, delivery)
+            with self.assertRaises(ValueError):
+                data.knowledge_report(encode(complete), identity, upgraded)
         for key in checks:
             with self.assertRaises(ValueError):
                 data.knowledge_report(json.dumps(dict(row, research={**checks, key: 'drift'})), grant, upgraded)
