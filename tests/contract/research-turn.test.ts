@@ -63,3 +63,8 @@ test('the parent refuses premature synthesis, duplicate work and late access los
   authorized = false;
   assert.equal(await researchExercise(() => authorized).execute('customer-recon'), false);
 });
+
+test('fresh discovery and prior lookup start independently, even without stored guidance', async () => {
+  const { inspectLearning } = await import('../integration/research-learning.ts');
+  await inspectLearning();
+});
