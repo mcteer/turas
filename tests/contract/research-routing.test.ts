@@ -245,3 +245,10 @@ test('a completed gap cannot be delivered after its shorter approval expires', a
   now = 120;
   assert.equal(await request(), 'unavailable');
 });
+
+test('a verification flag cannot authorize a different publisher in isolated replay', async () => {
+  const { rehearse } = await import('../integration/research-transport.ts');
+  const job = rehearse(grant, { ...fact, term: 'Other Team' }, ['sufficient']);
+  assert.notEqual(await job.request('primary'), 'verified');
+  assert.deepEqual(job.calls, []);
+});

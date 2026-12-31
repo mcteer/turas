@@ -63,7 +63,9 @@ CREATE TABLE knowledge.research_observation (
  finding bytea NOT NULL CHECK(octet_length(finding)=32),
  status text NOT NULL CHECK(status IN ('affected','mitigated','fixed','disputed','unknown')),
  PRIMARY KEY(workspace,scope,id),
- UNIQUE NULLS NOT DISTINCT(workspace,turn_id,scope,public_issue,customer,customer_observation,revision,finding),
+ -- One observation per issue and passage. The payload digest cannot
+ -- create a second observation when a retry changes the verdict.
+ UNIQUE NULLS NOT DISTINCT(workspace,turn_id,scope,public_issue,customer,customer_observation,revision,passage),
  FOREIGN KEY(workspace,chat,turn_id,scope,revision,passage) REFERENCES knowledge.research_source ON DELETE CASCADE,
  FOREIGN KEY(workspace,scope,public_issue) REFERENCES knowledge.research_issue,
  FOREIGN KEY(chat,turn_id,customer) REFERENCES turi_run.turn(chat,id,subject_id) ON DELETE CASCADE,
@@ -160,8 +162,6 @@ GRANT EXECUTE ON FUNCTION turi_run.research_charge TO turas_service;
 -- The protected adapter supplies permitted public passage digests only.
 -- Each operation is serialized on the authenticated turn. A finding is
 -- restricted evidence and cannot publish guidance or claim applicability.
-CREATE UNIQUE INDEX one_public_observation ON knowledge.research_observation
- (workspace,scope,turn_id,public_issue,revision,passage) WHERE public_issue IS NOT NULL;
 CREATE FUNCTION turi_run.public_finding(capability uuid, conversation_id uuid, request_id uuid,
  expected integer, projection bytea, op uuid, source_id uuid, fragment uuid, original uuid,
  content_digest bytea, issue_digest bytea, verdict text)
