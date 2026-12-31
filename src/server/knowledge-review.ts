@@ -191,7 +191,8 @@ export function preparePractice(item: Pick<ReviewRow, 'body' | 'revision'>) {
     .sort((a, b) => a[0] - b[0]);
 }
 
-import { shape, validateEnvelope, validId } from './data-policy.ts';
+import { shape, validateEnvelope } from './data-policy.ts';
+import { handle } from './research-contract.ts';
 
 /** Accept only a reviewed, generic rendering. Resolve the outcome and
  * permission to share under the intake lock before submitting for review.
@@ -209,7 +210,7 @@ export function lessonProposal(raw: unknown, authorized: (record: unknown) => bo
       'observed',
       'lesson',
     ]) ||
-    ![raw.key, raw.subject, raw.support, raw.author, raw.operator, raw.outcome].every(validId) ||
+    ![raw.key, raw.subject, raw.support, raw.author, raw.operator, raw.outcome].every(handle) ||
     raw.author === raw.operator ||
     raw.lesson !== 'duplicate-approval' ||
     !authorized(raw)
@@ -237,10 +238,14 @@ export function verifiedReuse(
 ) {
   if (
     !validateEnvelope(publication) ||
-    !shape(publication, ['revision', 'author', 'approver', 'outcome', 'approved']) ||
-    ![publication.revision, publication.author, publication.approver, publication.outcome].every(
-      validId,
-    ) ||
+    !shape(publication, ['revision', 'author', 'approver', 'outcome', 'approved', 'team']) ||
+    ![
+      publication.team,
+      publication.revision,
+      publication.author,
+      publication.approver,
+      publication.outcome,
+    ].every(handle) ||
     publication.author === publication.approver ||
     typeof publication.approved !== 'number' ||
     !Number.isSafeInteger(publication.approved) ||
@@ -254,11 +259,15 @@ export function verifiedReuse(
   const used = [];
   for (const row of rows) {
     if (
-      !shape(row, ['revision', 'operator', 'outcome', 'verified']) ||
+      !shape(row, ['revision', 'operator', 'outcome', 'verified', 'team', 'success', 'assisted']) ||
       row.revision !== publication.revision ||
-      !validId(row.operator) ||
+      !handle(row.team) ||
+      row.team === publication.team ||
+      row.success !== true ||
+      row.assisted !== false ||
+      !handle(row.operator) ||
       row.operator === publication.author ||
-      !validId(row.outcome) ||
+      !handle(row.outcome) ||
       row.outcome === publication.outcome ||
       typeof row.verified !== 'number' ||
       !Number.isSafeInteger(row.verified) ||

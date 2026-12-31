@@ -160,10 +160,34 @@ export function approvalOptions(
   )
     return null;
   const order = ['no-change', 'enablement', 'integration'];
-  const refs = ['proof', 'owner', 'risk', 'prerequisite', 'recovery', 'test', 'event'] as const;
+  const refs = [
+    'proof',
+    'owner',
+    'risk',
+    'prerequisite',
+    'recovery',
+    'test',
+    'event',
+    'stop',
+    'exceptionOwner',
+  ] as const;
   const choices = new Map<
     string,
-    { option: string; costCents: number; eligible: boolean; proof: string }
+    {
+      option: string;
+      costCents: number;
+      eligible: boolean;
+      proof: string;
+      owner: string;
+      exceptionOwner: string;
+      stop: string;
+      test: string;
+      recovery: string;
+      risk: string;
+      prerequisite: string;
+      targetMinutes: number;
+      observedMinutes: number;
+    }
   >();
   const proofs = new Set<string>();
   const checks: (() => boolean)[] = [];
@@ -176,6 +200,8 @@ export function approvalOptions(
         'version',
         'option',
         'costCents',
+        'targetMinutes',
+        'observedMinutes',
         'systems',
         'effects',
         'reconciled',
@@ -191,6 +217,19 @@ export function approvalOptions(
       typeof row.costCents !== 'number' ||
       !Number.isSafeInteger(row.costCents) ||
       row.costCents < 0 ||
+      typeof row.targetMinutes !== 'number' ||
+      !Number.isSafeInteger(row.targetMinutes) ||
+      row.targetMinutes < 1 ||
+      typeof row.observedMinutes !== 'number' ||
+      !Number.isSafeInteger(row.observedMinutes) ||
+      row.observedMinutes < 0 ||
+      !handle(row.owner) ||
+      !handle(row.exceptionOwner) ||
+      !handle(row.stop) ||
+      !handle(row.test) ||
+      !handle(row.risk) ||
+      !handle(row.prerequisite) ||
+      !handle(row.recovery) ||
       typeof row.reconciled !== 'boolean' ||
       typeof row.restored !== 'boolean' ||
       !Array.isArray(row.systems) ||
@@ -202,7 +241,7 @@ export function approvalOptions(
       proofs.has(row.proof)
     )
       return null;
-    const key = JSON.stringify([row.event, ...row.systems]);
+    const key = JSON.stringify([row.event, row.targetMinutes, ...row.systems]);
     if (scenario !== undefined && key !== scenario) return null;
     scenario = key;
     proofs.add(row.proof);
@@ -217,7 +256,20 @@ export function approvalOptions(
       option: row.option,
       proof: row.proof,
       costCents: row.costCents,
-      eligible: row.reconciled && row.restored && row.effects[0] === row.effects[1],
+      owner: row.owner,
+      exceptionOwner: row.exceptionOwner,
+      stop: row.stop,
+      test: row.test,
+      recovery: row.recovery,
+      risk: row.risk,
+      prerequisite: row.prerequisite,
+      targetMinutes: row.targetMinutes,
+      observedMinutes: row.observedMinutes,
+      eligible:
+        row.observedMinutes <= row.targetMinutes &&
+        row.reconciled &&
+        row.restored &&
+        row.effects[0] === row.effects[1],
     });
   }
   if (!checks.every((check) => check())) return null;
