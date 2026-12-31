@@ -130,7 +130,7 @@ export function researchExercise(current: () => boolean, interrupted = false) {
             },
           ],
           now,
-          current,
+          () => (current() ? subject : null),
         );
         if (result?.pilot.length !== 1 || result.status !== 'unknown' || result.production.length)
           return false;
@@ -492,7 +492,10 @@ export function broadTrial(
       route ??= reasoner;
       const rows = await request();
       const findings =
-        rows && workloadEvidence({ scope: subject, claim }, fact.term, rows, now, current);
+        rows &&
+        workloadEvidence({ scope: subject, claim }, fact.term, rows, now, () =>
+          current() ? subject : null,
+        );
       return (
         findings && releaseWorkloads(findings, (source) => locations.get(source) ?? null, current)
       );
