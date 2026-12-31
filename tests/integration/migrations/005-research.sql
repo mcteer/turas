@@ -263,12 +263,28 @@ GRANT EXECUTE ON FUNCTION turi_run.public_history TO turas_service;
 CREATE FUNCTION turi_run.withdraw_public(capability uuid, conversation_id uuid, request_id uuid,
  expected integer, projection bytea, issue_digest bytea, source_id uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+ horizon timestamptz;
 BEGIN
- PERFORM 1 FROM turi_run.public_history(capability,conversation_id,request_id,expected,projection,issue_digest) h
- WHERE h.revision=source_id;
- IF NOT FOUND THEN RETURN false; END IF;
- UPDATE knowledge.research_source SET withdrawn=clock_timestamp()
- WHERE chat=conversation_id AND scope=projection AND revision=source_id AND withdrawn IS NULL;
+ -- Withdrawal must reach expired and older revisions without returning
+ -- their contents or relying on a page of current search results.
+ horizon:=turi_run.lock_chat(capability,conversation_id,false);
+ IF horizon IS NULL OR octet_length(projection) IS DISTINCT FROM 32
+ OR octet_length(issue_digest) IS DISTINCT FROM 32 THEN RETURN false; END IF;
+ UPDATE knowledge.research_source s SET withdrawn=clock_timestamp()
+ FROM turi_run.conversation c JOIN turi_run.turn t ON t.chat=c.chat
+ JOIN customer_data.membership m ON (m.run_id,m.workspace_id,m.principal_id,m.access_version)=
+    (c.run_id,c.workspace_id,c.principal_id,c.epoch)
+ WHERE c.chat=conversation_id AND t.id=request_id AND t.generation=expected
+ AND t.state='active' AND t.subject_id IS NULL AND m.role='Admin' AND m.state='active'
+ AND t.intent=sha256(convert_to('research-v1:'||encode(projection,'hex'),'UTF8'))
+ AND least(horizon,t.deadline)>clock_timestamp()
+ AND s.workspace=c.workspace_id AND s.chat=c.chat AND s.scope=projection
+ AND s.revision=source_id AND s.withdrawn IS NULL
+ AND EXISTS (SELECT FROM knowledge.research_observation o
+   JOIN knowledge.research_issue i ON (i.workspace,i.scope,i.id)=(o.workspace,o.scope,o.public_issue)
+   WHERE i.identity_digest=issue_digest AND o.workspace=s.workspace AND o.chat=s.chat
+   AND o.scope=s.scope AND o.revision=s.revision);
  RETURN FOUND;
 END
 $$;
