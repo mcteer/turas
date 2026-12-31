@@ -165,3 +165,54 @@ test('two approval systems need one reconciled effect and a tested recovery, reg
     null,
   );
 });
+
+test('a public finding requires the same current observation through final delivery', async () => {
+  const { releasePublicFinding } = await import('../../src/server/knowledge-delivery.ts');
+  const current = {
+    issue: id(10),
+    observation: id(12),
+    revision: id(13),
+    passage: id(14),
+    origin: id(15),
+    verified: new Date('2026-03-01'),
+    status: 'affected' as const,
+    fresh: true,
+  };
+  const old = { ...current, observation: id(11), fresh: false };
+  const receipt = { issue: current.issue, observation: current.observation };
+  const load = async () => [current, old];
+  assert.deepEqual(await releasePublicFinding(receipt, load), current);
+  assert.equal(
+    await releasePublicFinding(receipt, async () => [
+      current,
+      { ...current, observation: id(16), status: 'fixed' },
+    ]),
+    null,
+  );
+  assert.equal(
+    await releasePublicFinding(receipt, async () => [current, ...Array(20).fill(old)]),
+    null,
+  );
+  assert.equal(
+    await releasePublicFinding({ ...receipt, observation: old.observation }, load),
+    null,
+  );
+  for (const rows of [
+    [old],
+    [{ ...current, status: 'fixed' as const }],
+    [],
+    [current, { ...current, observation: id(16), status: 'fixed' as const }],
+  ]) {
+    let initial = true;
+    assert.equal(
+      await releasePublicFinding(receipt, async () => {
+        if (initial) {
+          initial = false;
+          return load();
+        }
+        return rows;
+      }),
+      null,
+    );
+  }
+});

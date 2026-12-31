@@ -215,6 +215,8 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
     status: 'fixed',
   });
   ensure(change && change.issue === prior[0].issue && change.observation !== prior[0].observation);
+  ensure((await releasePublicFinding(change, lookup))?.status === 'fixed');
+  ensure(!(await releasePublicFinding(prior[0], lookup)));
   const updated = await lookup();
   ensure(
     updated.length === 2 && updated[0].status === 'fixed' && updated[1].status === event.status,
@@ -241,12 +243,14 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
     })),
   );
 
+  ensure(!(await releasePublicFinding(change, lookup)));
   const remaining = await lookup();
   ensure(remaining.length === 1 && remaining[0].observation === prior[0].observation);
   ensure((await ask(chat, next, { action: 'cancel', expected: 1 })).outcome === 'cancelled');
   ensure(!(await lookup()).length);
 }
 
+import { releasePublicFinding } from '../../src/server/knowledge-delivery.ts';
 import { publicHistory } from '../../src/server/knowledge-search.ts';
 import { recordPublicFinding } from '../../src/server/research-risk.ts';
 
