@@ -162,7 +162,8 @@ export async function inspectRestart() {
   assert.deepEqual(await resumed({ ...first, generation: 2 }, []), verified);
   assert.equal(remaining, 2);
   assert.equal(await resumed({ ...slow, generation: 2 }, [first.owner, slow.owner]), null);
-  const done = await resumed({ ...slow, generation: 2 }, [first.owner]);
+  assert.equal(await resumed({ ...slow, generation: 2 }, [first.owner]), null);
+  const done = await resumed({ ...slow, generation: 2 }, []);
   assert.equal(done?.owner, slow.owner);
   assert.equal(remaining, 1);
   generation = 3;

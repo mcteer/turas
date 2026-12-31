@@ -120,6 +120,7 @@ export async function inspectRoles(expand = false) {
           async (phase, step) => charge(`root-${step}`, phase),
           () => parent.run(text, { sessionId, deliveryId: randomUUID(), signal }),
         ),
+      staged,
     );
     assert.equal(response.status, 'completed');
     assert.equal(response.reply, 'verified');
