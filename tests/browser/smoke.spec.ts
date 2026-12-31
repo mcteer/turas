@@ -23,6 +23,7 @@ const excluded = [
   '/api/research',
   '/tests/browser/research.spec.ts',
   '/tests/integration/migrations/005-research.sql',
+  '/tests/integration/migrations/006-research-followups.sql',
   '/tests/browser/context-management.tsx',
   '/tests/integration/migrations/004-knowledge.sql',
   '/worker',

@@ -11,6 +11,8 @@ const customer = 'tests/integration/migrations/002-customer.sql';
 const runtime = 'tests/integration/migrations/003-runtime.sql';
 const knowledge = 'tests/integration/migrations/004-knowledge.sql';
 const research = 'tests/integration/migrations/005-research.sql';
+const followups = 'tests/integration/migrations/006-research-followups.sql';
+const followupsTrial = 'tests/integration/followups-postgres.ts';
 const trial = 'tests/integration/research-postgres.ts';
 const codec = 'src/worker/knowledge-tokenizer.ts';
 const dispatcher = 'tests/integration/dispatch.ts';
@@ -101,6 +103,7 @@ function snapshot(root: string, migration?: { path: string; bytes: Uint8Array })
     if (
       !roots.includes(file) &&
       file !== research &&
+      file !== followups &&
       file !== 'src/view/contracts.ts' &&
       !/^(?:src\/(?:server|worker)|tests\/(?:integration|contract)|scripts\/baseline)\/[a-zA-Z0-9_.-]+\.ts$/.test(
         file,
@@ -161,7 +164,12 @@ function snapshot(root: string, migration?: { path: string; bytes: Uint8Array })
   }
   // During staged rollout accept only the complete previous chain or
   // the complete research pair. Never attest absent SQL against old inputs.
-  if (entries.has(research) !== entries.has(trial) || (migration && !entries.has(migration.path)))
+  if (
+    entries.has(followups) !== entries.has(followupsTrial) ||
+    (entries.has(followups) && !entries.has(research)) ||
+    entries.has(research) !== entries.has(trial) ||
+    (migration && !entries.has(migration.path))
+  )
     throw Error('incomplete research rehearsal');
   // Resolve the installation being attested, not the verifier's enclosing package.
   function installed(name: string) {
@@ -237,3 +245,5 @@ export function guardMutation<T>(check: () => void, effect: () => T): T {
   return effect();
 }
 export const assertResearchMigration = migrationCheck(research, 'unreviewed research migration');
+
+export const assertFollowupsMigration = migrationCheck(followups, 'unreviewed follow-up migration');
