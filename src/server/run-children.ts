@@ -410,6 +410,15 @@ export function researchSteps(
       for (const row of reply.rows) {
         if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
         const intent = step.order.intent;
+        // A changed locator cannot become trusted by updating the resolver too.
+        if (
+          intent.action === 'read' &&
+          (!('source' in row) ||
+            row.source !== intent.source ||
+            !('url' in row) ||
+            row.url !== JSON.parse(request.body).url)
+        )
+          return null;
         rows.push({
           ...structuredClone(row),
           scope: initial.order.scope,
@@ -420,7 +429,9 @@ export function researchSteps(
           locator: intent.action === 'read' ? intent.source : null,
         });
       }
-      for (const next of reply.next) if (!offer(next, reply.operation)) return null;
+      // An ineligible follow-up cannot erase independently verified prior rows.
+      // Loss of scope still invalidates the entire report via authorized().
+      for (const next of reply.next) offer(next, reply.operation);
     }
     return authorized() ? rows : null;
   }

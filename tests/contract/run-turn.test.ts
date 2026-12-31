@@ -449,6 +449,10 @@ test('broad research earns four public searches and two reads on either reasonin
     assert.deepEqual(job.reads, broadRequest.reads);
     assert.match(first ?? '', /Ledger.*production.*Rin.*Alder.*91.*108/);
     assert.match(first ?? '', /Campaigns.*demo/);
+    assert.doesNotMatch(first ?? '', /alder\.example\/ledger/);
+    const revoked = broadTrial(() => true, true, undefined, 'switch');
+    assert.equal(await revoked.request(route), null);
+    assert.deepEqual(revoked.reads, broadRequest.reads.slice(0, 1));
     current = false;
     assert.equal(await job.request(route), null);
     const stopped = broadTrial(() => true, true);
@@ -471,16 +475,18 @@ test('both replay selectors reject invalid recording proof and stop on revocatio
       ['denied', 1, 0, 'pilot'],
       ['forged', 1, 0, 'pilot'],
       ['ambiguous', 0, 0, null],
-      ['foreign', 1, 0, null],
+      ['foreign', 1, 0, 'pilot'],
       ['expired', 1, 1, null],
       ['moved', 1, 1, null],
       ['substituted', 1, 1, null],
+      ['redirected', 1, 1, null],
       ['switch', 4, 2, 'production'],
     ] as const) {
       const trial = broadTrial(() => true, false, undefined, scenario);
       const answer = await trial.request(route);
       assert.equal(trial.searches.length, searches, scenario);
       assert.equal(trial.reads.length, reads, scenario);
+      if (stage === 'pilot') assert.match(answer ?? '', /Deployment unverified/);
       if (stage) assert.ok(answer?.includes(stage), scenario);
       else assert.equal(answer, null, scenario);
       if (scenario === 'switch') {

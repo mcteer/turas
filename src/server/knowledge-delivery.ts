@@ -252,11 +252,14 @@ export function releaseWorkloads(
         !current()
       )
         return null;
-      urls.push(live.url);
+      if (ref.source === row.source || row.stage === 'disputed') urls.push(live.url);
     }
     if (!urls.length) return null;
     const url = urls.join(' · ');
-    lines.push([row.workload, row.stage, row.date, row.citation, url].filter(Boolean).join(' · '));
+    const gap = row.stage === 'production' ? '' : 'Deployment unverified';
+    lines.push(
+      [row.workload, row.stage, row.date, row.citation, url, gap].filter(Boolean).join(' · '),
+    );
   }
   return current() ? lines.join('\n') + '\nLimited to the evidence reviewed.' : null;
 }

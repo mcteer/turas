@@ -305,6 +305,7 @@ export function broadTrial(
     | 'expired'
     | 'moved'
     | 'substituted'
+    | 'redirected'
     | 'switch' = 'broad',
 ) {
   const now = Date.parse('2026-12-02T00:00:00Z');
@@ -459,7 +460,13 @@ export function broadTrial(
       if (url === video) {
         if (scenario === 'expired') clock += 100001;
         const rows: unknown[] = [
-          { ...evidence(3, video), caption: scenario === 'missing' ? 'absent' : 'matched' },
+          {
+            ...evidence(
+              3,
+              scenario === 'redirected' ? video.replace('abcdefghijk', 'bcdefghijkl') : video,
+            ),
+            caption: scenario === 'missing' ? 'absent' : 'matched',
+          },
         ];
         if (scenario === 'conflict')
           rows[0] = { ...evidence(3, video), caption: 'conflicting dates' };
