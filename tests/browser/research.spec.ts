@@ -8,6 +8,7 @@ export async function inspectExpansion(page: Page, withdraw: () => Promise<void>
   const ask = async (text: string, answer: RegExp) => {
     await editor.fill(text);
     await editor.press('Enter');
+    await log.getByText(text, { exact: true }).waitFor();
     await log.getByText(answer).waitFor();
     return log.innerText();
   };
@@ -24,6 +25,23 @@ export async function inspectExpansion(page: Page, withdraw: () => Promise<void>
   );
   assert.doesNotMatch(paused, /Rin|Trial only|Verify the approver/);
   await withdraw();
+  const removed = await ask(
+    'Research Alder’s relationship with Vercel.',
+    /Current support required/,
+  );
+  assert.doesNotMatch(removed, /Ledger|Campaigns|Rin/);
   const absent = await ask(query, /Current support required/);
   assert.doesNotMatch(absent, /Rin|Trial only|Verify the approver/);
+}
+
+export async function inspectBroad(page: Page) {
+  const editor = page.getByRole('textbox', { name: 'Message Turi' });
+  await editor.fill('Research Alder’s relationship with Vercel.');
+  await editor.press('Enter');
+  const response = await page
+    .getByRole('log')
+    .getByText(/Ledger.*production.*Rin.*Alder.*91.*108/)
+    .innerText();
+  assert.match(response, /Campaigns.*demo/);
+  assert.doesNotMatch(response, /Campaigns.*production/);
 }

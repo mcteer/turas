@@ -222,3 +222,40 @@ export async function releasePublicFinding(
     return null;
   }
 }
+
+import { replayLocator } from './research-search.ts';
+/** Re-resolve every cited origin before releasing even a cached report. */
+export function releaseWorkloads(
+  rows: readonly {
+    workload: string;
+    stage: string;
+    date: string;
+    citation: string;
+    support: readonly { source: string; revision: string; origin: string }[];
+    source: string;
+  }[],
+  resolve: (source: string) => { revision: string; origin: string; url: string } | null,
+  current: () => boolean,
+) {
+  if (!current() || !rows.length) return null;
+  const lines: string[] = [];
+  for (const row of rows) {
+    const urls: string[] = [];
+    for (const ref of row.support) {
+      const live = resolve(ref.source);
+      if (
+        !live ||
+        live.revision !== ref.revision ||
+        live.origin !== ref.origin ||
+        !replayLocator(live.url) ||
+        !current()
+      )
+        return null;
+      urls.push(live.url);
+    }
+    if (!urls.length) return null;
+    const url = urls.join(' · ');
+    lines.push([row.workload, row.stage, row.date, row.citation, url].filter(Boolean).join(' · '));
+  }
+  return current() ? lines.join('\n') + '\nLimited to the evidence reviewed.' : null;
+}

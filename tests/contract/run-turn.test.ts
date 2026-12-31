@@ -433,3 +433,59 @@ if (existsSync('agent/subagents'))
     for (const { arguments: args } of outbound.mock.calls)
       assert.equal(String(args[0]), 'https://ai-gateway.vercel.sh/v1/models/catalog');
   });
+
+test('broad research earns four public searches and two reads on either reasoning route', async () => {
+  const { broadTrial } = await import('../integration/research-turn.ts');
+  const { broadRequest } = await import('../integration/research-oracle.ts');
+  for (const route of ['primary', 'backup'] as const) {
+    let current = true;
+    const job = broadTrial(() => current);
+    const [first, again] = await Promise.all([
+      job.request(route),
+      job.request(route === 'backup' ? 'primary' : 'backup'),
+    ]);
+    assert.deepEqual(first, again);
+    assert.deepEqual(job.searches, broadRequest.searches);
+    assert.deepEqual(job.reads, broadRequest.reads);
+    assert.match(first ?? '', /Ledger.*production.*Rin.*Alder.*91.*108/);
+    assert.match(first ?? '', /Campaigns.*demo/);
+    current = false;
+    assert.equal(await job.request(route), null);
+    const stopped = broadTrial(() => true, true);
+    assert.equal(await stopped.request(route), null);
+    assert.equal(await stopped.request(route === 'backup' ? 'primary' : 'backup'), null);
+    assert.deepEqual(stopped.reads, broadRequest.reads.slice(0, 1));
+    const closed = broadTrial(() => false);
+    assert.equal(await closed.request(route), null);
+    assert.deepEqual(closed.searches, []);
+  }
+});
+
+test('both replay selectors reject invalid recording proof and stop on revocation', async () => {
+  const { broadTrial } = await import('../integration/research-turn.ts');
+  for (const route of ['primary', 'backup'] as const) {
+    for (const [scenario, searches, reads, stage] of [
+      ['recording', 1, 1, 'production'],
+      ['missing', 1, 1, 'pilot'],
+      ['conflict', 1, 1, 'pilot'],
+      ['denied', 1, 0, 'pilot'],
+      ['forged', 1, 0, 'pilot'],
+      ['ambiguous', 0, 0, null],
+      ['foreign', 1, 0, null],
+      ['expired', 1, 1, null],
+      ['moved', 1, 1, null],
+      ['switch', 4, 2, 'production'],
+    ] as const) {
+      const trial = broadTrial(() => true, false, undefined, scenario);
+      const answer = await trial.request(route);
+      assert.equal(trial.searches.length, searches, scenario);
+      assert.equal(trial.reads.length, reads, scenario);
+      if (stage) assert.ok(answer?.includes(stage), scenario);
+      else assert.equal(answer, null, scenario);
+      if (scenario === 'switch') {
+        assert.ok(trial.decisions[0].startsWith(route));
+        assert.ok(!trial.decisions.at(-1)?.startsWith(route));
+      }
+    }
+  }
+});

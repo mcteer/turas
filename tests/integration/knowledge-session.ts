@@ -10,7 +10,7 @@ import { reviewKnowledge } from '../../src/server/knowledge-review.ts';
 import { parseRun } from '../../src/server/run-session.ts';
 import { tenants } from './data-fixtures.ts';
 import { type KnowledgeTurn, knowledgeTurn } from './knowledge-turn.ts';
-import { trialExpansion } from './research-turn.ts';
+import { broadTrial, trialExpansion } from './research-turn.ts';
 import { requireCondition as ensure } from './run.ts';
 
 /** A short rollback-only UI fixture with a supervisor-selected reviewer.
@@ -68,7 +68,8 @@ export async function managementSession(
         if (input.attachments || input.hint || signal.aborted || closed) return null;
         const blocked = { status: 'blocked' } as const;
         const interrupted = input.text === 'Recheck Alder Procurement after interruption.';
-        if (interrupted || input.text === 'Evaluate Alder Procurement expansion.') {
+        const broad = input.text === 'Research Alder’s relationship with Vercel.';
+        if (broad || interrupted || input.text === 'Evaluate Alder Procurement expansion.') {
           const cmd = parseKnowledge({
             version: 1,
             subject: grant.subject,
@@ -86,6 +87,23 @@ export async function managementSession(
               ? JSON.stringify(rows)
               : null;
           };
+          if (broad) {
+            const pinned = await read();
+            if (!pinned || !current())
+              return { status: 'complete', general: 'Current support required.' };
+            const { actor, workspace, principal, role, subject, policy, access } = grant;
+            const result = await broadTrial(current, false, {
+              actor,
+              workspace,
+              principal,
+              role,
+              subject,
+              policy,
+              access,
+            }).request('primary');
+            if (!result || (await read()) !== pinned || !current()) return blocked;
+            return { status: 'complete', general: result };
+          }
           const trial = await trialExpansion(read, current, interrupted);
           if (!current()) return blocked;
           return {

@@ -76,3 +76,129 @@ export function reconcileAdoption(
     origins: origins.size,
   };
 }
+
+type Finding = {
+  revision: string;
+  origin: string;
+  workload: string;
+  stage: string;
+  date: string;
+  source: string;
+  citation: string;
+};
+
+/** This input is adjudicated by the evidence service. Never accept model
+ * assertions as verification, speaker attribution or caption alignment. */
+export function workloadEvidence(
+  brief: { scope: ResearchScope; claim: ResearchIntent },
+  organization: string,
+  rows: readonly unknown[],
+  now: number,
+  current: () => boolean,
+) {
+  const { claim, scope } = brief;
+  if (
+    !current() ||
+    rows.length > 100 ||
+    claim.kind !== 'adoption' ||
+    claim.action !== 'discovery' ||
+    !authorizeResearch(claim, scope, scope, now, 'context')
+  )
+    return null;
+  const groups = new Map<string, Finding[]>();
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!validateEnvelope(row) || !row || typeof row !== 'object') continue;
+    const keys = [
+      'operation',
+      'scope',
+      'claim',
+      'parent',
+      'proof',
+      'locator',
+      'revision',
+      'workload',
+      'date',
+      'origin',
+      'stage',
+      'source',
+      'verified',
+      'original',
+    ];
+    const recording = 'stage' in row && row.stage === 'production';
+    if (recording) keys.push('speaker', 'affiliation', 'start', 'end', 'caption', 'attributed');
+    if (
+      !shape(row, keys) ||
+      !isDeepStrictEqual(row.scope, scope) ||
+      row.claim !== claim.claim ||
+      !handle(row.operation) ||
+      !handle(row.revision) ||
+      (recording
+        ? row.proof !== 'recording' ||
+          !handle(row.parent) ||
+          row.operation === row.parent ||
+          row.source !== row.locator
+        : row.proof !== 'search' || row.parent !== null || row.locator !== null) ||
+      row.verified !== true ||
+      row.original !== true ||
+      !handle(row.source) ||
+      !handle(row.origin) ||
+      typeof row.workload !== 'string' ||
+      !/^([\p{L}\p{N}]+[ -])*[\p{L}\p{N}]+$/u.test(row.workload) ||
+      row.workload.length > 100 ||
+      typeof row.date !== 'string' ||
+      !instant(row.date + 'T00:00:00Z') ||
+      Date.parse(row.date) < Date.parse(claim.start) ||
+      Date.parse(row.date) >= Date.parse(claim.end) ||
+      Date.parse(row.date) > now ||
+      typeof row.stage !== 'string' ||
+      !['demo', 'pilot', 'production', 'no-production'].includes(row.stage)
+    )
+      continue;
+    let citation = '';
+    if (recording) {
+      if (
+        row.attributed !== true ||
+        row.caption !== 'matched' ||
+        row.affiliation !== organization ||
+        typeof row.speaker !== 'string' ||
+        row.speaker.length > 100 ||
+        !/^([\p{L}]+[ -])*[\p{L}]+$/u.test(row.speaker) ||
+        typeof row.start !== 'number' ||
+        typeof row.end !== 'number' ||
+        !Number.isSafeInteger(row.start) ||
+        !Number.isSafeInteger(row.end) ||
+        row.start < 0 ||
+        row.end <= row.start ||
+        row.end > 86400
+      )
+        continue;
+      citation = row.speaker + ' (' + organization + '), ' + row.start + '–' + row.end + ' s';
+    }
+    const key = JSON.stringify([row.workload, row.origin, row.stage]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const group = groups.get(row.workload) ?? [];
+    group.push({
+      revision: row.revision,
+      origin: row.origin,
+      workload: row.workload,
+      date: row.date,
+      stage: row.stage,
+      source: row.source,
+      citation,
+    });
+    groups.set(row.workload, group);
+  }
+  if (!current()) return null;
+  return [...groups.values()].map((group) => {
+    const sorted = group.sort((a, b) => b.date.localeCompare(a.date));
+    const support = sorted.map(({ source, revision, origin }) => ({ source, revision, origin }));
+    if (
+      sorted.some((x) => x.stage === 'production') &&
+      sorted.some((x) => x.stage === 'no-production')
+    )
+      return { ...sorted[0], support, stage: 'disputed', citation: '' };
+    return { ...sorted[0], support };
+  });
+}

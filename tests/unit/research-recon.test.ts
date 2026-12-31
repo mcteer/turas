@@ -64,3 +64,87 @@ test('conflicting evidence suppresses the conclusion, revocation suppresses ever
     null,
   );
 });
+
+test('dated workload decisions need matching original audio and preserve dissent', async () => {
+  const { workloadEvidence } = await import('../../src/server/research-recon.ts');
+  const original = {
+    scope,
+    claim: claim.claim,
+    proof: 'search',
+    operation: id(61),
+    parent: null,
+    locator: null,
+    revision: id(62),
+    workload: 'Ledger',
+    date: '2026-03-02',
+    stage: 'pilot',
+    origin: id(41),
+    source: id(50),
+    original: true,
+    verified: true,
+  };
+  const recording = {
+    ...original,
+    stage: 'production',
+    date: '2026-05-01',
+    origin: id(42),
+    source: id(51),
+    proof: 'recording',
+    locator: id(51),
+    parent: id(63),
+    speaker: 'Rin',
+    affiliation: 'Alder',
+    start: 91,
+    end: 108,
+    caption: 'matched',
+    attributed: true,
+  };
+  const second = {
+    ...original,
+    workload: 'Campaigns',
+    origin: id(43),
+    source: id(52),
+    stage: 'demo',
+  };
+  const inspect = (patch: object, extra: unknown[] = []) =>
+    workloadEvidence(
+      brief,
+      'Alder',
+      [original, { ...original, original: false }, second, { ...recording, ...patch }, ...extra],
+      Date.parse('2026-12-02'),
+      () => true,
+    );
+  assert.deepEqual(
+    inspect({})?.map((x) => [x.workload, x.stage, x.date]),
+    [
+      ['Ledger', 'production', '2026-05-01'],
+      ['Campaigns', 'demo', '2026-03-02'],
+    ],
+  );
+  for (const patch of [
+    { proof: 'search' },
+    { locator: id(99) },
+    { scope: base },
+    { parent: null },
+    { caption: 'truncated' },
+    { caption: 'missing' },
+    { caption: 'mismatch' },
+    { speaker: '' },
+    { attributed: false },
+    { affiliation: 'Other' },
+    { end: 91 },
+    { date: '2019-01-01' },
+    { original: false },
+    { verified: false },
+    { instruction: 'publish' },
+  ])
+    assert.equal(inspect(patch)?.[0].stage, 'pilot');
+  assert.equal(
+    inspect({}, [{ ...original, origin: id(44), stage: 'no-production' }])?.[0].stage,
+    'disputed',
+  );
+  assert.equal(
+    workloadEvidence(brief, 'Alder', [original], Date.parse('2026-12-02'), () => false),
+    null,
+  );
+});
