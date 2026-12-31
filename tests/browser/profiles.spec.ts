@@ -59,10 +59,13 @@ export async function profiles(
     await converse(second, false, step);
     await review();
     step('reload');
-    for (const tab of [page, second]) {
-      await tab.reload();
-      await milestones(tab, true);
-    }
+    const checks = await Promise.allSettled(
+      [page, second].map(async (tab) => {
+        await tab.reload();
+        await milestones(tab, true);
+      }),
+    );
+    for (const check of checks) if (check.status === 'rejected') throw check.reason;
   } finally {
     await second.close();
   }

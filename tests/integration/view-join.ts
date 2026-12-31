@@ -23,6 +23,7 @@ export async function joinBrowser(
   run: DataRun,
   read: ReturnType<typeof viewStore>,
   phase: 'before' | 'after',
+  runtime: ReturnType<typeof viewStore>,
 ) {
   const intent = '/private/view-run';
   if (!existsSync(intent)) return;
@@ -38,7 +39,7 @@ export async function joinBrowser(
     );
   };
   bound(intent);
-  await inspectRuntime(read, phase === 'after');
+  ensure(read !== runtime);
   run.check();
   const response = await fetch('http://127.0.0.1:3001/session', {
     method: 'POST',
@@ -53,7 +54,7 @@ export async function joinBrowser(
   await response.body?.cancel();
   const ticket = response.headers.get('set-cookie')?.split(';')[0];
   ensure(response.status === 303 && !!ticket && ticket.startsWith('turas-session='));
-  const exercise = async () => {
+  const browser = async () => {
     const deadline = Date.now() + 30000;
     writeFileSync('/private/journal/view-' + phase, run.run, { flag: 'wx', mode: 0o400 });
     const ack = '/private/view-' + phase;
@@ -62,6 +63,16 @@ export async function joinBrowser(
       await delay(50);
     }
     bound(ack);
+    run.check();
+  };
+  // Both readers observe one fixed posture. Independent selections and
+  // chats let the runtime checks overlap the UI. Drain both before mutation.
+  const exercise = async () => {
+    const results = await Promise.allSettled([
+      browser(),
+      inspectRuntime(runtime, phase === 'after'),
+    ]);
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
     run.check();
   };
   const page: import('node:http').RequestListener = (req, res) => {
