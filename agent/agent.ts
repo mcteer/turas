@@ -18,6 +18,17 @@ export default defineAgent({
         toolResults.some((r) => r.isError)
       )
         return 'blocked';
+      if (lastUserMessage === 'Evaluate the controlled expansion.') {
+        if (!toolResults.length)
+          return { toolCalls: [{ name: 'eve__skill', input: { name: 'product-expansion' } }] };
+        if (toolResults[0].name !== 'eve__skill') return 'blocked';
+        if (toolResults.length === 1) return { toolCalls: [{ name: 'coordinate', input: {} }] };
+        return toolResults.length === 2 &&
+          toolResults[1].name === 'coordinate' &&
+          toolResults[1].output === 'verified'
+          ? 'verified'
+          : 'blocked';
+      }
       if (lastUserMessage === 'Check the controlled work order.') {
         if (!toolResults.length) return { toolCalls: [{ name: 'coordinate', input: {} }] };
         return toolResults.length === 1 &&

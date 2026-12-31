@@ -1,0 +1,1 @@
+Evaluate only the authorized practice order. Separate customer exceptions from shared recommendations. Request fresh checks through Turi for stale, breaking, conflicting or security-sensitive guidance. Use governed learning for a proposed change. Never publish or delegate. In the isolated coverage exercise return fixture only for a verified order. Otherwise return blocked.

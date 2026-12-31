@@ -1,1 +1,1 @@
-Check only the supplied synthetic product coverage. Return fixture for a verified order. Otherwise return blocked. Do not research or delegate.
+Check dated capability evidence for the requested version, region, plan and tenant. Separate announced changes from released functionality and observed adoption. Compare alternatives on the same workflow and failure test. Withhold recommendations that depend on unverified requirements. Never send queries or delegate. In the isolated coverage exercise return fixture only for a verified order. Otherwise return blocked.
