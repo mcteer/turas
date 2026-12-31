@@ -9,15 +9,17 @@ export function reconcileAdoption(
   brief: { scope: ResearchScope; claim: ResearchIntent },
   rows: readonly unknown[],
   now: number,
-  current: () => boolean,
+  current: () => ResearchScope | null,
 ) {
+  // Resolve the current assignment independently of the saved order, including
+  // just before releasing evidence. A changed grant invalidates the batch.
   const { scope, claim } = brief;
   if (
-    !current() ||
     claim.kind !== 'adoption' ||
     claim.action !== 'discovery' ||
-    !authorizeResearch(claim, scope, scope, now, 'context') ||
-    rows.length > 100
+    !authorizeResearch(claim, scope, current(), now, 'context') ||
+    !Array.isArray(rows) ||
+    !validateEnvelope(rows)
   )
     return null;
   const origins = new Set<string>();
@@ -26,7 +28,6 @@ export function reconcileAdoption(
   const negative = new Map<string, string>();
   for (const row of rows) {
     if (
-      !validateEnvelope(row) ||
       !shape(row, [
         'scope',
         'claim',
@@ -66,7 +67,7 @@ export function reconcileAdoption(
     origins.add(row.origin);
     if (!group.has(row.origin)) group.set(row.origin, row.passage);
   }
-  if (!current()) return null;
+  if (!authorizeResearch(claim, scope, current(), now, 'context')) return null;
   const status =
     negative.size && production.size ? 'disputed' : production.size ? 'supported' : 'unknown';
   return {
@@ -97,21 +98,21 @@ export function workloadEvidence(
   organization: string,
   rows: readonly unknown[],
   now: number,
-  current: () => boolean,
+  current: () => ResearchScope | null,
 ) {
   const { claim, scope } = brief;
   if (
-    !current() ||
-    rows.length > 100 ||
+    !Array.isArray(rows) ||
+    !validateEnvelope(rows) ||
     claim.kind !== 'adoption' ||
     claim.action !== 'discovery' ||
-    !authorizeResearch(claim, scope, scope, now, 'context')
+    !authorizeResearch(claim, scope, current(), now, 'context')
   )
     return null;
   const groups = new Map<string, Finding[]>();
   const seen = new Set<string>();
   for (const row of rows) {
-    if (!validateEnvelope(row) || !row || typeof row !== 'object') continue;
+    if (!row || typeof row !== 'object') continue;
     const keys = [
       'operation',
       'scope',
@@ -150,8 +151,8 @@ export function workloadEvidence(
       !handle(row.source) ||
       !handle(row.origin) ||
       typeof row.workload !== 'string' ||
-      !/^([\p{L}\p{N}]+[ -])*[\p{L}\p{N}]+$/u.test(row.workload) ||
       row.workload.length > 100 ||
+      !/^([\p{L}\p{N}]+[ -])*[\p{L}\p{N}]+$/u.test(row.workload) ||
       typeof row.date !== 'string' ||
       !instant(row.date + 'T00:00:00Z') ||
       Date.parse(row.date) < Date.parse(claim.start) ||
@@ -183,7 +184,7 @@ export function workloadEvidence(
     });
     groups.set(row.workload, group);
   }
-  if (!current()) return null;
+  if (!authorizeResearch(claim, scope, current(), now, 'context')) return null;
   return [...groups.values()].map((group) => {
     const sorted = group.sort((a, b) => b.date.localeCompare(a.date));
     const support = sorted.map(({ source, revision, origin, url }) => ({
