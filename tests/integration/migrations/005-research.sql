@@ -62,7 +62,9 @@ CREATE TABLE knowledge.research_observation (
  finding bytea NOT NULL CHECK(octet_length(finding)=32),
  status text NOT NULL CHECK(status IN ('affected','mitigated','fixed','disputed','unknown')),
  PRIMARY KEY(workspace,scope,id),
- UNIQUE NULLS NOT DISTINCT(workspace,turn_id,scope,public_issue,customer,customer_observation,revision,finding),
+ -- One observation per issue and passage. The payload digest cannot
+ -- create a second observation when a retry changes the verdict.
+ UNIQUE NULLS NOT DISTINCT(workspace,turn_id,scope,public_issue,customer,customer_observation,revision,passage),
  FOREIGN KEY(workspace,chat,turn_id,scope,revision,passage) REFERENCES knowledge.research_source ON DELETE CASCADE,
  FOREIGN KEY(workspace,scope,public_issue) REFERENCES knowledge.research_issue,
  FOREIGN KEY(chat,turn_id,customer) REFERENCES turi_run.turn(chat,id,subject_id) ON DELETE CASCADE,
