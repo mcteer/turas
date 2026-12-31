@@ -6,6 +6,22 @@ from run import check_context, docker
 BROWSER = 'mcr.microsoft.com/playwright@sha256:6e4815b5ff11cda4a541946976a4d75be8ad3aa034198628327e1e251067d79e'
 
 
+# The reader checks the UUID, link count and mode on first sight. Publish
+# a complete file in the same root-owned directory, never over a prior run.
+PUBLISH_MARKER = '''
+set -C
+umask 077
+test ! -e "$1" && test ! -L "$1" || exit 1
+tmp="$1.pending"
+cat >"$tmp"
+trap 'rm -f "$tmp"' EXIT
+test "$(wc -c <"$tmp")" -eq 36
+chmod 0444 "$tmp"
+mv -n "$tmp" "$1"
+test ! -e "$tmp"
+'''
+
+
 def require(valid):
     if not valid:
         raise ValueError('VIEW admission refused')
@@ -274,7 +290,7 @@ def observe(instance, package, linux, approved):
         instance.live()
         def mark(name):
             docker('exec', '-i', instance.cid, 'sh', '-ec',
-                   'set -C; umask 022; cat >"$1"; chmod 0444 "$1"', 'mark', '/private/view-' + name,
+                   PUBLISH_MARKER, 'mark', '/private/view-' + name,
                    data=run.encode())
         # Keep the second browser identity entirely inside the supervised pair.
         ticket = uuid.uuid4().hex.encode()
