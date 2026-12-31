@@ -72,8 +72,19 @@ class Archive(unittest.TestCase):
             with self.assertRaises(ValueError):
                 archive(self.package, self.tools)
             item.unlink()
+        later = 'tests/integration/migrations/006-research-followups.sql'
+        probe = 'tests/integration/followups-postgres.ts'
+        self.write(later)
+        self.write(probe)
+        with self.assertRaises(ValueError):
+            archive(self.package, self.tools)
         self.write(sql)
         self.write(test)
+        for path in (later, probe):
+            (self.package / path).unlink()
+            with self.assertRaises(ValueError):
+                archive(self.package, self.tools)
+            self.write(path)
         with tarfile.open(fileobj=io.BytesIO(archive(self.package, self.tools))) as tar:
             for path in (sql, test):
                 self.assertIn('app/' + path, tar.getnames())

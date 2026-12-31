@@ -8,6 +8,7 @@ import { digest } from '../../scripts/baseline/evidence.ts';
 import { assertNpmLauncher, assertPackage, sourceEntries } from '../../scripts/baseline/prepare.ts';
 import { compareStarts, finalize, reviewedInputs } from '../../scripts/baseline/proofs.ts';
 import {
+  assertFollowupsMigration,
   assertFrozen,
   assertMigration,
   assertResearchMigration,
@@ -202,6 +203,19 @@ test('freeze includes transitive code, policy, tools, seeds, SQL, dispatcher and
   assertResearchMigration(upgraded, Buffer.from('select 5'), root);
   assert.throws(() => assertResearchMigration(upgraded, Buffer.from('select 4'), root));
   assert.throws(() => assertResearchMigration(frozen, Buffer.from('select 5'), root));
+  const next = 'tests/integration/migrations/006-research-followups.sql';
+  const probe = 'tests/integration/followups-postgres.ts';
+  put(next, 'select 6');
+  assert.throws(() => storageManifest(root));
+  put(probe, 'export {}');
+  const latest = storageManifest(root);
+  assertFollowupsMigration(latest, Buffer.from('select 6'), root);
+  assert.throws(() => assertFollowupsMigration(latest, Buffer.from('select 7'), root));
+  assert.throws(() => assertFollowupsMigration(upgraded, Buffer.from('select 6'), root));
+  rmSync(join(root, next));
+  assert.throws(() => storageManifest(root));
+  rmSync(join(root, probe));
+  assert.deepEqual(storageManifest(root), upgraded);
   rmSync(join(root, research));
   assert.throws(() => storageManifest(root));
   rmSync(join(root, trial));

@@ -340,6 +340,7 @@ test('DATA clean projection admits only the reviewed SQL paths and no private in
     'tests/integration/migrations/003-runtime.sql',
     'tests/integration/migrations/004-knowledge.sql',
     'tests/integration/migrations/005-research.sql',
+    'tests/integration/migrations/006-research-followups.sql',
   ])
     assert.equal(buildInput(path), true, path);
   for (const path of [
@@ -428,6 +429,9 @@ test('the active package includes the complete migration chain and the DATA rehe
     'tests/integration/migrations/004-knowledge.sql',
     ...(paths.includes('tests/integration/research-postgres.ts')
       ? ['tests/integration/migrations/005-research.sql']
+      : []),
+    ...(paths.includes('tests/integration/followups-postgres.ts')
+      ? ['tests/integration/migrations/006-research-followups.sql']
       : []),
   ]);
   for (const name of ['data-run', 'data-postgres', 'data-proof']) {
@@ -969,6 +973,7 @@ test('eve runtime files and all reviewed migrations enter the exact reviewed pac
     'tests/integration/migrations/003-runtime.sql',
     'tests/integration/migrations/004-knowledge.sql',
     'tests/integration/migrations/005-research.sql',
+    'tests/integration/migrations/006-research-followups.sql',
     'tsconfig.json',
   ];
   for (const path of paths) {

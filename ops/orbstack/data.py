@@ -209,6 +209,11 @@ def preflight(package, tools, registry, journal=None):
     research = integration / 'migrations/005-research.sql'
     if research.is_file():
         proof['research_sql'] = sha(research.read_bytes())
+        followups = integration / 'migrations/006-research-followups.sql'
+        if followups.is_file():
+            # Bind both migrations without expanding the bounded journal.
+            proof['research_sql'] = sha(bytes.fromhex(proof['research_sql']) +
+                                        hashlib.sha256(followups.read_bytes()).digest())
     proof.update(version='DATA-v1', config=config, registry=sha(bytes(registry)),
                  operator=sha(Path(__file__).read_bytes()), bootstrap=sha(bootstrap),
                  launcher=sha((integration / 'data-run.ts').read_bytes()),

@@ -40,7 +40,8 @@ export function buildInput(path: string) {
     path === 'tests/integration/migrations/002-customer.sql' ||
     path === 'tests/integration/migrations/003-runtime.sql' ||
     path === 'tests/integration/migrations/004-knowledge.sql' ||
-    path === 'tests/integration/migrations/005-research.sql'
+    path === 'tests/integration/migrations/005-research.sql' ||
+    path === 'tests/integration/migrations/006-research-followups.sql'
   );
 }
 
