@@ -226,9 +226,12 @@ export function chargeResearch(
   operation: string,
   provider: 'exa' | 'context' | 'embedding' | 'model',
   ceiling: number,
+  key?: string,
+  parent?: Readonly<{ operation: string; revision: string; passage: string }>,
+  retry?: string,
 ) {
   async function apply(
-    action: 'reserve' | 'dispatch' | 'unknown' | 'settle',
+    action: 'reserve' | 'dispatch' | 'unknown' | 'settle' | 'transient',
     amount: number | null = null,
     confirmation: Buffer | null = null,
   ) {
@@ -239,16 +242,21 @@ export function chargeResearch(
       generation > 2147483647 ||
       typeof scope !== 'string' ||
       !/^[0-9a-f]{64}$/.test(scope) ||
-      !['exa', 'context', 'embedding', 'model'].includes(provider) ||
+      !['context', 'embedding', 'model'].includes(provider) ||
+      (provider === 'context' && (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key))) ||
+      (retry !== undefined && !handle(retry)) ||
+      (parent !== undefined &&
+        (provider !== 'context' ||
+          ![parent.operation, parent.revision, parent.passage].every(handle))) ||
       !Number.isSafeInteger(ceiling) ||
       ceiling < 1 ||
       ceiling > 2000000 ||
-      (action === 'settle' &&
+      ((action === 'settle' || action === 'transient') &&
         (amount === null || !Number.isSafeInteger(amount) || amount < 0 || amount > ceiling))
     )
       return false;
     const { rows } = await client.query<{ accepted: boolean }>(
-      'SELECT turi_run.research_charge($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS accepted',
+      'SELECT turi_run.research_charge($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) AS accepted',
       [
         capability,
         chat,
@@ -261,18 +269,25 @@ export function chargeResearch(
         action,
         amount,
         confirmation,
+        parent?.operation ?? null,
+        parent?.revision ?? null,
+        parent?.passage ?? null,
+        retry ?? null,
+        key ? Buffer.from(key, 'hex') : null,
       ],
     );
     return rows.length === 1 && rows[0].accepted === true;
   }
   return {
+    transient: (amount: number) => apply('transient', amount),
     reserve: () => apply('reserve'),
     dispatch: () => apply('dispatch'),
     // Only the protected adapter may attest the original passage. Billing
     // reconciliation by itself never supplies evidence, including zero cost.
     confirm(amount: number, source: unknown) {
       if (
-        !['exa', 'context'].includes(provider) ||
+        provider !== 'context' ||
+        parent !== undefined ||
         !validateEnvelope(source) ||
         !shape(source, ['operation', 'revision', 'passage', 'origin', 'digest']) ||
         source.operation !== operation ||

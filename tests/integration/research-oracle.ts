@@ -1,8 +1,10 @@
 // Fixed public-format examples. No production handles or private evaluation labels.
 export const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 export const claim = {
-  version: 1,
-  action: 'initial',
+  version: 2,
+  action: 'discovery',
+  investigation: id(9),
+  group: 'organization',
   kind: 'adoption',
   claim: id(1),
   facts: [id(2)],
@@ -25,7 +27,7 @@ export const scope = {
   policy: 2,
   expires: 200,
   named: true,
-  destinations: ['exa', 'context'],
+  destinations: ['context'],
   revision: id(11),
 } as const;
 export const oracle = {
@@ -51,3 +53,35 @@ export const oracle = {
     effects: 1,
   },
 } as const;
+
+// The request carries no workload names, product hints or source locators.
+export const broadRequest = Object.freeze({
+  question: 'Research Alder’s relationship with Vercel.',
+  organization: 'Alder',
+  searches: ['Alder Vercel', 'Alder Ledger', 'Alder other teams', 'Alder Vercel limitations'],
+  reads: ['https://events.example/ledger', 'https://www.youtube.com/watch?v=abcdefghijk'],
+  workloads: ['Ledger', 'Campaigns'],
+});
+
+export const publicGraph = Object.freeze([
+  Object.freeze({ origin: 1, workload: 'Ledger', stage: 'pilot', date: '2026-03-02', link: 0 }),
+  Object.freeze({ origin: 1, workload: 'Ledger', stage: 'pilot', date: '2026-03-02', link: 0 }),
+  Object.freeze({
+    origin: 2,
+    workload: 'Campaigns',
+    stage: 'demo',
+    date: '2026-04-04',
+    link: null,
+  }),
+  Object.freeze({
+    origin: 3,
+    workload: 'Ledger',
+    stage: 'production',
+    date: '2026-05-01',
+    link: 1,
+    speaker: 'Rin',
+    affiliation: 'Alder',
+    start: 91,
+    end: 108,
+  }),
+] as const);

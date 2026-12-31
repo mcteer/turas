@@ -17,6 +17,10 @@ export function investigation(
     while (current()) {
       const provider = researchRoute(history);
       if (provider === 'stop') break;
+      if (history.at(-1)?.status === 'transient') {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        if (!current()) break;
+      }
       const status = await dispatch(provider, Object.freeze(history.slice()));
       history.push(Object.freeze({ provider, status }));
       if (status === 'sufficient') return 'verified';
@@ -36,7 +40,7 @@ export function investigation(
 import { shape, validateEnvelope } from './data-policy.ts';
 import { handle } from './research-contract.ts';
 import type { SearchApproval } from './research-policy.ts';
-import { publicQuestion } from './research-search.ts';
+import { contextRequest, publicQuestion } from './research-search.ts';
 
 type Provider = ResearchAttempt['provider'];
 type SearchPorts = {
@@ -55,7 +59,7 @@ type SearchPorts = {
   };
   transport(
     provider: Provider,
-    query: string,
+    request: NonNullable<ReturnType<typeof contextRequest>>,
     operation: string,
     signal: AbortSignal,
   ): Promise<unknown>;
@@ -78,7 +82,7 @@ export function searchClaim(
   const active = () =>
     !ports.signal.aborted &&
     ports.clock() < expires &&
-    grant.intent.action === 'initial' &&
+    grant.intent.action === 'discovery' &&
     publicQuestion(grant.intent, grant, ports.scope(), ports.clock(), facts) !== null;
   let previous: { receipt: string; missing: string } | undefined;
   const attempted = new Set<string>();
@@ -86,10 +90,16 @@ export function searchClaim(
     const query = () => {
       if (!active() || !grant.scope.destinations.includes(provider)) return null;
       if (provider === 'context' && history.at(-1)?.status === 'gap') {
-        if (!previous || !gap) return null;
+        if (
+          !previous ||
+          gap?.intent.action !== 'evidence_gap' ||
+          grant.intent.action !== 'discovery'
+        )
+          return null;
+        const { group: _group, ...base } = grant.intent;
         expires = Math.min(expires, gap.validUntil);
         return publicQuestion(
-          { ...grant.intent, action: 'gap', ...previous },
+          { ...base, action: 'evidence_gap', impact: gap.intent.impact, ...previous },
           gap,
           ports.scope(),
           ports.clock(),
@@ -117,9 +127,15 @@ export function searchClaim(
       await charge.settle(0);
       return 'denied';
     }
+    const order = history.at(-1)?.status === 'gap' ? gap : grant;
+    const request = order && contextRequest(order, ports.scope(), ports.clock(), facts);
+    if (!request) {
+      await charge.settle(0);
+      return 'denied';
+    }
     const raw = await Promise.resolve()
       .then(() =>
-        query() === term ? ports.transport(provider, term, operation, ports.signal) : null,
+        query() === term ? ports.transport(provider, request, operation, ports.signal) : null,
       )
       .catch(() => null);
     if (

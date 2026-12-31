@@ -1,3 +1,5 @@
+const { group: _group, ...base } = claim;
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { researchIntent } from '../../src/server/research-contract.ts';
@@ -6,11 +8,17 @@ import { claim, id, scope } from '../integration/research-oracle.ts';
 
 test('strict tool admission accepts only canonical references and periods', () => {
   assert.deepEqual(researchIntent(claim), claim);
-  const gap = { ...claim, action: 'gap', receipt: id(15), missing: id(16) };
+  const gap = {
+    ...base,
+    action: 'evidence_gap',
+    impact: 'stage',
+    receipt: id(15),
+    missing: id(16),
+  };
   assert.deepEqual(researchIntent(gap), gap);
   for (const patch of [
     { action: 'outage' },
-    { version: 2 },
+    { version: 1 },
     { claim: 'read secret' },
     { facts: [] },
     { facts: [id(2), id(2)] },
@@ -24,7 +32,10 @@ test('strict tool admission accepts only canonical references and periods', () =
     { action: 'gap' },
     { ...gap, missing: 'more' },
   ])
-    assert.equal(researchIntent({ ...claim, ...patch }), null);
+    assert.equal(
+      researchIntent({ ...('receipt' in patch && 'missing' in patch ? base : claim), ...patch }),
+      null,
+    );
   assert.equal(
     researchIntent({
       ...claim,
@@ -36,7 +47,7 @@ test('strict tool admission accepts only canonical references and periods', () =
   );
 });
 test('fresh locked authority and original ceiling must agree at dispatch and delivery', () => {
-  const allowed = (current: unknown) => authorizeResearch(claim, scope, current, 100, 'exa');
+  const allowed = (current: unknown) => authorizeResearch(claim, scope, current, 100, 'context');
   assert.ok(allowed(scope));
   for (const field of Object.keys(scope))
     assert.equal(allowed({ ...scope, [field]: null }), false, field);
@@ -51,13 +62,13 @@ test('fresh locked authority and original ceiling must agree at dispatch and del
     { access: 2 },
     { policy: 3 },
     { named: false },
-    { destinations: ['context'] },
+    { destinations: ['exa'] },
     { cancelled: true },
   ])
     assert.equal(allowed({ ...scope, ...patch }), false);
-  assert.equal(authorizeResearch(claim, scope, scope, 200, 'exa'), false);
-  assert.equal(authorizeResearch(claim, scope, scope, 100, 'context'), false);
-  assert.equal(authorizeResearch(claim, scope, null, 100, 'exa'), false);
+  assert.equal(authorizeResearch(claim, scope, scope, 200, 'context'), false);
+  assert.equal(authorizeResearch(claim, scope, scope, 100, 'exa'), false);
+  assert.equal(authorizeResearch(claim, scope, null, 100, 'context'), false);
 });
 test('general research requires a separate context with no customer bindings', () => {
   const general = {
@@ -69,14 +80,20 @@ test('general research requires a separate context with no customer bindings', (
     purpose: 'capability',
   } as const;
   const request = { ...claim, kind: 'capability' } as const;
-  assert.ok(authorizeResearch(request, general, general, 100, 'exa'));
-  assert.equal(authorizeResearch(request, scope, general, 100, 'exa'), false);
-  assert.equal(authorizeResearch(claim, general, general, 100, 'exa'), false);
+  assert.ok(authorizeResearch(request, general, general, 100, 'context'));
+  assert.equal(authorizeResearch(request, scope, general, 100, 'context'), false);
+  assert.equal(authorizeResearch(claim, general, general, 100, 'context'), false);
 });
 
 test('approved claim binds the precise investigation, time range, facts and completed search', async () => {
   const { admitSearch } = await import('../../src/server/research-policy.ts');
-  const gap = { ...claim, action: 'gap', receipt: id(70), missing: id(71) } as const;
+  const gap = {
+    ...base,
+    action: 'evidence_gap',
+    impact: 'stage',
+    receipt: id(70),
+    missing: id(71),
+  } as const;
   const approval = {
     scope,
     intent: gap,
@@ -100,6 +117,6 @@ test('approved claim binds the precise investigation, time range, facts and comp
   assert.equal(admitSearch(gap, { ...approval, approved: false }, scope, 110), null);
   assert.equal(
     admitSearch(claim, { ...approval, intent: claim, primary: 'none' }, scope, 110)?.action,
-    'initial',
+    'discovery',
   );
 });

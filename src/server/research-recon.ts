@@ -15,8 +15,8 @@ export function reconcileAdoption(
   if (
     !current() ||
     claim.kind !== 'adoption' ||
-    claim.action !== 'initial' ||
-    !authorizeResearch(claim, scope, scope, now, 'exa') ||
+    claim.action !== 'discovery' ||
+    !authorizeResearch(claim, scope, scope, now, 'context') ||
     rows.length > 100
   )
     return null;

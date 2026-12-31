@@ -42,12 +42,24 @@ export function publicQuestion(
       return null;
     terms.push(row.term);
   }
-  const query = [
-    ...terms,
-    operators[request.kind],
-    request.start.slice(0, 10),
-    request.end.slice(0, 10),
-  ].join(' ');
+  const suffix =
+    request.action === 'discovery'
+      ? {
+          organization: 'Vercel',
+          workload: '',
+          teams: 'other teams',
+          contrary: 'Vercel limitations',
+          general: [
+            operators[request.kind],
+            request.start.slice(0, 10),
+            request.end.slice(0, 10),
+          ].join(' '),
+        }[request.group]
+      : request.action === 'read'
+        ? ''
+        : { stage: 'deployment', risk: 'advisory', date: 'announcement' }[request.impact];
+  const query = [...terms, suffix].filter(Boolean).join(' ');
+
   return Array.from(query).length <= 500 ? query : null;
 }
 
@@ -56,13 +68,77 @@ export type ResearchAttempt = Readonly<{
   status: 'sufficient' | 'gap' | 'transient' | 'denied' | 'uncertain';
 }>;
 
-/** Input is the ordered service ledger for one approved fact. Only a
- * verified material gap earns gap status. A secondary always terminates. */
+/** Only settled transients earn one retry. A gap requires its own approval. */
 export function researchRoute(history: readonly ResearchAttempt[]) {
-  if (!history.length) return 'exa';
-  if (history.length > 2 || history.some((a) => a.provider !== 'exa')) return 'stop';
+  if (!history.length) return 'context';
+  if (history.some((a) => a.provider !== 'context') || history.length > 2) return 'stop';
   if (history.length === 2 && history[0].status !== 'transient') return 'stop';
-  const last = history.at(-1);
-  if (last?.status === 'transient') return history.length === 1 ? 'exa' : 'context';
-  return last?.status === 'gap' ? 'context' : 'stop';
+  const last = history.at(-1)?.status;
+  return last === 'gap' || (history.length === 1 && last === 'transient') ? 'context' : 'stop';
+}
+
+/** The replay boundary accepts a directory record resolved under the same lock.
+ * Live reads remain disabled until address and redirect enforcement is available. */
+export function contextRequest(
+  order: SearchApproval,
+  current: unknown,
+  now: number,
+  rows: readonly unknown[],
+  record?: unknown,
+) {
+  const intent = admitSearch(order.intent, order, current, now);
+  const query = publicQuestion(order.intent, order, current, now, rows);
+  if (!intent || !query) return null;
+  if (intent.action !== 'read')
+    return record === undefined
+      ? Object.freeze({
+          endpoint: 'https://api.context.dev/v1/search',
+          body: JSON.stringify({
+            query,
+            index: { id: 'web', highlights: { maxCharacters: 400 } },
+            limit: 5,
+            zdr: 'enabled',
+          }),
+        })
+      : null;
+  if (
+    !validateEnvelope(record) ||
+    !shape(record, [
+      'scope',
+      'receipt',
+      'source',
+      'proof',
+      'url',
+      'expires',
+      'verified',
+      'redirect',
+    ]) ||
+    !isDeepStrictEqual(record.scope, current) ||
+    record.receipt !== intent.receipt ||
+    record.source !== intent.source ||
+    record.proof !== intent.proof ||
+    record.verified !== true ||
+    record.redirect !== false ||
+    typeof record.expires !== 'number' ||
+    !Number.isSafeInteger(record.expires) ||
+    record.expires <= now ||
+    typeof record.url !== 'string' ||
+    record.url.length > 2048
+  )
+    return null;
+  // Only reserved synthetic origins and canonical replay video IDs are routable here.
+  if (
+    !/^https:\/\/[a-z][a-z0-9-]{0,62}\.(?:example|invalid)\/[a-zA-Z0-9_/-]+$/.test(record.url) &&
+    !/^https:\/\/www\.youtube\.com\/watch\?v=[a-zA-Z0-9_-]{11}$/.test(record.url)
+  )
+    return null;
+  return Object.freeze({
+    endpoint: 'https://api.context.dev/v1/web/scrape',
+    body: JSON.stringify({
+      url: record.url,
+      formats: { highlights: true },
+      highlightsParams: { query, maxCharacters: 1800 },
+      zdr: 'enabled',
+    }),
+  });
 }
