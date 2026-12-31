@@ -71,7 +71,11 @@ test('both reasoning routes share a single replay ledger across concurrent retri
       ],
       [['denied'], ['exa']],
     ] as const) {
-      const run = rehearse(grant, fact, results);
+      const run = rehearse(grant, fact, results, {
+        ...grant,
+        primary: 'supported-gap',
+        intent: { ...claim, action: 'gap', receipt: id(70), missing: id(71) },
+      });
       const other = route === 'primary' ? 'backup' : 'primary';
       const [first, retry] = await Promise.all([run.request(route), run.request(other)]);
       assert.deepEqual(
@@ -123,4 +127,24 @@ test('a provider denial or ineligible secondary never records a call to that des
   assert.deepEqual(run.calls, [
     { provider: 'exa', query: 'Alder deployment 2026-01-01 2026-12-01' },
   ]);
+});
+
+test('gap authority cannot start an investigation or carry over from another receipt', async () => {
+  const { rehearse } = await import('../integration/research-transport.ts');
+  const gap = {
+    ...grant,
+    primary: 'supported-gap',
+    intent: { ...claim, action: 'gap', receipt: id(99), missing: id(71) },
+  } as const;
+  const initial = rehearse(gap, fact, ['sufficient']);
+  assert.equal(await initial.request('primary'), 'unavailable');
+  assert.deepEqual(initial.calls, []);
+  for (const approval of [undefined, gap]) {
+    const run = rehearse(grant, fact, ['gap', 'sufficient'], approval);
+    assert.equal(await run.request('backup'), 'unavailable');
+    assert.deepEqual(
+      run.calls.map((a) => a.provider),
+      ['exa'],
+    );
+  }
 });
