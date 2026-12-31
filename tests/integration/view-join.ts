@@ -40,6 +40,9 @@ export async function joinBrowser(
   };
   bound(intent);
   ensure(read !== runtime);
+  // Recheck the committed change through the original session before
+  // releasing either tab. Only the initial posture can use a cold reader.
+  if (phase === 'after') await inspectRuntime(read, true);
   run.check();
   const response = await fetch('http://127.0.0.1:3001/session', {
     method: 'POST',
@@ -70,7 +73,7 @@ export async function joinBrowser(
   const exercise = async () => {
     const results = await Promise.allSettled([
       browser(),
-      inspectRuntime(runtime, phase === 'after'),
+      phase === 'before' ? inspectRuntime(runtime, false) : Promise.resolve(),
     ]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
     run.check();
