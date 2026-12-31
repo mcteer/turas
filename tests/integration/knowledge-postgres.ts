@@ -6,7 +6,11 @@ import { inspectKnowledge } from './knowledge-storage.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 
 /** Record only observed results. Outer transaction failure invalidates the grant. */
-export async function installKnowledge(client: Client, run: DataRun) {
+export async function installKnowledge(
+  client: Client,
+  run: DataRun,
+  beforeRollback?: () => Promise<void>,
+) {
   const bytes = fs.readFileSync(new URL('./migrations/004-knowledge.sql', import.meta.url));
   assertKnowledgeMigration({ version: 1, digest: run.storage }, bytes);
   ensure(Buffer.from(bytes.toString()).equals(bytes));
@@ -15,7 +19,11 @@ export async function installKnowledge(client: Client, run: DataRun) {
   await client.query(bytes.toString());
   const ranking = await inspectKnowledge(client, bytes.toString());
   const rollback = run.operation === 'rollback';
-  if (rollback) await client.query('ROLLBACK TO SAVEPOINT before_knowledge');
+  if (rollback) {
+    if (!beforeRollback) throw Error('missing research rollback');
+    await beforeRollback();
+    await client.query('ROLLBACK TO SAVEPOINT before_knowledge');
+  }
   const prior = await client.query(
     `SELECT digest FROM customer_data.history WHERE revision=1
  AND to_regclass('turi_run.binding') IS NOT NULL AND (to_regnamespace('knowledge') IS NULL)=$1`,
@@ -24,7 +32,7 @@ export async function installKnowledge(client: Client, run: DataRun) {
   ensure(prior.rowCount === 1 && prior.rows[0].digest === run.sql);
   run.check();
   const alias = run.target.alias;
-  const raw = JSON.stringify({
+  return {
     version: 'knowledge-v1',
     alias,
     nonce: run.nonce,
@@ -40,6 +48,28 @@ export async function installKnowledge(client: Client, run: DataRun) {
     invalidPublication: 'denied',
     duplicateHead: 'denied',
     ranking,
+  };
+}
+
+export function recordUpgrade(
+  run: DataRun,
+  prior: Awaited<ReturnType<typeof installKnowledge>>,
+  migration: string,
+  concurrentClaim: 'single' | 'reverted',
+) {
+  run.check();
+  const raw = JSON.stringify({
+    ...prior,
+    research: {
+      migration,
+      prior: prior.migration,
+      priorReader: 'passed',
+      transition: prior.transition,
+      extraGrant: 'denied',
+      foreignScope: 'denied',
+      duplicateCharge: 'denied',
+      concurrentClaim,
+    },
   });
   ensure(Buffer.byteLength(raw) <= 1024);
   fs.writeFileSync(`/private/journal/${run.nonce}-knowledge`, raw, {
