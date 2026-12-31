@@ -192,8 +192,12 @@ export function specialistResult(
     return null;
   const { field, codes } = projections[basis.owner];
   const { schemaVersion, owner, turn, scope, generation, expires, summary, data, ...answer } = raw;
-  if (summary !== basis.summary || !codes.some((code) => code === summary) || !shape(data, [field]))
-    return null;
+  if (!shape(data, [field])) return null;
+  // A denial or partial result cannot carry a positive conclusion from a
+  // previously authorized record, even when the evidence array is empty.
+  if (answer.outcome === 'complete') {
+    if (summary !== basis.summary || !codes.some((code) => code === summary)) return null;
+  } else if (summary !== answer.outcome) return null;
   const verified = checkedResult({ ...answer, version: schemaVersion, owner: 'Turi' }, basis, live);
   if (!verified) return null;
   const refs = verified.evidence.map((row) => row.id);

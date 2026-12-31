@@ -60,7 +60,9 @@ test('the parent refuses premature synthesis, duplicate work and late access los
   assert.equal(await job.execute('product-capabilities'), false);
   assert.ok(await job.execute('best-practices'));
   assert.ok(await job.execute('solution-builder'));
+  assert.deepEqual(job.summaries(), ['pilot-only', 'eligible', 'current', 'exposed']);
   authorized = false;
+  assert.deepEqual(job.summaries(), []);
   assert.equal(await researchExercise(() => authorized).execute('customer-recon'), false);
 });
 
@@ -133,6 +135,20 @@ test('the parent accepts only the current specialist and its exact service refer
       () => 100,
     );
   assert.deepEqual(inspect(result)?.data, result.data);
+  const denied = {
+    ...result,
+    outcome: 'blocked',
+    coverage: 'none',
+    uncertainty: 'incomplete',
+    gaps: ['access'],
+    actions: [],
+    reasons: ['unavailable'],
+    receipts: [],
+    evidence: [],
+    data: { passages: [] },
+  };
+  assert.equal(inspect(denied), null);
+  assert.equal(inspect({ ...denied, summary: 'blocked' })?.summary, 'blocked');
   for (const patch of [
     { owner: 'solution-builder' },
     { generation: 2 },
