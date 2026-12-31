@@ -99,6 +99,7 @@ import {
 } from './data-proof.ts';
 import { consumeAdmission, controlledCallers, type DataRun, RehearsalFailure } from './data-run.ts';
 import { type CrashJob, interrupt } from './data-worker.ts';
+import { inspectDelivery } from './delivery-postgres.ts';
 import { installKnowledge, recordUpgrade } from './knowledge-postgres.ts';
 import { inspectRisk } from './knowledge-risk.ts';
 import { inspectIntake } from './knowledge-turn.ts';
@@ -344,6 +345,11 @@ async function migrate(run: DataRun) {
     };
     let knowledge: Awaited<ReturnType<typeof installKnowledge>> | undefined;
     let migration: string | undefined;
+    let delivery: string | undefined;
+    const throughDelivery = (client: Client) =>
+      inspectResearch(client, run, async () => {
+        delivery = await inspectDelivery(client, run);
+      });
     const installRuntime = async (client: Client) => {
       const runtime = fs.readFileSync(new URL('./migrations/003-runtime.sql', import.meta.url));
       assertRuntimeMigration({ version: 1, digest: run.storage }, runtime);
@@ -353,9 +359,9 @@ async function migrate(run: DataRun) {
       await client.query(runtime.toString());
       if (run.target.alias !== 'b') {
         knowledge = await installKnowledge(client, run, async () => {
-          migration = await inspectResearch(client, run);
+          migration = await throughDelivery(client);
         });
-        if (run.operation !== 'rollback') migration = await inspectResearch(client, run);
+        if (run.operation !== 'rollback') migration = await throughDelivery(client);
       }
       if (run.operation === 'rollback') {
         await client.query('ROLLBACK TO SAVEPOINT prior_reader');
@@ -368,8 +374,8 @@ async function migrate(run: DataRun) {
           runtimeSchema: false,
           priorRevision: prior.rowCount,
         });
-        if (!knowledge || !migration) throw Error('missing rollback evidence');
-        recordUpgrade(run, knowledge, migration, 'reverted');
+        if (!knowledge || !migration || !delivery) throw Error('missing rollback evidence');
+        recordUpgrade(run, knowledge, migration, delivery, 'reverted');
         throw injected;
       }
       await client.query('SAVEPOINT duplicate_schema');
@@ -398,6 +404,9 @@ async function migrate(run: DataRun) {
       migration = await connect(run, 'migrator', (client) =>
         transaction(client, run, 'migrator', () => inspectResearch(client, run)),
       );
+      delivery = await connect(run, 'migrator', (client) =>
+        transaction(client, run, 'migrator', () => inspectDelivery(client, run)),
+      );
     } else {
       await connect(run, 'migrator', (client) =>
         transaction(client, run, 'migrator', async () => {
@@ -407,9 +416,9 @@ async function migrate(run: DataRun) {
       );
     }
     ensure(run.operation === 'fresh');
-    if (!knowledge || !migration) throw Error('missing upgrade evidence');
+    if (!knowledge || !migration || !delivery) throw Error('missing upgrade evidence');
     await connect(run, 'migrator', (a) => connect(run, 'migrator', (b) => contendResearch(a, b)));
-    recordUpgrade(run, knowledge, migration, 'single');
+    recordUpgrade(run, knowledge, migration, delivery, 'single');
   } catch (error) {
     if (run.operation === 'rollback' && error === injected) return;
     if (run.operation === 'reapply' && error === initialized) return;

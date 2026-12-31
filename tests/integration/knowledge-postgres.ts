@@ -55,11 +55,13 @@ export function recordUpgrade(
   run: DataRun,
   prior: Awaited<ReturnType<typeof installKnowledge>>,
   migration: string,
+  delivery: string,
   concurrentClaim: 'single' | 'reverted',
 ) {
   run.check();
   const raw = JSON.stringify({
     ...prior,
+    delivery,
     research: {
       migration,
       prior: prior.migration,
