@@ -137,7 +137,9 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
   ensure(!(await request(a, first).settle(0)));
   const retry = request(b, first, 2);
   ensure(!(await retry.reserve()) && !(await retry.dispatch()));
-  for (let i = 0; i < 8; i++) ensure(await request(a, randomUUID(), 2).reserve());
+  const billingOnly = randomUUID();
+  ensure(await request(a, billingOnly, 2).reserve());
+  for (let i = 0; i < 7; i++) ensure(await request(a, randomUUID(), 2).reserve());
   ensure(
     !(await chargeResearch(
       b,
@@ -153,9 +155,26 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
   );
   const last = await Promise.all([a, b].map((c) => request(c, randomUUID(), 2).reserve()));
   ensure(last.filter(Boolean).length === 1);
-  ensure(await retry.settle(100));
+  const skipped = request(a, billingOnly, 2);
+  ensure((await skipped.dispatch()) && (await skipped.settle(0)));
+  const source = {
+    operation: first,
+    revision: randomUUID(),
+    passage: randomUUID(),
+    origin: randomUUID(),
+    digest: createHash('sha256').update('Synthetic report').digest('hex'),
+  };
+  ensure(!(await retry.confirm(100, { ...source, operation: randomUUID() })));
+  ensure(await retry.confirm(100, source));
   ensure(!(await retry.settle(0)));
-  const event = await inspectPublic(a, b, owner, foreign, chat, turn, scope, first);
+  const event = await inspectPublic(a, b, owner, foreign, chat, turn, scope, source);
+  ensure(
+    !(await recordPublicFinding(a, owner, {
+      ...event,
+      operation: billingOnly,
+      passage: randomUUID(),
+    })),
+  );
   ensure(!(await request(a, randomUUID(), 2).reserve()));
   ensure((await ask(chat, turn, { action: 'cancel', expected: 2 })).outcome === 'cancelled');
   ensure(!(await recordPublicFinding(a, owner, event)));
@@ -174,18 +193,14 @@ async function inspectPublic(
   chat: string,
   turn: string,
   scope: string,
-  operation: string,
+  source: { operation: string; revision: string; passage: string; origin: string; digest: string },
 ) {
   const event = {
     chat,
     turn,
     scope,
-    operation,
+    ...source,
     generation: 2,
-    revision: randomUUID(),
-    passage: randomUUID(),
-    origin: randomUUID(),
-    digest: createHash('sha256').update('Synthetic report').digest('hex'),
     identity: createHash('sha256').update('Example advisory 1.2.0').digest('hex'),
     status: 'affected' as const,
   };

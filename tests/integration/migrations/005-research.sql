@@ -32,6 +32,7 @@ CREATE TABLE knowledge.research_attempt (
  ceiling integer NOT NULL CHECK(ceiling BETWEEN 1 AND 2000000),
  actual integer CHECK(actual BETWEEN 0 AND ceiling),
  status text NOT NULL DEFAULT 'reserved' CHECK(status IN ('reserved','dispatched','unknown','settled')),
+ confirmed bytea CHECK(confirmed IS NULL OR (octet_length(confirmed)=32 AND status='settled' AND provider IN ('exa','context'))),
  CHECK((status='settled')=(actual IS NOT NULL)),
  PRIMARY KEY(workspace,chat,turn_id,scope,operation),
  FOREIGN KEY(workspace,chat,turn_id,scope) REFERENCES knowledge.research_check ON DELETE CASCADE
@@ -96,7 +97,7 @@ GRANT EXECUTE ON FUNCTION turi_run.charge TO turas_service;
 -- Public synthetic class only. The digest covers approved work coordinates.
 -- This ledger records expenditure. It never grants destination or data access.
 CREATE FUNCTION turi_run.research_charge(capability uuid, conversation_id uuid, request_id uuid,
- expected integer, projection bytea, op uuid, supplier text, price integer, action text, amount integer)
+ expected integer, projection bytea, op uuid, supplier text, price integer, action text, amount integer, confirmation bytea DEFAULT NULL)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
  horizon timestamptz;
@@ -106,7 +107,8 @@ DECLARE
  used bigint;
  maximum integer;
 BEGIN
- IF op IS NULL OR octet_length(projection) IS DISTINCT FROM 32
+ IF (confirmation IS NOT NULL AND (octet_length(confirmation)<>32 OR action<>'settle' OR supplier NOT IN ('exa','context')))
+ OR op IS NULL OR octet_length(projection) IS DISTINCT FROM 32
  OR supplier IS NULL OR supplier NOT IN ('exa','context','embedding','model')
  OR price IS NULL OR price NOT BETWEEN 1 AND 2000000
  OR action IS NULL OR action NOT IN ('reserve','dispatch','unknown','settle')
@@ -143,7 +145,7 @@ BEGIN
    VALUES(tenant,conversation_id,request_id,projection,op,supplier,price) ON CONFLICT DO NOTHING;
    RETURN FOUND;
  END IF;
- UPDATE knowledge.research_attempt SET actual=amount,
+ UPDATE knowledge.research_attempt SET actual=amount,confirmed=confirmation,
    status=CASE action WHEN 'dispatch' THEN 'dispatched' WHEN 'unknown' THEN 'unknown' ELSE 'settled' END
  WHERE workspace=tenant AND chat=conversation_id AND turn_id=request_id AND scope=projection
  AND operation=op AND provider=supplier AND ceiling=price AND
@@ -186,6 +188,7 @@ BEGIN
  WHERE c.chat=conversation_id AND t.id=request_id AND t.generation=expected
  AND t.state='active' AND t.subject_id IS NULL AND m.role='Admin' AND m.state='active'
  AND r.scope=projection AND r.state='open' AND a.chat=c.chat AND a.operation=op
+ AND a.confirmed=sha256(uuid_send(op)||uuid_send(source_id)||uuid_send(fragment)||uuid_send(original)||content_digest)
  AND a.status='settled' AND a.provider IN ('exa','context') FOR UPDATE OF r,t;
  IF NOT FOUND OR cutoff<=clock_timestamp() THEN RETURN; END IF;
  stamp:=clock_timestamp();
@@ -211,7 +214,8 @@ BEGIN
  IF NOT FOUND THEN RETURN; END IF;
  INSERT INTO knowledge.research_outbox(workspace,scope,observation)
  VALUES(tenant,projection,observation) ON CONFLICT DO NOTHING;
- IF cutoff>clock_timestamp() THEN RETURN NEXT; END IF;
+ IF cutoff<=clock_timestamp() THEN RAISE EXCEPTION 'expired evidence' USING ERRCODE='42501'; END IF;
+ RETURN NEXT;
 END
 $$;
 REVOKE ALL ON FUNCTION turi_run.public_finding FROM PUBLIC;

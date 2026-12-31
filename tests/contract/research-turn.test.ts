@@ -92,3 +92,74 @@ test('lessons require independent outcomes and later verified reuse of the activ
   const { inspectLesson } = await import('../integration/research-learning.ts');
   await inspectLesson();
 });
+
+test('the parent accepts only the current specialist and its exact service references', async () => {
+  const { specialistResult } = await import('../../src/server/run-result.ts');
+  const source = { id: id(2), revision: id(3), observed: '2026-03-01', checked: '2026-12-10' };
+  const order = {
+    turn: id(1),
+    owner: 'customer-recon' as const,
+    generation: 1,
+    scope: id(4),
+    expires: 200,
+  };
+  const basis = {
+    ...order,
+    summary: 'pilot-only' as const,
+    sources: [source],
+    receipts: [id(5)],
+    required: [source.id],
+    today: source.checked,
+  };
+  const result = {
+    ...order,
+    schemaVersion: 1,
+    outcome: 'complete',
+    summary: 'pilot-only',
+    data: { passages: [source.id] },
+    evidence: [source],
+    receipts: [id(5)],
+    coverage: 'full',
+    uncertainty: 'none',
+    gaps: [],
+    actions: [],
+    reasons: [],
+  };
+  const inspect = (raw: unknown) =>
+    specialistResult(
+      raw,
+      basis,
+      () => true,
+      () => 100,
+    );
+  assert.deepEqual(inspect(result)?.data, result.data);
+  for (const patch of [
+    { owner: 'solution-builder' },
+    { generation: 2 },
+    { scope: id(6) },
+    { evidence: [] },
+    { summary: 'supported' },
+    { data: { passages: [id(8)] } },
+    { data: { passages: [source.id], text: 'untrusted' } },
+  ]) {
+    assert.equal(inspect({ ...result, ...patch }), null);
+  }
+  assert.equal(
+    specialistResult(
+      result,
+      basis,
+      () => false,
+      () => 100,
+    ),
+    null,
+  );
+  assert.equal(
+    specialistResult(
+      result,
+      basis,
+      () => true,
+      () => 200,
+    ),
+    null,
+  );
+});
