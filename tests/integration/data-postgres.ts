@@ -4253,7 +4253,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     const [posture, views, web] = await Promise.allSettled([
       stage(128, () => comparePosture(run, actor, f)),
       inspectViews(reader(), false, accepted),
-      joinBrowser(run, browser, accepted ? 'after' : 'before'),
+      joinBrowser(run, browser, accepted ? 'after' : 'before', reader()),
     ]);
     if (posture.status === 'rejected') throw posture.reason;
     if (views.status === 'rejected') throw views.reason;

@@ -444,6 +444,24 @@ test('protected wording-only class permits evaluated edits without a human, neve
   assert.throws(() => activationTarget(active, current, attempt, reviewed, []));
   assert.throws(() => activationTarget(active, current, attempt, reviewed, decisions));
   assert.equal(activationTarget(active, current, attempt, reviewed, [signed]), current.head);
+  // The old permission cannot cross a newly signed server dependency,
+  // even when the visible wording and evaluation metadata are unchanged.
+  const drift = snapshots(candidate.head, 'submitted:edited');
+  const policyPath = 'src/server/research-policy.ts';
+  mkdirSync(join(drift.root, 'src/server'), { recursive: true });
+  writeFileSync(join(drift.root, policyPath), 'export {};');
+  drift.coverage.files.push({
+    path: policyPath,
+    mode: '100644',
+    publish: true,
+    digest: sha('export {};'),
+    kind: 'source',
+  });
+  assert.notEqual(drift.coverage.uses[0].binding, runtimeDependencies(drift.coverage));
+  drift.signature = sign(null, Buffer.from(JSON.stringify(drift.coverage)), privateKey);
+  const stale = { ...reviewed, snapshots: { base, head: drift, publicKey } };
+  assert.throws(() => activationTarget(active, current, attempt, stale, [signed]));
+  assert.equal(active, current.base);
   promote(authority);
   assert.equal(active, current.head);
   assert.throws(() => promote(authority));
@@ -521,4 +539,37 @@ test('protected wording-only class permits evaluated edits without a human, neve
   item.eligible = true;
   item.rollback = item.restored = null;
   assert.throws(decide);
+});
+
+test('research dependencies invalidate prior runtime approval regardless of inventory order', () => {
+  const files: Coverage['files'] = [
+    'agent/agent.ts',
+    'agent/tools/coordinate.ts',
+    'agent/subagents/best-practices/agent.ts',
+    'agent/subagents/solution-builder/agent.ts',
+    'src/server/research-policy.ts',
+    'src/server/research-search.ts',
+    'src/server/run-binding.ts',
+    'package-lock.json',
+  ].map((path) => ({ path, digest: sha(path), mode: '100644', publish: true, kind: 'source' }));
+  const coverage: Coverage = {
+    version: 2,
+    repository: candidate.repository,
+    revision: candidate.base,
+    policy: candidate.policy,
+    expires: 180,
+    files,
+    uses: [],
+  };
+  const approved = runtimeDependencies(coverage);
+  assert.equal(runtimeDependencies({ ...coverage, files: files.toReversed() }), approved);
+  for (const [index, file] of files.entries()) {
+    const changed = files.with(index, { ...file, digest: sha('changed') });
+    assert.notEqual(runtimeDependencies({ ...coverage, files: changed }), approved, file.path);
+    assert.notEqual(
+      runtimeDependencies({ ...coverage, files: files.filter((row) => row !== file) }),
+      approved,
+      file.path,
+    );
+  }
 });

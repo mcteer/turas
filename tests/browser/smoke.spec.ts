@@ -20,6 +20,9 @@ const excluded = [
   '/context-management',
   '/context-management.css',
   '/api/knowledge',
+  '/api/research',
+  '/tests/browser/research.spec.ts',
+  '/tests/integration/migrations/005-research.sql',
   '/tests/browser/context-management.tsx',
   '/tests/integration/migrations/004-knowledge.sql',
   '/worker',
@@ -47,6 +50,10 @@ export async function assertHomePage(
       'Verify the approver before the Procurement rehearsal.',
       'knowledge.decide(',
       'knowledge.authority(',
+      'turi_run.research_charge(',
+      'Evaluate Alder Procurement expansion.',
+      'Alder Procurement · Trial only.',
+      'Inspect synthetic coverage.',
     ]) {
       assert.equal(body.includes(marker), false, 'isolated knowledge fixture in hosted response');
     }

@@ -68,3 +68,22 @@ test('fresh discovery and prior lookup start independently, even without stored 
   const { inspectLearning } = await import('../integration/research-learning.ts');
   await inspectLearning();
 });
+
+test('pending expansion is suppressed on changed proof and an interrupted check', async () => {
+  const { trialExpansion } = await import('../integration/research-turn.ts');
+  let proof = 'original';
+  const read = async () => proof;
+  const current = () => true;
+  assert.match((await trialExpansion(read, current)) ?? '', /Rin/);
+  assert.equal(await trialExpansion(read, current, true), null);
+  assert.equal(
+    await trialExpansion(async () => {
+      const held = proof;
+      proof = 'withdrawn';
+      return held;
+    }, current),
+    null,
+  );
+  assert.equal(await trialExpansion(async () => null, current), null);
+  assert.equal(await trialExpansion(read, () => false), null);
+});

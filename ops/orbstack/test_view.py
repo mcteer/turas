@@ -64,10 +64,10 @@ class JoinedEvidence(unittest.TestCase):
         for phase in ('before', 'after'):
             records[phase] = dict(**binding, run=run, phase=phase, version=1, simulated=True,
                                   seconds=2.3, passed=True, suites=[])
-        suites = [dict(id=name, version=1, status='passed') for name in ('knowledge','review')]
+        suites = [dict(id=name, version=1, status='passed') for name in ('knowledge','research','review')]
         records['after']['suites'] = suites
-        for bad in [suites[1:], suites + suites[:1], suites[::-1],
-                    *[[dict(suites[0], **fields), suites[1]] for fields in
+        for bad in [suites[::2], suites[1:], suites + suites[:1], suites[::-1],
+                    *[[suites[0], dict(suites[1], **fields), suites[2]] for fields in
                       [dict(status='skipped'),dict(status='failed'),dict(version=True),dict(version=2)]]]:
             with self.assertRaises(ValueError):
                 phases({**records,'after':dict(records['after'], suites=bad)}, run, digest, set(), target)
@@ -87,3 +87,32 @@ class JoinedEvidence(unittest.TestCase):
                               ('after', dict(seconds=float('nan'))), ('before', dict(text='private'))]:
             with self.subTest(field=field, change=change), self.assertRaises(ValueError):
                 phases({**records, field:dict(records[field], **change)}, run, digest, set(), target)
+
+
+class MarkerTests(unittest.TestCase):
+    def test_partial_marker_is_invisible_and_replay_cannot_replace(self):
+        import subprocess
+        import tempfile
+        import time
+        from pathlib import Path
+        from view import PUBLISH_MARKER
+        with tempfile.TemporaryDirectory(dir='.') as folder:
+            target = Path(folder) / 'view-before'
+            command = ['sh', '-ec', PUBLISH_MARKER, 'mark', str(target)]
+            with subprocess.Popen(command, stdin=subprocess.PIPE) as writer:
+                try:
+                    writer.stdin.write(b'a')
+                    writer.stdin.flush()
+                    end = time.monotonic() + 2
+                    while not list(Path(folder).iterdir()) and time.monotonic() < end:
+                        time.sleep(.01)
+                    self.assertTrue(list(Path(folder).iterdir()))
+                    self.assertFalse(target.exists())
+                finally:
+                    writer.communicate(b'b' * 35, timeout=3)
+                self.assertEqual(writer.returncode, 0)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o444)
+            self.assertEqual(target.stat().st_nlink, 1)
+            self.assertNotEqual(subprocess.run(command, input=b'x' * 36).returncode, 0)
+            self.assertEqual(target.read_bytes(), b'a' + b'b' * 35)
+            self.assertEqual(list(Path(folder).iterdir()), [target])
