@@ -14,6 +14,15 @@ export async function inspectResearch(client: Client, run: DataRun) {
   assertResearchMigration({ version: 1, digest: run.storage }, bytes);
   ensure(Buffer.from(bytes.toString()).equals(bytes));
   run.check();
+  // 004's synthetic source fixture has already rolled back. Read its
+  // original columns on both sides of 005 and the forced rollback.
+  const priorReader = async () => {
+    const result = await client.query(
+      'SELECT count(issue_key)::int AS issues FROM knowledge.issue',
+    );
+    ensure(result.rows[0].issues === 0);
+  };
+  await priorReader();
   await client.query('SAVEPOINT before_research');
   await client.query(bytes.toString());
   const denied = async (sql: string, args: string[], code: string) => {
@@ -55,11 +64,7 @@ export async function inspectResearch(client: Client, run: DataRun) {
   await denied(attempt, bound, '23505');
   await client.query('ROLLBACK TO SAVEPOINT research_probe');
   if (run.operation === 'rollback') await client.query('ROLLBACK TO SAVEPOINT before_research');
-  const prior = await client.query(
-    "SELECT count(*) FROM knowledge.issue WHERE (to_regclass('knowledge.research_check') IS NULL)=$1",
-    [run.operation === 'rollback'],
-  );
-  ensure(prior.rowCount === 1);
+  await priorReader();
   ensure(
     (
       await client.query("SELECT (to_regclass('knowledge.research_check') IS NULL)=$1 AS ok", [
