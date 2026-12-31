@@ -370,7 +370,8 @@ def knowledge_report(raw, grant, proof):
         expected['research'] = dict(migration=proof['research_sql'], prior=proof['knowledge_sql'],
                                     priorReader='passed', transition=expected['transition'],
                                     extraGrant='denied', foreignScope='denied',
-                                    duplicateCharge='denied', concurrentClaim='single')
+                                    duplicateCharge='denied',
+                                    concurrentClaim='single' if alias != 'rollback' else 'reverted')
     return exact(raw, expected)
 
 

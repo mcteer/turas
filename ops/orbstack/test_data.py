@@ -478,6 +478,12 @@ class DataSupervisor(unittest.TestCase):
         with self.assertRaises(ValueError):
             data.knowledge_report(json.dumps(row), grant, upgraded)
         self.assertEqual(data.knowledge_report(json.dumps(report), grant, upgraded), report)
+        rollback = dict(grant, target=dict(alias='rollback', container='container'), operation='rollback')
+        reverted = dict(report, alias='rollback', transition='reverted',
+                        research=dict(checks, transition='reverted', concurrentClaim='reverted'))
+        self.assertEqual(data.knowledge_report(json.dumps(reverted), rollback, upgraded), reverted)
+        with self.assertRaises(ValueError):
+            data.knowledge_report(json.dumps(dict(reverted, research=checks)), rollback, upgraded)
         for key in checks:
             with self.assertRaises(ValueError):
                 data.knowledge_report(json.dumps(dict(row, research={**checks, key: 'drift'})), grant, upgraded)
