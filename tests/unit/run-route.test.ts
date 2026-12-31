@@ -172,3 +172,29 @@ test('the same controlled transport admits a single upstream, fails over once an
     assert.equal(status.status, backup || failure === 'ok' ? 'complete' : 'blocked');
   }
 });
+
+test('research owners bind the actual upstream instead of assuming OpenAI is always primary', () => {
+  for (const [owner, revision, primary, backup] of [
+    ['best-practices', '0.4', 'anthropic/claude-sonnet-5.5', 'openai/gpt-6.2-sol'],
+    ['solution-builder', '0.6', 'anthropic/claude-opus-5.5', 'openai/gpt-6.3-astra'],
+  ] as const) {
+    const order = { ...request, owner, purpose: 'fixture' };
+    for (const [slot, model, provider] of [
+      ['primary', primary, 'anthropic'],
+      ['backup', backup, 'openai'],
+    ] as const) {
+      const route = { ...base, owner, revision, slot, model, provider };
+      assert.ok(admitRoute(order, route, 10));
+      assert.equal(
+        admitRoute(
+          order,
+          { ...route, provider: provider === 'openai' ? 'anthropic' : 'openai' },
+          10,
+        ),
+        null,
+      );
+      assert.equal(admitRoute(order, { ...route, revision: 'stale' }, 10), null);
+      assert.equal(admitRoute(request, route, 10), null);
+    }
+  }
+});
