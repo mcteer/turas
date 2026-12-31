@@ -13,7 +13,7 @@ export function rehearse(
   // Check the independently frozen publisher before any reservation.
   let active =
     publicQuestion(grant.intent, grant, grant.scope, 110, [fact]) ===
-    `${oracle.pilot.publisher} deployment 2026-01-01 2026-12-01`;
+    `${oracle.pilot.publisher} Vercel`;
   const calls: { provider: ResearchAttempt['provider']; query: string }[] = [];
   const trial = searchClaim(
     grant,
@@ -27,10 +27,11 @@ export function rehearse(
         ceiling: 1,
         reserve: async () => true,
         dispatch: async () => true,
+        transient: async () => true,
         settle: async () => true,
       }),
       transport: async (provider, query, operation) => {
-        calls.push({ provider, query });
+        calls.push({ provider, query: JSON.parse(query.body).query });
         const status = results[calls.length - 1] ?? 'uncertain';
         return { operation, provider, status, cost: 0, missing: status === 'gap' ? id(71) : null };
       },

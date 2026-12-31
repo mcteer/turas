@@ -61,8 +61,9 @@ export function authorizeResearch(
     saved.purpose !== request.kind ||
     !Array.isArray(saved.destinations) ||
     !saved.destinations.includes(destination) ||
-    !saved.destinations.every((v) => v === 'exa' || v === 'context') ||
-    destination !== (request.action === 'initial' ? 'exa' : 'context')
+    saved.destinations.length !== 1 ||
+    destination !== 'context' ||
+    saved.investigation !== request.investigation
   )
     return false;
   if (saved.audience === 'public')
@@ -86,7 +87,7 @@ export type SearchApproval = Readonly<{
   scope: ResearchScope;
   intent: ResearchIntent;
   validUntil: number;
-  primary: 'none' | 'supported-gap' | 'unavailable';
+  primary: 'none' | 'settled' | 'supported-gap' | 'unavailable';
   approved: boolean;
 }>;
 
@@ -105,9 +106,11 @@ export function admitSearch(
     !isDeepStrictEqual(request, approval.intent)
   )
     return null;
-  const initial = request.action === 'initial';
-  if (approval.primary !== (initial ? 'none' : 'supported-gap')) return null;
-  return authorizeResearch(request, approval.scope, current, now, initial ? 'exa' : 'context')
-    ? request
-    : null;
+  const initial = request.action === 'discovery';
+  if (
+    approval.primary !==
+    (initial ? 'none' : request.action === 'read' ? 'settled' : 'supported-gap')
+  )
+    return null;
+  return authorizeResearch(request, approval.scope, current, now, 'context') ? request : null;
 }

@@ -3,13 +3,29 @@ import { instant, shape, validateEnvelope, validId } from './data-policy.ts';
 const kinds = ['adoption', 'capability', 'practice', 'risk'] as const;
 export type ResearchIntent = Readonly<
   {
-    version: 1;
+    version: 2;
+    investigation: string;
     kind: (typeof kinds)[number];
     claim: string;
     facts: readonly string[];
     start: string;
     end: string;
-  } & ({ action: 'initial' } | { action: 'gap'; receipt: string; missing: string })
+  } & (
+    | { action: 'discovery'; group: 'organization' | 'workload' | 'teams' | 'contrary' | 'general' }
+    | {
+        action: 'evidence_gap';
+        receipt: string;
+        missing: string;
+        impact: 'stage' | 'risk' | 'date';
+      }
+    | {
+        action: 'read';
+        receipt: string;
+        missing: string;
+        source: string;
+        proof: 'original' | 'recording';
+      }
+  )
 >;
 
 export function handle(value: unknown): value is string {
@@ -25,11 +41,16 @@ export function researchIntent(value: unknown): ResearchIntent | null {
     !Object.hasOwn(value, 'action')
   )
     return null;
-  const keys = ['version', 'kind', 'action', 'claim', 'facts', 'start', 'end'];
-  if ('action' in value && value.action === 'gap') keys.push('receipt', 'missing');
+  const keys = ['investigation', 'version', 'kind', 'action', 'claim', 'facts', 'start', 'end'];
+  const action = 'action' in value ? value.action : null;
+  if (action === 'discovery') keys.push('group');
+  else if (action === 'evidence_gap') keys.push('receipt', 'missing', 'impact');
+  else if (action === 'read') keys.push('receipt', 'missing', 'source', 'proof');
+  else return null;
   if (
     !shape(value, keys) ||
-    value.version !== 1 ||
+    value.version !== 2 ||
+    !handle(value.investigation) ||
     !kinds.some((k) => k === value.kind) ||
     !handle(value.claim) ||
     !Array.isArray(value.facts) ||
@@ -41,8 +62,13 @@ export function researchIntent(value: unknown): ResearchIntent | null {
     !instant(value.start) ||
     !instant(value.end) ||
     Date.parse(value.start) >= Date.parse(value.end) ||
-    (value.action !== 'initial' &&
-      (value.action !== 'gap' || !handle(value.receipt) || !handle(value.missing)))
+    (value.action === 'discovery'
+      ? !['organization', 'workload', 'teams', 'contrary', 'general'].some((g) => g === value.group)
+      : !handle(value.receipt) ||
+        !handle(value.missing) ||
+        (value.action === 'read'
+          ? !handle(value.source) || (value.proof !== 'original' && value.proof !== 'recording')
+          : !['stage', 'risk', 'date'].some((i) => i === value.impact)))
   )
     return null;
   return Object.freeze({ ...value, facts: Object.freeze([...value.facts]) }) as ResearchIntent;

@@ -98,10 +98,17 @@ export function researchExercise(current: () => boolean, interrupted = false) {
           scope,
           expires: 160,
         };
+        const { group: _group, ...base } = claim;
         const trial = rehearse(grant, fact, ['gap', 'sufficient'], {
           ...grant,
           primary: 'supported-gap',
-          intent: { ...claim, action: 'gap', receipt: id(70), missing: id(71) },
+          intent: {
+            ...base,
+            action: 'evidence_gap',
+            impact: 'stage',
+            receipt: id(70),
+            missing: id(71),
+          },
         });
         if ((await trial.request('primary')) !== 'verified' || trial.calls.length !== 2)
           return false;

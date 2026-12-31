@@ -4,6 +4,7 @@ import type { Client } from 'pg';
 import { assertResearchMigration } from '../../scripts/baseline/storage-manifest.ts';
 import { chargeResearch, chargeTurn, turnStore } from '../../src/server/run-store.ts';
 import type { DataRun } from './data-run.ts';
+import { exerciseFollowups, inspectFollowups } from './followups-postgres.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 
 const question =
@@ -75,6 +76,7 @@ export async function inspectResearch(client: Client, run: DataRun) {
   );
   await denied(source, refs, '23503');
   await client.query('ROLLBACK TO SAVEPOINT research_probe');
+  const extra = await inspectFollowups(client, run, question, attempt, denied);
   if (run.operation === 'rollback') await client.query('ROLLBACK TO SAVEPOINT before_research');
   await priorReader();
   ensure(
@@ -85,7 +87,7 @@ export async function inspectResearch(client: Client, run: DataRun) {
     ).rows[0].ok,
   );
   run.check();
-  return sha(bytes);
+  return sha(Buffer.from(sha(bytes) + sha(extra), 'hex'));
 }
 
 /** Hold the unique claim on one session and observe the other timing out
@@ -147,8 +149,9 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
       1,
       scope,
       randomUUID(),
-      'exa',
+      'context',
       1,
+      sha('unauthorized'),
     ).reserve()),
   );
   ensure(
@@ -160,12 +163,26 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
       .outcome === 'started',
   );
   const request = (client: Client, key: string, generation = 1, token = owner, digest = scope) =>
-    chargeResearch(client, token, chat, turn, generation, digest, key, 'exa', 200000);
+    chargeResearch(client, token, chat, turn, generation, digest, key, 'context', 200000, sha(key));
   const first = randomUUID();
   ensure(!(await request(a, first, 1, foreign).reserve()));
   ensure(!(await request(a, first, 1, owner, '0'.repeat(64)).reserve()));
   const won = await Promise.all([a, b].map((c) => request(c, first).reserve()));
   ensure(won.filter(Boolean).length === 1);
+  ensure(
+    !(await chargeResearch(
+      b,
+      owner,
+      chat,
+      turn,
+      1,
+      scope,
+      randomUUID(),
+      'context',
+      200000,
+      sha(first),
+    ).reserve()),
+  );
   ensure(!(await chargeTurn(a, owner, chat, turn, 1, 'extra').reserve([1])));
   ensure(!(await request(a, first).settle(0)));
   ensure(await request(a, first).dispatch());
@@ -277,8 +294,9 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
           1,
           scope,
           fresh.operation,
-          'exa',
+          'context',
           200000,
+          sha('verify current version'),
         );
         if (!(await followup.reserve()) || !(await followup.dispatch())) return null;
         effects++;
@@ -309,6 +327,7 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
   ensure(
     updated.length === 2 && updated[0].status === 'fixed' && updated[1].status === event.status,
   );
+  await exerciseFollowups(a, owner, chat, next, scope, fresh);
   // Resolve permitted observations before local lexical scoring. There is
   // no embedding receipt, so the index must remain explicitly incomplete.
   const findFixed = async () =>
