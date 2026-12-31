@@ -219,15 +219,18 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
   ensure(
     updated.length === 2 && updated[0].status === 'fixed' && updated[1].status === event.status,
   );
-  const withdraw = async (token: string) =>
+  const withdraw = async (token: string, identity = event.identity) =>
     (
       await a.query(
         "SELECT turi_run.withdraw_public($1,$2,$3,1,decode($4,'hex'),decode($5,'hex'),$6) AS ok",
-        [token, chat, next, scope, event.identity, fresh.revision],
+        [token, chat, next, scope, identity, fresh.revision],
       )
     ).rows[0].ok;
   ensure(!(await withdraw(foreign)));
+  ensure(!(await withdraw(owner, '0'.repeat(64))));
+  ensure((await lookup()).length === 2);
   ensure(await withdraw(owner));
+  ensure(!(await withdraw(owner)));
   ensure(
     !(await recordPublicFinding(a, owner, {
       ...event,
