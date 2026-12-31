@@ -63,6 +63,17 @@ export async function inspectResearch(client: Client, run: DataRun) {
   await denied(attempt, [...ids.slice(0, 3), randomUUID(), bound[4]], '23503');
   await client.query(attempt, bound);
   await denied(attempt, bound, '23505');
+  // A reserved operation is insufficient even when the passage and
+  // content digest look valid. A different settled receipt is also invalid.
+  const source = `INSERT INTO knowledge.research_source(workspace,chat,turn_id,scope,operation,revision,origin,passage,digest,checked,expires)
+   VALUES($1,$2,$3,sha256(uuid_send($4::uuid)),$5,$6,$7,$8,sha256(uuid_send($9::uuid)),clock_timestamp(),clock_timestamp()+interval '10 seconds')`;
+  const refs = [...bound, randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  await denied(source, refs, '23503');
+  await client.query(
+    "UPDATE knowledge.research_attempt SET status='settled',actual=1,confirmed=sha256(uuid_send(operation)) WHERE operation=$1",
+    [bound[4]],
+  );
+  await denied(source, refs, '23503');
   await client.query('ROLLBACK TO SAVEPOINT research_probe');
   if (run.operation === 'rollback') await client.query('ROLLBACK TO SAVEPOINT before_research');
   await priorReader();
