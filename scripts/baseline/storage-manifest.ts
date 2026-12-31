@@ -100,6 +100,17 @@ function dependencies(file: string, source: string) {
 /** Recompute in the runner's reviewed, read-only clean package, never in an untrusted reference tree. */
 function snapshot(root: string, migration?: { path: string; bytes: Uint8Array }): Manifest {
   const entries = new Map<string, string>();
+  // The admitted package is read-only. Enumerate each directory once in this
+  // snapshot. Recheck every link, file and byte and discard listings on return.
+  const listings = new Map<string, Set<string>>();
+  function names(path: string) {
+    let names = listings.get(path);
+    if (!names) {
+      names = new Set(readdirSync(path));
+      listings.set(path, names);
+    }
+    return names;
+  }
   function include(file: string) {
     if (entries.has(file)) return;
     if (
@@ -115,7 +126,7 @@ function snapshot(root: string, migration?: { path: string; bytes: Uint8Array })
       throw Error('unapproved storage dependency');
     let path = root;
     for (const part of file.split('/')) {
-      if (!/^[a-zA-Z0-9][\w.-]*$/.test(part) || !readdirSync(path).includes(part))
+      if (!/^[a-zA-Z0-9][\w.-]*$/.test(part) || !names(path).has(part))
         throw Error('missing dependency');
       path = join(path, part);
       if (lstatSync(path).isSymbolicLink()) throw Error('linked dependency');
@@ -152,7 +163,7 @@ function snapshot(root: string, migration?: { path: string; bytes: Uint8Array })
   ]) {
     const base = join(root, dir);
     if (!lstatSync(base).isDirectory()) throw Error('invalid storage directory');
-    for (const name of readdirSync(base)) {
+    for (const name of names(base)) {
       const path = `${dir}/${name}`;
       if (
         [
