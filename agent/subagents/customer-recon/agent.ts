@@ -4,7 +4,8 @@ import { createMaxStepsHarness } from 'eve/experimental/harness';
 import { childReply } from '../../../src/server/run-children.ts';
 
 export default defineAgent({
-  description: 'Customer Recon controlled coverage fixture. No research or external access.',
+  description:
+    'Customer Recon checks synthetic coverage for dated workload and recording evidence. No external access.',
   defaultTools: false,
   tool: false,
   experimental: { harness: createMaxStepsHarness(1) },
