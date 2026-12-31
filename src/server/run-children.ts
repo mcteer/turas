@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import { shape, validateEnvelope, validId } from './data-policy.ts';
 
 type Grant = {
@@ -58,8 +59,14 @@ export function coordinate(
     ]) &&
     grant.purpose === 'fixture' &&
     grant.audience === 'internal' &&
-    Number.isSafeInteger(grant.expires);
-  const root = structuredClone(grant);
+    Number.isSafeInteger(grant.expires) &&
+    Number.isSafeInteger(grant.generation) &&
+    grant.generation > 0 &&
+    [grant.actor, grant.root, grant.workspace, grant.subject, grant.revision].every(validId);
+  if (!admitted)
+    return async (_raw: unknown, _ancestors: readonly Child[]): Promise<Answer | null> => null;
+  // Only validated primitives survive admission. Never copy rejected input.
+  const root = Object.freeze({ ...grant });
   const tasks = new Map<string, { expires: number; task: Promise<Answer | null> }>();
   let active = 0;
   return async function dispatch(
@@ -67,7 +74,6 @@ export function coordinate(
     ancestors: readonly Child[],
   ): Promise<Answer | null> {
     if (
-      !admitted ||
       !validateEnvelope(raw) ||
       !shape(raw, [
         'root',
@@ -108,9 +114,6 @@ export function coordinate(
       raw.attempts !== 1 ||
       typeof expires !== 'number' ||
       !valid() ||
-      ![root.actor, root.root, root.workspace, root.subject, root.revision].every(validId) ||
-      !Number.isSafeInteger(root.generation) ||
-      root.generation < 1 ||
       Object.entries(root).some(([key, value]) => key !== 'expires' && raw[key] !== value)
     )
       return null;
@@ -130,17 +133,24 @@ export function coordinate(
         const ms = expires - now();
         if (ms <= 0 || ms > 180000) return null;
         const signal = AbortSignal.timeout(ms);
-        const identity = JSON.stringify([
-          root.root,
-          root.actor,
-          root.workspace,
-          root.subject,
-          revision,
-          root.purpose,
-          root.audience,
-          owner,
-          intent,
-        ]);
+        // Keep private scope identifiers out of ledger keys. Generation
+        // changes on resume, while the logical reservation stays the same.
+        const identity = createHash('sha256')
+          .update(
+            JSON.stringify([
+              'fixture-child-v1',
+              root.root,
+              root.actor,
+              root.workspace,
+              root.subject,
+              revision,
+              root.purpose,
+              root.audience,
+              owner,
+              intent,
+            ]),
+          )
+          .digest('hex');
         const saved = ledger?.load(identity);
         let answer: unknown;
         if (saved !== undefined) {
