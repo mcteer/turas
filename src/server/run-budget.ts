@@ -7,7 +7,14 @@ const limits = {
 } as const;
 type Kind = keyof typeof limits;
 type Charge = number | 'unknown';
-type Attempt = { step: string; ordinal: number; ceiling: number; charge: Charge | null };
+type Lookup = 'search' | 'read' | 'embedding';
+type Attempt = {
+  lookup?: Lookup;
+  step: string;
+  ordinal: number;
+  ceiling: number;
+  charge: Charge | null;
+};
 export type Budget = {
   kind: Kind;
   started: number;
@@ -30,7 +37,7 @@ export function remaining(b: Budget, now: number) {
     0,
   );
   return {
-    attempts: limit.attempts - b.attempts.length,
+    attempts: limit.attempts - b.attempts.filter((a) => !a.lookup).length,
     research: limit.research - b.research,
     micros: limit.micros - held,
     ms: valid(now) && now >= b.last ? Math.max(0, b.started + limit.ms - now) : 0,
@@ -65,6 +72,38 @@ export function reserve(
       ...b.attempts,
       ...prices.map((ceiling, index) => ({ step, ordinal: index + 1, ceiling, charge: null })),
     ],
+  };
+}
+// Search and read attempts consume public operations. Embeddings share
+// the money ceiling but are neither inference nor public search operations.
+export function reserveLookup(
+  b: Budget,
+  step: string,
+  lookup: Lookup,
+  ceiling: number,
+  now: number,
+): Budget | null {
+  const left = remaining(b, now);
+  const operations = lookup === 'embedding' ? 0 : 1;
+  if (
+    b.kind !== 'research' ||
+    b.paused ||
+    !left.ms ||
+    operations > left.research ||
+    !['search', 'read', 'embedding'].includes(lookup) ||
+    !valid(ceiling) ||
+    !ceiling ||
+    ceiling > left.micros ||
+    !/^[a-z][a-z0-9-]{0,47}$/.test(step) ||
+    b.attempts.some((a) => a.step === step) ||
+    (lookup === 'embedding' && b.attempts.some((a) => a.lookup === 'embedding'))
+  )
+    return null;
+  return {
+    ...b,
+    last: now,
+    research: b.research + operations,
+    attempts: [...b.attempts, { step, lookup, ordinal: 1, ceiling, charge: null }],
   };
 }
 export function settle(b: Budget, step: string, ordinal: number, charge: Charge): Budget | null {
