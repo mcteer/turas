@@ -1,3 +1,5 @@
+import { expansionDecision } from '../../src/server/run-binding.ts';
+import { researchOwners } from '../../src/server/run-session.ts';
 import { id, oracle } from './research-oracle.ts';
 export const expansion = {
   receiver: oracle.expansion.receiver,
@@ -25,7 +27,7 @@ import { rehearse } from './research-transport.ts';
 
 /** Use real deterministic services behind isolated eve orders. Only a
  * verified status leaves the binding. All source material is synthetic. */
-export function researchExercise(current: () => boolean) {
+export function researchExercise(current: () => boolean, interrupted = false) {
   const now = Date.parse('2026-12-10T00:00:00Z');
   const checked = new Set<Order['owner']>();
   async function execute(owner: Order['owner']) {
@@ -119,7 +121,7 @@ export function researchExercise(current: () => boolean) {
           previous: async () => [{ issue: id(43), version: focus.version }],
           discover: async (emit) => {
             await emit({ ...focus, issue: id(43), revision: id(44), status: 'affected' });
-            return true;
+            return !interrupted;
           },
           record: async (item) => {
             receipts.add(item.issue);
@@ -137,4 +139,34 @@ export function researchExercise(current: () => boolean) {
     return true;
   }
   return { execute, checked };
+}
+
+/** In the isolated browser, require both an authorized original and fresh
+ * synthetic coverage. Read the original again before disclosing the trial. */
+export async function trialExpansion(
+  read: () => Promise<string | null>,
+  current: () => boolean,
+  interrupted = false,
+) {
+  const route = researchOwners('expansion');
+  if (!route?.fresh || !current()) return null;
+  const job = researchExercise(current, interrupted);
+  const evaluate = async () => {
+    for (const wave of route.waves) {
+      if (!(await Promise.all(wave.map((owner) => job.execute(owner)))).every(Boolean))
+        return false;
+    }
+    return true;
+  };
+  const [prior, fresh] = await Promise.all([read(), evaluate()]);
+  if (!prior || !fresh || !current()) return null;
+  const decision = expansionDecision(expansion, current);
+  if (
+    decision?.recommendation !== 'test-enablement' ||
+    !current() ||
+    prior !== (await read()) ||
+    !current()
+  )
+    return null;
+  return `Alder Procurement · Trial only. Compare enablement with no change. ${decision.receiver} receives ${decision.cases} cases over ${decision.windowDays} days. Target 1 day from 2 days. Reviewer time stays at 20 minutes. No labor savings or maturity gain verified. Stop on duplicate approval or missing reconciliation.`;
 }
