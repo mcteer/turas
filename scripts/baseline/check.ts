@@ -122,6 +122,10 @@ export default async function* reporter(events: Parameters<typeof tap>[0]) {
 // Reviewed minimum passing cases for each mandatory suite. A new file or more
 // passing tests cannot compensate for an omitted suite or a skipped assertion.
 const minimum = {
+  'tests/contract/delivery-handoff.test.ts': 2,
+  'tests/contract/delivery-list.test.ts': 2,
+  'tests/contract/delivery-review.test.ts': 3,
+  'tests/unit/delivery-windows.test.ts': 2,
   'tests/contract/delivery-policy.test.ts': 3,
   'tests/unit/delivery-progress.test.ts': 4,
   'tests/contract/commands.test.ts': 1,
