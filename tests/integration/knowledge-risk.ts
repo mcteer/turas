@@ -3,6 +3,7 @@ import type { Client } from 'pg';
 import { readIssues, recordDiscovery } from '../../src/server/knowledge-issues.ts';
 import { searchKnowledge } from '../../src/server/knowledge-search.ts';
 import { knowledgeOracle } from './knowledge-oracle.ts';
+import { inspectFindings } from './research-risk.ts';
 import { requireCondition as ensure } from './run.ts';
 
 /** Recovery drill evidence is real synthetic 002 evidence. Reuse an issue
@@ -111,6 +112,7 @@ export async function inspectRisk(
       [NaN],
     );
     ensure(!missing.keyed.length && missing.gaps.includes('missing key'));
+    await inspectFindings(client, capability, subject, support, digest);
   } finally {
     await client.query('ROLLBACK');
   }

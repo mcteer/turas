@@ -74,3 +74,41 @@ test('upgrade requires a supported chain, owner and restore evidence', () => {
   );
   assert.equal(upgradePath({ ...proposal, owner: null }, permit), null);
 });
+
+test('opposing current reports preserve observations and block resolution', async () => {
+  const writes: string[] = [];
+  const result = await solutionCoverage(first, {
+    current: () => true,
+    previous: async () => [prior],
+    discover: async (emit) => {
+      await emit(finding);
+      await emit({ ...finding, status: 'fixed', revision: id(88) });
+      return true;
+    },
+    record: async (row) => {
+      writes.push(row.status);
+      return true;
+    },
+  });
+  assert.deepEqual(writes, ['affected', 'fixed']);
+  assert.equal(result?.complete, false);
+  assert.deepEqual(result?.unresolved, [prior.issue]);
+});
+test('revocation during path assembly discards the whole upgrade', () => {
+  let active = true;
+  const candidate = {
+    owner: id(1),
+    start: 'a',
+    recommended: 'b',
+    requested: 'b',
+    restore: id(2),
+    hops: [{ from: 'a', to: 'b', proof: id(3) }],
+  };
+  assert.equal(
+    upgradePath(candidate, (key) => {
+      if (key === id(3)) active = false;
+      return key !== id(2) || active;
+    }),
+    null,
+  );
+});

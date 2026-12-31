@@ -59,6 +59,7 @@ export function assembleCapabilityReport(
   if (
     !handle(capability) ||
     !instant(asOf) ||
+    !Array.isArray(rows) ||
     !validateEnvelope(rows) ||
     !validateEnvelope(account) ||
     !shape(account, ['team', 'plan', 'region', 'version', 'enabled', 'dependencies']) ||
@@ -144,6 +145,7 @@ export function compareWorkflow(
   const options = ['existing', 'native', 'integration', 'competitor'];
   if (
     !handle(workflow) ||
+    !Array.isArray(rows) ||
     !validateEnvelope(rows) ||
     rows.length !== options.length ||
     !validateEnvelope(threshold) ||

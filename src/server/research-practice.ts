@@ -25,6 +25,7 @@ export function practiceReview(
     !handle(request.topic) ||
     !(request.subject === null || handle(request.subject)) ||
     !request.version ||
+    !Array.isArray(rows) ||
     !validateEnvelope(rows)
   )
     return null;

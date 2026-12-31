@@ -19,6 +19,8 @@ const version = (v: unknown): v is string =>
 export async function solutionCoverage(focus: Focus, sources: Sources) {
   if (!handle(focus.turn) || !handle(focus.scope) || !version(focus.version) || !sources.current())
     return null;
+  const unresolved = new Set<string>();
+  const statuses = new Map<string, string>();
   const issues = new Set<string>(),
     revisions = new Set<string>();
   const writes: Promise<void>[] = [];
@@ -47,7 +49,15 @@ export async function solutionCoverage(focus: Focus, sources: Sources) {
     }
     revisions.add(finding.revision);
     if (finding.status === 'unknown' || finding.status === 'disputed') gap = true;
-    else issues.add(finding.issue);
+    if (
+      (statuses.has(finding.issue) && statuses.get(finding.issue) !== finding.status) ||
+      finding.status === 'unknown' ||
+      finding.status === 'disputed'
+    ) {
+      unresolved.add(finding.issue);
+      issues.delete(finding.issue);
+    } else if (!unresolved.has(finding.issue)) issues.add(finding.issue);
+    statuses.set(finding.issue, finding.status);
   };
   const emit = (row: unknown) => {
     if (closed || writes.length >= 100) {
@@ -67,7 +77,7 @@ export async function solutionCoverage(focus: Focus, sources: Sources) {
   closed = true;
   await Promise.all(writes);
   if (!sources.current() || ![...revisions].every((key) => sources.current(key))) return null;
-  const unresolved = new Set<string>();
+
   if (prior.status === 'fulfilled' && validateEnvelope(prior.value) && Array.isArray(prior.value)) {
     for (const item of prior.value) {
       if (!shape(item, ['issue', 'version']) || !handle(item.issue) || !version(item.version))
@@ -110,6 +120,7 @@ export function upgradePath(
     !permitted(raw.restore, raw.recommended, raw.start)
   )
     return null;
+  const references: [string, string, string][] = [[raw.restore, raw.recommended, raw.start]];
   const visited = new Set([raw.start]);
   let cursor = raw.start;
   for (const hop of raw.hops) {
@@ -122,8 +133,11 @@ export function upgradePath(
       !permitted(hop.proof, cursor, hop.to)
     )
       return null;
+    references.push([hop.proof, cursor, hop.to]);
     cursor = hop.to;
     visited.add(cursor);
   }
-  return cursor === raw.recommended ? { sections, versions: [...visited] } : null;
+  return cursor === raw.recommended && references.every((ref) => permitted(...ref))
+    ? { sections, versions: [...visited] }
+    : null;
 }
