@@ -87,3 +87,8 @@ test('pending expansion is suppressed on changed proof and an interrupted check'
   assert.equal(await trialExpansion(async () => null, current), null);
   assert.equal(await trialExpansion(read, () => false), null);
 });
+
+test('lessons require independent outcomes and later verified reuse of the active revision', async () => {
+  const { inspectLesson } = await import('../integration/research-learning.ts');
+  await inspectLesson();
+});

@@ -141,3 +141,86 @@ export function upgradePath(
     ? { sections, versions: [...visited] }
     : null;
 }
+
+/** Only the trusted service can resolve these trial records. Bind the entire
+ * row to its original receipt and check all references again at delivery.
+ * Prefer the smallest proven change. The comparison never authorizes a write. */
+export function approvalOptions(
+  focus: Focus,
+  rows: readonly unknown[],
+  current: (key: string, row: unknown) => boolean,
+) {
+  if (
+    !handle(focus.turn) ||
+    !handle(focus.scope) ||
+    !version(focus.version) ||
+    !Array.isArray(rows) ||
+    rows.length !== 3 ||
+    !validateEnvelope(rows)
+  )
+    return null;
+  const order = ['no-change', 'enablement', 'integration'];
+  const refs = ['proof', 'owner', 'risk', 'prerequisite', 'recovery', 'test', 'event'] as const;
+  const choices = new Map<
+    string,
+    { option: string; costCents: number; eligible: boolean; proof: string }
+  >();
+  const proofs = new Set<string>();
+  const checks: (() => boolean)[] = [];
+  let scenario: string | undefined;
+  for (const row of structuredClone(rows)) {
+    if (
+      !shape(row, [
+        'turn',
+        'scope',
+        'version',
+        'option',
+        'costCents',
+        'systems',
+        'effects',
+        'reconciled',
+        'restored',
+        ...refs,
+      ]) ||
+      row.turn !== focus.turn ||
+      row.scope !== focus.scope ||
+      row.version !== focus.version ||
+      typeof row.option !== 'string' ||
+      !order.includes(row.option) ||
+      choices.has(row.option) ||
+      typeof row.costCents !== 'number' ||
+      !Number.isSafeInteger(row.costCents) ||
+      row.costCents < 0 ||
+      typeof row.reconciled !== 'boolean' ||
+      typeof row.restored !== 'boolean' ||
+      !Array.isArray(row.systems) ||
+      row.systems.length !== 2 ||
+      row.systems[0] === row.systems[1] ||
+      !Array.isArray(row.effects) ||
+      row.effects.length !== 2 ||
+      !handle(row.proof) ||
+      proofs.has(row.proof)
+    )
+      return null;
+    const key = JSON.stringify([row.event, ...row.systems]);
+    if (scenario !== undefined && key !== scenario) return null;
+    scenario = key;
+    proofs.add(row.proof);
+    Object.freeze(row.systems);
+    Object.freeze(row.effects);
+    Object.freeze(row);
+    for (const ref of [...refs.map((field) => row[field]), ...row.systems, ...row.effects]) {
+      if (!handle(ref) || !current(ref, row)) return null;
+      checks.push(() => current(ref, row));
+    }
+    choices.set(row.option, {
+      option: row.option,
+      proof: row.proof,
+      costCents: row.costCents,
+      eligible: row.reconciled && row.restored && row.effects[0] === row.effects[1],
+    });
+  }
+  if (!checks.every((check) => check())) return null;
+  const options = order.map((name) => choices.get(name));
+  return { options, recommendation: options.find((item) => item?.eligible)?.option ?? 'hold' };
+}

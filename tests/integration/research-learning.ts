@@ -22,3 +22,53 @@ export async function inspectLearning() {
   });
   ensure((await work).status === 'partial' && concurrent);
 }
+
+export async function inspectLesson() {
+  const { lessonProposal, verifiedReuse } = await import('../../src/server/knowledge-review.ts');
+  const row = {
+    key: id(1),
+    subject: id(2),
+    support: id(3),
+    author: id(4),
+    operator: id(5),
+    outcome: id(6),
+    observed: '2026-03-01T00:00:00.000Z',
+    lesson: 'duplicate-approval',
+  };
+  const proposal = lessonProposal(row, () => true);
+  ensure(
+    proposal?.action === 'contribute' &&
+      proposal.audience === 'shared' &&
+      proposal.support === row.support &&
+      !proposal.text.includes(row.subject),
+  );
+  for (const patch of [
+    { operator: row.author },
+    { outcome: null },
+    { text: 'protected' },
+    { lesson: 'unknown' },
+    { subject: null },
+  ]) {
+    ensure(!lessonProposal({ ...row, ...patch }, () => true));
+  }
+  ensure(!lessonProposal(row, () => false));
+  const publication = {
+    revision: id(7),
+    author: row.author,
+    approver: id(8),
+    outcome: row.outcome,
+    approved: 100,
+  };
+  const result = { revision: id(7), operator: id(9), outcome: id(10), verified: 101 };
+  ensure(verifiedReuse(publication, [result, result], () => true) === 1);
+  for (const patch of [
+    { verified: 99 },
+    { outcome: row.outcome },
+    { revision: id(11) },
+    { operator: row.author },
+  ]) {
+    ensure(verifiedReuse(publication, [{ ...result, ...patch }], () => true) === 0);
+  }
+  ensure(verifiedReuse({ ...publication, approver: row.author }, [result], () => true) === null);
+  ensure(verifiedReuse(publication, [result], () => false) === null);
+}
