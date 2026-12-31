@@ -163,23 +163,9 @@ export function workloadEvidence(
       continue;
     let citation = '';
     if (recording) {
-      if (
-        row.attributed !== true ||
-        row.caption !== 'matched' ||
-        row.affiliation !== organization ||
-        typeof row.speaker !== 'string' ||
-        row.speaker.length > 100 ||
-        !/^([\p{L}]+[ -])*[\p{L}]+$/u.test(row.speaker) ||
-        typeof row.start !== 'number' ||
-        typeof row.end !== 'number' ||
-        !Number.isSafeInteger(row.start) ||
-        !Number.isSafeInteger(row.end) ||
-        row.start < 0 ||
-        row.end <= row.start ||
-        row.end > 86400
-      )
-        continue;
-      citation = row.speaker + ' (' + organization + '), ' + row.start + '–' + row.end + ' s';
+      const reference = recordingReference(row, organization);
+      if (!reference) continue;
+      citation = reference.citation;
     }
     const key = JSON.stringify([row.workload, row.origin, row.stage]);
     if (seen.has(key)) continue;
@@ -213,4 +199,29 @@ export function workloadEvidence(
       return { ...sorted[0], support, stage: 'disputed', citation: '' };
     return { ...sorted[0], support };
   });
+}
+
+/** Only attribution belongs in reasoning inputs. Offsets locate the cited
+ * passage and cannot establish the recording length. */
+export function recordingReference(row: Record<string, unknown>, organization: string) {
+  if (
+    row.attributed !== true ||
+    row.caption !== 'matched' ||
+    row.affiliation !== organization ||
+    typeof row.speaker !== 'string' ||
+    row.speaker.length > 100 ||
+    !/^([\p{L}]+[ -])*[\p{L}]+$/u.test(row.speaker) ||
+    typeof row.start !== 'number' ||
+    typeof row.end !== 'number' ||
+    !Number.isSafeInteger(row.start) ||
+    !Number.isSafeInteger(row.end) ||
+    row.start < 0 ||
+    row.end <= row.start ||
+    row.end > 86400
+  )
+    return null;
+  return {
+    attribution: { speaker: row.speaker, affiliation: organization },
+    citation: row.speaker + ' (' + organization + '), ' + row.start + '–' + row.end + ' s',
+  };
 }

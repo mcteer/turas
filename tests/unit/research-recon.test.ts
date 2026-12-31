@@ -150,3 +150,28 @@ test('dated workload decisions need matching original audio and preserve dissent
     null,
   );
 });
+
+test('only the citation carries offsets, and only verified recordings have a speaker', async () => {
+  const { recordingReference } = await import('../../src/server/research-recon.ts');
+  const clip = {
+    speaker: 'Lee Park',
+    affiliation: 'Alder',
+    start: 130,
+    end: 144,
+    caption: 'matched',
+    attributed: true,
+  };
+  const reference = recordingReference(clip, 'Alder');
+  assert.deepEqual(reference?.attribution, { speaker: 'Lee Park', affiliation: 'Alder' });
+  assert.equal(reference?.citation, 'Lee Park (Alder), 130–144 s');
+  for (const patch of [
+    { start: -1 },
+    { start: 1.5 },
+    { end: 86401 },
+    { end: 130 },
+    { attributed: false },
+    { caption: 'missing' },
+    { affiliation: 'Other' },
+  ])
+    assert.equal(recordingReference({ ...clip, ...patch }, 'Alder'), null);
+});
