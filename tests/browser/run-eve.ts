@@ -11,7 +11,7 @@ import { requireCondition as ensure } from '../integration/run.ts';
 export function registeredSkills() {
   ensure(JSON.parse(readFileSync('node_modules/eve/package.json', 'utf8')).version === '1.30.0');
   return readdirSync('agent/skills').map((name) => {
-    ensure(['customer-posture', 'customer-maturity-journey'].includes(name));
+    ensure(['customer-posture', 'customer-maturity-journey', 'product-expansion'].includes(name));
     const source = readFileSync(`agent/skills/${name}/SKILL.md`, 'utf8');
     const match =
       /^---\n\ndescription: [^\n]+\nmetadata: \{ owner: ([A-Za-z]+) \}\n---\n([\s\S]+)$/.exec(

@@ -62,7 +62,8 @@ export async function withInference<T>(
   execute: () => Promise<T>,
 ) {
   const intent = question(phrase);
-  const order = phrase === 'Check the controlled work order.' && hasCoordinator();
+  const expansion = phrase === 'Evaluate the controlled expansion.' && hasCoordinator();
+  const order = expansion || (phrase === 'Check the controlled work order.' && hasCoordinator());
   if (
     (!order && (!intent || intent.kind === 'ambiguous' || intent.phrase !== phrase)) ||
     channel.getStore()
@@ -71,7 +72,7 @@ export async function withInference<T>(
   let open = true,
     pending = false,
     count = 0;
-  let budget = openBudget('account', Date.now());
+  let budget = openBudget(expansion ? 'research' : 'account', Date.now());
   const expires = budget.started + remaining(budget, budget.started).ms;
   const active = () => open && !signal.aborted && Date.now() < expires;
   const invoke: Invocation = async <R>(text: string | null, prior: number, wire: () => R) => {

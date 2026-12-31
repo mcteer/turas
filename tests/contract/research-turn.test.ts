@@ -47,3 +47,19 @@ test('shorter lead time does not imply labor savings or independent maturity', (
     null,
   );
 });
+
+test('the parent refuses premature synthesis, duplicate work and late access loss', async () => {
+  const { researchExercise } = await import('../integration/research-turn.ts');
+  let authorized = true;
+  const job = researchExercise(() => authorized);
+  assert.equal(await job.execute('solution-builder'), false);
+  assert.deepEqual(
+    await Promise.all([job.execute('product-capabilities'), job.execute('customer-recon')]),
+    [true, true],
+  );
+  assert.equal(await job.execute('product-capabilities'), false);
+  assert.ok(await job.execute('best-practices'));
+  assert.ok(await job.execute('solution-builder'));
+  authorized = false;
+  assert.equal(await researchExercise(() => authorized).execute('customer-recon'), false);
+});
