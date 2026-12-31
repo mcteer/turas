@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Client } from 'pg';
-import { validId } from './data-policy.ts';
+import { shape, validateEnvelope, validId } from './data-policy.ts';
+import { handle } from './research-contract.ts';
 import { approvedReferences, currentSubject, question, type RunMessage } from './run-session.ts';
 import type { Access, directory } from './view-directory.ts';
 
@@ -210,5 +211,90 @@ export function chargeTurn(
         return Promise.resolve(false);
       return apply(null, ordinal, amount === 'unknown' ? null : amount);
     },
+  };
+}
+
+/** One authenticated server operation in the isolated public research class.
+ * Commit dispatch before egress. Never dispatch after an ambiguous response. */
+export function chargeResearch(
+  client: Client,
+  capability: string,
+  chat: string,
+  turn: string,
+  generation: number,
+  scope: string,
+  operation: string,
+  provider: 'exa' | 'context' | 'embedding' | 'model',
+  ceiling: number,
+) {
+  async function apply(
+    action: 'reserve' | 'dispatch' | 'unknown' | 'settle',
+    amount: number | null = null,
+    confirmation: Buffer | null = null,
+  ) {
+    if (
+      ![capability, chat, turn, operation].every(validId) ||
+      !Number.isSafeInteger(generation) ||
+      generation < 1 ||
+      generation > 2147483647 ||
+      typeof scope !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(scope) ||
+      !['exa', 'context', 'embedding', 'model'].includes(provider) ||
+      !Number.isSafeInteger(ceiling) ||
+      ceiling < 1 ||
+      ceiling > 2000000 ||
+      (action === 'settle' &&
+        (amount === null || !Number.isSafeInteger(amount) || amount < 0 || amount > ceiling))
+    )
+      return false;
+    const { rows } = await client.query<{ accepted: boolean }>(
+      'SELECT turi_run.research_charge($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS accepted',
+      [
+        capability,
+        chat,
+        turn,
+        generation,
+        Buffer.from(scope, 'hex'),
+        operation,
+        provider,
+        ceiling,
+        action,
+        amount,
+        confirmation,
+      ],
+    );
+    return rows.length === 1 && rows[0].accepted === true;
+  }
+  return {
+    reserve: () => apply('reserve'),
+    dispatch: () => apply('dispatch'),
+    // Only the protected adapter may attest the original passage. Billing
+    // reconciliation by itself never supplies evidence, including zero cost.
+    confirm(amount: number, source: unknown) {
+      if (
+        !['exa', 'context'].includes(provider) ||
+        !validateEnvelope(source) ||
+        !shape(source, ['operation', 'revision', 'passage', 'origin', 'digest']) ||
+        source.operation !== operation ||
+        !handle(source.operation) ||
+        !handle(source.revision) ||
+        !handle(source.passage) ||
+        !handle(source.origin) ||
+        typeof source.digest !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(source.digest)
+      )
+        return Promise.resolve(false);
+      const bytes =
+        [operation, source.revision, source.passage, source.origin]
+          .map((id) => id.replaceAll('-', ''))
+          .join('') + source.digest;
+      return apply(
+        'settle',
+        amount,
+        createHash('sha256').update(Buffer.from(bytes, 'hex')).digest(),
+      );
+    },
+    settle: (amount: number | 'unknown') =>
+      amount === 'unknown' ? apply('unknown') : apply('settle', amount),
   };
 }

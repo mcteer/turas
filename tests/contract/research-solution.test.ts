@@ -112,3 +112,56 @@ test('revocation during path assembly discards the whole upgrade', () => {
     null,
   );
 });
+
+test('two approval systems need one reconciled effect and a tested recovery, regardless of lead time', async () => {
+  const { approvalOptions } = await import('../../src/server/research-solution.ts');
+  const options = ['no-change', 'enablement', 'integration'].map((option, i) => ({
+    ...first,
+    option,
+    owner: id(22),
+    costCents: [0, 100, 900][i],
+    exceptionOwner: id(50),
+    stop: id(51),
+    targetMinutes: 30,
+    observedMinutes: i === 0 ? 40 : 25,
+    risk: id(23),
+    prerequisite: id(24),
+    recovery: id(25),
+    test: id(26),
+    proof: id(30 + i),
+    event: id(40),
+    systems: [id(41), id(42)],
+    effects: i === 0 ? [id(43), id(44)] : [id(43), id(43)],
+    reconciled: i !== 0,
+    restored: true,
+  }));
+  const review = (rows: unknown[], current = () => true) => approvalOptions(first, rows, current);
+  assert.equal(review(options.toReversed())?.recommendation, 'enablement');
+  assert.equal(review(options)?.options[1]?.owner, id(22));
+  assert.equal(review(options.map((o) => ({ ...o, observedMinutes: 31 })))?.recommendation, 'hold');
+  assert.equal(review(options.slice(1)), null);
+  assert.equal(review([...options, options[0]]), null);
+  for (const patch of [
+    { costCents: -1 },
+    { exceptionOwner: null },
+    { stop: null },
+    { targetMinutes: 60 },
+    { observedMinutes: -1 },
+    { owner: null },
+    { turn: id(9) },
+    { systems: [id(41), id(41)] },
+    { risk: null },
+    { event: id(48) },
+    { test: null },
+    { prerequisite: null },
+  ]) {
+    assert.equal(review([options[0], { ...options[1], ...patch }, options[2]]), null);
+  }
+  for (const patch of [{ reconciled: false }, { restored: false }, { effects: [id(43), id(44)] }]) {
+    assert.equal(review(options.map((row) => ({ ...row, ...patch })))?.recommendation, 'hold');
+  }
+  assert.equal(
+    approvalOptions(first, options, (key) => key !== id(25)),
+    null,
+  );
+});

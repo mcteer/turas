@@ -10,6 +10,7 @@ import { reviewKnowledge } from '../../src/server/knowledge-review.ts';
 import { parseRun } from '../../src/server/run-session.ts';
 import { tenants } from './data-fixtures.ts';
 import { type KnowledgeTurn, knowledgeTurn } from './knowledge-turn.ts';
+import { trialExpansion } from './research-turn.ts';
 import { requireCondition as ensure } from './run.ts';
 
 /** A short rollback-only UI fixture with a supervisor-selected reviewer.
@@ -66,6 +67,33 @@ export async function managementSession(
         if (input?.action !== 'start') return service(raw, signal);
         if (input.attachments || input.hint || signal.aborted || closed) return null;
         const blocked = { status: 'blocked' } as const;
+        const interrupted = input.text === 'Recheck Alder Procurement after interruption.';
+        if (interrupted || input.text === 'Evaluate Alder Procurement expansion.') {
+          const cmd = parseKnowledge({
+            version: 1,
+            subject: grant.subject,
+            action: 'search',
+            query: 'Procurement',
+            keys: [],
+          });
+          if (cmd?.action !== 'search') return blocked;
+          const current = () => !closed && !signal.aborted && Date.now() < grant.expires;
+          const read = async () => {
+            const rows = await write((client) => lookupPractice(client, token, grant, cmd, signal));
+            return rows?.some(
+              (row) => row.text === 'Verify the approver before the Procurement rehearsal.',
+            )
+              ? JSON.stringify(rows)
+              : null;
+          };
+          const trial = await trialExpansion(read, current, interrupted);
+          if (!current()) return blocked;
+          return {
+            status: 'complete',
+            general:
+              trial ?? (interrupted ? 'Risk check incomplete.' : 'Current support required.'),
+          };
+        }
         const find = /^Find approved Alder context for (.{1,500})$/u.exec(input.text);
         if (find) {
           const cmd = parseKnowledge({

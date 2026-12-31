@@ -49,3 +49,57 @@ export async function recordRiskFinding(client: Client, capability: string, row:
   ].join('-');
   return recordDiscovery(client, capability, { ...row, turn });
 }
+
+import { handle } from './research-contract.ts';
+
+/** Accept only protected, preverified adapter records. No excerpt, user
+ * query, customer or workspace selector enters this public issue path. */
+export async function recordPublicFinding(client: Client, capability: string, raw: unknown) {
+  if (
+    !validateEnvelope(raw) ||
+    !shape(raw, [
+      'chat',
+      'turn',
+      'generation',
+      'scope',
+      'operation',
+      'revision',
+      'passage',
+      'origin',
+      'digest',
+      'identity',
+      'status',
+    ]) ||
+    ![capability, raw.chat, raw.turn, raw.operation, raw.revision, raw.passage, raw.origin].every(
+      handle,
+    ) ||
+    typeof raw.generation !== 'number' ||
+    !Number.isSafeInteger(raw.generation) ||
+    raw.generation < 1 ||
+    raw.generation > 2147483647 ||
+    ![raw.scope, raw.digest, raw.identity].every(
+      (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value),
+    ) ||
+    typeof raw.status !== 'string' ||
+    !['affected', 'mitigated', 'fixed', 'disputed', 'unknown'].includes(raw.status)
+  )
+    return null;
+  const { rows } = await client.query<{ issue: string; observation: string }>(
+    "SELECT issue,observation FROM turi_run.public_finding($1,$2,$3,$4,decode($5,'hex'),$6,$7,$8,$9,decode($10,'hex'),decode($11,'hex'),$12)",
+    [
+      capability,
+      raw.chat,
+      raw.turn,
+      raw.generation,
+      raw.scope,
+      raw.operation,
+      raw.revision,
+      raw.passage,
+      raw.origin,
+      raw.digest,
+      raw.identity,
+      raw.status,
+    ],
+  );
+  return rows.length === 1 && handle(rows[0].issue) && handle(rows[0].observation) ? rows[0] : null;
+}

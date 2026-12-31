@@ -27,7 +27,7 @@ def phases(records, run, digest, owners, target):
                 and row == dict(**binding, run=run, phase=phase, version=1, simulated=True,
                                 seconds=duration, passed=True, suites=row.get('suites')))
         if phase == 'after':
-            check_results(['knowledge', 'review'], row['suites'])
+            check_results(['knowledge', 'research', 'review'], row['suites'])
         else:
             require(row['suites'] == [])
         seconds.append(duration)

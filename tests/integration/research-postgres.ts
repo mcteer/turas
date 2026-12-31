@@ -1,7 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Client } from 'pg';
 import { assertResearchMigration } from '../../scripts/baseline/storage-manifest.ts';
+import { chargeResearch, chargeTurn, turnStore } from '../../src/server/run-store.ts';
 import type { DataRun } from './data-run.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 
@@ -106,4 +107,116 @@ export async function contendResearch(owner: Client, other: Client) {
   } finally {
     await owner.query('ROLLBACK');
   }
+}
+
+/** Use real service sessions and replace the worker after a lost acknowledgement. */
+export async function inspectReservations(a: Client, b: Client, owner: string, foreign: string) {
+  const chat = randomUUID(),
+    turn = randomUUID();
+  const scope = createHash('sha256').update(randomUUID()).digest('hex');
+  const ask = turnStore(a, owner);
+  ensure(
+    (await ask(chat, turn, { action: 'start', canonicalRequest: `research-v1:${scope}` }))
+      .outcome === 'started',
+  );
+  const request = (client: Client, key: string, generation = 1, token = owner, digest = scope) =>
+    chargeResearch(client, token, chat, turn, generation, digest, key, 'exa', 200000);
+  const first = randomUUID();
+  ensure(!(await request(a, first, 1, foreign).reserve()));
+  ensure(!(await request(a, first, 1, owner, '0'.repeat(64)).reserve()));
+  const won = await Promise.all([a, b].map((c) => request(c, first).reserve()));
+  ensure(won.filter(Boolean).length === 1);
+  ensure(!(await chargeTurn(a, owner, chat, turn, 1, 'extra').reserve([1])));
+  ensure(!(await request(a, first).settle(0)));
+  ensure(await request(a, first).dispatch());
+  ensure(!(await request(b, first).dispatch()));
+  ensure(await request(a, first).settle('unknown'));
+  ensure((await ask(chat, turn, { action: 'interrupt', expected: 1 })).outcome === 'interrupted');
+  ensure(!(await request(b, first).settle(0)));
+  ensure((await ask(chat, turn, { action: 'resume', expected: 1 })).outcome === 'resumed');
+  ensure(!(await request(a, first).settle(0)));
+  const retry = request(b, first, 2);
+  ensure(!(await retry.reserve()) && !(await retry.dispatch()));
+  const billingOnly = randomUUID();
+  ensure(await request(a, billingOnly, 2).reserve());
+  for (let i = 0; i < 7; i++) ensure(await request(a, randomUUID(), 2).reserve());
+  ensure(
+    !(await chargeResearch(
+      b,
+      owner,
+      chat,
+      turn,
+      2,
+      scope,
+      randomUUID(),
+      'model',
+      200001,
+    ).reserve()),
+  );
+  const last = await Promise.all([a, b].map((c) => request(c, randomUUID(), 2).reserve()));
+  ensure(last.filter(Boolean).length === 1);
+  const skipped = request(a, billingOnly, 2);
+  ensure((await skipped.dispatch()) && (await skipped.settle(0)));
+  const source = {
+    operation: first,
+    revision: randomUUID(),
+    passage: randomUUID(),
+    origin: randomUUID(),
+    digest: createHash('sha256').update('Synthetic report').digest('hex'),
+  };
+  ensure(!(await retry.confirm(100, { ...source, operation: randomUUID() })));
+  ensure(await retry.confirm(100, source));
+  ensure(!(await retry.settle(0)));
+  const event = await inspectPublic(a, b, owner, foreign, chat, turn, scope, source);
+  ensure(
+    !(await recordPublicFinding(a, owner, {
+      ...event,
+      operation: billingOnly,
+      passage: randomUUID(),
+    })),
+  );
+  ensure(!(await request(a, randomUUID(), 2).reserve()));
+  ensure((await ask(chat, turn, { action: 'cancel', expected: 2 })).outcome === 'cancelled');
+  ensure(!(await recordPublicFinding(a, owner, event)));
+  ensure(
+    !(await chargeResearch(b, owner, chat, turn, 2, scope, randomUUID(), 'model', 1).reserve()),
+  );
+}
+
+import { recordPublicFinding } from '../../src/server/research-risk.ts';
+
+async function inspectPublic(
+  a: Client,
+  b: Client,
+  owner: string,
+  foreign: string,
+  chat: string,
+  turn: string,
+  scope: string,
+  source: { operation: string; revision: string; passage: string; origin: string; digest: string },
+) {
+  const event = {
+    chat,
+    turn,
+    scope,
+    ...source,
+    generation: 2,
+    identity: createHash('sha256').update('Example advisory 1.2.0').digest('hex'),
+    status: 'affected' as const,
+  };
+  ensure(!(await recordPublicFinding(a, foreign, event)));
+  ensure(!(await recordPublicFinding(a, owner, { ...event, generation: 1 })));
+  ensure(!(await recordPublicFinding(a, owner, { ...event, operation: randomUUID() })));
+  const [one, two] = await Promise.all(
+    [a, b].map((client) => recordPublicFinding(client, owner, event)),
+  );
+  ensure(one && two && one.issue === two.issue && one.observation === two.observation);
+  ensure(!(await recordPublicFinding(a, owner, { ...event, status: 'fixed' })));
+  ensure(!(await recordPublicFinding(a, owner, { ...event, origin: randomUUID() })));
+  const second = await recordPublicFinding(b, owner, {
+    ...event,
+    identity: createHash('sha256').update('Different issue').digest('hex'),
+  });
+  ensure(second && second.issue !== one.issue && second.observation !== one.observation);
+  return event;
 }

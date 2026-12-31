@@ -64,10 +64,10 @@ class JoinedEvidence(unittest.TestCase):
         for phase in ('before', 'after'):
             records[phase] = dict(**binding, run=run, phase=phase, version=1, simulated=True,
                                   seconds=2.3, passed=True, suites=[])
-        suites = [dict(id=name, version=1, status='passed') for name in ('knowledge','review')]
+        suites = [dict(id=name, version=1, status='passed') for name in ('knowledge','research','review')]
         records['after']['suites'] = suites
-        for bad in [suites[1:], suites + suites[:1], suites[::-1],
-                    *[[dict(suites[0], **fields), suites[1]] for fields in
+        for bad in [suites[::2], suites[1:], suites + suites[:1], suites[::-1],
+                    *[[suites[0], dict(suites[1], **fields), suites[2]] for fields in
                       [dict(status='skipped'),dict(status='failed'),dict(version=True),dict(version=2)]]]:
             with self.assertRaises(ValueError):
                 phases({**records,'after':dict(records['after'], suites=bad)}, run, digest, set(), target)
