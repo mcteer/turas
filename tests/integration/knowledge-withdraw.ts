@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Client } from 'pg';
 import { lookupPractice } from '../../src/server/knowledge-delivery.ts';
-import { preparePractice, type ReviewRow } from '../../src/server/knowledge-review.ts';
+import {
+  lessonProposal,
+  preparePractice,
+  type ReviewRow,
+} from '../../src/server/knowledge-review.ts';
 import { tenants } from './data-fixtures.ts';
 import { requireCondition as ensure } from './run.ts';
 
@@ -117,6 +121,58 @@ export async function inspectWithdrawal(
       !(await decide(admin, corrected, 'approve', 'altered', key)) &&
         !(await decide(second, corrected, 'return', 'late')),
     );
+    // Exercise the new lesson through the actual moderated intake. Roll back
+    // this branch so the existing Unicode and competing revision probes
+    // still start from the original independent fixture.
+    await client.query('SAVEPOINT lesson');
+    const proposed = lessonProposal(
+      {
+        key: randomUUID(),
+        subject: alder,
+        support: corrected.revision,
+        author: tenants[0].admin.actor,
+        operator: tenants[0].user.actor,
+        outcome: randomUUID(),
+        observed: '2026-03-01T00:00:00.000Z',
+        lesson: 'duplicate-approval',
+      },
+      () => winner.state === 'active' && winner.revision === corrected.revision,
+    );
+    ensure(proposed?.action === 'contribute' && proposed.audience === 'shared');
+    const contribute = async () =>
+      (
+        await client.query(
+          'SELECT receipt FROM knowledge.submit($1,$2,$3,$4,$5,$6,$7,NULL,false,$8)',
+          [
+            admin,
+            proposed.subject,
+            proposed.key,
+            proposed.audience,
+            proposed.category,
+            proposed.text,
+            proposed.observed,
+            proposed.support,
+          ],
+        )
+      ).rows[0]?.receipt;
+    const pending = await contribute();
+    ensure(pending && pending === (await contribute()));
+    const lesson = (await queue(admin)).find((item) => item.body === proposed.text);
+    const readLesson = async () =>
+      (
+        await client.query(
+          `SELECT body FROM knowledge.current_generation($1,$2) g
+       CROSS JOIN LATERAL knowledge.search($1,$2,'shared',g.generation,'approval',NULL,ARRAY[]::text[])`,
+          [user, alder],
+        )
+      ).rows;
+    ensure(lesson && lesson.state === 'pending' && !(await readLesson()).length);
+    ensure(!(await decide(admin, lesson, 'approve')) && (await decide(second, lesson, 'approve')));
+    const available = await readLesson();
+    ensure(available.length === 1 && available[0].body === proposed.text);
+    ensure(await decide(admin, winner, 'remove', 'Lesson evidence withdrawn'));
+    ensure(!(await readLesson()).length);
+    await client.query('ROLLBACK TO SAVEPOINT lesson');
     const shared = await submit(
       admin,
       'Verify every cafe\u0301 rehearsal.',
