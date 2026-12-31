@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { type ResearchAttempt, researchRoute } from './research-search.ts';
 
 type Outcome = 'verified' | 'unavailable';
@@ -50,11 +51,14 @@ type SearchPorts = {
   attempt(
     provider: Provider,
     ordinal: number,
+    key: string,
+    retry: string | undefined,
   ): {
     operation: string;
     ceiling: number;
     reserve(): Promise<boolean>;
     dispatch(): Promise<boolean>;
+    transient?(amount: number): Promise<boolean>;
     settle(amount: number | 'unknown'): Promise<boolean>;
   };
   transport(
@@ -74,10 +78,13 @@ export function searchClaim(
   rows: readonly unknown[],
   ports: SearchPorts,
   follow?: SearchApproval,
+  refinement: readonly unknown[] = rows,
 ) {
   const grant = structuredClone(order),
     facts = structuredClone(rows),
-    gap = structuredClone(follow);
+    gap = structuredClone(follow),
+    refined = structuredClone(refinement);
+  let retry: string | undefined;
   let expires = grant.validUntil;
   const active = () =>
     !ports.signal.aborted &&
@@ -99,18 +106,30 @@ export function searchClaim(
         const { group: _group, ...base } = grant.intent;
         expires = Math.min(expires, gap.validUntil);
         return publicQuestion(
-          { ...base, action: 'evidence_gap', impact: gap.intent.impact, ...previous },
+          {
+            ...base,
+            facts: gap.intent.facts,
+            action: 'evidence_gap',
+            impact: gap.intent.impact,
+            ...previous,
+          },
           gap,
           ports.scope(),
           ports.clock(),
-          facts,
+          refined,
         );
       }
       return publicQuestion(grant.intent, grant, ports.scope(), ports.clock(), facts);
     };
     const term = query();
     if (!term) return 'denied';
-    const charge = ports.attempt(provider, history.length + 1);
+    const gapStep = history.at(-1)?.status === 'gap';
+    const order = gapStep ? gap : grant;
+    const request =
+      order && contextRequest(order, ports.scope(), ports.clock(), gapStep ? refined : facts);
+    if (!request) return 'denied';
+    const key = createHash('sha256').update(request.endpoint).update(request.body).digest('hex');
+    const charge = ports.attempt(provider, history.length + 1, key, retry);
     const { operation, ceiling } = charge;
     if (
       !handle(operation) ||
@@ -124,12 +143,6 @@ export function searchClaim(
     attempted.add(operation);
     if (query() !== term || !(await charge.dispatch())) return 'denied';
     if (query() !== term) {
-      await charge.settle(0);
-      return 'denied';
-    }
-    const order = history.at(-1)?.status === 'gap' ? gap : grant;
-    const request = order && contextRequest(order, ports.scope(), ports.clock(), facts);
-    if (!request) {
       await charge.settle(0);
       return 'denied';
     }
@@ -157,7 +170,10 @@ export function searchClaim(
       return 'uncertain';
     }
     const { status, cost, missing } = raw;
-    if (!(await charge.settle(cost)) || query() !== term) return 'uncertain';
+    const accepted =
+      status === 'transient' ? await charge.transient?.(cost) : await charge.settle(cost);
+    retry = status === 'transient' ? operation : undefined;
+    if (!accepted || query() !== term) return 'uncertain';
     if (status === 'gap' && handle(missing)) previous = { receipt: operation, missing };
     return status;
   });

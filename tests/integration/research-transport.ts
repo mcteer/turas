@@ -27,6 +27,7 @@ export function rehearse(
         ceiling: 1,
         reserve: async () => true,
         dispatch: async () => true,
+        transient: async () => true,
         settle: async () => true,
       }),
       transport: async (provider, query, operation) => {

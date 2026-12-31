@@ -169,6 +169,20 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
   ensure(!(await request(a, first, 1, owner, '0'.repeat(64)).reserve()));
   const won = await Promise.all([a, b].map((c) => request(c, first).reserve()));
   ensure(won.filter(Boolean).length === 1);
+  ensure(
+    !(await chargeResearch(
+      b,
+      owner,
+      chat,
+      turn,
+      1,
+      scope,
+      randomUUID(),
+      'context',
+      200000,
+      sha(first),
+    ).reserve()),
+  );
   ensure(!(await chargeTurn(a, owner, chat, turn, 1, 'extra').reserve([1])));
   ensure(!(await request(a, first).settle(0)));
   ensure(await request(a, first).dispatch());

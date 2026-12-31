@@ -128,7 +128,7 @@ export function contextRequest(
     return null;
   // Only reserved synthetic origins and canonical replay video IDs are routable here.
   if (
-    !/^https:\/\/[a-z][a-z0-9-]{0,62}\.(?:example|invalid)\/[a-zA-Z0-9_/-]+$/.test(record.url) &&
+    !/^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.(?:example|invalid)\/[a-zA-Z0-9_/-]+$/.test(record.url) &&
     !/^https:\/\/www\.youtube\.com\/watch\?v=[a-zA-Z0-9_-]{11}$/.test(record.url)
   )
     return null;

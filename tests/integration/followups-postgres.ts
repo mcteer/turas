@@ -89,6 +89,25 @@ export async function exerciseFollowups(
   ensure(!(await attempt(source).reserve()));
   ensure(await first.dispatch());
   ensure(!(await attempt(source, op).reserve()));
+  ensure(
+    (
+      await client.query(
+        "SELECT turi_run.research_charge($1,$2,$3,1,$4,$5,'context',10,'settle',1,$6,$7,$8,$9,NULL,$10) AS ok",
+        [
+          token,
+          chat,
+          turn,
+          Buffer.from(scope, 'hex'),
+          op,
+          Buffer.alloc(32),
+          source.operation,
+          source.revision,
+          source.passage,
+          Buffer.from(key, 'hex'),
+        ],
+      )
+    ).rows[0].ok === false,
+  );
   ensure(await first.transient(1));
   const retry = attempt(source, op);
   ensure(await retry.reserve());
