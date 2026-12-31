@@ -133,6 +133,20 @@ test('the parent accepts only the current specialist and its exact service refer
       () => 100,
     );
   assert.deepEqual(inspect(result)?.data, result.data);
+  const denied = {
+    ...result,
+    outcome: 'blocked',
+    coverage: 'none',
+    uncertainty: 'incomplete',
+    gaps: ['access'],
+    actions: [],
+    reasons: ['unavailable'],
+    receipts: [],
+    evidence: [],
+    data: { passages: [] },
+  };
+  assert.equal(inspect(denied), null);
+  assert.equal(inspect({ ...denied, summary: 'blocked' })?.summary, 'blocked');
   for (const patch of [
     { owner: 'solution-builder' },
     { generation: 2 },
