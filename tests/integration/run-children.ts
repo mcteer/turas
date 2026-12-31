@@ -151,6 +151,8 @@ export async function inspectRestart() {
   const outstanding = parent(slow, []);
   const verified = await parent(first, []);
   assert.equal(verified?.owner, first.owner);
+  assert.equal(saved.size, 1);
+  for (const key of saved.keys()) assert.match(key, /^[a-f0-9]{64}$/);
   assert.equal(remaining, 2);
   generation = 2;
   skill.resolve();
