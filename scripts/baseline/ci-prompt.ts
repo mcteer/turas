@@ -59,7 +59,37 @@ const requiredPaths = [
   'agent/skills/customer-maturity-journey/SKILL.md',
   'agent/tools/posture.ts',
 ];
-const stagedPaths = new Set([...requiredPaths, ...childPaths]);
+// Later groups depend on the complete earlier package. Keep their tests
+// through rollback so the remaining package can still be exercised.
+const stages = [
+  { group: childPaths, suites: ['tests/browser/run-roles.ts'] },
+  {
+    group: [
+      'agent/subagents/best-practices/agent.ts',
+      'agent/subagents/best-practices/instructions.md',
+      'agent/subagents/best-practices/skills/governed-learning/SKILL.md',
+    ],
+    suites: [
+      'tests/contract/research.test.ts',
+      'tests/contract/research-routing.test.ts',
+      'tests/unit/research-recon.test.ts',
+      'tests/unit/research-product.test.ts',
+      'tests/unit/research-practice.test.ts',
+    ],
+  },
+  {
+    group: [
+      'agent/subagents/solution-builder/agent.ts',
+      'agent/subagents/solution-builder/instructions.md',
+    ],
+    suites: ['tests/contract/research-solution.test.ts'],
+  },
+  {
+    group: ['agent/skills/product-expansion/SKILL.md'],
+    suites: ['tests/contract/research-turn.test.ts'],
+  },
+];
+const stagedPaths = new Set([...requiredPaths, ...stages.flatMap((stage) => stage.group)]);
 
 /** This result can never authorize activation. Require the complete isolated
  * package and both test surfaces. Unknown instruction locations stay blocked. */
@@ -70,18 +100,20 @@ export function stagingDecision(files: [string, string][], changedPaths: string[
     (path) => path !== deepsecContextPath && knownPromptPath(path),
   );
   assert.ok(changed.every((path) => stagedPaths.has(path)));
-  if (
-    changed.some((path) => childPaths.includes(path)) &&
-    !childPaths.some((path) => paths.has(path))
-  ) {
-    assert.ok(
-      childPaths.every((path) => changed.includes(path)) && paths.has('tests/browser/run-roles.ts'),
-    );
+  if (changed.length) assert.ok(changedPaths.every((path) => stagedPaths.has(path)));
+  let predecessor = true;
+  for (const { group, suites } of stages) {
+    const present = group.some((path) => paths.has(path));
+    const touched = group.some((path) => changed.includes(path));
+    if (present) assert.ok(predecessor && group.every((path) => paths.has(path)));
+    else if (touched) assert.ok(group.every((path) => changed.includes(path)));
+    if (present || touched) assert.ok(suites.every((path) => paths.has(path)));
+    predecessor = present;
   }
   // A standalone control update is never evidence that a registered
   // runtime remains approved. Even the initial bootstrap stays inactive.
   const controls = changedPaths.some((path) =>
-    /^(ops\/review\/|scripts\/baseline\/|turbo\.json$|vercel\.json$)/.test(path),
+    /^(ops\/(review|orbstack)\/|scripts\/baseline\/|turbo\.json$|vercel\.json$)/.test(path),
   );
   const config = changedPaths.some((path) =>
     ['package.json', 'package-lock.json', 'tsconfig.json', 'biome.json', 'next.config.ts'].includes(
@@ -108,7 +140,6 @@ export function stagingDecision(files: [string, string][], changedPaths: string[
     'src/server/run-session.ts',
   ])
     assert.ok(paths.has(path));
-  if (changed.length) assert.ok(!config && !changedPaths.some((path) => path.startsWith('tests/')));
   const runtimeChanged =
     changed.length > 0 || config || changedPaths.some((path) => path.startsWith('src/server/'));
   assert.ok(!(controls && runtimeChanged));
