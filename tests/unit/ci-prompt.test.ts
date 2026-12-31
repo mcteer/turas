@@ -153,6 +153,7 @@ test('only isolated Turi candidates with behavior suites can be staged', () => {
   const stage = (changes: string[], entries = files) => stagingDecision(entries, changes);
   for (const path of [
     'scripts/baseline/ci-prompt.ts',
+    'ops/orbstack/view.py',
     'ops/review/decision.ts',
     'turbo.json',
     'vercel.json',
@@ -179,6 +180,58 @@ test('only isolated Turi candidates with behavior suites can be staged', () => {
     ...files,
     ...[...roles, ...harness].map((path, i): [string, string] => [path, digest(i + 20)]),
   ];
+  for (const other of ['src/server/run-store.ts', 'src/app/page.tsx', 'ops/orbstack/data.py'])
+    assert.throws(() => stage([agent[1], other], complete));
+  const practices = [
+    'agent/subagents/best-practices/agent.ts',
+    'agent/subagents/best-practices/instructions.md',
+    'agent/subagents/best-practices/skills/governed-learning/SKILL.md',
+  ];
+  const builder = [
+    'agent/subagents/solution-builder/agent.ts',
+    'agent/subagents/solution-builder/instructions.md',
+  ];
+  const groups = [
+    [practices, 'tests/unit/research-practice.test.ts'],
+    [builder, 'tests/contract/research-solution.test.ts'],
+    [['agent/skills/product-expansion/SKILL.md'], 'tests/contract/research-turn.test.ts'],
+  ] as const;
+  const research = [
+    'tests/contract/research.test.ts',
+    'tests/contract/research-routing.test.ts',
+    'tests/unit/research-recon.test.ts',
+    'tests/unit/research-product.test.ts',
+  ];
+  let staged = [...complete, ...research.map((path): [string, string] => [path, digest(32)])];
+  for (const [group, suite] of groups) {
+    const next = [
+      ...staged,
+      ...[...group, suite].map((path): [string, string] => [path, digest(33)]),
+    ];
+    assert.equal(stage([...group], next), 'inactive');
+    assert.equal(
+      stage(
+        [...group],
+        next.filter(([path]) => !group.some((name) => name === path)),
+      ),
+      'inactive',
+    );
+    for (const missing of [...(group.length > 1 ? group : []), suite, ...research, ...roles])
+      assert.throws(() =>
+        stage(
+          [...group],
+          next.filter(([path]) => path !== missing),
+        ),
+      );
+    if (group.length > 1) assert.throws(() => stage(group.slice(1), staged));
+    staged = next;
+  }
+  assert.throws(() =>
+    stage(
+      builder,
+      staged.filter(([path]) => !practices.includes(path)),
+    ),
+  );
   assert.equal(stage(roles, complete), 'inactive');
   const rollback = complete.filter(([path]) => !roles.includes(path));
   assert.equal(stage(roles, rollback), 'inactive');
