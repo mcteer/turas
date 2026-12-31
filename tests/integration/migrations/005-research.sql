@@ -127,10 +127,12 @@ BEGIN
  IF horizon IS NULL THEN RETURN false; END IF;
  SELECT c.workspace_id,least(horizon,t.deadline) INTO tenant,cutoff
  FROM turi_run.turn t JOIN turi_run.conversation c ON c.chat=t.chat
+ JOIN customer_data.membership m ON (m.run_id,m.workspace_id,m.principal_id,m.access_version)=
+    (c.run_id,c.workspace_id,c.principal_id,c.epoch)
  WHERE t.chat=conversation_id AND t.id=request_id AND t.generation=expected
- AND t.state='active' AND t.subject_id IS NULL
+ AND t.state='active' AND t.subject_id IS NULL AND m.role='Admin' AND m.state='active'
  AND t.intent=sha256(convert_to('research-v1:'||encode(projection,'hex'),'UTF8'))
- FOR UPDATE OF t;
+ FOR UPDATE OF t FOR SHARE OF m;
  IF NOT FOUND OR cutoff<=clock_timestamp() OR EXISTS
  (SELECT FROM turi_run.attempt WHERE chat=conversation_id AND turn_id=request_id)
  THEN RETURN false; END IF;
@@ -191,12 +193,14 @@ BEGIN
  JOIN customer_data.membership m ON (m.run_id,m.workspace_id,m.principal_id,m.access_version)=
     (c.run_id,c.workspace_id,c.principal_id,c.epoch)
  JOIN knowledge.research_check r ON (r.workspace,r.chat,r.turn_id)=(c.workspace_id,c.chat,t.id)
- JOIN knowledge.research_attempt a USING (workspace,turn_id,scope)
+ JOIN knowledge.research_attempt a ON (a.workspace,a.chat,a.turn_id,a.scope)=
+    (r.workspace,r.chat,r.turn_id,r.scope)
  WHERE c.chat=conversation_id AND t.id=request_id AND t.generation=expected
  AND t.state='active' AND t.subject_id IS NULL AND m.role='Admin' AND m.state='active'
- AND r.scope=projection AND r.state='open' AND a.chat=c.chat AND a.operation=op
+ AND t.intent=sha256(convert_to('research-v1:'||encode(projection,'hex'),'UTF8'))
+ AND r.scope=projection AND r.state='open' AND a.operation=op
  AND a.confirmed=sha256(uuid_send(op)||uuid_send(source_id)||uuid_send(fragment)||uuid_send(original)||content_digest)
- AND a.status='settled' AND a.provider IN ('exa','context') FOR UPDATE OF r,t;
+ AND a.status='settled' AND a.provider IN ('exa','context') FOR UPDATE OF r,t FOR SHARE OF m,a;
  IF NOT FOUND OR cutoff<=clock_timestamp() THEN RETURN; END IF;
  IF EXISTS (SELECT FROM knowledge.research_source s WHERE s.workspace=tenant
  AND s.chat=conversation_id AND s.scope=projection AND s.revision=source_id

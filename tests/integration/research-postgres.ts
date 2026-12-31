@@ -125,6 +125,35 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
   const chat = randomUUID(),
     turn = randomUUID();
   const scope = createHash('sha256').update(randomUUID()).digest('hex');
+  // Owning an ordinary chat is insufficient authority for the isolated
+  // public evidence ledger, even with an otherwise valid scope digest.
+  const ordinary = turnStore(b, foreign);
+  const ownChat = randomUUID(),
+    ownTurn = randomUUID();
+  ensure(
+    (
+      await ordinary(ownChat, ownTurn, {
+        action: 'start',
+        canonicalRequest: `research-v1:${scope}`,
+      })
+    ).outcome === 'started',
+  );
+  ensure(
+    !(await chargeResearch(
+      b,
+      foreign,
+      ownChat,
+      ownTurn,
+      1,
+      scope,
+      randomUUID(),
+      'exa',
+      1,
+    ).reserve()),
+  );
+  ensure(
+    (await ordinary(ownChat, ownTurn, { action: 'cancel', expected: 1 })).outcome === 'cancelled',
+  );
   const ask = turnStore(a, owner);
   ensure(
     (await ask(chat, turn, { action: 'start', canonicalRequest: `research-v1:${scope}` }))
