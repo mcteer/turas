@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { handoffGap } from '../../src/server/delivery-handoff.ts';
+
+const id = (n: number) => `30000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const when = '2026-12-01T10:00:00Z';
+const operator = {
+  revisionId: id(2),
+  teamId: id(3),
+  role: 'operator',
+  validFrom: when,
+  validTo: null,
+};
+const exercise = {
+  type: 'handoff',
+  scopeRevisionId: id(1),
+  deliveryMode: 'co-built',
+  deliveryLeadId: id(4),
+  operatorId: id(2),
+  acceptanceTest: 'Reconcile approvals after restoration',
+  deliveryState: 'complete',
+  acceptedAt: when,
+  acceptedBy: id(2),
+  exerciseKind: 'recovery',
+  performerId: id(2),
+  exercisedAt: when,
+  result: 'passed',
+  fdeIntervention: false,
+  riskNotes: null,
+  nextReviewAt: null,
+  proof: { evidenceRevisionId: id(5), locator: 'Recovery exercise' },
+};
+const facts = {
+  operator,
+  team: id(3),
+  scope: id(1),
+  test: exercise.acceptanceTest,
+  baseline: id(6),
+  acceptedBaseline: id(6),
+  runbook: id(7),
+  support: id(8),
+  accessVerified: true,
+  evidence: id(5),
+  controlsVerified: true,
+  risksReviewed: true,
+  operatorAcknowledged: true,
+  owner: id(9),
+  exceptions: [],
+  asOf: '2026-12-02T10:00:00Z',
+};
+test('independent evidence makes a handoff reviewable without advancing it', () => {
+  assert.equal(handoffGap(exercise, facts), null);
+  const same = { ...exercise, deliveryLeadId: exercise.operatorId };
+  assert.equal(handoffGap(same, facts), 'independent demonstration');
+  assert.equal(handoffGap({ ...same, deliveryMode: 'customer-led' }, facts), null);
+  for (const patch of [{ performerId: id(4) }, { fdeIntervention: true }, { result: 'failed' }]) {
+    assert.equal(handoffGap({ ...exercise, ...patch }, facts), 'independent demonstration');
+  }
+  assert.equal(handoffGap(exercise, { ...facts, owner: null }), 'follow-up owner');
+  assert.equal(handoffGap(exercise, { ...facts, evidence: null }), 'current evidence');
+  assert.equal(
+    handoffGap(exercise, { ...facts, operator: { ...operator, validTo: '2026-12-01T12:00:00Z' } }),
+    'current operator',
+  );
+});
+test('exceptions cannot excuse failed recovery or silently outlive authority', () => {
+  const exception = {
+    authority: id(10),
+    scope: id(1),
+    residual: 'Monitor queue depth',
+    expires: '2026-12-03T12:00:00Z',
+    blocking: false,
+  };
+  assert.equal(handoffGap(exercise, { ...facts, exceptions: [exception] }), null);
+  for (const patch of [{ blocking: true }, { scope: id(12) }, { expires: when }]) {
+    assert.equal(
+      handoffGap(exercise, { ...facts, exceptions: [{ ...exception, ...patch }] }),
+      'exception',
+    );
+  }
+});

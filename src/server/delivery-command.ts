@@ -1,0 +1,116 @@
+import { createHash } from 'node:crypto';
+import { shape, validateEnvelope, validId } from './data-policy.ts';
+import { authorizeDelivery, type DeliveryGrant, type DeliveryRequest } from './delivery-policy.ts';
+
+export function calendarDay(day: unknown): day is string {
+  return (
+    typeof day === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+    Number.isFinite(Date.parse(day)) &&
+    new Date(day).toISOString().slice(0, 10) === day
+  );
+}
+function text(value: unknown, limit: number): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length <= limit &&
+    !value.includes('\0') &&
+    value.isWellFormed()
+  );
+}
+
+/** Accept only user-editable fields. Both dates come from the engagement calendar. */
+export function entryCommand(raw: unknown, start: string, today: string) {
+  if (!validateEnvelope(raw)) return null;
+  const fields = ['action', 'key', 'expected'];
+  if (shape(raw, [...fields, 'text'])) {
+    if (
+      raw.action !== 'note' ||
+      !validId(raw.key) ||
+      !validId(raw.expected) ||
+      !text(raw.text, 2000) ||
+      !raw.text.trim()
+    )
+      return null;
+    return { action: 'note', key: raw.key, expected: raw.expected, text: raw.text.trim() } as const;
+  }
+  if (
+    !shape(raw, [
+      ...fields,
+      'day',
+      'hours',
+      'minutes',
+      'work',
+      'diagnosis',
+      'solution',
+      'result',
+    ]) ||
+    raw.action !== 'activity' ||
+    !validId(raw.key) ||
+    !validId(raw.expected) ||
+    !calendarDay(start) ||
+    !calendarDay(today) ||
+    !calendarDay(raw.day) ||
+    raw.day < start ||
+    raw.day > today ||
+    typeof raw.hours !== 'number' ||
+    typeof raw.minutes !== 'number' ||
+    !Number.isInteger(raw.hours) ||
+    !Number.isInteger(raw.minutes) ||
+    raw.hours < 0 ||
+    raw.hours > 24 ||
+    raw.minutes < 0 ||
+    raw.minutes > 59 ||
+    !text(raw.work, 750) ||
+    !raw.work.trim() ||
+    !text(raw.diagnosis, 3000) ||
+    !text(raw.solution, 3000) ||
+    !text(raw.result, 3000)
+  )
+    return null;
+  const duration = raw.hours * 60 + raw.minutes;
+  if (duration < 1 || duration > 1440) return null;
+  return {
+    action: 'activity',
+    key: raw.key,
+    expected: raw.expected,
+    day: raw.day,
+    duration,
+    work: raw.work.trim(),
+    diagnosis: raw.diagnosis.trim(),
+    solution: raw.solution.trim(),
+    result: raw.result.trim(),
+  } as const;
+}
+
+type Entry = NonNullable<ReturnType<typeof entryCommand>>;
+type Receipt = { key: string; digest: string; effect: string };
+/** Decide under lock. A missing lookup response (undefined) is distinct from verified absence (null). */
+export function decideEntry(
+  grant: DeliveryGrant | null,
+  r: DeliveryRequest,
+  now: number,
+  c: Entry,
+  head: string,
+  prior: Receipt | null | undefined,
+) {
+  if (
+    !authorizeDelivery(grant, r, now) ||
+    r.action !== c.action ||
+    r.audience !== (c.action === 'note' ? 'team' : 'delivery')
+  )
+    return { status: 'unavailable' } as const;
+  if (prior === undefined) return { status: 'pending' } as const;
+  const digest = createHash('sha256')
+    .update(
+      JSON.stringify([r.workspace, r.customer, r.engagement, r.workload, r.actor, r.audience, c]),
+    )
+    .digest('hex');
+  if (prior !== null) {
+    if (prior.key !== c.key || prior.digest !== digest || !validId(prior.effect))
+      return { status: 'conflict' } as const;
+    return { status: 'committed', effect: prior.effect } as const;
+  }
+  if (head !== c.expected) return { status: 'conflict' } as const;
+  return { status: 'apply', digest } as const;
+}
