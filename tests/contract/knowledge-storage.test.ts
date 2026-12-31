@@ -43,13 +43,14 @@ test('foreign keys into the pinned customer schema use its declared columns', ()
   }
 });
 
-test('only named research migrations are admitted and DeepSec receives each', () => {
+test('only named research and delivery migrations are admitted and DeepSec receives each', () => {
   for (const path of [
     'tests/integration/migrations/005-research.sql',
     'tests/integration/migrations/006-research-followups.sql',
+    'tests/integration/migrations/007-delivery.sql',
   ]) {
     assert.ok(buildInput(path));
-    assert.equal(buildInput(path.replace('research', 'other')), false);
+    assert.equal(buildInput(path.replace(/research|delivery/, 'other')), false);
     const digest = createHash('sha256').update('select 5').digest('hex');
     const scan = deepsecScan([[path, digest]], [path], (paths) => {
       assert.deepEqual(paths, [path]);

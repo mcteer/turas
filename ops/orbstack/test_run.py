@@ -88,6 +88,24 @@ class Archive(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(archive(self.package, self.tools))) as tar:
             for path in (sql, test):
                 self.assertIn('app/' + path, tar.getnames())
+        delivery = 'tests/integration/migrations/007-delivery.sql'
+        check = 'tests/integration/delivery-postgres.ts'
+        for path in (delivery, check):
+            self.write(path)
+            with self.assertRaises(ValueError):
+                archive(self.package, self.tools)
+            (self.package / path).unlink()
+        self.write(delivery)
+        self.write(check)
+        with tarfile.open(fileobj=io.BytesIO(archive(self.package, self.tools))) as tar:
+            for path in (delivery, check):
+                self.assertIn('app/' + path, tar.getnames())
+        for path in (later, probe):
+            (self.package / path).unlink()
+        with self.assertRaises(ValueError):
+            archive(self.package, self.tools)
+        for path in (later, probe):
+            self.write(path)
         (self.package / self.migrations[-1]).unlink()
         with self.assertRaises(ValueError):
             archive(self.package, self.tools)
