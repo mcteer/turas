@@ -14,7 +14,7 @@ import { withInference } from '../../src/server/run-inference.ts';
 import { expansion, researchExercise } from '../integration/research-turn.ts';
 
 // Compile each declared child as an isolated context. It has no parent tools,
-// conversation history, model key or route outside its single synthetic call.
+// conversation history, model key or route outside its reserved synthetic calls.
 export async function inspectRoles(expand = false) {
   const staged: ('best-practices' | 'solution-builder')[] = [];
   if (existsSync('agent/subagents/best-practices')) staged.push('best-practices');
@@ -55,17 +55,31 @@ export async function inspectRoles(expand = false) {
         capabilities: { requestInput: false },
       });
       try {
+        const learning = owner === 'best-practices';
+        if (learning && !charge('governed-learning', 'reserve')) return null;
+        const childSession = randomUUID();
         const result = await withChild(
           owner,
           stop,
           async () => charge(owner, 'reserve') && exercise.execute(owner),
           () =>
             child.run('Inspect synthetic coverage.', {
-              sessionId: randomUUID(),
+              sessionId: childSession,
               deliveryId: randomUUID(),
               signal: stop,
             }),
         );
+        const snapshot = await child.session(childSession).snapshot();
+        const actions = snapshot.events.flatMap((event) =>
+          event.type === 'call.requested' ? [event.data.capability.name] : [],
+        );
+        assert.deepEqual(actions, learning ? ['governed-learning'] : []);
+        assert.equal(
+          snapshot.events.filter((event) => event.type === 'model.started').length,
+          learning ? 2 : 1,
+        );
+        assert.equal(snapshot.pending.length, 0);
+        if (learning && !charge('governed-learning', 'settle')) return null;
         if (result.status !== 'completed' || result.reply !== 'fixture' || !charge(owner, 'settle'))
           return null;
         return { owner, revision, coverage: 'fixture', outcome: 'complete' };
@@ -123,6 +137,7 @@ export async function inspectRoles(expand = false) {
         'root-1',
         'root-2',
         ...staged,
+        ...(staged.includes('best-practices') ? ['governed-learning'] : []),
         ...(expand ? ['root-3'] : []),
       ].sort(),
     );
