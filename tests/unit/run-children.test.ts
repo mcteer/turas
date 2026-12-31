@@ -100,3 +100,35 @@ test('research orders stay in the parent and cannot cross the staged owner ceili
   assert.equal(await dispatch({ ...order, intent: 'verify' }, []), null);
   assert.equal(calls.length, 4);
 });
+
+test('unstaged children cannot acquire a parent binding and stale contexts cannot spawn children', async () => {
+  const signal = AbortSignal.timeout(1000);
+  const enter = () =>
+    withChild(
+      'solution-builder',
+      signal,
+      async () => true,
+      async () => true,
+    );
+  const gate = Promise.withResolvers<void>();
+  let late: Promise<boolean> | undefined;
+  await withCoordinator(
+    randomUUID(),
+    signal,
+    async () => true,
+    async () => {
+      late = gate.promise.then(() =>
+        withChild(
+          'customer-recon',
+          signal,
+          async () => true,
+          async () => true,
+        ),
+      );
+      await assert.rejects(async () => enter());
+    },
+  );
+  gate.resolve();
+  assert.ok(late);
+  await assert.rejects(late);
+});
