@@ -181,8 +181,70 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
   ensure(
     !(await chargeResearch(b, owner, chat, turn, 2, scope, randomUUID(), 'model', 1).reserve()),
   );
+  const next = randomUUID();
+  ensure(
+    (await ask(chat, next, { action: 'start', canonicalRequest: `research-v1:${scope}` }))
+      .outcome === 'started',
+  );
+  const lookup = (token = owner, digest = scope) =>
+    publicHistory(b, token, chat, next, 1, digest, event.identity);
+  ensure(!(await lookup(foreign)).length && !(await lookup(owner, '0'.repeat(64))).length);
+  const prior = await lookup();
+  ensure(
+    prior.length === 1 &&
+      prior[0].revision === source.revision &&
+      prior[0].passage === source.passage,
+  );
+  const fresh = {
+    ...source,
+    operation: randomUUID(),
+    revision: randomUUID(),
+    passage: randomUUID(),
+  };
+  const followup = chargeResearch(a, owner, chat, next, 1, scope, fresh.operation, 'exa', 200000);
+  ensure(
+    (await followup.reserve()) &&
+      (await followup.dispatch()) &&
+      (await followup.confirm(100, fresh)),
+  );
+  const change = await recordPublicFinding(a, owner, {
+    ...event,
+    ...fresh,
+    turn: next,
+    generation: 1,
+    status: 'fixed',
+  });
+  ensure(change && change.issue === prior[0].issue && change.observation !== prior[0].observation);
+  const updated = await lookup();
+  ensure(
+    updated.length === 2 && updated[0].status === 'fixed' && updated[1].status === event.status,
+  );
+  const withdraw = async (token: string) =>
+    (
+      await a.query(
+        "SELECT turi_run.withdraw_public($1,$2,$3,1,decode($4,'hex'),decode($5,'hex'),$6) AS ok",
+        [token, chat, next, scope, event.identity, fresh.revision],
+      )
+    ).rows[0].ok;
+  ensure(!(await withdraw(foreign)));
+  ensure(await withdraw(owner));
+  ensure(
+    !(await recordPublicFinding(a, owner, {
+      ...event,
+      ...fresh,
+      turn: next,
+      generation: 1,
+      status: 'fixed',
+    })),
+  );
+
+  const remaining = await lookup();
+  ensure(remaining.length === 1 && remaining[0].observation === prior[0].observation);
+  ensure((await ask(chat, next, { action: 'cancel', expected: 1 })).outcome === 'cancelled');
+  ensure(!(await lookup()).length);
 }
 
+import { publicHistory } from '../../src/server/knowledge-search.ts';
 import { recordPublicFinding } from '../../src/server/research-risk.ts';
 
 async function inspectPublic(
