@@ -61,3 +61,25 @@ test('protect final validation and the greater of backup time and one third', ()
   assert.equal(primaryDeadline(100, 1050, 50, 900), null);
   assert.equal(primaryDeadline(100, 1050, -1, 10), null);
 });
+
+test('search, page and embedding charges share the root ceiling without consuming inference attempts', async () => {
+  const { reserveLookup } = await import('../../src/server/run-budget.ts');
+  const root = openBudget('research', 0);
+  const primary = reserveLookup(root, 'first', 'search', 500000, 1);
+  assert.ok(primary);
+  const read = reserveLookup(primary, 'original', 'read', 500000, 2);
+  assert.ok(read);
+  const embedded = reserveLookup(read, 'query', 'embedding', 1000000, 3);
+  assert.ok(embedded);
+  assert.deepEqual(remaining(embedded, 3), { attempts: 12, research: 8, micros: 0, ms: 99997 });
+  assert.equal(reserve(embedded, 'reason', [1], 0, 4), null);
+  const pending = settle(embedded, 'query', 1, 'unknown');
+  assert.ok(pending);
+  assert.equal(remaining(pending, 4).micros, 0);
+  const paid = settle(pending, 'query', 1, 5);
+  assert.ok(paid);
+  assert.equal(remaining(paid, 4).micros, 999995);
+  assert.equal(reserveLookup(paid, 'first', 'search', 4, 4), null);
+  assert.equal(reserveLookup(openBudget('account', 0), 'first', 'search', 1, 1), null);
+  assert.equal(reserveLookup(root, 'a', 'search', 1, 100000), null);
+});

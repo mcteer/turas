@@ -3,6 +3,18 @@ import { shape, validateEnvelope } from './data-policy.ts';
 // Synthetic capability snapshots only. No account override, provider list,
 // live credential or URL can be expressed by this adapter.
 const designs = {
+  'best-practices': {
+    revision: '0.4',
+    purpose: 'fixture',
+    primary: 'anthropic/claude-sonnet-5.5',
+    backup: 'openai/gpt-6.2-sol',
+  },
+  'solution-builder': {
+    revision: '0.6',
+    purpose: 'fixture',
+    primary: 'anthropic/claude-opus-5.5',
+    backup: 'openai/gpt-6.3-astra',
+  },
   Turi: {
     revision: '2026-12-21',
     purpose: 'posture',
@@ -84,7 +96,7 @@ export function admitRoute(request: unknown, route: unknown, now: number) {
   )
     return null;
   const design = designs[owner as Owner];
-  const provider = slot === 'primary' ? 'openai' : 'anthropic';
+  const provider = design[slot].split('/')[0];
   if (
     request.purpose !== design.purpose ||
     route.revision !== design.revision ||
