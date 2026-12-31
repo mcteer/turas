@@ -78,6 +78,14 @@ test('research orders stay in the parent and cannot cross the staged owner ceili
     calls.push(work.owner);
     return { owner: work.owner, revision: work.revision, outcome: 'complete', coverage: 'fixture' };
   };
+  const malformed = { ...grant, untrusted: () => false };
+  const deny = coordinate(
+    malformed,
+    () => 1,
+    () => true,
+    execute,
+  );
+  assert.equal(await deny(order, []), null);
   const admit = (staged: boolean) =>
     coordinate(
       grant,
