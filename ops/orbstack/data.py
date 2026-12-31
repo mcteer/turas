@@ -206,6 +206,9 @@ def preflight(package, tools, registry, journal=None):
             and proof['image'] == IMAGE and all(HEX.fullmatch(proof[k]) for k in proof if k != 'image'),
             'unexpected staging report')
     integration = package / 'tests/integration'
+    research = integration / 'migrations/005-research.sql'
+    if research.is_file():
+        proof['research_sql'] = sha(research.read_bytes())
     proof.update(version='DATA-v1', config=config, registry=sha(bytes(registry)),
                  operator=sha(Path(__file__).read_bytes()), bootstrap=sha(bootstrap),
                  launcher=sha((integration / 'data-run.ts').read_bytes()),
@@ -363,6 +366,12 @@ def knowledge_report(raw, grant, proof):
                     transition={'a': 'atomic', 'b': 'upgrade', 'rollback': 'reverted'}[alias],
                     duplicate='denied', ambiguousParent='denied', mixedCustomer='denied',
                     invalidPublication='denied', duplicateHead='denied')
+    if 'research_sql' in proof:
+        expected['research'] = dict(migration=proof['research_sql'], prior=proof['knowledge_sql'],
+                                    priorReader='passed', transition=expected['transition'],
+                                    extraGrant='denied', foreignScope='denied',
+                                    duplicateCharge='denied',
+                                    concurrentClaim='single' if alias != 'rollback' else 'reverted')
     return exact(raw, expected)
 
 

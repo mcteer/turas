@@ -64,6 +64,23 @@ class Archive(unittest.TestCase):
                     self.assertTrue(member.isfile())
                     self.assertEqual(tar.extractfile(member).read(), expected[member.name])
 
+    def test_research_requires_sql_and_its_rehearsal_together(self):
+        sql = 'tests/integration/migrations/005-research.sql'
+        test = 'tests/integration/research-postgres.ts'
+        for path in (sql, test):
+            item = self.write(path)
+            with self.assertRaises(ValueError):
+                archive(self.package, self.tools)
+            item.unlink()
+        self.write(sql)
+        self.write(test)
+        with tarfile.open(fileobj=io.BytesIO(archive(self.package, self.tools))) as tar:
+            for path in (sql, test):
+                self.assertIn('app/' + path, tar.getnames())
+        (self.package / self.migrations[-1]).unlink()
+        with self.assertRaises(ValueError):
+            archive(self.package, self.tools)
+
     def test_archive_rejects_unreviewed_or_missing_migrations(self):
         for name in ('003-unreviewed.sql', '002-customer-extra.sql'):
             path = self.write('tests/integration/migrations/' + name)
