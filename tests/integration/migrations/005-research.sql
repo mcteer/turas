@@ -35,16 +35,23 @@ CREATE TABLE knowledge.research_attempt (
  confirmed bytea CHECK(confirmed IS NULL OR (octet_length(confirmed)=32 AND status='settled' AND provider IN ('exa','context'))),
  CHECK((status='settled')=(actual IS NOT NULL)),
  PRIMARY KEY(workspace,chat,turn_id,scope,operation),
+ UNIQUE(workspace,chat,turn_id,scope,operation,confirmed),
  FOREIGN KEY(workspace,chat,turn_id,scope) REFERENCES knowledge.research_check ON DELETE CASCADE
 );
 CREATE TABLE knowledge.research_source (
  workspace uuid NOT NULL, chat uuid NOT NULL, turn_id uuid NOT NULL, scope bytea NOT NULL,
  operation uuid NOT NULL, revision uuid NOT NULL, origin uuid NOT NULL, passage uuid NOT NULL,
  digest bytea NOT NULL CHECK(octet_length(digest)=32),
+ -- Only a settled search attempt can supply this exact source. Compute
+ -- the commitment here so a caller cannot substitute different evidence.
+ confirmation bytea GENERATED ALWAYS AS
+   (sha256(uuid_send(operation)||uuid_send(revision)||uuid_send(passage)||uuid_send(origin)||digest)) STORED NOT NULL,
  checked timestamptz NOT NULL, expires timestamptz NOT NULL, withdrawn timestamptz,
+ CHECK(withdrawn IS NULL OR (isfinite(withdrawn) AND withdrawn>=checked)),
  CHECK(isfinite(checked) AND isfinite(expires) AND checked<expires),
  PRIMARY KEY(workspace,chat,turn_id,scope,revision,passage),
- FOREIGN KEY(workspace,chat,turn_id,scope,operation) REFERENCES knowledge.research_attempt ON DELETE CASCADE
+ FOREIGN KEY(workspace,chat,turn_id,scope,operation,confirmation)
+   REFERENCES knowledge.research_attempt(workspace,chat,turn_id,scope,operation,confirmed) ON DELETE CASCADE
 );
 -- Public findings remain restricted to the approved scope. They never
 -- acquire a customer or enter shared guidance implicitly.
