@@ -444,6 +444,24 @@ test('protected wording-only class permits evaluated edits without a human, neve
   assert.throws(() => activationTarget(active, current, attempt, reviewed, []));
   assert.throws(() => activationTarget(active, current, attempt, reviewed, decisions));
   assert.equal(activationTarget(active, current, attempt, reviewed, [signed]), current.head);
+  // The old permission cannot cross a newly signed server dependency,
+  // even when the visible wording and evaluation metadata are unchanged.
+  const drift = snapshots(candidate.head, 'submitted:edited');
+  const policyPath = 'src/server/research-policy.ts';
+  mkdirSync(join(drift.root, 'src/server'), { recursive: true });
+  writeFileSync(join(drift.root, policyPath), 'export {};');
+  drift.coverage.files.push({
+    path: policyPath,
+    mode: '100644',
+    publish: true,
+    digest: sha('export {};'),
+    kind: 'source',
+  });
+  assert.notEqual(drift.coverage.uses[0].binding, runtimeDependencies(drift.coverage));
+  drift.signature = sign(null, Buffer.from(JSON.stringify(drift.coverage)), privateKey);
+  const stale = { ...reviewed, snapshots: { base, head: drift, publicKey } };
+  assert.throws(() => activationTarget(active, current, attempt, stale, [signed]));
+  assert.equal(active, current.base);
   promote(authority);
   assert.equal(active, current.head);
   assert.throws(() => promote(authority));
