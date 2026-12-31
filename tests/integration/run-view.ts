@@ -28,110 +28,109 @@ export function runtimeReader(
   async function start(input: Start, release: Release, signal: AbortSignal) {
     const intent = question(input.text);
     if (!intent || signal.aborted) return release({ status: 'unavailable' });
-    const admission = await connect((client) =>
-      admitTurn(client, token, input, list, access, () => null),
-    );
-    if (!('selection' in admission) || admission.outcome !== 'started')
-      return release({
-        status: admission.outcome === 'needs_input' ? 'needs_detail' : 'unavailable',
-      });
-    const selection = admission.selection;
-    const session = randomUUID();
-    const settle = (action: 'finish' | 'fail') =>
-      connect((client) =>
-        turnStore(client, token)(input.chat, input.turn, { action, expected: 1 }),
-      );
-    const meter: Meter = (event, step) =>
-      connect((client) => {
+    // One TLS connection per synthetic actor. Admission commits before inference.
+    // Each metering and settlement call still authorizes its own operation.
+    return connect(async (client) => {
+      const admission = await admitTurn(client, token, input, list, access, () => null);
+      if (!('selection' in admission) || admission.outcome !== 'started')
+        return release({
+          status: admission.outcome === 'needs_input' ? 'needs_detail' : 'unavailable',
+        });
+      const selection = admission.selection;
+      const session = randomUUID();
+      const settle = (action: 'finish' | 'fail') =>
+        turnStore(client, token)(input.chat, input.turn, { action, expected: 1 });
+      const meter: Meter = (event, step) => {
         const charge = chargeTurn(client, token, input.chat, input.turn, 1, `model-${step}`);
         return event === 'reserve'
           ? charge.reserve([1])
           : charge.settle(1, event === 'unknown' ? 'unknown' : 0);
-      });
-    let finished = false;
-    try {
-      if (intent.kind === 'general') {
-        const result = await askSkill(
-          3002,
-          intent.phrase,
-          signal,
-          async () => 'unavailable',
-          meter,
-        );
-        const general = generalAnswer(intent.phrase);
-        if (!general || !result.general || signal.aborted) return;
-        finished = (await settle('finish')).outcome === 'finished';
-        if (finished && !signal.aborted) release({ status: 'complete', general });
-        return;
-      }
-      if (typeof selection !== 'string') return;
-      const read = (send: Release) => posture(selection, send);
-      let allowed = false;
-      await read((answer) => {
-        allowed =
-          answer.status === 'complete' &&
-          (('profile' in answer && !!answer.profile) ||
-            ('delivery' in answer && answer.delivery.length > 0));
-      });
-      if (!allowed || signal.aborted) return;
-      let verified: ViewResult | undefined;
-      const ok = await withPosture(
-        session,
-        signal,
-        read,
-        async () => {
+      };
+      let finished = false;
+      try {
+        if (intent.kind === 'general') {
           const result = await askSkill(
             3002,
             intent.phrase,
             signal,
-            () => boundPosture(session),
+            async () => 'unavailable',
             meter,
           );
-          return result.verified;
-        },
-        (answer) => {
-          verified = answer;
-        },
-      );
-      if (!ok || signal.aborted || !verified) return;
-      finished = (await settle('finish')).outcome === 'finished';
-      if (!finished || signal.aborted) return;
-      // Terminal CAS precedes delivery. Re-open the service lock after that
-      // await, so even a revocation during settlement suppresses the response.
-      await read((answer) => {
-        const current = () => !signal.aborted && isDeepStrictEqual(answer, verified);
-        if (!current()) return;
-        if ('profile' in answer && answer.profile) {
-          const today = new Date().toISOString().slice(0, 10);
-          const source = {
-            id: selection,
-            revision: answer.profile.revision,
-            observed: answer.profile.decidedAt.slice(0, 10),
-            checked: today,
-          };
-          const result = checkedResult(
-            {
-              version: 1,
-              owner: 'Turi',
-              outcome: 'complete',
-              evidence: [source],
-              coverage: 'full',
-              uncertainty: 'none',
-              gaps: [],
-              actions: [],
-              receipts: [],
-              reasons: [],
-            },
-            { today, sources: [source], receipts: [], required: [selection] },
-            current,
-          );
-          if (result?.outcome !== 'complete') return;
+          const general = generalAnswer(intent.phrase);
+          if (!general || !result.general || signal.aborted) return;
+          finished = (await settle('finish')).outcome === 'finished';
+          if (finished && !signal.aborted) release({ status: 'complete', general });
+          return;
         }
-        release(answer);
-      });
-    } finally {
-      if (!finished) await settle('fail');
-    }
+        if (typeof selection !== 'string') return;
+        const read = (send: Release) => posture(selection, send);
+        let allowed = false;
+        await read((answer) => {
+          allowed =
+            answer.status === 'complete' &&
+            (('profile' in answer && !!answer.profile) ||
+              ('delivery' in answer && answer.delivery.length > 0));
+        });
+        if (!allowed || signal.aborted) return;
+        let verified: ViewResult | undefined;
+        const ok = await withPosture(
+          session,
+          signal,
+          read,
+          async () => {
+            const result = await askSkill(
+              3002,
+              intent.phrase,
+              signal,
+              () => boundPosture(session),
+              meter,
+            );
+            return result.verified;
+          },
+          (answer) => {
+            verified = answer;
+          },
+        );
+        if (!ok || signal.aborted || !verified) return;
+        finished = (await settle('finish')).outcome === 'finished';
+        if (!finished || signal.aborted) return;
+        // Terminal CAS precedes delivery. Re-open the service lock after that
+        // await, so even a revocation during settlement suppresses the response.
+        await read((answer) => {
+          const current = () => !signal.aborted && isDeepStrictEqual(answer, verified);
+          if (!current()) return;
+          if ('profile' in answer && answer.profile) {
+            const today = new Date().toISOString().slice(0, 10);
+            const source = {
+              id: selection,
+              revision: answer.profile.revision,
+              observed: answer.profile.decidedAt.slice(0, 10),
+              checked: today,
+            };
+            const result = checkedResult(
+              {
+                version: 1,
+                owner: 'Turi',
+                outcome: 'complete',
+                evidence: [source],
+                coverage: 'full',
+                uncertainty: 'none',
+                gaps: [],
+                actions: [],
+                receipts: [],
+                reasons: [],
+              },
+              { today, sources: [source], receipts: [], required: [selection] },
+              current,
+            );
+            if (result?.outcome !== 'complete') return;
+          }
+          release(answer);
+        });
+      } finally {
+        if (!finished) await settle('fail');
+      }
+    });
   }
   return Object.assign(start, {
     inspect: (input: RunMessage) => connect((client) => inspectOrder(client, token, input)),
