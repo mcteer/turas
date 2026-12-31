@@ -155,9 +155,53 @@ export async function inspectReservations(a: Client, b: Client, owner: string, f
   ensure(last.filter(Boolean).length === 1);
   ensure(await retry.settle(100));
   ensure(!(await retry.settle(0)));
+  const event = await inspectPublic(a, b, owner, foreign, chat, turn, scope, first);
   ensure(!(await request(a, randomUUID(), 2).reserve()));
   ensure((await ask(chat, turn, { action: 'cancel', expected: 2 })).outcome === 'cancelled');
+  ensure(!(await recordPublicFinding(a, owner, event)));
   ensure(
     !(await chargeResearch(b, owner, chat, turn, 2, scope, randomUUID(), 'model', 1).reserve()),
   );
+}
+
+import { recordPublicFinding } from '../../src/server/research-risk.ts';
+
+async function inspectPublic(
+  a: Client,
+  b: Client,
+  owner: string,
+  foreign: string,
+  chat: string,
+  turn: string,
+  scope: string,
+  operation: string,
+) {
+  const event = {
+    chat,
+    turn,
+    scope,
+    operation,
+    generation: 2,
+    revision: randomUUID(),
+    passage: randomUUID(),
+    origin: randomUUID(),
+    digest: createHash('sha256').update('Synthetic report').digest('hex'),
+    identity: createHash('sha256').update('Example advisory 1.2.0').digest('hex'),
+    status: 'affected' as const,
+  };
+  ensure(!(await recordPublicFinding(a, foreign, event)));
+  ensure(!(await recordPublicFinding(a, owner, { ...event, generation: 1 })));
+  ensure(!(await recordPublicFinding(a, owner, { ...event, operation: randomUUID() })));
+  const [one, two] = await Promise.all(
+    [a, b].map((client) => recordPublicFinding(client, owner, event)),
+  );
+  ensure(one && two && one.issue === two.issue && one.observation === two.observation);
+  ensure(!(await recordPublicFinding(a, owner, { ...event, status: 'fixed' })));
+  ensure(!(await recordPublicFinding(a, owner, { ...event, origin: randomUUID() })));
+  const second = await recordPublicFinding(b, owner, {
+    ...event,
+    identity: createHash('sha256').update('Different issue').digest('hex'),
+  });
+  ensure(second && second.issue !== one.issue && second.observation !== one.observation);
+  return event;
 }

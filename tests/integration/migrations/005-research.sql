@@ -154,3 +154,65 @@ END
 $$;
 REVOKE ALL ON FUNCTION turi_run.research_charge FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION turi_run.research_charge TO turas_service;
+
+-- The protected adapter supplies permitted public passage digests only.
+-- Each operation is serialized on the authenticated turn. A finding is
+-- restricted evidence and cannot publish guidance or claim applicability.
+CREATE UNIQUE INDEX one_public_observation ON knowledge.research_observation
+ (workspace,scope,turn_id,public_issue,revision,passage) WHERE public_issue IS NOT NULL;
+CREATE FUNCTION turi_run.public_finding(capability uuid, conversation_id uuid, request_id uuid,
+ expected integer, projection bytea, op uuid, source_id uuid, fragment uuid, original uuid,
+ content_digest bytea, issue_digest bytea, verdict text)
+RETURNS TABLE(issue uuid, observation uuid)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+ tenant uuid;
+ horizon timestamptz;
+ cutoff timestamptz;
+ stamp timestamptz;
+ payload bytea;
+BEGIN
+ IF octet_length(content_digest) IS DISTINCT FROM 32 OR octet_length(issue_digest) IS DISTINCT FROM 32
+ OR source_id IS NULL OR fragment IS NULL OR original IS NULL OR verdict IS NULL
+ OR verdict NOT IN ('affected','mitigated','fixed','disputed','unknown') THEN RETURN; END IF;
+ horizon:=turi_run.lock_chat(capability,conversation_id,false);
+ IF horizon IS NULL THEN RETURN; END IF;
+ SELECT c.workspace_id,least(horizon,t.deadline,r.expires) INTO tenant,cutoff
+ FROM turi_run.conversation c JOIN turi_run.turn t ON t.chat=c.chat
+ JOIN customer_data.membership m ON (m.run_id,m.workspace_id,m.principal_id,m.access_version)=
+    (c.run_id,c.workspace_id,c.principal_id,c.epoch)
+ JOIN knowledge.research_check r ON (r.workspace,r.chat,r.turn_id)=(c.workspace_id,c.chat,t.id)
+ JOIN knowledge.research_attempt a USING (workspace,turn_id,scope)
+ WHERE c.chat=conversation_id AND t.id=request_id AND t.generation=expected
+ AND t.state='active' AND t.subject_id IS NULL AND m.role='Admin' AND m.state='active'
+ AND r.scope=projection AND r.state='open' AND a.chat=c.chat AND a.operation=op
+ AND a.status='settled' AND a.provider IN ('exa','context') FOR UPDATE OF r,t;
+ IF NOT FOUND OR cutoff<=clock_timestamp() THEN RETURN; END IF;
+ stamp:=clock_timestamp();
+ payload:=sha256(content_digest||issue_digest||uuid_send(fragment)||convert_to(verdict,'UTF8'));
+ INSERT INTO knowledge.research_source(workspace,chat,turn_id,scope,operation,revision,origin,passage,digest,checked,expires)
+ VALUES(tenant,conversation_id,request_id,projection,op,source_id,original,fragment,content_digest,stamp,cutoff)
+ ON CONFLICT DO NOTHING;
+ PERFORM 1 FROM knowledge.research_source s WHERE s.workspace=tenant AND s.scope=projection
+ AND s.chat=conversation_id AND s.turn_id=request_id AND s.operation=op AND s.revision=source_id
+ AND s.passage=fragment AND s.origin=original AND s.digest=content_digest AND s.withdrawn IS NULL
+ AND s.expires>clock_timestamp() FOR SHARE;
+ IF NOT FOUND THEN RETURN; END IF;
+ INSERT INTO knowledge.research_issue VALUES(tenant,projection,gen_random_uuid(),issue_digest)
+ ON CONFLICT DO NOTHING;
+ SELECT i.id INTO STRICT issue FROM knowledge.research_issue i
+ WHERE i.workspace=tenant AND i.scope=projection AND i.identity_digest=issue_digest;
+ INSERT INTO knowledge.research_observation(workspace,chat,turn_id,scope,id,revision,passage,public_issue,verified,finding,status)
+ VALUES(tenant,conversation_id,request_id,projection,gen_random_uuid(),source_id,fragment,issue,stamp,payload,verdict)
+ ON CONFLICT DO NOTHING;
+ SELECT o.id INTO observation FROM knowledge.research_observation o
+ WHERE o.workspace=tenant AND o.scope=projection AND o.chat=conversation_id AND o.turn_id=request_id
+ AND o.public_issue=issue AND o.revision=source_id AND o.passage=fragment AND o.finding=payload AND o.status=verdict;
+ IF NOT FOUND THEN RETURN; END IF;
+ INSERT INTO knowledge.research_outbox(workspace,scope,observation)
+ VALUES(tenant,projection,observation) ON CONFLICT DO NOTHING;
+ IF cutoff>clock_timestamp() THEN RETURN NEXT; END IF;
+END
+$$;
+REVOKE ALL ON FUNCTION turi_run.public_finding FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION turi_run.public_finding TO turas_service;
