@@ -28,6 +28,8 @@ MIGRATIONS = {'tests/integration/migrations/001-baseline.sql',
               'tests/integration/migrations/004-knowledge.sql'}
 RESEARCH = {'tests/integration/migrations/005-research.sql',
             'tests/integration/research-postgres.ts'}
+DELIVERY = {'tests/integration/migrations/007-delivery.sql',
+            'tests/integration/delivery-postgres.ts'}
 FOLLOWUPS = {'tests/integration/migrations/006-research-followups.sql',
              'tests/integration/followups-postgres.ts'}
 CI_INPUTS = {'scripts/baseline/ci-bootstrap.sh',
@@ -46,7 +48,7 @@ def source(path):
                 re.match(r'(credentials?|secrets?|tokens?|id_rsa|id_ed25519)(\.|$)', p, re.I)
                 for p in parts) or path.lower().startswith('src/agent/')):
         return False
-    if path in CONFIG | MIGRATIONS | RESEARCH | FOLLOWUPS | CI_INPUTS | {'src/app/shell.css', 'src/app/profile.css'}:
+    if path in CONFIG | MIGRATIONS | RESEARCH | FOLLOWUPS | DELIVERY | CI_INPUTS | {'src/app/shell.css', 'src/app/profile.css'}:
         return True
     if parts[0] == 'agent':
         return len(parts) > 1 and path.endswith(('.md', '.ts'))
@@ -82,6 +84,8 @@ def exact_input(repo, revision, package):
             raise ValueError('package differs from exact Git revision')
         entries.append((path, sha(content)))
     names = {name for name, _ in entries}
+    if names & DELIVERY and not (FOLLOWUPS | DELIVERY) <= names:
+        raise ValueError('incomplete delivery rehearsal')
     if names & FOLLOWUPS and not (RESEARCH | FOLLOWUPS) <= names:
         raise ValueError('incomplete follow-up rehearsal')
     if len(RESEARCH.intersection(name for name, _ in entries)) == 1:

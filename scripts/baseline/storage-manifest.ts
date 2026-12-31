@@ -11,6 +11,8 @@ const customer = 'tests/integration/migrations/002-customer.sql';
 const runtime = 'tests/integration/migrations/003-runtime.sql';
 const knowledge = 'tests/integration/migrations/004-knowledge.sql';
 const research = 'tests/integration/migrations/005-research.sql';
+const delivery = 'tests/integration/migrations/007-delivery.sql';
+const deliveryTrial = 'tests/integration/delivery-postgres.ts';
 const followups = 'tests/integration/migrations/006-research-followups.sql';
 const followupsTrial = 'tests/integration/followups-postgres.ts';
 const trial = 'tests/integration/research-postgres.ts';
@@ -104,6 +106,7 @@ function snapshot(root: string, migration?: { path: string; bytes: Uint8Array })
       !roots.includes(file) &&
       file !== research &&
       file !== followups &&
+      file !== delivery &&
       file !== 'src/view/contracts.ts' &&
       !/^(?:src\/(?:server|worker)|tests\/(?:integration|contract)|scripts\/baseline)\/[a-zA-Z0-9_.-]+\.ts$/.test(
         file,
@@ -162,15 +165,16 @@ function snapshot(root: string, migration?: { path: string; bytes: Uint8Array })
       include(path);
     }
   }
-  // During staged rollout accept only the complete previous chain or
-  // the complete research pair. Never attest absent SQL against old inputs.
+  // During rollout admit only complete prefixes of the rehearsal chain.
   if (
+    entries.has(delivery) !== entries.has(deliveryTrial) ||
+    (entries.has(delivery) && !entries.has(followups)) ||
     entries.has(followups) !== entries.has(followupsTrial) ||
     (entries.has(followups) && !entries.has(research)) ||
     entries.has(research) !== entries.has(trial) ||
     (migration && !entries.has(migration.path))
   )
-    throw Error('incomplete research rehearsal');
+    throw Error('incomplete migration rehearsal');
   // Resolve the installation being attested, not the verifier's enclosing package.
   function installed(name: string) {
     const modules = join(root, 'node_modules');
@@ -246,4 +250,5 @@ export function guardMutation<T>(check: () => void, effect: () => T): T {
 }
 export const assertResearchMigration = migrationCheck(research, 'unreviewed research migration');
 
+export const assertDeliveryMigration = migrationCheck(delivery, 'unreviewed delivery migration');
 export const assertFollowupsMigration = migrationCheck(followups, 'unreviewed follow-up migration');
