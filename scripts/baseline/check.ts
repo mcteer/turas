@@ -135,7 +135,7 @@ const minimum = {
   'tests/contract/recovery.test.ts': 14,
   'tests/contract/run-storage.test.ts': 3,
   'tests/contract/run-turn.test.ts': 11,
-  'tests/unit/run-children.test.ts': 4,
+  'tests/unit/run-children.test.ts': 5,
   'tests/contract/run-output.test.ts': 2,
   'tests/unit/run-faults.test.ts': 6,
   'tests/unit/run-workflow.test.ts': 2,
