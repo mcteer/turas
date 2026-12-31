@@ -25,7 +25,7 @@ const live = {
   event: '2026-07-12T00:00:00Z',
 } as const;
 const now = Date.parse('2026-12-02T00:00:00Z');
-const review = (rows: unknown[]) => reconcileAdoption(brief, rows, now, () => true);
+const review = (rows: unknown[]) => reconcileAdoption(brief, rows, now, () => scope);
 test('copies count once and a pilot does not establish a rollout', () => {
   const rows = [pilot, ...[25, 26].map((n) => ({ ...pilot, passage: id(n), authority: 'copy' }))];
   assert.deepEqual(review(rows), {
@@ -60,7 +60,7 @@ test('conflicting evidence suppresses the conclusion, revocation suppresses ever
   assert.equal(review([live, contrary])?.status, 'disputed');
   assert.deepEqual(review([live, contrary])?.production, []);
   assert.equal(
-    reconcileAdoption(brief, [live], now, () => false),
+    reconcileAdoption(brief, [live], now, () => null),
     null,
   );
 });
@@ -114,7 +114,7 @@ test('dated workload decisions need matching original audio and preserve dissent
       'Alder',
       [original, { ...original, original: false }, second, { ...recording, ...patch }, ...extra],
       Date.parse('2026-12-02'),
-      () => true,
+      () => scope,
     );
   assert.deepEqual(
     inspect({})?.map((x) => [x.workload, x.stage, x.date]),
@@ -146,7 +146,46 @@ test('dated workload decisions need matching original audio and preserve dissent
     'disputed',
   );
   assert.equal(
-    workloadEvidence(brief, 'Alder', [original], Date.parse('2026-12-02'), () => false),
+    workloadEvidence(brief, 'Alder', [original], Date.parse('2026-12-02'), () => null),
+    null,
+  );
+});
+
+test('only the citation carries offsets, and only verified recordings have a speaker', async () => {
+  const { recordingReference } = await import('../../src/server/research-recon.ts');
+  const clip = {
+    speaker: 'Lee Park',
+    affiliation: 'Alder',
+    start: 130,
+    end: 144,
+    caption: 'matched',
+    attributed: true,
+  };
+  const reference = recordingReference(clip, 'Alder');
+  assert.deepEqual(reference?.attribution, { speaker: 'Lee Park', affiliation: 'Alder' });
+  assert.equal(reference?.citation, 'Lee Park (Alder), 130–144 s');
+  for (const patch of [
+    { start: -1 },
+    { start: 1.5 },
+    { end: 86401 },
+    { end: 130 },
+    { attributed: false },
+    { caption: 'missing' },
+    { affiliation: 'Other' },
+  ])
+    assert.equal(recordingReference({ ...clip, ...patch }, 'Alder'), null);
+});
+
+test('adoption requires a current grant and an intact bounded evidence batch', () => {
+  assert.equal(review(new Array(2)), null);
+  const changed = { ...scope, access: scope.access + 1 };
+  assert.equal(
+    reconcileAdoption(brief, [live], now, () => changed),
+    null,
+  );
+  let grant = 0;
+  assert.equal(
+    reconcileAdoption(brief, [live], now, () => (++grant === 1 ? scope : changed)),
     null,
   );
 });
