@@ -12,7 +12,8 @@ type Grant = {
   audience: 'internal';
   expires: number;
 };
-type Child = 'customer-recon' | 'product-capabilities';
+type Extension = 'best-practices' | 'solution-builder';
+type Child = 'customer-recon' | 'product-capabilities' | Extension;
 export type Order = Grant & {
   owner: Child;
   intent: 'inspect' | 'verify';
@@ -39,7 +40,9 @@ export function coordinate(
   ) => Promise<unknown>,
   // Private ledger only. The caller must fence its writes on generation.
   ledger?: { load(key: string): string | undefined; save(key: string, record: string): void },
+  staged: readonly Extension[] = [],
 ) {
+  const extensions = new Set(staged);
   const root = structuredClone(grant);
   const tasks = new Map<string, { expires: number; task: Promise<Answer | null> }>();
   let active = 0;
@@ -75,10 +78,13 @@ export function coordinate(
       expires <= root.expires &&
       expires > now();
     if (
-      (owner !== 'customer-recon' && owner !== 'product-capabilities') ||
+      (owner !== 'customer-recon' &&
+        owner !== 'product-capabilities' &&
+        !((owner === 'best-practices' || owner === 'solution-builder') && extensions.has(owner))) ||
       (intent !== 'inspect' && intent !== 'verify') ||
       ancestors.includes(owner) ||
       ancestors.length >= 2 ||
+      (extensions.size > 0 && ancestors.length !== 0) ||
       !Array.isArray(tools) ||
       tools.length !== 1 ||
       tools[0] !== 'read' ||
