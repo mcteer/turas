@@ -1,7 +1,7 @@
 import type { SearchApproval } from '../../src/server/research-policy.ts';
 import { publicQuestion, type ResearchAttempt } from '../../src/server/research-search.ts';
 import { investigation } from '../../src/server/research-store.ts';
-import { id } from './research-oracle.ts';
+import { id, oracle } from './research-oracle.ts';
 
 /** Deterministic isolated replay. No fetch, credentials, timers or supplier SDK. */
 export function rehearse(
@@ -34,7 +34,13 @@ export function rehearse(
         )
       )
         return 'denied';
-      if (!query || !grant.scope.destinations.includes(provider)) return 'denied';
+      // The isolated publisher list is owned by the fixture, independent
+      // of the verification field on an incoming record.
+      if (
+        query !== `${oracle.pilot.publisher} deployment 2026-01-01 2026-12-01` ||
+        !grant.scope.destinations.includes(provider)
+      )
+        return 'denied';
       calls.push({ provider, query });
       return results[calls.length - 1] ?? 'uncertain';
     },

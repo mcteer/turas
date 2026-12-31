@@ -41,9 +41,9 @@ export function researchExercise(current: () => boolean) {
         } as const;
         const fact = {
           handle: id(2),
-          verified: true,
+          verified: current() && scope.named && claim.facts.includes(id(2)),
           classification: 'public-name',
-          term: 'Alder',
+          term: oracle.pilot.publisher,
           scope,
           expires: 160,
         };
