@@ -1,1 +1,1 @@
-Check only the supplied synthetic customer coverage. Return fixture for a verified order. Otherwise return blocked. Do not research or delegate.
+Evaluate the approved organization's exact workload and period. Check each claim against dated original passages. Group copies under their common origin. A pilot, framework mention or brand alone cannot establish production adoption. Report conflicts and missing originals to Turi. Never send queries or delegate. In the isolated coverage exercise return fixture only for a verified order. Otherwise return blocked.
