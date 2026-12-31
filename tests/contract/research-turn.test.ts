@@ -60,7 +60,9 @@ test('the parent refuses premature synthesis, duplicate work and late access los
   assert.equal(await job.execute('product-capabilities'), false);
   assert.ok(await job.execute('best-practices'));
   assert.ok(await job.execute('solution-builder'));
+  assert.deepEqual(job.summaries(), ['pilot-only', 'eligible', 'current', 'exposed']);
   authorized = false;
+  assert.deepEqual(job.summaries(), []);
   assert.equal(await researchExercise(() => authorized).execute('customer-recon'), false);
 });
 
