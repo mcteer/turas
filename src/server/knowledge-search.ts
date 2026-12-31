@@ -218,7 +218,8 @@ export async function searchKnowledge(
 
 import { handle } from './research-contract.ts';
 
-type Observation = {
+export type PublicObservation = {
+  fresh: boolean;
   issue: string;
   observation: string;
   revision: string;
@@ -237,7 +238,7 @@ export async function publicHistory(
   generation: number,
   scope: string,
   identity: string,
-): Promise<Observation[]> {
+): Promise<PublicObservation[]> {
   if (
     ![capability, chat, turn].every(handle) ||
     !Number.isSafeInteger(generation) ||
@@ -246,8 +247,8 @@ export async function publicHistory(
     ![scope, identity].every((d) => typeof d === 'string' && /^[a-f0-9]{64}$/.test(d))
   )
     return [];
-  const { rows } = await client.query<Observation>(
-    "SELECT issue,observation,revision,passage,origin,verified,status FROM turi_run.public_history($1,$2,$3,$4,decode($5,'hex'),decode($6,'hex'))",
+  const { rows } = await client.query<PublicObservation>(
+    "SELECT issue,observation,revision,passage,origin,verified,status,fresh FROM turi_run.public_history($1,$2,$3,$4,decode($5,'hex'),decode($6,'hex'))",
     [capability, chat, turn, generation, scope, identity],
   );
   return rows;

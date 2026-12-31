@@ -98,7 +98,7 @@ import { createHash } from 'node:crypto';
 import type { Client } from 'pg';
 import type { Search } from './knowledge-contract.ts';
 import { authorizeKnowledge, type KnowledgeGrant } from './knowledge-policy.ts';
-import { searchKnowledge } from './knowledge-search.ts';
+import { type PublicObservation, searchKnowledge } from './knowledge-search.ts';
 
 /** Explicit reference lookup only. Leads and incomplete evidence never turn
  * into recommendations. A solution request must use releaseKnowledge. */
@@ -194,4 +194,31 @@ export async function lookupPractice(
   if (signal.aborted || !isDeepStrictEqual(before, after) || saved.expires <= Date.now())
     return null;
   return before;
+}
+
+/** Deliver one observation, never a blanket conclusion about a solution.
+ * Use the service's exact scope and condition lookup in the caller's locked
+ * transaction. The new turn must have recorded its own evidence. */
+export async function releasePublicFinding(
+  receipt: Pick<PublicObservation, 'issue' | 'observation'>,
+  load: () => Promise<PublicObservation[]>,
+) {
+  if (!validId(receipt.issue) || !validId(receipt.observation)) return null;
+  try {
+    const rows = structuredClone(await load());
+    if (!rows.length || rows.length > 20) return null;
+    const match = rows.find((row) => row.observation === receipt.observation);
+    if (
+      match?.fresh !== true ||
+      !['affected', 'mitigated', 'fixed'].includes(match.status) ||
+      ![match.revision, match.origin, match.passage].every(validId) ||
+      !(match.verified instanceof Date) ||
+      !Number.isFinite(match.verified.getTime()) ||
+      rows.some((row) => row.issue !== receipt.issue || (row.fresh && row.status !== match.status))
+    )
+      return null;
+    return isDeepStrictEqual(rows, await load()) ? match : null;
+  } catch {
+    return null;
+  }
 }

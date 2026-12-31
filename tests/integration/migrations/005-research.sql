@@ -230,7 +230,7 @@ GRANT EXECUTE ON FUNCTION turi_run.public_finding TO turas_service;
 CREATE FUNCTION turi_run.public_history(capability uuid, conversation_id uuid, request_id uuid,
  expected integer, projection bytea, issue_digest bytea)
 RETURNS TABLE(issue uuid, observation uuid, revision uuid, passage uuid, origin uuid,
- verified timestamptz, status text)
+ verified timestamptz, status text, fresh boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
  horizon timestamptz;
@@ -239,7 +239,7 @@ BEGIN
  IF horizon IS NULL OR octet_length(projection) IS DISTINCT FROM 32
  OR octet_length(issue_digest) IS DISTINCT FROM 32 THEN RETURN; END IF;
  RETURN QUERY
- SELECT i.id,o.id,s.revision,s.passage,s.origin,o.verified,o.status
+ SELECT i.id,o.id,s.revision,s.passage,s.origin,o.verified,o.status,o.turn_id=request_id
  FROM turi_run.conversation c JOIN turi_run.turn t ON t.chat=c.chat
  JOIN customer_data.membership m ON (m.run_id,m.workspace_id,m.principal_id,m.access_version)=
     (c.run_id,c.workspace_id,c.principal_id,c.epoch)
@@ -252,7 +252,8 @@ BEGIN
  AND t.intent=sha256(convert_to('research-v1:'||encode(projection,'hex'),'UTF8'))
  AND o.chat=c.chat AND i.scope=projection AND i.identity_digest=issue_digest
  AND s.withdrawn IS NULL AND least(s.expires,horizon,t.deadline)>clock_timestamp()
- ORDER BY o.verified DESC,o.id LIMIT 20 FOR SHARE OF t,s,m;
+ -- One overflow sentinel prevents an unseen contradiction on release.
+ ORDER BY o.verified DESC,o.id LIMIT 21 FOR SHARE OF t,s,m;
 END
 $$;
 REVOKE ALL ON FUNCTION turi_run.public_history FROM PUBLIC;
