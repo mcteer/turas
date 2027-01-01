@@ -177,7 +177,9 @@ export function captionTimes(markdown: unknown, products: readonly string[]) {
     }
     if (!captions) continue;
     if (/^#{1,4} /.test(line)) break;
-    const match = /^\s*\[?((?:\d{1,2}:)?[0-5]?\d:[0-5]\d)\]?\s+(.{1,600})$/.exec(line);
+    const match = /^\s*(?:\*\*)?\[?((?:\d{1,2}:)?[0-5]?\d:[0-5]\d)\]?(?:\*\*)?\s+(.{1,600})$/.exec(
+      line,
+    );
     if (match && products.some((name) => match[2].toLowerCase().includes(name.toLowerCase())))
       times.add(match[1]);
     if (times.size === 4) break;
@@ -212,7 +214,9 @@ export async function discover(
       : subject.product;
   const queries = company
     ? [
-        'engineering deployment platform conference talk transcript Vercel',
+        ports.target
+          ? 'conference talk YouTube Vercel'
+          : 'engineering deployment platform conference talk transcript Vercel',
         'Vercel migration alternatives moved away customer infrastructure',
         'Vercel products customer infrastructure',
       ]

@@ -87,6 +87,19 @@ export async function savedChat(
   if (subject) {
     // Only the canonical selection can reach paid discovery. Never send the saved transcript.
     const response = await search({ ...subject, id: cmd.turn });
+    if (response.status === 429 || response.status === 503) {
+      return run({
+        ...cmd,
+        action: 'append',
+        reply: {
+          revision: state.revision,
+          answer:
+            response.status === 429
+              ? 'The shared research limit was reached. Please try again in a minute.'
+              : 'Public research is unavailable right now.',
+        },
+      });
+    }
     if (!response.ok) return response.status;
     const data: PublicResult & { series?: string[] } = await response.json();
     reply = {

@@ -300,6 +300,10 @@ test('public company questions release only canonical public names and distingui
   assert.deepEqual(lead?.products, ['Vercel Sandbox']);
   assert.equal(lead?.finding, null);
   assert.throws(() => videoRequest('https://www.youtube.com/watch?v=abcdefghijk&private=1'));
+  assert.deepEqual(
+    captionTimes('## Transcript\n**[0:12]** Next.js overview\n**[0:15]** unrelated', ['Next.js']),
+    ['0:12'],
+  );
   assert.deepEqual(captionTimes('00:10 Next.js description', ['Next.js']), []);
   assert.deepEqual(
     captionTimes('## Transcript\n[01:03] Next.js demo\n[01:05] example', ['Next.js']),

@@ -64,20 +64,26 @@ async function handle(
   )
     return deny(503);
 
-  // Shared fixed buckets across the three build sessions. A client cannot
-  // select a fresh key. Only the search bucket permits paid work.
+  // The shared paid limit also covers discovery from saved conversations.
+  // Nonbillable history reads and writes have a stable bucket per build account.
+  const account = history ? historyAccount(await sessionSubject(token, bundle, secret)) : null;
+  if (history && !account) return deny(401);
   const limit = await checkRateLimit('turas-public-research', {
     headers: { host },
     rateLimitKey:
-      history && !selection ? 'history' : post ? 'search' : revisionOnly ? 'revision' : 'profiles',
+      account && !selection
+        ? 'history-' + account.user
+        : post
+          ? 'search'
+          : revisionOnly
+            ? 'revision'
+            : 'profiles',
     timeout: 2000,
   });
   if (limit.error !== undefined || typeof limit.rateLimited !== 'boolean') return deny(503);
   if (limit.rateLimited) return deny(429);
   if (post && request.headers.get('content-type') !== 'application/json') return deny(415);
-  if (history && !selection) {
-    const account = historyAccount(await sessionSubject(token, bundle, secret));
-    if (!account) return deny(401);
+  if (account && !selection) {
     const output = await savedChat(
       request.body,
       signal,

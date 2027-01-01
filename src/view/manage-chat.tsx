@@ -75,6 +75,9 @@ export function ReviewSources({ close, updated }: { close: () => void; updated: 
   const ref = useRef<HTMLDialogElement>(null);
   const [state, set] = useState<Awaited<ReturnType<typeof historyRequest>>>();
   const [notice, status] = useState('Loading sources…');
+  const [category, choose] = useState('All');
+  const [until, limit] = useState('');
+  const [erase, confirm] = useState<string>();
   const [filter, search] = useState('');
   const pending = useRef<AbortController | null>(null);
   useResearchLease(state?.revision, close);
@@ -97,6 +100,14 @@ export function ReviewSources({ close, updated }: { close: () => void; updated: 
       if (!request.signal.aborted) status('Close and reopen to check the latest decision.');
     }
   }
+  const rows = state?.queue ?? [];
+  const visible = rows.filter(
+    (row) =>
+      (row.organization + ' ' + row.source).toLowerCase().includes(filter.toLowerCase()) &&
+      (category === 'All' ||
+        category === (row.id ? 'Pending review' : row.finding ? 'Reviewed' : 'Unverified')) &&
+      (!until || row.review_by.slice(0, 10) <= until),
+  );
   const initial = useEffectEvent(() => load());
   useEffect(() => {
     ref.current?.showModal();
@@ -127,12 +138,26 @@ export function ReviewSources({ close, updated }: { close: () => void; updated: 
         value={filter}
         onChange={(event) => search(event.target.value)}
       />
-      <p role="status">{notice}</p>
-      {state?.queue
-        ?.filter((row) =>
-          (row.organization + ' ' + row.source).toLowerCase().includes(filter.toLowerCase()),
-        )
-        .map((row) => (
+      <div className="ceBetween">
+        <label>
+          Review status
+          <select onChange={(event) => choose(event.target.value)} value={category}>
+            {['All', 'Pending review', 'Reviewed', 'Unverified'].map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Review by
+          <input type="date" value={until} onChange={(event) => limit(event.target.value)} />
+        </label>
+      </div>
+      <p role="status">
+        {notice ||
+          visible.length + ' shown · ' + rows.filter((row) => row.id).length + ' pending review'}
+      </p>
+      {state &&
+        visible.map((row) => (
           <section key={row.organization + row.source}>
             <strong>
               {row.organization} ·{' '}
@@ -167,25 +192,37 @@ export function ReviewSources({ close, updated }: { close: () => void; updated: 
                 </button>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    'Erase this source, its aliases, vectors and dependent answers for everyone? This cannot be undone.',
-                  )
-                )
-                  void load({
-                    action: 'eraseSource',
-                    organization: row.organization,
-                    source: row.source,
-                    confirm: row.source,
-                    revision: state.revision,
-                  });
-              }}
-            >
-              Erase source
-            </button>
+            {erase === row.organization + row.source ? (
+              <fieldset>
+                <legend>Erase this source permanently?</legend>
+                <p>
+                  Retiring this source removes it, known aliases, vectors and dependent replies for
+                  all accounts. It cannot be restored.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    confirm(undefined);
+                    void load({
+                      action: 'eraseSource',
+                      organization: row.organization,
+                      source: row.source,
+                      confirm: row.source,
+                      revision: state.revision,
+                    });
+                  }}
+                >
+                  Confirm erasure
+                </button>
+                <button type="button" onClick={() => confirm(undefined)}>
+                  Cancel
+                </button>
+              </fieldset>
+            ) : (
+              <button type="button" onClick={() => confirm(row.organization + row.source)}>
+                {row.finding ? 'Retire and erase' : 'Erase source'}
+              </button>
+            )}
           </section>
         ))}
     </dialog>

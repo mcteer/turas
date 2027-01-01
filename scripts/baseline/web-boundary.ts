@@ -11,12 +11,12 @@ const homeGraph = {
   'src/app/public-research/retrieve.ts':
     '315a6b22fe584eccfcedbbf900b8b41091276700e33fa3e3894df7601f0fc83e',
   'src/app/public-research/history.ts':
-    '34902d97e368275d53a8b96d99494de7f1eab46f05df39bedae241f6af215e4e',
-  'src/view/manage-chat.tsx': 'b772f66f3c122ea66bd39319422bca1db89c2c80346825bc7c73e21e940d69c9',
+    '9f890080d33bef4b53f50d0e6d5e18769c2971246c98735149f924c49244393e',
+  'src/view/manage-chat.tsx': 'c78625049551234397c95ec95273314ff9266a8ac39e2750f93f539af84a8785',
   'src/app/public-research/route.ts':
-    '99d0051ba01130a8a59137596ef9329a39363c3a013264c54b140d4a363a6298',
+    'fd5f9b81c2274f16d96942f9424ad05afb74a12e0c4c46d839a480bfeb6534d5',
   'src/app/public-research/search.ts':
-    'eb345f56e826f0f0be0e8f24fcbd5ac542a390a0de37b8bb6d53d8da7e2ef87d',
+    '40db506967d5f32aa8b073c91c9cda3c33d7b29caa8a5636a65236f871188df6',
   'src/view/public-companies.ts':
     'b6baa28bd85611df75b8dd38d1a159a11fb57b21e0017136b2c367afd86f2b74',
   'src/view/public-reports.tsx': '65d5f440e4d21e08cf7224e8fa6255f73e33fabd62fee2f9de4df90ac09cc515',
