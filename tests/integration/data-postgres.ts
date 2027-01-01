@@ -211,17 +211,26 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
     )
     SELECT FROM rights c WHERE (
       c.relowner = r.oid OR has_table_privilege(c.oid,priv || ' WITH GRANT OPTION')
-      OR c.granted <> (
+      OR c.granted IS DISTINCT FROM (
         (priv = 'SELECT' AND $1 IN ('verifier','cleanup','fixture') AND c.relname IN ('history','probe')) OR
         (c.relname IN ('probe','workspace','principal','membership','customer') AND
           (($1 = 'fixture' AND priv = 'INSERT') OR ($1 = 'cleanup' AND priv = 'DELETE'))) OR
         (c.relname IN ('workspace','principal','membership','customer','customer_assignment','customer_assignment_revision','operation','receipt','audit_event','outbox','delivery','dispatch_binding','consumer_cursor','refresh_marker','consumer_receipt','sink_receipt','relationship','relationship_revision','customer_profile_revision','business_function','business_unit','team','team_revision','workload','workload_revision','capability_scope','capability_scope_revision','scope_member','customer_observation','customer_observation_revision','handoff','handoff_revision','product','workload_product','workload_product_revision','measure','measure_revision','measure_point','readiness_answer','readiness_answer_revision','evidence','evidence_revision','source_conflict','record_effect','evidence_state','evidence_tombstone','evidence_link','relationship_link','customer_profile_link','team_link','workload_link','capability_scope_link','handoff_link','customer_observation_link','workload_product_link','measure_link','readiness_answer_link','draft_dependency','intake_successor','conflict_candidate','rubric','requirement','requirement_edge','review_grant','assessment','assessment_revision','finding','finding_evidence','assessment_dependency','dependency_member','dimension_score','dimension_evidence','finding_component','proposal','proposal_revision','review_decision') AND
           ((priv = 'SELECT' AND $1 IN ('fixture','cleanup','verifier')) OR (priv = 'DELETE' AND $1 = 'cleanup'))))
       OR CASE WHEN priv IN ('SELECT','INSERT','UPDATE','REFERENCES') THEN
-        EXISTS (SELECT FROM pg_attribute col WHERE col.attrelid=c.oid AND col.attnum>0 AND NOT col.attisdropped
-          AND has_column_privilege(c.oid,col.attnum,priv) <> (c.granted OR
-          ($1='service' AND priv='SELECT' AND c.relname='customer' AND col.attname IN ('workspace_id','id','display_name','delivery_marker'))))
-        OR has_any_column_privilege(c.oid,priv || ' WITH GRANT OPTION') ELSE false END
+        -- PostgreSQL grants the table privilege on every column. Without
+        -- that privilege, reject any column access except the exact service
+        -- projection. Check grant options independently in all three cases.
+        has_any_column_privilege(c.oid,priv || ' WITH GRANT OPTION') IS NOT FALSE
+        OR CASE
+          WHEN c.granted IS TRUE THEN false
+          WHEN $1='service' AND priv='SELECT' AND c.relname='customer' THEN
+            EXISTS (SELECT FROM pg_attribute col WHERE col.attrelid=c.oid AND col.attnum>0 AND NOT col.attisdropped
+              AND has_column_privilege(c.oid,col.attnum,priv) IS DISTINCT FROM
+                (col.attname IN ('workspace_id','id','display_name','delivery_marker')))
+          ELSE has_any_column_privilege(c.oid,priv) IS NOT FALSE
+        END
+      ELSE false END
     ))) AS "leastPrivilege" FROM pg_roles r WHERE rolname = current_user`;
 
 async function inspect(client: Client, run: DataRun, role: string) {
