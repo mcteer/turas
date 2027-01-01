@@ -63,11 +63,20 @@ CREATE TABLE customer_data.engagement_assignment (
     FOREIGN KEY (workspace_id,customer_id,engagement_id,workload_id) REFERENCES customer_data.engagement_workload(workspace_id,customer_id,engagement_id,workload_id),
     PRIMARY KEY (workspace_id,customer_id,engagement_id,workload_id,id),
     member_id uuid NOT NULL, responsibility customer_data.passage NOT NULL,
+    account_lead boolean NOT NULL DEFAULT false, contact_id uuid, commitments jsonb,
+    CHECK((responsibility IN ('Coverage','Eligible contact'))=(contact_id IS NOT NULL)),
+    CHECK(commitments IS NULL OR (responsibility='Coverage' AND jsonb_typeof(commitments)='array')),
+    FOREIGN KEY(workspace_id,customer_id,contact_id) REFERENCES customer_data.relationship_revision(workspace_id,customer_id,id),
     log_work boolean NOT NULL DEFAULT false, team_notes boolean NOT NULL DEFAULT false,
     valid_from customer_data.instant NOT NULL, valid_to customer_data.instant,
     CHECK(valid_to>valid_from),
     FOREIGN KEY(workspace_id,member_id) REFERENCES customer_data.membership(workspace_id,id)
 );
+
+CREATE UNIQUE INDEX engagement_open_coverage ON customer_data.engagement_assignment
+ (workspace_id,customer_id,engagement_id,workload_id) WHERE responsibility='Coverage' AND valid_to IS NULL;
+CREATE UNIQUE INDEX engagement_roster ON customer_data.engagement_assignment
+ (workspace_id,customer_id,engagement_id,workload_id,contact_id) WHERE responsibility='Eligible contact' AND valid_to IS NULL;
 
 CREATE TABLE customer_data.engagement_baseline (
     workspace_id uuid NOT NULL,
@@ -297,7 +306,7 @@ $security$;
 
 -- Build a reviewed synthetic starting position using existing customer identities.
 -- This fixture has no callers in the hosted application.
-CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean)
+CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean,former uuid DEFAULT NULL,original_contact uuid DEFAULT NULL,next_contact uuid DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
 DECLARE e uuid; b uuid; first_goal uuid:=gen_random_uuid(); second_goal uuid:=gen_random_uuid();
 BEGIN
@@ -307,8 +316,13 @@ BEGIN
       CASE WHEN secondary THEN 'Supplier onboarding' ELSE 'Release readiness' END,
       CASE WHEN secondary THEN 'Partner' ELSE 'FDE' END,'2026-01-01','2027-03-31','UTC','sold','active') RETURNING id INTO e;
     INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
-    INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,log_work,team_notes)
-      VALUES(w,c,e,l,a,'Lead','2026-01-01',NOT secondary,NOT secondary);
+    INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,log_work,team_notes,account_lead)
+      VALUES(w,c,e,l,a,'Lead','2026-01-01',NOT secondary,NOT secondary,true);
+    IF secondary AND former IS NOT NULL THEN
+      INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,contact_id)
+        VALUES(w,c,e,l,former,'Coverage','2026-01-01',original_contact),
+              (w,c,e,l,r,'Eligible contact','2026-01-01',next_contact);
+    END IF;
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
       VALUES(w,c,e,l,r,'Reviewer','2026-01-01');
     INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
@@ -391,7 +405,7 @@ BEGIN
         AND delivery='active' FOR UPDATE;
     IF NOT FOUND THEN RETURN NULL; END IF;
     SELECT * INTO assignment FROM engagement_assignment WHERE (workspace_id,customer_id,engagement_id,workload_id,member_id)=
-      (auth.workspace,c,e,l,auth.actor) AND valid_from<=clock_timestamp()
+      (auth.workspace,c,e,l,auth.actor) AND responsibility<>'Eligible contact' AND valid_from<=clock_timestamp()
       AND (valid_to IS NULL OR valid_to>clock_timestamp()) ORDER BY valid_from DESC,id DESC LIMIT 1 FOR SHARE;
     IF NOT FOUND THEN RETURN NULL; END IF;
     today:=(clock_timestamp() AT TIME ZONE item.zone)::date;
@@ -607,7 +621,7 @@ BEGIN
     IF NOT FOUND OR auth.destination<>'profile' OR auth.audience<>'internal'
        OR auth.role NOT IN ('Admin','User') THEN RETURN NULL; END IF;
     SELECT responsibility INTO duty FROM engagement_assignment
-      WHERE (workspace_id,customer_id,engagement_id,workload_id,member_id)=(auth.workspace,c,e,l,auth.actor)
+      WHERE responsibility IN ('Lead','Reviewer') AND (workspace_id,customer_id,engagement_id,workload_id,member_id)=(auth.workspace,c,e,l,auth.actor)
       AND valid_from<=clock_timestamp() AND (valid_to IS NULL OR valid_to>clock_timestamp())
       ORDER BY valid_from DESC,id DESC LIMIT 1 FOR SHARE;
     IF NOT FOUND OR duty NOT IN ('Lead','Reviewer') THEN RETURN NULL; END IF;
@@ -675,3 +689,81 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION customer_data.record_report FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.record_report TO turas_service;
+
+-- Pre-approved contacts are not readers. A time-bounded coverage assignment is
+-- required in addition to the current account grant, even for an old selection.
+CREATE FUNCTION customer_data.coverage_basis(c uuid,e uuid,l uuid,k uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+DECLARE auth record; frame jsonb; candidates jsonb;
+BEGIN
+    frame:=delivery_frame(c,e,l,NULL);
+    IF frame IS NULL THEN RETURN NULL; END IF;
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND OR auth.destination<>'profile' OR auth.audience<>'internal'
+       OR auth.role NOT IN ('Admin','User') THEN RETURN NULL; END IF;
+    PERFORM 1 FROM engagement_assignment WHERE (workspace_id,customer_id,engagement_id,workload_id,member_id)=
+      (auth.workspace,c,e,l,auth.actor) AND account_lead AND valid_from<=clock_timestamp()
+      AND (valid_to IS NULL OR valid_to>clock_timestamp()) FOR SHARE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    SELECT jsonb_agg(jsonb_build_object('revision',x.id,'kind',x.kind) ORDER BY x.id)
+      INTO candidates FROM (
+       SELECT r.id, CASE WHEN r.role='TAM' THEN 'TAM' ELSE 'account contact' END AS kind
+       FROM engagement_assignment a JOIN relationship_revision r ON
+         (r.workspace_id,r.customer_id,r.id)=(a.workspace_id,a.customer_id,a.contact_id)
+       JOIN relationship p ON (p.workspace_id,p.customer_id,p.head_revision_id)=(auth.workspace,c,r.id)
+       JOIN membership m ON (m.workspace_id,m.id)=(a.workspace_id,a.member_id)
+       WHERE (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id)=(auth.workspace,c,e,l)
+         AND a.responsibility='Eligible contact' AND m.state='active' AND m.role IN ('Admin','User')
+         AND r.role IN ('TAM','strategic-owner') AND r.valid_from<=clock_timestamp()
+         AND (r.valid_to IS NULL OR r.valid_to>clock_timestamp())
+         AND a.valid_from<=clock_timestamp() AND (a.valid_to IS NULL OR a.valid_to>clock_timestamp())
+       FOR SHARE OF a,p,m
+      ) x;
+    RETURN jsonb_build_object('head',frame->'head','today',frame->'today','lead',auth.actor,
+      'epoch',auth.access,'role',auth.role,'eligible',coalesce(candidates,'[]'::jsonb),
+      'previous',(SELECT contact_id FROM engagement_assignment WHERE
+        (workspace_id,customer_id,engagement_id,workload_id)=(auth.workspace,c,e,l)
+        AND responsibility='Coverage' AND valid_to IS NULL),
+      'prior',(SELECT jsonb_build_object('key',intent_key,'digest',command_hash,'effect',effect_id)
+        FROM engagement_operation WHERE (workspace_id,customer_id,engagement_id,actor_id,intent_key)=
+         (auth.workspace,c,e,auth.actor,k) AND action='coverage' AND epoch=auth.access));
+END $$;
+REVOKE ALL ON FUNCTION customer_data.coverage_basis FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.coverage_basis TO turas_service;
+
+CREATE FUNCTION customer_data.change_coverage(c uuid,e uuid,l uuid,command jsonb,h customer_data.digest)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+DECLARE auth record; basis jsonb; k uuid:=(command->>'key')::uuid; effect uuid:=gen_random_uuid();
+    prior uuid:=(command->>'expected')::uuid; contact uuid:=(command->>'contact')::uuid;
+    worker uuid; changed timestamptz;
+BEGIN
+    basis:=coverage_basis(c,e,l,k);
+    IF basis IS NULL OR prior IS DISTINCT FROM (basis->>'head')::uuid
+       OR basis->'prior'<>'null'::jsonb OR command->>'day' IS DISTINCT FROM basis->>'today'
+       OR contact IS NOT DISTINCT FROM (basis->>'previous')::uuid
+       OR NOT EXISTS (SELECT FROM jsonb_array_elements(basis->'eligible') x WHERE (x->>'revision')::uuid=contact)
+       OR jsonb_typeof(command->'commitments') IS DISTINCT FROM 'array'
+       OR jsonb_array_length(command->'commitments') NOT BETWEEN 1 AND 20 THEN RETURN NULL; END IF;
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    changed:=clock_timestamp();
+    SELECT member_id INTO STRICT worker FROM engagement_assignment WHERE
+      (workspace_id,customer_id,engagement_id,workload_id,contact_id)=(auth.workspace,c,e,l,contact)
+      AND responsibility='Eligible contact' AND valid_from<=changed AND (valid_to IS NULL OR valid_to>changed);
+    UPDATE engagement_assignment SET valid_to=changed WHERE
+      (workspace_id,customer_id,engagement_id,workload_id)=(auth.workspace,c,e,l)
+      AND responsibility='Coverage' AND valid_to IS NULL;
+    INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,id,member_id,
+      responsibility,contact_id,valid_from,commitments)
+      VALUES(auth.workspace,c,e,l,effect,worker,'Coverage',contact,changed,command->'commitments');
+    UPDATE engagement_window SET owner_id=worker,generation=generation+1,lease_until=NULL
+      WHERE (workspace_id,customer_id,engagement_id,workload_id)=(auth.workspace,c,e,l) AND NOT superseded;
+    INSERT INTO engagement_operation(workspace_id,customer_id,engagement_id,actor_id,intent_key,command_hash,
+        epoch,action,prior_head,next_head,effect_id)
+      VALUES(auth.workspace,c,e,auth.actor,k,h,auth.access,'coverage',prior,effect,effect);
+    UPDATE engagement SET head=effect WHERE (workspace_id,customer_id,id,head)=(auth.workspace,c,e,prior);
+    IF NOT FOUND THEN RAISE EXCEPTION 'coverage changed'; END IF;
+    RETURN effect;
+END $$;
+REVOKE ALL ON FUNCTION customer_data.change_coverage FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.change_coverage TO turas_service;

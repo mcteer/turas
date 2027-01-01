@@ -1,4 +1,4 @@
-import { instant } from './data-policy.ts';
+import { instant, shape, validateEnvelope, validId } from './data-policy.ts';
 import { calendarDay } from './delivery-command.ts';
 
 /** Use the transfer's local calendar date. Adding elapsed hours instead would shift due dates across DST. */
@@ -94,4 +94,75 @@ export function eligibleOutcomes(
     if (state === 'reviewed' && row.outcome === 'independent') counts.independent++;
   }
   return counts;
+}
+
+type ReviewBasis = {
+  due: string;
+  today: string;
+  replaced: string | null;
+  reviewer: string;
+  owner: string | null;
+  head: string;
+  proof: string | null;
+  baseline: string;
+  targets: Targets;
+};
+
+/** A reviewed observation can trigger reassessment, never a maturity change. The repository
+ * locks the window and resolves the reviewer, evidence and follow-up owner before this call. */
+export function windowDecision(basis: ReviewBasis, raw: unknown) {
+  const { due, today, replaced, reviewer, owner, head, proof, baseline } = basis;
+  if (
+    !validateEnvelope(raw) ||
+    !shape(raw, ['expected', 'baseline', 'evidence', 'observed', 'corrective']) ||
+    !validId(reviewer) ||
+    !validId(owner) ||
+    reviewer.toLowerCase() === owner.toLowerCase() ||
+    !validId(proof) ||
+    !validId(head) ||
+    !validId(baseline) ||
+    raw.expected !== head ||
+    raw.baseline !== baseline ||
+    raw.evidence !== proof ||
+    !calendarDay(due) ||
+    !calendarDay(today) ||
+    (replaced !== null && !calendarDay(replaced)) ||
+    !['due', 'overdue'].includes(windowState(due, today, replaced, false))
+  )
+    return null;
+  const stats = raw.observed;
+  if (
+    !shape(stats, [
+      'usage',
+      'quality',
+      'minutes',
+      'costCents',
+      'independent',
+      'fallback',
+      'assistance',
+    ])
+  )
+    return null;
+  const outcome = evaluateOutcome(basis.targets, stats as Observations);
+  const action = raw.corrective;
+  if (outcome === 'unknown') return null;
+  if (outcome === 'independent')
+    return action === null ? { outcome, observed: stats, corrective: null } : null;
+  if (
+    !shape(action, ['owner', 'day', 'action']) ||
+    action.owner !== owner ||
+    !calendarDay(action.day) ||
+    action.day < today ||
+    typeof action.action !== 'string' ||
+    !action.action.trim() ||
+    action.action.length > 750 ||
+    !action.action.isWellFormed() ||
+    action.action.includes('\0')
+  )
+    return null;
+  return {
+    outcome,
+    observed: stats,
+    corrective: { owner, day: action.day, action: action.action.trim() },
+  };
 }

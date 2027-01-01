@@ -568,3 +568,87 @@ export async function exerciseReports(
     { ...basis, complete: basis.objectives.slice(0, 2) },
   );
 }
+
+import { confirmCoverage, prepareCoverage } from '../../src/server/delivery-continuity.ts';
+
+/** Use a fresh authorized transaction for confirmation, reconciliation and the former contact. */
+export async function exerciseCoverage(
+  engagement: string,
+  workload: string,
+  lead: Issuer,
+  former: Issuer,
+  contact: string,
+  transaction: ReportTransaction,
+) {
+  type Basis = Parameters<typeof prepareCoverage>[1] & { role: 'Admin' | 'User' };
+  const key = randomUUID();
+  const args = [lead.customerId, engagement, workload, key];
+  const visible = () =>
+    transaction(
+      former,
+      async (client) =>
+        (
+          await client.query(
+            'SELECT customer_data.delivery_frame($1,$2,$3,$4) IS NOT NULL AS ok',
+            args,
+          )
+        ).rows[0].ok,
+    );
+  ensure(await visible());
+  const current = async (client: Client) => {
+    const { rows } = await client.query<{ basis: Basis }>(
+      'SELECT customer_data.coverage_basis($1,$2,$3,$4) AS basis',
+      args,
+    );
+    const stored = rows[0].basis;
+    ensure(stored && stored.lead === lead.actor && stored.epoch === lead.access);
+    const scope = { workspace: lead.workspace, customer: lead.customerId, engagement, workload };
+    const grant = {
+      ...scope,
+      actor: lead.actor,
+      role: stored.role,
+      epoch: lead.access,
+      assigned: true,
+      active: lead.active,
+      from: 0,
+      until: lead.expires,
+      actions: ['coverage'] as const,
+      audiences: ['delivery'] as const,
+    };
+    return { grant, state: { ...stored, ...scope } };
+  };
+  const proposal = await transaction(lead, async (client) => {
+    const { grant, state } = await current(client);
+    const planned = prepareCoverage(
+      grant,
+      state,
+      {
+        key,
+        expected: state.head,
+        contact,
+        day: state.today,
+        commitments: [{ day: state.today, action: 'Confirm the next recovery drill' }],
+      },
+      Date.now(),
+    );
+    ensure(
+      planned && confirmCoverage(grant, state, planned, null, Date.now()).status === 'cancelled',
+    );
+    return planned;
+  });
+  const apply = () =>
+    transaction(lead, async (client) => {
+      const { grant, state } = await current(client);
+      const decision = confirmCoverage(grant, state, proposal, proposal.token, Date.now());
+      if (decision.status === 'committed') return decision.effect;
+      ensure(decision.status === 'apply' && decision.retire !== null);
+      const { rows } = await client.query(
+        'SELECT customer_data.change_coverage($1,$2,$3,$4,$5) AS effect',
+        [lead.customerId, engagement, workload, decision.command, decision.digest],
+      );
+      ensure(rows[0].effect);
+      return rows[0].effect;
+    });
+  const effect = await apply();
+  ensure(effect === (await apply()) && !(await visible()));
+}

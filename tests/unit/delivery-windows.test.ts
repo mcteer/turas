@@ -75,3 +75,63 @@ test('after skipped dates both due windows stay eligible and assistance needs co
     { eligible: 1, independent: 1, overdue: 0 },
   );
 });
+
+test('an overdue window needs current proof, accountable corrective work and an exact decision head', async () => {
+  const { windowDecision } = await import('../../src/server/delivery-windows.ts');
+  const key = (n: number) => 'aaaa0000-0000-4000-8000-' + String(n).padStart(12, '0');
+  const basis = {
+    due: '2026-03-04',
+    today: '2026-04-04',
+    replaced: '2026-03-19',
+    reviewer: key(1),
+    owner: key(2),
+    head: key(3),
+    proof: key(4),
+    baseline: key(5),
+    targets: { usage: 2, quality: 95, minutes: 30, costCents: 600 },
+  };
+  const observation = {
+    usage: 3,
+    quality: 96,
+    minutes: 22,
+    costCents: 200,
+    independent: true,
+    fallback: false,
+    assistance: 1,
+  };
+  const record = {
+    expected: basis.head,
+    baseline: basis.baseline,
+    evidence: basis.proof,
+    observed: observation,
+    corrective: { owner: basis.owner, day: '2026-04-11', action: 'Repeat without intervention' },
+  };
+  assert.equal(windowDecision(basis, record)?.outcome, 'corrective');
+  assert.equal(windowDecision(basis, { ...record, corrective: null }), null);
+  assert.equal(
+    windowDecision(basis, {
+      ...record,
+      observed: { ...observation, assistance: 0 },
+      corrective: null,
+    })?.outcome,
+    'independent',
+  );
+  for (const patch of [
+    { reviewer: basis.owner },
+    { owner: null },
+    { head: key(8) },
+    { proof: null },
+    { baseline: key(9) },
+    { replaced: '2026-03-03' },
+    { today: '2026-03-03' },
+  ])
+    assert.equal(windowDecision({ ...basis, ...patch }, record), null);
+  assert.equal(
+    windowDecision(basis, { ...record, corrective: { ...record.corrective, day: '2026-03-07' } }),
+    null,
+  );
+  assert.equal(
+    windowDecision(basis, { ...record, observed: { ...observation, claim: 'promote' } }),
+    null,
+  );
+});
