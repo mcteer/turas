@@ -16,10 +16,10 @@ const homeGraph = {
   'src/app/public-research/route.ts':
     'fd5f9b81c2274f16d96942f9424ad05afb74a12e0c4c46d839a480bfeb6534d5',
   'src/app/public-research/search.ts':
-    'b02de58d13ef849b38b22c76b9ac3f5eba635741020a1c3eeda120752974251c',
+    '5f308a4236b34d2a679c9586ad98c57a1176bf118cb15d478f025f856b6ebd45',
   'src/view/public-companies.ts':
-    'b6baa28bd85611df75b8dd38d1a159a11fb57b21e0017136b2c367afd86f2b74',
-  'src/view/public-reports.tsx': '65d5f440e4d21e08cf7224e8fa6255f73e33fabd62fee2f9de4df90ac09cc515',
+    '751ff90eee10d0dd19d9687a7b587c5f0e2a40f754e79fd7b20fc168b174cc51',
+  'src/view/public-reports.tsx': '9842b4e5d206ddcaaff7b9f1c94da5b860b185af14b9a3ee042a9b149a28d765',
 
   'src/app/current-engagements/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',

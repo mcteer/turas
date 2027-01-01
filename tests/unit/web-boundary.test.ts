@@ -456,7 +456,19 @@ test('research requests reject extra fields, mixed identities and stalled upload
     { question: ' ' },
   ])
     assert.ok(!command.safeParse({ ...ask, ...attack }).success);
-  const { formatResearch, requestFor } = await import('../../src/view/public-companies.ts');
+  const { formatResearch, requestFor, publicAddress } = await import(
+    '../../src/view/public-companies.ts'
+  );
+  for (const unsafe of [
+    'javascript:void(0)',
+    'https://name@example.com/',
+    '//example.com/',
+    'https://vercel.com.fake.com/',
+    'https://localhost/',
+    'https://example.com/?private=1',
+  ])
+    assert.equal(publicAddress(unsafe), null);
+  assert.equal(publicAddress('https://example.com/public')?.hostname, 'example.com');
   const subject = requestFor('What does Notion use?');
   assert.ok(subject);
   const reports = Array.from({ length: 7 }, (_, i) => ({

@@ -4,6 +4,7 @@ import {
   companies,
   contexts,
   type PublicReport,
+  publicAddress,
   topics,
 } from '../../view/public-companies.ts';
 
@@ -80,30 +81,7 @@ export function sourceLead(organization: Company, row: unknown, now: number): Pu
     !highlights.every((s) => typeof s === 'string')
   )
     return null;
-  if (!URL.canParse(url)) return null;
-  const address = new URL(url);
-  // Discovery never fetches a result URL. Unknown publishers stay plain text
-  // until independently reviewed. Only the canonical video ID can carry a query.
-  const publisher = address.hostname;
-  const video =
-    publisher === 'www.youtube.com' &&
-    address.pathname === '/watch' &&
-    /^\?v=[a-zA-Z0-9_-]{11}$/.test(address.search);
-  if (
-    address.protocol !== 'https:' ||
-    address.href !== url ||
-    address.username ||
-    address.password ||
-    address.port ||
-    address.hash ||
-    (address.search && !video) ||
-    !/^\/[a-z0-9./_-]*$/i.test(address.pathname) ||
-    !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/.test(publisher) ||
-    /(?:^|\.)(?:localhost|local|internal|example|invalid|test|arpa|onion|lan)$|(?:^|\.)xn--|(?:^|\.)(?:vercel\.com|youtube\.com|notion\.com|github\.com)\./.test(
-      publisher,
-    )
-  )
-    return null;
+  if (!publicAddress(url)) return null;
   const body = [title, ...highlights].join(' ').toLowerCase();
   if (!new RegExp(`\\b${organization}\\b`, 'i').test(body)) return null;
   const products = signals.filter((product) =>

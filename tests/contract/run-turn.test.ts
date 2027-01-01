@@ -195,7 +195,15 @@ test('both readers must preserve all maturity pairs and match authorized profile
       { status: 'recovery-closed', observedAt: '2026-02-02T12:00:00Z', proofNeeded: 'Rollback' },
     ],
   } as const;
-  verifyAnswer('engineering', card, card, card);
+  const script = structuredClone(card);
+  const runtime = structuredClone(card);
+  verifyAnswer('engineering', card, script, runtime);
+  const changed = {
+    ...runtime,
+    delivery: [{ ...runtime.delivery[0], observedAt: '2026-03-02T12:00:00Z' }],
+  };
+  assert.throws(() => verifyAnswer('engineering', card, script, changed));
+  assert.throws(() => verifyAnswer('engineering', card, changed, runtime));
   assert.throws(() => verifyAnswer('engineering', card, card, { status: 'unavailable' }));
   assert.throws(() => verifyAnswer('procurement', card, card, card));
 });

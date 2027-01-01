@@ -1,5 +1,5 @@
 // Reviewed public names, never a CRM directory. Search strings are rebuilt
-// on the server from the exact entry. Free-form chat stays in the browser.
+// on the server from the exact entry. Free-form chat never reaches public search.
 export const companies = [
   'Notion',
   'Dropbox',
@@ -437,4 +437,34 @@ export function formatResearch(
     reports,
     matched: data.matched.filter((url) => reports.some((r) => r.source === url)),
   };
+}
+
+// Apply the same restrictions at ingestion and before creating links in saved replies.
+export function publicAddress(url: string) {
+  if (typeof url !== 'string' || url.length > 512) return null;
+  if (!URL.canParse(url)) return null;
+  const address = new URL(url);
+  // Discovery never fetches a result URL. Unknown publishers stay plain text
+  // until independently reviewed. Only the canonical video ID can carry a query.
+  const publisher = address.hostname;
+  const video =
+    publisher === 'www.youtube.com' &&
+    address.pathname === '/watch' &&
+    /^\?v=[a-zA-Z0-9_-]{11}$/.test(address.search);
+  if (
+    address.protocol !== 'https:' ||
+    address.href !== url ||
+    address.username ||
+    address.password ||
+    address.port ||
+    address.hash ||
+    (address.search && !video) ||
+    !/^\/[a-z0-9./_-]*$/i.test(address.pathname) ||
+    !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/.test(publisher) ||
+    /(?:^|\.)(?:localhost|local|internal|example|invalid|test|arpa|onion|lan)$|(?:^|\.)xn--|(?:^|\.)(?:vercel\.com|youtube\.com|notion\.com|github\.com)\./.test(
+      publisher,
+    )
+  )
+    return null;
+  return address;
 }

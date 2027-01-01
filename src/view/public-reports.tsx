@@ -8,6 +8,7 @@ import {
   formatResearch,
   type PublicReport,
   type PublicResult,
+  publicAddress,
   requestFor,
 } from './public-companies';
 import { Icon } from './sidebar';
@@ -79,13 +80,21 @@ export async function research(text: string, signal: AbortSignal, prior?: string
   if (!data.revision || document.hidden) return { answer: 'Please refresh the research.' };
   return formatResearch(text, request, data);
 }
+function Citation({ source, doc = false }: { source: string; doc?: boolean }) {
+  const url = publicAddress(source);
+  if (!url || url.protocol !== 'https:') return null;
+  return (
+    <a className="source" href={url.href} target="_blank" rel="noopener noreferrer">
+      {url.hostname}
+      {doc && ' · ' + url.pathname.split('/').filter(Boolean).at(-1)} ↗
+    </a>
+  );
+}
 export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answer>) {
   return (
     <>
       {docs.map((link) => (
-        <a className="source" href={link} key={link} target="_blank" rel="noreferrer">
-          {new URL(link).hostname} · {new URL(link).pathname.split('/').filter(Boolean).at(-1)} ↗
-        </a>
+        <Citation key={link} source={link} doc />
       ))}
       {reports.map((row) => (
         <div className="report" key={row.source}>
@@ -106,9 +115,7 @@ export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answe
             </p>
           )}
           {row.finding ? (
-            <a className="source" href={row.source} target="_blank" rel="noreferrer">
-              {new URL(row.source).hostname} ↗
-            </a>
+            <Citation source={row.source} />
           ) : (
             <div className="source">{row.source}</div>
           )}
