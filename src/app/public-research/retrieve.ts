@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import { type PublicReport, transferFor } from '../../view/public-companies.ts';
+import { type PublicReport, publicDecision, transferFor } from '../../view/public-companies.ts';
 import { embedPublic } from './embedding.ts';
 
 // A correction invalidates the old vector immediately. A withdrawal removes
@@ -123,7 +123,7 @@ export async function anonymous(
     reports: [],
     patterns,
     series,
-    decisions: rows.flatMap((row) => row.decisions),
+    decisions: rows.flatMap((row) => row.decisions).filter(publicDecision),
     related,
     indexed: vector !== null,
   };

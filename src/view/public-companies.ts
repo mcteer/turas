@@ -242,6 +242,58 @@ export type PublicResult = {
   matched: string[];
 };
 
+// Mirror the anonymous vocabulary in lifecycle.sql. Free text, even from a
+// previously saved record, is never a measured design change.
+const designs = new Set([
+  'unrestricted egress',
+  'destination allowlist',
+  'network disabled',
+  'in-process secrets',
+  'managed credentials',
+  'isolated credentials',
+  'manual review',
+  'automated checks',
+  'independent validation',
+  'manual deployment',
+  'staged release',
+  'feature flags',
+  'manual recovery',
+  'verified rollback',
+  'scoped tool approval',
+  'shared caching',
+  'private caching',
+  'request isolation',
+  'per-task isolation',
+]);
+export function publicDecision(d: NonNullable<PublicResult['decisions']>[number]) {
+  return (
+    !!d &&
+    Number.isSafeInteger(d.edition) &&
+    d.edition > 1 &&
+    [
+      'egress',
+      'credentials',
+      'scope',
+      'evidence',
+      'fallback',
+      'verification',
+      'approval',
+      'compatibility',
+    ].includes(d.control) &&
+    designs.has(d.prior_design) &&
+    designs.has(d.next_design) &&
+    d.prior_design !== d.next_design &&
+    [
+      'latency',
+      'failure rate',
+      'recovery time',
+      'cost per task',
+      'success rate',
+      'coverage',
+    ].includes(d.outcome)
+  );
+}
+
 export const contexts = ['rollout', 'tools', 'execution', 'recovery'] as const;
 export function contextFor(text: string) {
   if (/\b(gradual\w*|canary|rollout|roll out|progressive\w*|phased|cohorts?)\b/i.test(text))
@@ -397,10 +449,12 @@ export function formatResearch(
         ? `\n\nRelated approach to test · ${other.product}\n${transfer.constraint} ${data.related} ${transfer.check}`
         : '';
     if (analogy && other) docs.push(other.docs);
-    const history = data.decisions?.map(
-      (d) =>
-        `${d.control} · Revision ${d.edition} · ${d.prior_design} → ${d.next_design} met the improvement target for ${d.outcome}.`,
-    );
+    const history = data.decisions
+      ?.filter(publicDecision)
+      .map(
+        (d) =>
+          `${d.control} · Revision ${d.edition} · ${d.prior_design} → ${d.next_design} met the improvement target for ${d.outcome}.`,
+      );
     const evolution = history?.length ? '\n\nWhy this changed\n' + history.join('\n') : '';
     return {
       revision: data.revision,

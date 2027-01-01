@@ -469,6 +469,36 @@ test('research requests reject extra fields, mixed identities and stalled upload
   ])
     assert.equal(publicAddress(unsafe), null);
   assert.equal(publicAddress('https://example.com/public')?.hostname, 'example.com');
+  const change = {
+    control: 'egress',
+    edition: 2,
+    prior_design: 'unrestricted egress',
+    next_design: 'destination allowlist',
+    outcome: 'coverage',
+  };
+  const guidance = (overrides: Partial<typeof change>) =>
+    formatResearch(
+      'Sandbox',
+      { product: 'Vercel Sandbox', focus: 'general' },
+      {
+        revision: '1',
+        complete: true,
+        indexed: true,
+        reports: [],
+        matched: [],
+        patterns: ['Check destinations.'],
+        decisions: [{ ...change, ...overrides }],
+      },
+    ).answer;
+  assert.match(guidance({}), /Revision 2.*destination allowlist/);
+  for (const invalid of [
+    { control: 'named account' },
+    { outcome: 'internal' },
+    { prior_design: 'secret' },
+    { next_design: 'unrestricted egress' },
+    { edition: 1 },
+  ])
+    assert.doesNotMatch(guidance(invalid), /Why this changed/);
   const subject = requestFor('What does Notion use?');
   assert.ok(subject);
   const reports = Array.from({ length: 7 }, (_, i) => ({
