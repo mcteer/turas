@@ -102,7 +102,42 @@ if (import.meta.main) {
                 120000,
                 'clean-browser',
               );
+              // Only forward a known phase. Browser logs can contain credentials.
+              const phase = smoke.output
+                .split('\n')
+                .filter((line) => line.startsWith('browser step '))
+                .at(-1)
+                ?.slice(13);
+              if (
+                phase &&
+                [
+                  'preflight',
+                  'executable',
+                  'assets',
+                  'worker',
+                  'startup',
+                  'connection',
+                  'expired',
+                  'launch',
+                  'context',
+                  'anonymous sign-in',
+                  'excluded routes',
+                  'login',
+                  'navigation',
+                  'document',
+                  'research startup',
+                  'research launch',
+                  'form',
+                  'submit',
+                  'profiles',
+                  'mobile',
+                  'back',
+                  'account',
+                ].includes(phase)
+              )
+                stage += ' ' + phase;
               assert.equal(smoke.code, 0);
+              stage = 'WebKit smoke receipt';
               const receipt = JSON.parse(smoke.output.trim().split('\n').at(-1) ?? '');
               assert.equal(receipt.command, 'smoke');
               assert.equal(receipt.status, 'pass');

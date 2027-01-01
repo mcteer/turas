@@ -52,7 +52,7 @@ async function idle(signal: AbortSignal) {
   }
 }
 
-async function checkServer(shutdown: AbortSignal, research = false) {
+async function checkServer(shutdown: AbortSignal, stage: (name: string) => void, research = false) {
   const started = performance.now();
   const deadline = AbortSignal.any([shutdown, AbortSignal.timeout(60_000)]);
   const accounts = ['first', 'second', 'third'].map((name) => ({ name, password: randomUUID() }));
@@ -91,6 +91,7 @@ async function checkServer(shutdown: AbortSignal, research = false) {
         throw Error('server exited');
       }),
     ]);
+    stage('connection');
     const response = await fetch(`http://${host}:${port}/`, {
       redirect: 'manual',
       signal: deadline,
@@ -100,6 +101,7 @@ async function checkServer(shutdown: AbortSignal, research = false) {
     console.log(`Server startup: ${Math.round(performance.now() - started)} ms`);
     // A cookie is present, so these requests must pass through the page's
     // session verifier instead of the proxy's anonymous redirect.
+    stage('expired');
     const expired = await startSession(
       accounts[0],
       config,
@@ -121,8 +123,8 @@ async function checkServer(shutdown: AbortSignal, research = false) {
       )
         throw Error('expired engagement session');
     }
-    if (research) await signedInResearch(accounts[0]);
-    else await assertHomePage(inspectAsset, undefined, undefined, accounts);
+    if (research) await signedInResearch(accounts[0], stage);
+    else await assertHomePage(inspectAsset, undefined, stage, accounts);
     if (server.exitCode !== null || server.signalCode !== null) throw Error('server exited');
   } finally {
     shutdown.removeEventListener('abort', stop);
@@ -142,9 +144,13 @@ async function smoke() {
   const stop = () => controller.abort();
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
+  const stage = (name: string) => {
+    if (/^[a-z ]{1,32}$/.test(name)) console.log('browser step ' + name);
+  };
   let code: Exit = 2;
   let remedy = `runner: free 127.0.0.1:${port} and use a clean offline build with WebKit`;
   try {
+    stage('preflight');
     const probe = createServer((socket) => socket.destroy());
     await once(probe.listen(port, host), 'listening');
     await probe[Symbol.asyncDispose]();
@@ -154,19 +160,24 @@ async function smoke() {
     )
       throw Error('missing prerequisite');
     const { webkit } = await import('playwright');
+    stage('executable');
     if (!existsSync(webkit.executablePath())) throw Error('missing WebKit');
     code = 1;
     remedy = 'maintainer: check the built asset exclusions';
+    stage('assets');
     inspectBuild('.next/server');
     inspectBuild('.next/static');
     remedy = 'maintainer: verify credential-free idle worker exit';
+    stage('worker');
     await idle(controller.signal);
     controller.signal.throwIfAborted();
     remedy = 'maintainer: check server startup, WebKit assertions and cleanup';
-    await checkServer(controller.signal);
+    stage('startup');
+    await checkServer(controller.signal, stage);
     controller.signal.throwIfAborted();
     remedy = 'maintainer: signed-in public research journey';
-    await checkServer(controller.signal, true);
+    stage('research startup');
+    await checkServer(controller.signal, stage, true);
     controller.signal.throwIfAborted();
     code = 0;
   } catch {

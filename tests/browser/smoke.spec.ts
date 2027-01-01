@@ -420,7 +420,11 @@ if (import.meta.main) {
 
 // No arbitrary origin or credential input. The caller owns the guarded loopback
 // listener. Only public discovery is simulated, never the session or page.
-export async function signedInResearch(account: { name: string; password: string }) {
+export async function signedInResearch(
+  account: { name: string; password: string },
+  step?: (name: string) => void,
+) {
+  step?.('research launch');
   const { webkit } = await import('playwright');
   const browser = await webkit.launch({ headless: true });
   try {
@@ -486,15 +490,18 @@ export async function signedInResearch(account: { name: string; password: string
         json: { reports, revision: '1', complete: true, indexed: true, matched: [] },
       });
     });
+    step?.('form');
     await page.goto(localOrigin + '/');
     await page.getByLabel('Username').fill(account.name);
     await page.locator('input[name=password]').fill(account.password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     const input = page.getByRole('textbox', { name: 'Message Turi' });
+    step?.('submit');
     await input.fill('Which products is Notion currently using?');
     await input.press('Enter');
     await page.getByRole('log').getByText('Synthetic reviewed example').waitFor();
     assert.deepEqual(requests, ['Notion']);
+    step?.('profiles');
     await page.getByRole('button', { name: 'Customer Profiles', exact: true }).click();
     await page.locator('.cpTile a').click();
     await page.locator('.overview').waitFor();
@@ -506,6 +513,7 @@ export async function signedInResearch(account: { name: string; password: string
     );
     await page.keyboard.press('Escape');
     await page.locator('button:focus').filter({ hasText: 'Account Brief' }).waitFor();
+    step?.('mobile');
     await page.setViewportSize({ width: 390, height: 844 });
     for (const name of ['Products', 'Engagements', 'Sentiment', 'Timeline', 'Maturity']) {
       await page.getByRole('button', { name, exact: true }).click();
@@ -515,9 +523,11 @@ export async function signedInResearch(account: { name: string; password: string
     await page.getByRole('button', { name: /Production Confidence/ }).click();
     await page.getByRole('dialog', { name: 'Production Confidence' }).waitFor();
     await page.keyboard.press('Escape');
+    step?.('back');
     await page.locator('.ceBack').click();
     await page.locator('.cpTile a:focus').waitFor();
     await page.getByRole('button', { name: 'Open Menu' }).click();
+    step?.('account');
     await page.locator('#chatAccount').click();
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.waitForURL(localOrigin + '/login');
