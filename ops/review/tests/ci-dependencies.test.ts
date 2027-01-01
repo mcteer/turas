@@ -295,7 +295,7 @@ test('native WebKit requires ordered checks and the automatic Preview', () => {
         cache: false,
         dependsOn: ['ci:checks'],
         tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'],
-        env: ['AI_GATEWAY_API_KEY'],
+        passThroughEnv: ['AI_GATEWAY_API_KEY'],
       },
       'ci:prompt': {
         cache: false,
