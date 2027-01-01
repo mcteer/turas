@@ -75,6 +75,12 @@ export type EngagementDetail = EngagementSummary & {
     own: boolean;
     commitments: { day: string; action: string }[];
   };
+  reviews?: {
+    days: 30 | 90;
+    due: string;
+    state: 'scheduled' | 'due' | 'overdue' | 'reviewed';
+    outcome: 'independent' | 'corrective' | 'unknown' | null;
+  }[];
   reviewedEffort: { from: string; through: string; minutes: number } | null;
   minutes: number | null;
   commitment: number | null;
