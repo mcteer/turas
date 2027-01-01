@@ -176,6 +176,54 @@ type LockedWindow = ReviewBasis &
     window: string;
     measured: Observations;
   };
+function mayReview(grant: DeliveryGrant | null, basis: LockedWindow, now: number) {
+  return (
+    grant?.assigned === true &&
+    validId(basis.window) &&
+    authorizeDelivery(
+      grant,
+      { ...basis, actor: basis.reviewer, action: 'outcome', audience: 'delivery' },
+      now,
+    )
+  );
+}
+
+/** Resolve the current link from the locked observation, never from a previous write response.
+ * A superseded or withdrawn decision cannot establish independent operation. */
+export function reviewedOutcome(
+  grant: DeliveryGrant | null,
+  basis: LockedWindow & {
+    current: { decision: string; evidence: string; outcome: 'corrective' | 'independent' } | null;
+  },
+  now: number,
+) {
+  const { current, proof, baseline, due, window } = basis;
+  if (
+    !mayReview(grant, basis, now) ||
+    !current ||
+    !validId(proof) ||
+    !validId(baseline) ||
+    !validId(current.decision) ||
+    current.decision !== basis.head ||
+    current.evidence !== proof ||
+    !calendarDay(due) ||
+    !calendarDay(basis.today) ||
+    due > basis.today ||
+    (basis.replaced !== null && (!calendarDay(basis.replaced) || basis.replaced < due)) ||
+    !['corrective', 'independent'].includes(current.outcome) ||
+    evaluateOutcome(basis.targets, basis.measured) !== current.outcome
+  )
+    return null;
+  return {
+    window,
+    due,
+    baseline,
+    evidence: proof,
+    decision: current.decision,
+    outcome: current.outcome,
+  };
+}
+
 type Receipt = { key: string; digest: string; effect: string };
 
 /** Resolve under the same locks used to apply the decision. A receipt can outlive
@@ -201,22 +249,7 @@ export function recordOutcome(
     proof,
   } = basis;
   if (
-    !authorizeDelivery(
-      grant,
-      {
-        workspace,
-        customer,
-        engagement,
-        workload,
-        actor,
-        epoch,
-        action: 'outcome',
-        audience: 'delivery',
-      },
-      now,
-    ) ||
-    !grant?.assigned ||
-    !validId(window) ||
+    !mayReview(grant, basis, now) ||
     !validId(key) ||
     !validId(proof) ||
     !validId(basis.owner) ||

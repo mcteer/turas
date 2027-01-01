@@ -167,7 +167,7 @@ test('bounded review dispatch fences expired claims and stops on uncertain publi
 });
 
 test('a window correction links only current proof and keeps the original due day', async () => {
-  const { recordOutcome } = await import('../../src/server/delivery-windows.ts');
+  const { recordOutcome, reviewedOutcome } = await import('../../src/server/delivery-windows.ts');
   const id = (n: number) => `20000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const grant = {
     workspace: id(1),
@@ -228,6 +228,24 @@ test('a window correction links only current proof and keeps the original due da
   });
   const prior = { key: id(11), digest: effect.digest, effect: id(12) };
   const updated = { ...basis, head: id(12) };
+  const reviewed = {
+    ...updated,
+    current: { decision: id(12), evidence: basis.proof, outcome: 'independent' as const },
+  };
+  assert.deepEqual(reviewedOutcome(grant, reviewed, 4), {
+    ...effect.reassessment,
+    decision: id(12),
+    outcome: 'independent',
+  });
+  for (const change of [
+    { current: null },
+    { head: id(13) },
+    { proof: id(13) },
+    { customer: id(13) },
+    { measured: { ...basis.measured, assistance: 1 } },
+  ])
+    assert.equal(reviewedOutcome(grant, { ...reviewed, ...change }, 4), null);
+  assert.equal(reviewedOutcome(grant, reviewed, 20), null);
   assert.deepEqual(recordOutcome(grant, updated, id(11), raw, prior, 4), {
     status: 'committed',
     effect: id(12),

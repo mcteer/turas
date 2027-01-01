@@ -943,7 +943,7 @@ GRANT EXECUTE ON FUNCTION customer_data.change_coverage TO turas_service;
 -- evidence separately, including when reconciling an earlier decision.
 CREATE FUNCTION customer_data.window_basis(c uuid,l uuid,win uuid,k uuid,source_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE auth record; row_data record; prior jsonb; current_id uuid;
+DECLARE auth record; row_data record; prior jsonb; current_id uuid; reviewed jsonb;
 BEGIN
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
     IF NOT FOUND OR auth.destination<>'profile' OR auth.audience<>'internal'
@@ -994,14 +994,16 @@ BEGIN
     IF row_data.observation::jsonb->>'window' IS DISTINCT FROM win::text
       OR row_data.observation::jsonb->>'due' IS DISTINCT FROM row_data.due::text
       OR jsonb_typeof(row_data.observation::jsonb->'observed') IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
-    SELECT d.id INTO current_id FROM engagement_decision d
+    SELECT d.id, CASE WHEN d.evidence_id=source_id THEN
+        jsonb_build_object('decision',d.id,'evidence',d.evidence_id,'outcome',d.outcome) END
+      INTO current_id,reviewed FROM engagement_decision d
       WHERE (d.workspace_id,d.customer_id,d.engagement_id,d.workload_id,d.window_id)=
         (auth.workspace,c,row_data.engagement,l,win) AND d.replaced_at IS NULL FOR UPDATE;
     SELECT jsonb_build_object('key',intent_key,'digest',command_hash,'effect',effect_id) INTO prior
       FROM engagement_operation WHERE (workspace_id,customer_id,engagement_id,actor_id,intent_key)=
        (auth.workspace,c,row_data.engagement,auth.actor,k) AND action='outcome' AND epoch=auth.access;
     RETURN (to_jsonb(row_data)-'receipt'-'observation') || jsonb_build_object('measured',row_data.observation::jsonb->'observed','head',coalesce(current_id,row_data.receipt),
-      'window',win,'prior',prior,'reviewer',auth.actor,'role',auth.role,'epoch',auth.access);
+      'window',win,'current',reviewed,'prior',prior,'reviewer',auth.actor,'role',auth.role,'epoch',auth.access);
 END $$;
 REVOKE ALL ON FUNCTION customer_data.window_basis FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.window_basis TO turas_service;

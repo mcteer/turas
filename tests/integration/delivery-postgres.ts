@@ -748,7 +748,7 @@ export async function exerciseCoverage(
   ensure(effect === (await apply()) && !(await visible()));
 }
 
-import { recordOutcome } from '../../src/server/delivery-windows.ts';
+import { recordOutcome, reviewedOutcome } from '../../src/server/delivery-windows.ts';
 
 /** Use a reviewed post-transfer observation. An earlier handoff or a due
  * notification alone cannot demonstrate continued independent operation. */
@@ -761,7 +761,7 @@ export async function exerciseOutcomes(
   owner: Issuer,
   transaction: ReportTransaction,
 ) {
-  type Basis = Parameters<typeof recordOutcome>[1] & {
+  type Basis = Parameters<typeof reviewedOutcome>[1] & {
     role: 'Admin' | 'User';
     prior: Parameters<typeof recordOutcome>[4];
   };
@@ -810,29 +810,25 @@ export async function exerciseOutcomes(
       action: 'Repeat recovery without assistance',
     },
   };
+  function authority(locked: Basis) {
+    return {
+      ...locked,
+      actor: reviewer.actor,
+      epoch: reviewer.access,
+      active: reviewer.active,
+      assigned: true,
+      from: 0,
+      until: reviewer.expires,
+      actions: ['outcome'] as const,
+      audiences: ['delivery'] as const,
+    };
+  }
   async function commit(k: string, input: typeof request) {
     return transaction(reviewer, async (client) => {
       const basis = await load(client, proof, k);
       ensure(basis);
       const locked = { ...basis, workspace: reviewer.workspace, customer, workload };
-      const result = recordOutcome(
-        {
-          ...locked,
-          actor: reviewer.actor,
-          epoch: reviewer.access,
-          active: reviewer.active,
-          assigned: true,
-          from: 0,
-          until: reviewer.expires,
-          actions: ['outcome'],
-          audiences: ['delivery'],
-        },
-        locked,
-        k,
-        input,
-        basis.prior,
-        Date.now(),
-      );
+      const result = recordOutcome(authority(locked), locked, k, input, basis.prior, Date.now());
       if (result.status !== 'apply') return result;
       ensure(result.decision.outcome === 'corrective' && result.reassessment.due === frame?.due);
       const effect = (
@@ -876,5 +872,15 @@ export async function exerciseOutcomes(
   });
   ensure(corrected.status === 'committed' && corrected.effect !== original.effect);
   const latest = await transaction(reviewer, (client) => load(client, proof, randomUUID()));
-  ensure(latest?.head === corrected.effect && latest.due === frame.due);
+  ensure(frame.current === null && latest?.head === corrected.effect && latest.due === frame.due);
+  const scope = { ...latest, workspace: reviewer.workspace, customer, workload };
+  const link = reviewedOutcome(authority(scope), scope, Date.now());
+  ensure(
+    link?.decision === corrected.effect &&
+      link.window === window &&
+      link.due === frame.due &&
+      link.evidence === proof &&
+      link.baseline === frame.baseline &&
+      link.outcome === 'corrective',
+  );
 }
