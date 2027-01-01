@@ -479,7 +479,7 @@ test('research requests reject extra fields, mixed identities and stalled upload
   const guidance = (overrides: Partial<typeof change>) =>
     formatResearch(
       'Sandbox',
-      { product: 'Vercel Sandbox', focus: 'general' },
+      { product: 'Vercel Sandbox', focus: 'general', context: undefined },
       {
         revision: '1',
         complete: true,
