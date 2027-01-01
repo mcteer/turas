@@ -20,7 +20,7 @@ const homeGraph = {
   'src/app/page.tsx': '2852be56608db965ac25b723d05aac4f0eb4928a6fd8950e52567ba4066a425c',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'a54e3b9783e866ab0af3225537a097765471bfde3f48296fdb0d4cb2f9cf3047',
-  'src/view/contracts.ts': 'b80c1bc3c188043c0c93c1f438dad36f00fc74f87e63e3af05f42f3fddeb57c2',
+  'src/view/contracts.ts': 'd9684b4b3049b36af0b667600f4bcdf0438a209a619671575893e528df2cfe6c',
   'src/view/shell.tsx': '9eefa52347105e0fcc05a3d0e3b0559c9da1f26718f023664d6413abdbeb7a70',
   'src/view/sidebar.tsx': '095e68555b977d3801e185d8170340f8951e103c637eb8baf7a1d228a915a78a',
   'src/app/profile.css': 'dc45ce0060863203e2cb5c1106a488591862048b83d02b44d6640bc5ccd53be0',
@@ -30,7 +30,7 @@ const homeGraph = {
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/view/profile.tsx': '1f9fe7c020b4a3139295fe4dff2f3283837b6af4366f7a74c156a0d6e2099fe2',
   'src/view/milestones.tsx': '0a63a1488cca62c872d91abbacf865b488f18e2e0934161217725917b34f5660',
-  'src/view/conversation.tsx': '66e69042854260c998decf8e40bda16e24d63b147385e0c3c47b00f5ae39aed1',
+  'src/view/conversation.tsx': '4c0532f78021cd11d8077a933336ce483e6a5f301e9a3d83c6e9c0aca888b9d7',
 };
 
 function verifyHome(root: string, fail: () => never) {
