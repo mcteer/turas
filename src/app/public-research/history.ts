@@ -1,17 +1,16 @@
 import pg from 'pg';
 import { z } from 'zod';
 import type { historyAccount } from '../../access';
-import {
-  companies,
-  formatResearch,
-  type PublicResult,
-  requestFor,
-} from '../../view/public-companies.ts';
+import { formatResearch, type PublicResult, requestFor } from '../../view/public-companies.ts';
 import { boundedJson } from './search.ts';
 
 const id = z.uuidv4();
 const revision = z.string().regex(/^[0-9]{1,19}$/);
-const source = { revision, organization: z.enum(companies), source: z.string().max(512) };
+const source = {
+  revision,
+  organization: z.string().regex(/^[A-Za-z0-9 ]{2,64}$/),
+  source: z.string().max(512),
+};
 export const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list') }),
   z.strictObject({ action: z.literal('open'), id, before: z.number().int().positive().optional() }),

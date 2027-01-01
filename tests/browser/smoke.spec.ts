@@ -785,7 +785,7 @@ export async function reviewerJourney(account: { name: string; password: string 
       if (cmd.action === 'eraseSource') erased = true;
       if (cmd.action === 'approve') approved = true;
       const row = {
-        organization: 'Example',
+        organization: 'Browserbase',
         source,
         id: approved ? null : id,
         product: 'Sandbox',
@@ -819,7 +819,7 @@ export async function reviewerJourney(account: { name: string; password: string 
     await button('Retire and erase').click();
     await page.getByRole('searchbox', { name: 'Search public sources' }).fill('missing');
     await page.getByText('No Results', { exact: true }).waitFor();
-    await page.getByRole('searchbox', { name: 'Search public sources' }).fill('Example');
+    await page.getByRole('searchbox', { name: 'Search public sources' }).fill('Browserbase');
     await button('Retire and erase').waitFor();
     assert.equal(await button('Confirm erasure').count(), 0);
     await page.setViewportSize({ width: 390, height: 844 });
@@ -839,7 +839,7 @@ export async function reviewerJourney(account: { name: string; password: string 
     assert.equal(decisions.length, 2);
     assert.deepEqual(decisions[1], {
       action: 'eraseSource',
-      organization: 'Example',
+      organization: 'Browserbase',
       source,
       confirm: source,
       revision: '2',
