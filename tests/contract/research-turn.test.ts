@@ -332,3 +332,67 @@ test('the parent accepts only the current specialist and its exact service refer
     null,
   );
 });
+
+test('delivery synthesis keeps its evidence and budget across a simulated provider outage', async () => {
+  const { applicationStep, fixtureRoute } = await import('../../src/server/run-inference.ts');
+  const { openBudget } = await import('../../src/server/run-budget.ts');
+  const { researchExercise } = await import('../integration/research-turn.ts');
+  for (const failover of [false, true]) {
+    for (const scenario of ['available', 'missing', 'denied', 'unavailable'] as const) {
+      const now = Date.now();
+      const expires = now + 9000;
+      const calls: string[] = [];
+      const result = await applicationStep({
+        request: {
+          owner: 'Turi',
+          purpose: 'posture',
+          output: 128,
+          parts: [
+            { kind: 'message', classification: 'synthetic', tokens: 100, approved: true, expires },
+          ],
+        },
+        step: 'delivery',
+        signal: AbortSignal.timeout(9000),
+        now: () => now,
+        budget: openBudget('research', now),
+        route: (slot) => fixtureRoute(slot, expires),
+        record: async () => true,
+        send: async (route) => {
+          assert.ok(route.simulated);
+          calls.push(route.slot);
+          return {
+            model: route.model,
+            provider: route.provider,
+            attempts: 1,
+            micros: 0,
+            outcome: failover && route.slot === 'primary' ? 'outage' : 'ok',
+          };
+        },
+      });
+      assert.deepEqual(calls, failover ? ['primary', 'backup'] : ['primary']);
+      assert.equal(result.status, 'complete');
+      const parent = { budget: result.budget };
+      const job = researchExercise(
+        (key) => scenario !== 'denied' || key !== id(142),
+        scenario === 'unavailable',
+        parent,
+        result.route.slot,
+      );
+      for (const owner of [
+        'customer-recon',
+        'product-capabilities',
+        'best-practices',
+        'solution-builder',
+      ]) {
+        if (scenario === 'missing' && owner === 'best-practices') continue;
+        if (!(await job.execute(owner))) break;
+      }
+      if (scenario === 'available') {
+        assert.equal(job.advice()?.recommendation, 'test-enablement');
+        assert.equal(job.advice()?.laborSaved, 0);
+        assert.equal(job.advice()?.verified, false);
+        assert.ok(parent.budget.research > 0);
+      } else assert.equal(job.advice(), null);
+    }
+  }
+});

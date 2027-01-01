@@ -139,6 +139,15 @@ export async function engagements(page: Page, step: (id: string) => void) {
   );
   await page.getByLabel('Minutes').fill('20');
   await page.getByLabel('Work performed').fill('Rehearse the rollback');
+  // Preserve a reviewed scheduling correction as information only. A
+  // target exception cannot reserve a person or change hard availability.
+  const correction =
+    'Corrected start 2026-12-22 09:00 UTC. 36 h demand against 34 h available. 2 h short despite the 32 h target exception. No booking.';
+  await page.locator('textarea[name="diagnosis"]').fill('Rollback failed during verification.');
+  await page
+    .locator('textarea[name="solution"]')
+    .fill('Manual workaround. Upstream fix unverified.');
+  await page.locator('textarea[name="result"]').fill(correction);
   // Lose only the acknowledgement after the real service commits. The
   // retry must reconcile the identical intent, including its original key.
   let sent: unknown;
@@ -159,6 +168,7 @@ export async function engagements(page: Page, step: (id: string) => void) {
   );
   await page.getByRole('button', { name: 'Save Activity' }).click();
   await page.getByText(/Save unconfirmed/).waitFor();
+  await page.getByRole('button', { name: 'Reload', exact: true }).waitFor();
   assert.ok(committed);
   assert.ok(await page.getByLabel('Work performed').isDisabled());
   assert.equal(await page.getByText('Activity saved.', { exact: true }).count(), 0);
@@ -180,11 +190,22 @@ export async function engagements(page: Page, step: (id: string) => void) {
   await page.getByText(note, { exact: true }).waitFor();
   assert.equal(await page.locator('[data-probe]').count(), 0);
   assert.equal(await page.getByText('Rehearse the rollback', { exact: true }).count(), 1);
+  const latest = page.locator('details[open]').filter({
+    has: page.getByText('Rehearse the rollback', { exact: true }),
+  });
+  await latest
+    .getByText('Solution · Manual workaround. Upstream fix unverified.', { exact: true })
+    .waitFor();
+  await latest.getByText('Result · ' + correction, { exact: true }).waitFor();
   step('del-profile');
   await page.getByRole('link', { name: 'Open Customer Profile' }).click();
   await page.getByRole('link', { name: 'Supplier onboarding', exact: true }).click();
   await page.getByText('Post-transfer reviews', { exact: true }).click();
   await page.getByText('No review dates scheduled.', { exact: true }).waitFor();
+  assert.doesNotMatch(
+    await page.locator('#portfolio').innerText(),
+    /Customer verification pending|Rehearse the rollback/,
+  );
   await page.getByText('Coverage commitments', { exact: true }).click();
   await page.getByText('Verify the manual fallback', { exact: true }).waitFor();
   assert.equal(await page.getByText('Confirm the next recovery drill', { exact: true }).count(), 0);
@@ -222,6 +243,21 @@ export async function engagements(page: Page, step: (id: string) => void) {
   // The SQL fixture independently exercises actual assignment revocation.
   step('del-denied');
   await first.click();
+  await page.getByRole('button', { name: 'Add Note' }).click();
+  await page.getByLabel('Note', { exact: true }).fill('Stale draft');
+  await page.route(
+    '**/view',
+    async (route) => {
+      assert.equal(route.request().postDataJSON().action, 'saveEntry');
+      await route.fulfill({ json: { status: 'conflict' } });
+    },
+    { times: 1 },
+  );
+  await page.getByRole('button', { name: 'Save Note' }).press('Enter');
+  await page.getByText(/The engagement changed/).waitFor();
+  assert.ok(await page.getByRole('button', { name: 'Add Note' }).isDisabled());
+  assert.ok(await page.getByRole('button', { name: 'Log Activity' }).isDisabled());
+  await page.getByRole('button', { name: 'Reload engagement' }).click();
   await page.getByRole('button', { name: 'Add Note' }).click();
   await page.getByLabel('Note', { exact: true }).fill('Do not persist');
   let denied = false;

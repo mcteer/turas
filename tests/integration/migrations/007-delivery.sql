@@ -950,7 +950,9 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,
         JOIN membership m ON (m.workspace_id,m.id)=(w.workspace_id,w.owner_id)
         JOIN engagement_transfer t ON (t.workspace_id,t.customer_id,t.engagement_id,t.workload_id,t.id)=
           (w.workspace_id,w.customer_id,w.engagement_id,w.workload_id,w.transfer_id)
-      WHERE w.run_id=current_run() AND m.state='active'
+      WHERE session_user IN ('turas_consumer','turas_fixture') AND current_database() IN ('turas_a','turas_b')
+        AND EXISTS (SELECT FROM probe WHERE kind='exercise' AND run_id=current_run())
+        AND w.run_id=current_run() AND m.run_id=w.run_id AND t.run_id=w.run_id AND m.state='active'
         AND coverage_live(w.workspace_id,w.customer_id,w.engagement_id,w.workload_id,w.owner_id) AND w.due_event IS NULL AND NOT w.superseded
         AND w.due_at<=statement_timestamp() AND (t.replaced_at IS NULL OR t.replaced_at>=w.due_at)
         AND (w.lease_until IS NULL OR w.lease_until<=statement_timestamp())
@@ -958,7 +960,7 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,
       FOR UPDATE OF w SKIP LOCKED
     )
     UPDATE engagement_window w SET generation=w.generation+1,lease_until=clock_timestamp()+interval '10 seconds'
-    FROM due d WHERE (w.workspace_id,w.customer_id,w.engagement_id,w.workload_id,w.id)=
+    FROM due d WHERE w.run_id=current_run() AND (w.workspace_id,w.customer_id,w.engagement_id,w.workload_id,w.id)=
       (d.workspace_id,d.customer_id,d.engagement_id,d.workload_id,d.id) RETURNING w.id,w.generation
 $$;
 REVOKE ALL ON FUNCTION customer_data.claim_windows FROM PUBLIC;
@@ -968,6 +970,8 @@ CREATE FUNCTION customer_data.publish_window(key_id uuid,epoch integer)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE entry engagement_window%ROWTYPE; receipt uuid;
 BEGIN
+    IF session_user NOT IN ('turas_consumer','turas_fixture') OR current_database() NOT IN ('turas_a','turas_b')
+      OR NOT EXISTS (SELECT FROM probe WHERE kind='exercise' AND run_id=current_run()) THEN RETURN NULL; END IF;
     SELECT * INTO entry FROM engagement_window WHERE id=key_id AND run_id=current_run()
       AND generation=epoch AND NOT superseded AND due_at<=clock_timestamp() FOR UPDATE;
     IF NOT FOUND THEN RETURN NULL; END IF;
@@ -1331,6 +1335,8 @@ BEGIN
     SELECT w.engagement_id AS engagement, e.title AS title, w.owner_id AS owner, w.due_event AS receipt,
       (w.due_at AT TIME ZONE e.zone)::date AS due, (clock_timestamp() AT TIME ZONE e.zone)::date AS today,
       (t.replaced_at AT TIME ZONE e.zone)::date AS replaced, b.id AS baseline, b.review_targets AS targets,
+      (er.observed_at AT TIME ZONE e.zone)::date AS "observedDay",
+      (er.verified_at AT TIME ZONE e.zone)::date AS "verifiedDay",
       er.id AS proof, er.excerpt AS observation INTO row_data
     FROM engagement_window w
     JOIN engagement e ON (e.workspace_id,e.customer_id,e.id)=(w.workspace_id,w.customer_id,w.engagement_id)
