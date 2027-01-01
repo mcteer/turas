@@ -16,6 +16,7 @@ import {
   boundedJson,
   discover,
   requestSchema,
+  schemaForSelection,
   storyPath,
   verifyPci,
   verifyStory,
@@ -113,8 +114,10 @@ async function handle(
     if (!(await allowed())) return deny(401);
     return typeof output === 'number' ? deny(output) : Response.json(output, { headers });
   }
+  // Only savedChat can supply a typed selection. HTTP bodies always go through
+  // the fixed schema, including bodies claiming to come from the catalogue.
   const parsed = selection
-    ? requestSchema.safeParse(JSON.parse(JSON.stringify(selection)))
+    ? schemaForSelection(selection.company).safeParse(selection)
     : post
       ? requestSchema.safeParse(
           await boundedJson(

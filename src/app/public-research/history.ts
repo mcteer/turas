@@ -1,8 +1,8 @@
 import pg from 'pg';
 import { z } from 'zod';
 import type { historyAccount } from '../../access';
-import { formatResearch, type PublicResult, requestFor } from '../../view/public-companies.ts';
-import { boundedJson } from './search.ts';
+import { formatResearch, type PublicResult, type requestFor } from '../../view/public-companies.ts';
+import { boundedJson, resolveResearch } from './search.ts';
 
 const id = z.uuidv4();
 const revision = z.string().regex(/^[0-9]{1,19}$/);
@@ -99,7 +99,8 @@ export async function savedChat(
   // Check writability before spending. The transaction rechecks it after discovery.
   const current = state.threads.find((t) => t.id === cmd.id);
   if (cmd.create ? !!current : !current || current.archived) return 409;
-  const subject = requestFor(cmd.question, state.messages?.at(-1)?.question);
+  const subject = await resolveResearch(cmd.question, state.messages?.at(-1)?.question, signal);
+  if (!(await allowed())) return 401;
   let reply: object;
   if (subject) {
     // Only the canonical selection can reach paid discovery. Never send the saved transcript.

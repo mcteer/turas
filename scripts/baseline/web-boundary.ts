@@ -11,14 +11,14 @@ const homeGraph = {
   'src/app/public-research/retrieve.ts':
     '25c141cf9772fc7798bb5afc392dc419f68681f992a7cd3533a958078358f5b4',
   'src/app/public-research/history.ts':
-    '2deff4d74b090087c586a3b8d4eb3748308ed8cbd4b91b74715340344a21c67a',
+    '3492327a6bef23bf676f6809b43ee690ef880ccfae1afc9aba543ebaac7a169a',
   'src/view/manage-chat.tsx': '8990c7df8870f30b87c4c51b5b7d001af81f8b65ec04cd89b2da84ad1c5a0af7',
   'src/app/public-research/route.ts':
-    '8afdb3026fb2f56c2eb117b4f0d1b3bd1fc2501612541ccf8034855f96c3d99b',
+    '077ad51d505e79ca30751a72e767e92f61da9f5b712aa921cd94d8a66e016f13',
   'src/app/public-research/search.ts':
-    '39f7f3e484fce5090c879c60d5a7c145bcfc5f0450d47fbe9cc0280247e25ef8',
+    '1244e5020acdb9cf9c3fecfe2ed36ab6eee1e8483fea72c56c008a5748661e7f',
   'src/view/public-companies.ts':
-    '36f4bc29e821bbbe873a43fd9f925ff3e9dac4c8e34091d654428b8a8338caea',
+    'd091f1e1951d3b4cafea8edf41e4054685ce8f8ace37ff9810e7c1e3dedc8964',
   'src/view/public-reports.tsx': 'dffc14a6ced9cbb15ea8068ff6e3c798c5dd43ad2436dc3242662b2589eef821',
 
   'src/app/current-engagements/page.tsx':

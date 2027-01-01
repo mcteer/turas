@@ -60,7 +60,9 @@ export const companies = [
   'Tonies',
   'Zo Computer',
 ] as const;
-export type Company = (typeof companies)[number];
+// Dynamic names come only from the server's public catalogue resolver.
+export type Company =
+  (typeof companies)[number] | (string & { readonly publicLabel: unique symbol });
 export type PublicReport = {
   organization: Company;
   products: string[];
@@ -73,15 +75,15 @@ export type PublicReport = {
   latest?: string;
   captionTimes?: string[];
 };
-export function companyName(value: unknown) {
+export function companyName(value: unknown): Company | null {
   return typeof value === 'string'
     ? (companies.find((c) => c.toLowerCase() === value.toLowerCase()) ?? null)
     : null;
 }
-export function companyQuestion(input: string) {
+export function companyQuestion(input: string, resolve = companyName) {
   const text = input.trim().replace(/[?.]$/, '').replace(/\s+/g, ' ');
   if (/\b(private|confidential|internal|our|my)\b/i.test(text)) return null;
-  const specific = productQuestion(text);
+  const specific = productQuestion(text, resolve);
   if (specific) return specific.company;
   const match =
     /^(?:what|how) about (.+)$/i.exec(text) ??
@@ -96,7 +98,7 @@ export function companyQuestion(input: string) {
       text,
     ) ??
     /^(?:research|look up) (.+?)(?:'s (?:vercel )?(?:products|stack))?$/i.exec(text);
-  return companyName(match?.[1]);
+  return resolve(match?.[1]);
 }
 
 // Vetted documentation is the recommendation. Company examples and fresh
@@ -353,13 +355,13 @@ export function transferFor(product: string, focus: string, context: unknown) {
 }
 
 // Follow-ups can reuse an approved subject, never a previous free-form search string.
-export function productQuestion(text: string) {
+export function productQuestion(text: string, resolve = companyName) {
   const match =
     /^(?:(?:how|what) )?(?:does|is|did|has) (.+?) (?:currently )?(?:use|using|used|adopted|run|running) (.+)$/i.exec(
       text.trim().replace(/[?.]$/, '').replace(/\s+/g, ' '),
     );
   if (!match) return;
-  const company = companyName(match[1]);
+  const company = resolve(match[1]);
   const target = match[2].replace(
     / (?:for (?:agent isolation|deployment)|for|in production|today|currently)$/i,
     '',
@@ -374,18 +376,21 @@ export function productQuestion(text: string) {
   if (!company || !product) return;
   return { company, product: product === 'Vercel' ? undefined : product };
 }
-export function requestFor(text: string, prior?: string) {
+export function requestFor(text: string, prior?: string, resolve = companyName) {
   // The transient chat also calls this without going through the saved-turn schema.
   if (typeof text !== 'string' || text.length > 4000) return;
   if (typeof prior !== 'string' || prior.length > 4000) prior = undefined;
-  const last = prior ? companyQuestion(prior) : null;
   const follow =
     /^(?:what about (?:their )?(?:stack|products|services)|(?:show|list)(?: me)? (?:their |the )?(?:sources|evidence)|are they still using (?:it|them))\??$/i.test(
       text.trim(),
     );
-  const company = companyQuestion(text) ?? (follow ? last : null);
+  const company = follow
+    ? prior
+      ? companyQuestion(prior, resolve)
+      : null
+    : companyQuestion(text, resolve);
   if (company) {
-    const target = productQuestion(follow && prior ? prior : text)?.product;
+    const target = productQuestion(follow && prior ? prior : text, resolve)?.product;
     return target ? { company, target } : { company };
   }
   const risks = /^(?:what (?:about|are) (?:the )?risks|what should i watch (?:out )?for)\??$/i.test(
@@ -393,7 +398,7 @@ export function requestFor(text: string, prior?: string) {
   );
   const subject = risks && prior ? prior : text;
   if (
-    companyQuestion(subject) ||
+    companyQuestion(subject, resolve) ||
     /\binternal\b|^(?:how|what|why|when|which) (?:does|is|did|has|products? (?:does|is)) .+? (?:use|using|used|adopted|run|running)\b/i.test(
       subject.trim().replace(/\s+/g, ' '),
     )
@@ -484,6 +489,15 @@ export function formatResearch(
         (!target || row.products.includes(target) || row.additional?.includes(target)),
     )
     .slice(0, 6);
+  // Describe only the returned references, so withdrawn sources cannot affect
+  // a saved summary without also appearing in its redaction dependencies.
+  const coverage = [
+    `${reports.length} ${reports.length === 1 ? 'source' : 'sources'} shown`,
+    reports.some((row) => row.story) ? 'verified Vercel story' : 'no verified Vercel story',
+    reports.some((row) => row.captionTimes?.length)
+      ? 'caption matches for review'
+      : 'no caption matches',
+  ].join(' · ');
   const confirmed = reports.filter((r) => r.finding);
   const products = [...new Set(confirmed.flatMap((r) => r.products))].filter(
     (name) => !target || name === target,
@@ -496,7 +510,9 @@ export function formatResearch(
           ' has publicly reported use of ' +
           products.join(', ') +
           '. Current use is unconfirmed.'
-        : `I found no reviewed public evidence of ${target ?? 'product'} use by ${company}.`),
+        : `I found no reviewed public evidence of ${target ?? 'product'} use by ${company}.`) +
+      '\n\n' +
+      coverage,
     revision: data.revision,
     reports,
     matched: data.matched.filter((url) => reports.some((r) => r.source === url)),
