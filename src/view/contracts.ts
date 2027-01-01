@@ -41,6 +41,36 @@ export type EngagementDetail = EngagementSummary & {
   goal: string;
   report: string;
   reportDay: string | null;
+  history?: {
+    revision: string;
+    day: string;
+    health: EngagementSummary['health'];
+    summary: string;
+    current: boolean;
+  }[];
+  reporting?: {
+    baseline: string;
+    evidence: string;
+    action: 'submit' | 'review';
+    pending: {
+      revision: string;
+      day: string;
+      summary: string;
+      blocker: string;
+      next: string;
+      health: string;
+      recovery: string;
+      complete: string[];
+    } | null;
+  };
+  context?: {
+    outcome: string;
+    source: string;
+    test: string | null;
+    verified: boolean;
+    forecast: string | null;
+  } | null;
+  reviewedEffort: { from: string; through: string; minutes: number } | null;
   minutes: number | null;
   commitment: number | null;
   blocker: string | null;
@@ -68,11 +98,33 @@ export type ListPosition = {
   direction: 1 | -1;
   scroll: number;
 };
+export type ReportInput = {
+  key: string;
+  expected: string;
+  baseline: string;
+  evidence: readonly string[];
+  day: string;
+} & (
+  | {
+      action: 'submit';
+      complete: readonly string[];
+      summary: string;
+      health: 'On Track' | 'At Risk' | 'Blocked';
+      recovery: 'open' | 'workaround' | 'exception' | 'verified';
+      blocker: string;
+      next: string;
+    }
+  | { action: 'review'; revision: string; decision: 'approve' | 'return'; reason: string }
+);
+export type EntryReview =
+  | { chat: string; action: 'prepare' }
+  | { chat: string; action: 'confirm' | 'cancel'; token: string };
 export type ViewRequest = { version: 1 } & (
   | { action: 'engagements' }
   | { action: 'rememberList'; selection: string; state: ListPosition }
   | { action: 'engagement'; selection: string }
-  | { action: 'saveEntry'; selection: string; entry: EntryInput }
+  | { action: 'report'; selection: string; report: ReportInput; review: EntryReview }
+  | { action: 'saveEntry'; selection: string; entry: EntryInput; review?: EntryReview }
   | { action: 'directory'; cursor?: string }
   | {
       action: 'profile';
@@ -102,6 +154,7 @@ export type Tile = {
   customer: string;
 };
 export type ViewResult =
+  | { status: 'complete'; preview: { token: string; summary: string; expires: number } }
   | { status: 'complete'; brief: { revision: string; observed: string; answer: string } }
   | {
       status: 'complete';

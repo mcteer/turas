@@ -110,6 +110,15 @@ type Frame = Pick<
   entries: (EngagementDetail['log'][number] & { kind: 'activity' | 'note'; own: boolean })[] | null;
   prior: { key: string; digest: string; effect: string } | null;
 };
+function reviewedEffort(frame: Frame) {
+  const { startPeriod: from, endPeriod, day } = frame;
+  if (!day || !frame.reportId) return null;
+  const through = day < endPeriod ? day : endPeriod;
+  const work = frame.entries?.filter((entry) => entry.kind === 'activity') ?? [];
+  const value = effort(work, from, through);
+  return value && { from, through, minutes: value.period };
+}
+
 type Request =
   | { action: 'profileEngagements'; profile: string }
   | {
@@ -305,8 +314,8 @@ export function deliveryReader(
         if (!source.reportId || !source.day || !source.summary) return;
         // Compare the same dated position on every page. Work after the
         // review is not evidence that the earlier report changed.
-        const work = source.entries?.filter((entry) => entry.kind === 'activity') ?? [];
-        const logged = effort(work, source.startPeriod, source.day)?.period;
+        const period = reviewedEffort(source);
+        const logged = period?.minutes;
         const counts = completion(source.objectives, null);
         const answer = [
           row.customer + ' · ' + row.title + ' · ' + (row.health ?? 'Health unknown'),
@@ -320,7 +329,7 @@ export function deliveryReader(
             : `${row.percent}% complete under the ${source.rule} rule.`,
           logged === undefined || source.commitment === null
             ? 'Effort unavailable.'
-            : `Through the review date, ${logged} min logged against ${source.commitment} min committed. Effort does not establish completion.`,
+            : `Through ${period?.through}, ${logged} min logged against ${source.commitment} min committed. Effort does not establish completion.`,
           source.target
             ? `Target ${source.target}. Forecast unconfirmed.`
             : 'Target and forecast unconfirmed.',
@@ -399,6 +408,7 @@ export function deliveryReader(
           commitment: frame.commitment,
           minutes: effort(log, start, today)?.lifetime ?? null,
           reportDay: day,
+          reviewedEffort: reviewedEffort(frame),
           blocker,
           recovery,
           objectives,

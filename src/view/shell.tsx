@@ -220,6 +220,7 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
           aria-expanded={popup}
           inert={menu}
           onClick={() => {
+            if (popup) conversation.reset();
             toggle(!popup);
             if (!popup) requestAnimationFrame(() => editor.current?.focus());
           }}
@@ -243,6 +244,16 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
                 <p>{answer}</p>
               </article>
             ))}
+            {conversation.review && (
+              <fieldset aria-label="Review this change">
+                <button type="button" onClick={() => void conversation.answerReview('confirm')}>
+                  Confirm change
+                </button>
+                <button type="button" onClick={() => void conversation.answerReview('cancel')}>
+                  Cancel change
+                </button>
+              </fieldset>
+            )}
           </div>
           <div className="stack">
             {!messages.length && (

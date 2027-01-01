@@ -81,6 +81,8 @@ export async function engagements(page: Page) {
   await page.getByLabel('Work performed').fill('Rehearse the rollback');
   await page.getByRole('button', { name: 'Save Activity' }).click();
   await page.getByText('Activity saved.', { exact: true }).waitFor();
+  await page.getByText(/500 min lifetime/).waitFor();
+  await page.getByText(/480 min logged .*480 min committed/).waitFor();
   await page.getByRole('button', { name: 'Add Note' }).click();
   await page.getByLabel('Note', { exact: true }).fill('Customer verification pending');
   await page.getByRole('button', { name: 'Save Note' }).click();

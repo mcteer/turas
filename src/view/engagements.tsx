@@ -425,9 +425,36 @@ function Detail({
               <small>{day(item.reportDay)}</small>
             </div>
             <p className="ceLead">{item.report}</p>
+            {!!item.history?.some((r) => !r.current) && (
+              <details>
+                <summary>Recent approved updates</summary>
+                <ol>
+                  {item.history.map((r) => (
+                    <li key={r.revision}>
+                      <time dateTime={r.day}>{day(r.day)}</time> · {r.health ?? 'Health unknown'} ·{' '}
+                      {r.summary}
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
+            {item.reporting?.pending && (
+              <details>
+                <summary>Pending review · {day(item.reporting.pending.day)}</summary>
+                <p>{item.reporting.pending.summary}</p>
+                <p>{item.reporting.pending.blocker}</p>
+                <p>{item.reporting.pending.next}</p>
+              </details>
+            )}
             <p>
-              Effort · {item.minutes ?? 'Unknown'} min logged · {item.commitment ?? 'Unknown'} min
-              committed
+              {item.reviewedEffort
+                ? `${day(item.reviewedEffort.from)} – ${day(item.reviewedEffort.through)} · ${item.reviewedEffort.minutes} min logged`
+                : 'Reviewed effort unknown'}{' '}
+              ·{' '}
+              {item.commitment === null ? 'Commitment unknown' : `${item.commitment} min committed`}
+              <br />
+              {item.minutes === null ? 'Lifetime effort unknown' : `${item.minutes} min lifetime`} ·
+              {item.context?.forecast ?? 'Forecast unconfirmed'}
             </p>
             {item.blocker && (
               <div className="ceRisk ceBlocked">
@@ -472,6 +499,19 @@ function Detail({
             <div className="ceGoal">
               <strong>Target Outcome</strong>
               <p>{item.goal}</p>
+              {item.context && (
+                <details>
+                  <summary>Outcome and recovery evidence</summary>
+                  <p>{item.context.outcome}</p>
+                  <p>{item.context.source}</p>
+                  <p>{item.context.test ?? 'Recovery test unavailable'}</p>
+                  <p>
+                    {item.context.verified
+                      ? 'Customer verified'
+                      : 'Independent recovery unverified'}
+                  </p>
+                </details>
+              )}
             </div>
           </section>
         </div>
