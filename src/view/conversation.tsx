@@ -58,6 +58,32 @@ async function draftEntry(adapter: ViewAdapter, text: string, chat: string, sign
     );
   if (!match) return null;
   const [, verb, minutes, customer, title, body] = match;
+  if (verb.toLowerCase() === 'review outcome for') {
+    // The operator identifies an observation. Only the server can determine
+    // the measured result, current owner and applicable baseline.
+    const parts = body.split('|').map((field) => field.trim());
+    if (![2, 4].includes(parts.length) || parts.some((value) => !value)) return null;
+    const [due, evidence, day, action] = parts;
+    // Completed engagements leave the active list, but their assigned
+    // reviewer can still resolve an exact due date through the service.
+    const target = await adapter(
+      { version: 1, action: 'reviewTarget', customer: customer.trim(), title: title.trim(), due },
+      signal,
+    );
+    if (!('reviewTarget' in target)) return null;
+    const selection = target.reviewTarget;
+    const change = {
+      action: 'outcome' as const,
+      outcome: { key: crypto.randomUUID(), due, evidence, followUp: day ? { day, action } : null },
+    };
+    const response = await adapter(
+      { version: 1, selection, ...change, review: { chat, action: 'prepare' } },
+      signal,
+    );
+    if (!('preview' in response)) return null;
+    const { token, summary, expires } = response.preview;
+    return { summary, review: { selection, change, chat, token, expires } };
+  }
   const list = await adapter({ version: 1, action: 'engagements' }, signal);
   if (!('engagements' in list)) return null;
   const same = (left: string, right: string) =>
@@ -73,26 +99,6 @@ async function draftEntry(adapter: ViewAdapter, text: string, chat: string, sign
   if (item.selection !== selection || !same(item.customer, customer) || !same(item.title, title))
     return null;
   const base = { key: crypto.randomUUID(), expected: item.head };
-  if (verb.toLowerCase() === 'review outcome for') {
-    // The operator identifies an observation. Only the server can determine
-    // the measured result, current owner and applicable baseline.
-    const parts = body.split('|').map((field) => field.trim());
-    if (![2, 4].includes(parts.length) || parts.some((value) => !value)) return null;
-    const [due, evidence, day, action] = parts;
-    const dates = item.reviews?.filter((row) => row.due === due);
-    if (dates?.length !== 1 || dates[0].state === 'scheduled') return null;
-    const change = {
-      action: 'outcome' as const,
-      outcome: { key: base.key, due, evidence, followUp: day ? { day, action } : null },
-    };
-    const response = await adapter(
-      { version: 1, selection, ...change, review: { chat, action: 'prepare' } },
-      signal,
-    );
-    if (!('preview' in response)) return null;
-    const { token, summary, expires } = response.preview;
-    return { summary, review: { selection, change, chat, token, expires } };
-  }
   if (verb.toLowerCase() === 'change coverage for') {
     const parts = body.split('|').map((field) => field.trim());
     if (parts.length !== 3 || parts.some((v) => !v)) return null;
