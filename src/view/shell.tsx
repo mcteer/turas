@@ -164,10 +164,11 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
         >
           <Icon name="menu" />
         </button>
-        <span>
+        <span className={delivery ? 'ceCrumb' : undefined}>
           {profiles && navigation ? (
             <>
-              Delivery / <strong>{pageName}</strong>
+              <span>Delivery / </span>
+              <strong>{pageName}</strong>
             </>
           ) : profiles ? (
             pageName

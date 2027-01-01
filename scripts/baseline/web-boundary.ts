@@ -10,7 +10,7 @@ const homeGraph = {
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/engagement-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/engagements.tsx': '1a45a6b3770bfbe30e317d9079e78dc0d01e2b831d124b0aec6174434c49caf5',
+  'src/view/engagements.tsx': '9e88d17bce4946703b72bfc1f4f14eb5c2605910ec52997b7ea56c82323ea9f4',
   'src/app/login/page.tsx': '205c90451c07c7f6aeccdd6de9c624cc73a11a7280086dd15ec40136b63eb27d',
   'src/app/session/route.ts': 'fa7dc4ac01903bc384b944dbc1def48cb98ac2326a97e283dae029a433aa190d',
   'src/view/password.tsx': '7df6036d1bda7a44958b0b57a190164097abb312a0d6c0ba2a137554ee3a4503',
@@ -21,9 +21,9 @@ const homeGraph = {
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'b1ec65d5b2095134b2185f66f26db0651bd4bb52d9010e57271fd626d8bbf901',
   'src/view/contracts.ts': 'c50b5d233570ead0afdd6aaefbeaad7e448a18c147fe7395393433fc205471a7',
-  'src/view/shell.tsx': 'be459927e6b0c225cf84b9b741eb7619a7b046e3a4bd4f2f91e0eccf1e5cf2de',
+  'src/view/shell.tsx': '02da26cba47a35f427c717e2971a9faf7dadcde7505c83188d4809c181222739',
   'src/view/sidebar.tsx': '095e68555b977d3801e185d8170340f8951e103c637eb8baf7a1d228a915a78a',
-  'src/app/profile.css': '2536fdecd8591de7b595eedeb898ee9b7aa973562c3dc216d27a050431759b4b',
+  'src/app/profile.css': 'bf576769b7ae03b761cc03782d9d0f7c9c496e0af54ce37eef896a8d44f15eaa',
   'src/app/customer-profiles/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
