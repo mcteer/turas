@@ -83,6 +83,11 @@ export async function profiles(
   step('return');
   await page.getByRole('link', { name: 'Customer Profiles', exact: true }).click();
   await tile.waitFor();
+  assert.equal(new URL(page.url()).search, '');
+  await page
+    .getByRole('link', { name: /Alder Engineering/ })
+    .and(page.locator(':focus'))
+    .waitFor();
   await page.goto('http://127.0.0.1:3000/customer-profile-details?selection=unknown');
   await page.getByText('Customer Profiles unavailable.').waitFor();
   assert.doesNotMatch(await page.locator('body').innerText(), /Alder/);

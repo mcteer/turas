@@ -9,11 +9,19 @@ import {
   type ViewAdapter,
   type ViewResult,
 } from './contracts';
-import { Status as EngagementStatus, day as engagementDay, ReviewDates } from './engagements';
+import { Avatar, Status as EngagementStatus, ReviewDates, ShortDate } from './engagements';
 import { Milestones, stages } from './milestones';
 import { Icon } from './sidebar';
 
 type Tab = (typeof tabs)[number];
+const sectionIcons = {
+  Overview: 'overview',
+  Products: 'products',
+  Maturity: 'maturity',
+  Engagements: 'engagements',
+  Sentiment: 'sentiment',
+  Timeline: 'clock',
+} as const;
 type Screen = {
   engagements?: EngagementSummary[];
   items: Tile[];
@@ -98,7 +106,12 @@ function Directory({ items }: { items: Tile[] }) {
     return a.customer.localeCompare(b.customer, 'en');
   });
   useEffect(() => {
-    const prior = new URLSearchParams(location.search).get('return');
+    // The return anchor is a focus hint only. Resolve it against this fresh
+    // directory and remove it before the user opens a conversation.
+    const prior = location.hash.startsWith('#workload-')
+      ? location.hash.slice('#workload-'.length)
+      : new URLSearchParams(location.search).get('return');
+    if (prior) history.replaceState(history.state, '', directory);
     if (prior && items.some((item) => item.selection === prior))
       document.getElementById(prior)?.focus();
   }, [items]);
@@ -152,18 +165,7 @@ function Directory({ items }: { items: Tile[] }) {
               </small>
             </div>
             {workloads.map((item) => (
-              <a
-                key={item.selection}
-                id={item.selection}
-                href={link(item, 'Overview')}
-                onClick={() =>
-                  history.replaceState(
-                    history.state,
-                    '',
-                    directory + '?return=' + encodeURIComponent(item.selection),
-                  )
-                }
-              >
+              <a key={item.selection} id={item.selection} href={link(item, 'Overview')}>
                 <span>
                   {item.label}
                   {item.stage && stages[item.stage - 1] ? ' · Stage ' + item.stage : ''}
@@ -295,7 +297,15 @@ function Content({ profile: p, tab }: { profile: Profile; tab: Tab }) {
   }
 }
 
-export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: boolean }) {
+export function Profiles({
+  adapter,
+  detail,
+  prepareReview,
+}: {
+  adapter?: ViewAdapter;
+  detail: boolean;
+  prepareReview?: (text: string) => void;
+}) {
   const [screen, set] = useState<Screen | null>();
 
   const [currentTab, changeTab] = useState<Tab>();
@@ -357,8 +367,11 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
     <div ref={container} className="profiles">
       {selected && result ? (
         <>
-          <a href={directory + '?return=' + encodeURIComponent(selected.selection)}>
-            Customer Profiles
+          <a
+            className="ceBack"
+            href={directory + '#workload-' + encodeURIComponent(selected.selection)}
+          >
+            <Icon name="back" /> Customer Profiles
           </a>
           <h1>{selected.customer}</h1>
           <label>
@@ -401,14 +414,20 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
                 }}
                 key={name}
               >
+                <Icon name={sectionIcons[name]} />
                 {name}
               </button>
             ))}
           </nav>
           {tab === 'Engagements' && (
             <section className="ceProfile">
-              <h2>Services Engagements</h2>
-              {screen.engagements && <small>Active {screen.engagements.length}</small>}
+              <header className="ceBetween">
+                <h2>
+                  <Icon name="engagements" />
+                  Services Engagements
+                </h2>
+                {screen.engagements && <small>Active {screen.engagements.length}</small>}
+              </header>
               {screen.engagements?.length ? (
                 screen.engagements.map((row) => (
                   <article key={row.selection}>
@@ -423,9 +442,25 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
                       <EngagementStatus health={row.health} />
                     </div>
                     <p>{row.summary}</p>
-                    <small>
-                      {row.lead} · {row.team} · {engagementDay(row.day)}
-                    </small>
+                    <div className="ceBetween ceProfileByline">
+                      <small className="ceBy">
+                        <Avatar name={row.lead} />
+                        {row.lead} · {row.team} · <ShortDate value={row.day} />
+                      </small>
+                      {row.day && (
+                        <a
+                          aria-label={'Latest report for ' + row.title}
+                          href={
+                            '/engagement-details?' +
+                            new URLSearchParams({ selection: row.selection }) +
+                            '#latest-report'
+                          }
+                        >
+                          <Icon name="file" />
+                          Latest report
+                        </a>
+                      )}
+                    </div>
                   </article>
                 ))
               ) : (
@@ -439,7 +474,12 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
                 result.followUps?.map((group) => (
                   <article key={group.title}>
                     <h3>{group.title} · Post-transfer reviews</h3>
-                    <ReviewDates reviews={group.reviews} />
+                    <ReviewDates
+                      reviews={group.reviews}
+                      customer={selected.customer}
+                      title={group.title}
+                      prepareReview={prepareReview}
+                    />
                   </article>
                 ))}
             </section>

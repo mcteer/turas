@@ -13,17 +13,46 @@ import { Icon } from './sidebar';
 const statuses = ['All', 'On Track', 'At Risk', 'Blocked', 'My Engagements'] as const;
 const columns = ['Customer', 'Status', 'Progress', 'Latest Engineer Update'] as const;
 const tones = ['', 'ceGood', 'ceCaution', 'ceBlocked', 'ceMine'];
-export function day(value: string | null) {
+export function day(value: string | null, compact = false) {
   return value
     ? new Intl.DateTimeFormat('en-US', {
         month: 'short',
         day: 'numeric',
-        year: 'numeric',
+        year: compact ? undefined : 'numeric',
         timeZone: 'UTC',
       }).format(new Date(value))
     : 'Unavailable';
 }
-export function ReviewDates({ reviews }: { reviews: NonNullable<EngagementDetail['reviews']> }) {
+export function ShortDate({ value }: { value: string | null }) {
+  return value ? (
+    <time dateTime={value} title={day(value)}>
+      {day(value, true)}
+    </time>
+  ) : (
+    <>Unavailable</>
+  );
+}
+type Draft = (text: string) => void;
+
+function reviewSubject(customer: string, title: string) {
+  // Do not let customer text supply separators in the explicit command syntax.
+  if ([customer, title].some((value) => !value.trim() || /[/:|\r\n]/u.test(value))) return null;
+  const subject = customer.trim() + ' / ' + title.trim();
+  return subject.length <= 1500 ? subject : null;
+}
+
+export function ReviewDates({
+  reviews,
+  customer,
+  title,
+  prepareReview,
+}: {
+  reviews: NonNullable<EngagementDetail['reviews']>;
+  customer: string;
+  title: string;
+  prepareReview?: Draft;
+}) {
+  const subject = reviewSubject(customer, title);
   return (
     <ol>
       {reviews.map((review) => (
@@ -36,12 +65,29 @@ export function ReviewDates({ reviews }: { reviews: NonNullable<EngagementDetail
               : review.outcome === 'unknown'
                 ? ' · Evidence incomplete'
                 : null}
+          {subject && (review.state === 'due' || review.state === 'overdue') && (
+            <div>
+              <button
+                type="button"
+                className="ceButton"
+                disabled={!prepareReview}
+                onClick={() =>
+                  prepareReview?.('Review outcome for ' + subject + ': ' + review.due + ' | ')
+                }
+              >
+                Review day {review.days} in Turi
+              </button>
+              <small>
+                Enter the evidence revision. For corrective action, append | due date | action.
+              </small>
+            </div>
+          )}
         </li>
       ))}
     </ol>
   );
 }
-function Avatar({ name }: { name: string }) {
+export function Avatar({ name }: { name: string }) {
   const initials = name
     .trim()
     .split(/\s+/u)
@@ -313,7 +359,7 @@ function List({
                       <span>·</span>
                       {row.team}
                       <span>·</span>
-                      {day(row.day)}
+                      <ShortDate value={row.day} />
                     </div>
                   </td>
                   <td aria-hidden="true">→</td>
@@ -343,9 +389,11 @@ function List({
   );
 }
 function Detail({
+  prepareReview,
   item,
   save,
 }: {
+  prepareReview?: Draft;
   item: EngagementDetail;
   save: (
     entry: EntryInput,
@@ -427,6 +475,7 @@ function Detail({
       announce('The engagement changed. Reload before editing.');
     }
   }
+  const subject = reviewSubject(item.customer, item.title);
   const notes = mode === 'note';
   return (
     <>
@@ -495,7 +544,7 @@ function Detail({
       </section>
       <div className="ceDetailGrid">
         <div className="ceStack">
-          <section className="cePanel ceBox">
+          <section tabIndex={-1} id="latest-report" className="cePanel ceBox">
             <div className="ceBetween">
               <h2>
                 <svg
@@ -513,7 +562,9 @@ function Detail({
                 </svg>
                 Latest Engineer Update
               </h2>
-              <small>{day(item.reportDay)}</small>
+              <small>
+                <ShortDate value={item.reportDay} />
+              </small>
             </div>
             <p className="ceLead">{item.report}</p>
             {!!item.history?.some((r) => !r.current) && (
@@ -549,7 +600,12 @@ function Detail({
               <details>
                 <summary>Post-transfer reviews</summary>
                 {item.reviews.length ? (
-                  <ReviewDates reviews={item.reviews} />
+                  <ReviewDates
+                    reviews={item.reviews}
+                    customer={item.customer}
+                    title={item.title}
+                    prepareReview={prepareReview}
+                  />
                 ) : (
                   <p>No review dates scheduled.</p>
                 )}
@@ -583,11 +639,14 @@ function Detail({
           </section>
           <section className="cePanel ceBox">
             <div className="ceBetween ceObjectivesHead">
-              <h2>Engagement Objectives</h2>
+              <h2>
+                <Icon name="tasks" />
+                Engagement Objectives
+              </h2>
               {item.objectives && (
                 <small>
-                  {item.objectives.filter((o) => o.complete).length} of {item.objectives.length}{' '}
-                  complete
+                  {item.objectives.filter((o) => o.complete).length} completed ·{' '}
+                  {item.objectives.filter((o) => !o.complete).length} open
                 </small>
               )}{' '}
             </div>
@@ -600,13 +659,13 @@ function Detail({
                       aria-label={o.complete ? 'Complete' : 'Open'}
                       className={o.complete ? 'ceObjective ceDone' : 'ceObjective ceOpen'}
                     >
-                      {o.complete ? '✓' : ''}
+                      {o.complete && <Icon name="check" />}
                     </span>
                     <div>
                       <strong>{o.title}</strong>
                       <small>{o.owner}</small>
                     </div>
-                    <time dateTime={o.due}>{day(o.due)}</time>
+                    <ShortDate value={o.due} />
                   </li>
                 ))}
               </ul>
@@ -627,6 +686,31 @@ function Detail({
                       ? 'Customer verified'
                       : 'Independent recovery unverified'}
                   </p>
+                  {!item.context.verified && (
+                    <p>Verify independent recovery before transferring responsibility.</p>
+                  )}
+                  {item.context.verified && item.reporting?.action === 'submit' && subject && (
+                    <button
+                      className="ceButton"
+                      type="button"
+                      disabled={stale || !prepareReview}
+                      onClick={() =>
+                        prepareReview?.(
+                          'Transfer responsibility for ' + subject + ': accepted handoff',
+                        )
+                      }
+                    >
+                      Review transfer in Turi
+                    </button>
+                  )}
+                  <a
+                    href={
+                      '/customer-profile-details?' +
+                      new URLSearchParams({ selection: item.profile, tab: 'Maturity' })
+                    }
+                  >
+                    Review workload maturity
+                  </a>
                 </details>
               )}
             </div>
@@ -641,7 +725,7 @@ function Detail({
                   <summary>
                     <span>{a.work}</span>
                     <small>
-                      {a.author} · {day(a.day)} · {a.minutes} min
+                      {a.author} · <ShortDate value={a.day} /> · {a.minutes} min
                     </small>
                   </summary>
                   {[a.diagnosis, a.solution, a.result].map(
@@ -659,7 +743,10 @@ function Detail({
           {item.notes && (
             <section className="cePanel ceBox">
               <div className="ceBetween">
-                <h2>Team Notes</h2>
+                <h2>
+                  <Icon name="chat" />
+                  Team Notes
+                </h2>
                 {item.canNote && (
                   <button
                     type="button"
@@ -667,6 +754,7 @@ function Detail({
                     disabled={stale}
                     onClick={() => open('note')}
                   >
+                    <Icon name="plus" />
                     Add Note
                   </button>
                 )}
@@ -677,7 +765,9 @@ function Detail({
                   <div>
                     <div className="ceBetween">
                       <strong>{n.author}</strong>
-                      <small>{day(n.day)}</small>
+                      <small>
+                        <ShortDate value={n.day} />
+                      </small>
                     </div>
                     <p>{n.text}</p>
                   </div>
@@ -723,7 +813,7 @@ function Detail({
               </span>
             )}
             <span>
-              <strong>{item.customer}</strong> · {item.title}
+              {notes ? item.customer : <strong>{item.customer}</strong>} · {item.title}
             </span>
           </p>
           <fieldset disabled={busy || !!pending.current}>
@@ -733,6 +823,7 @@ function Detail({
                 <textarea
                   placeholder="Record a decision, concern, or follow-up…"
                   className="ceNoteText"
+                  rows={5}
                   name="text"
                   required
                   maxLength={2000}
@@ -828,7 +919,7 @@ function Detail({
               </>
             )}
           </fieldset>
-          <small>Use sample data. Saving adds this entry to the engagement.</small>
+          <small>Saves to this engagement. Use sample data.</small>
           <p role="alert">{problem}</p>
           <div className={notes ? 'ceActions ceFoot' : 'ceBetween ceActions'}>
             <button
@@ -857,7 +948,15 @@ function formReset(dialog: HTMLDialogElement | null) {
   dialog?.querySelector('form')?.reset();
   dialog?.close();
 }
-export function Engagements({ adapter, detail }: { adapter?: ViewAdapter; detail: boolean }) {
+export function Engagements({
+  adapter,
+  detail,
+  prepareReview,
+}: {
+  adapter?: ViewAdapter;
+  detail: boolean;
+  prepareReview?: Draft;
+}) {
   const [data, set] = useState<EngagementSummary[] | EngagementDetail | null>();
   const prior = useRef<ReturnState | undefined>(undefined);
   const lifetime = useRef<AbortController | null>(null);
@@ -900,6 +999,11 @@ export function Engagements({ adapter, detail }: { adapter?: ViewAdapter; detail
       window.removeEventListener('pagehide', clear);
     };
   }, [adapter, detail]);
+  const showingDetail = detail && !!data;
+  useEffect(() => {
+    if (showingDetail && location.hash === '#latest-report')
+      document.getElementById('latest-report')?.focus();
+  }, [showingDetail]);
   if (!adapter || data === null)
     return (
       <section className="profiles">
@@ -915,6 +1019,7 @@ export function Engagements({ adapter, detail }: { adapter?: ViewAdapter; detail
           <List items={data} saved={prior.current} adapter={adapter} />
         ) : (
           <Detail
+            prepareReview={prepareReview}
             item={data}
             save={async (entry) => {
               const controller = lifetime.current;
