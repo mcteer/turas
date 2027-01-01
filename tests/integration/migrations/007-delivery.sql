@@ -735,11 +735,25 @@ GRANT EXECUTE ON FUNCTION customer_data.publish_window TO turas_consumer;
 -- recovery. No access to this setup routine is available to service callers.
 CREATE FUNCTION customer_data.rehearse_windows(w uuid,c uuid,l uuid,a uuid,proof uuid,reviewer uuid,contact uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE e uuid; b uuid; h uuid; t uuid; leased record; started timestamptz:='2026-02-02T18:00:00Z';
+DECLARE e uuid; b uuid; h uuid; t uuid; leased record; members integer; started timestamptz:='2026-02-02T18:00:00Z';
 BEGIN
-    SELECT r.id INTO STRICT h FROM handoff_revision r JOIN handoff p
+    IF session_user<>'turas_fixture' OR current_database() NOT IN ('turas_a','turas_b')
+       OR current_run() IS NULL OR a=reviewer OR NOT EXISTS (
+         SELECT FROM probe WHERE kind='exercise' AND run_id=current_run()
+       ) THEN RETURN false; END IF;
+    PERFORM 1 FROM membership WHERE (run_id,workspace_id)=(current_run(),w)
+      AND id IN (a,reviewer) AND state='active' AND role IN ('Admin','User') FOR SHARE;
+    GET DIAGNOSTICS members = ROW_COUNT;
+    IF members<>2 THEN RETURN false; END IF;
+    SELECT r.id INTO h FROM handoff_revision r JOIN handoff p
       ON (p.workspace_id,p.customer_id,p.head_revision_id)=(r.workspace_id,r.customer_id,r.id)
-      WHERE (r.workspace_id,r.customer_id,r.evidence_revision_id)=(w,c,proof);
+      JOIN scope_member sm ON (sm.workspace_id,sm.customer_id,sm.scope_revision_id,sm.workload_id)=
+        (w,c,r.scope_revision_id,l)
+      WHERE (r.run_id,r.workspace_id,r.customer_id,r.evidence_revision_id)=(current_run(),w,c,proof)
+        AND r.exercise_kind='recovery' AND r.acceptance_test='Rollback' AND r.accepted_at<=started
+        AND r.accepted_by=r.operator_id AND r.performer_id=r.operator_id AND r.fde_intervention IS FALSE
+        AND r.result='passed' AND r.delivery_state='complete' FOR SHARE OF p;
+    IF NOT FOUND THEN RETURN false; END IF;
     INSERT INTO engagement(workspace_id,customer_id,external_ref,title,kind,starts,zone,commercial,delivery)
       VALUES(w,c,'handoff','Engineering recovery','FDE','2026-01-01','America/New_York','sold','complete') RETURNING id INTO e;
     INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
