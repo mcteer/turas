@@ -8,6 +8,7 @@ import type {
   ViewAdapter,
   ViewResult,
 } from './contracts';
+import { workloadBrief } from './contracts';
 import { type Answer, research, useResearchLease } from './public-reports';
 
 function describe(result: ViewResult) {
@@ -20,17 +21,7 @@ function describe(result: ViewResult) {
         .join('\n') || 'Evidence incomplete.'
     );
   if ('profile' in result && result.profile) {
-    const p = result.profile;
-    return [
-      p.label + ' · ' + p.decidedAt.slice(0, 10),
-      'Operator · ' + (p.operators.join(', ') || 'Unknown'),
-      ...p.measures.map(
-        (m) => `${m.definition} · ${m.baseline} → ${m.observed} ${m.unit} · ${m.population}`,
-      ),
-      ...p.milestones
-        .filter((m) => m.next && m.code.startsWith('S2.'))
-        .map((m) => `${m.code} · ${m.next}`),
-    ].join('\n');
+    return workloadBrief(result.profile);
   }
   if (result.status === 'needs_detail') return 'Which customer and workload do you mean?';
   if (result.status === 'blocked')
@@ -211,6 +202,7 @@ type StoredChat = {
   threads: { id: string; title: string; archived: boolean }[];
   messages?: StoredMessage[];
   revision: string;
+  pendingCount?: number;
   queue?: {
     id: string | null;
     organization: string;
@@ -251,6 +243,25 @@ export async function historyRequest(
     );
   return response.json();
 }
+// Only a navigation hint. Never persist chat content or credentials in the tab.
+const threadKey = 'turas.currentThread';
+function rememberThread(id?: string) {
+  try {
+    if (id) sessionStorage.setItem(threadKey, id);
+    else sessionStorage.removeItem(threadKey);
+  } catch {
+    // The authenticated list still supports manual reopening without storage.
+  }
+}
+
+function previousThread() {
+  try {
+    return sessionStorage.getItem(threadKey);
+  } catch {
+    return null;
+  }
+}
+
 export function useConversation(adapter?: ViewAdapter, publicResearch = false, binding?: string) {
   const saved = !!binding;
   const [messages, show] = useState<StoredMessage[]>([]);
@@ -278,6 +289,15 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
     try {
       const state = await historyRequest(command, request.signal, binding);
       if (request.signal.aborted || document.hidden) return;
+      if (command.action === 'list') {
+        const last = previousThread();
+        // Reauthorize against this session before asking for any messages.
+        if (last && state.threads.some((t) => t.id === last && !t.archived)) {
+          await sync({ action: 'open', id: last });
+          return;
+        }
+        rememberThread();
+      }
       list(state.threads);
       mark(state.revision);
       if (state.messages && command.id) {
@@ -286,11 +306,13 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
         show((items) =>
           command.before && items[0]?.revision === state.revision ? [...page, ...items] : page,
         );
+        rememberThread(state.threads.find((t) => t.id === command.id && !t.archived)?.id);
         select(command.id);
       } else if (
         (command.action === 'erase' || command.action === 'archive') &&
         command.id === selected
       ) {
+        rememberThread();
         select(undefined);
         show([]);
       } else if (command.action === 'propose') notify('Submitted for review.');
@@ -299,6 +321,7 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
         show([]);
         list([]);
         mark(undefined);
+        rememberThread();
         select(undefined);
         notify(error instanceof Error ? error.message : 'History unavailable.');
       }
@@ -372,6 +395,7 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
     };
   }, []);
   function reset() {
+    if (saved) rememberThread();
     notify('');
     pending.current?.abort();
     pending.current = null;

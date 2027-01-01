@@ -3,7 +3,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Appearance } from './appearance';
 import type { ViewAdapter } from './contracts';
-import { useConversation } from './conversation';
+import { historyRequest, useConversation } from './conversation';
 import { Engagements } from './engagements';
 import { ManageChat, ReviewSources } from './manage-chat';
 import { Profiles } from './profile';
@@ -54,8 +54,40 @@ export function Shell({
   useEffect(() => {
     if (!manage) edit(undefined);
   }, [manage]);
+  const [pendingContext, setPendingContext] = useState(0);
   const [queue, review] = useState(false);
   const isReviewer = saved === 'reviewer';
+  const reviewing = queue && isReviewer && !!binding;
+  useEffect(() => {
+    if (!isReviewer || !binding || reviewing) return;
+    let active: AbortController | undefined;
+    function refresh() {
+      active?.abort();
+      setPendingContext(0);
+      if (document.hidden || !binding) return;
+      const request = new AbortController();
+      active = request;
+      void historyRequest(
+        { action: 'pendingCount' },
+        AbortSignal.any([request.signal, AbortSignal.timeout(6000)]),
+        binding,
+      )
+        .then(({ pendingCount }) => {
+          if (!request.signal.aborted && !document.hidden) setPendingContext(pendingCount ?? 0);
+        })
+        .catch(() => {
+          if (!request.signal.aborted) setPendingContext(0);
+        });
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 45000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      active?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [isReviewer, binding, reviewing]);
   const current = conversation.threads.find((t) => t.id === conversation.selected);
 
   const { messages, busy } = conversation;
@@ -68,6 +100,7 @@ export function Shell({
   const closer = useRef<HTMLButtonElement>(null);
   const log = useRef<HTMLDivElement>(null);
   function reset() {
+    review(false);
     conversation.reset();
     if (profiles) {
       location.assign('/');
@@ -169,11 +202,19 @@ export function Shell({
               items: isReviewer
                 ? ['Customer Profiles', 'Context Management']
                 : ['Customer Profiles'],
-              active: profiles && !delivery ? 'Customer Profiles' : undefined,
-              select: (item) =>
-                item === 'Context Management'
-                  ? review(true)
-                  : location.assign('/customer-profiles'),
+              pendingContext,
+              active: reviewing
+                ? 'Context Management'
+                : profiles && !delivery
+                  ? 'Customer Profiles'
+                  : undefined,
+              select: (item) => {
+                if (item === 'Context Management') {
+                  setMenu(false);
+                  toggle(false);
+                  review(true);
+                } else location.assign('/customer-profiles');
+              },
               account: {
                 name: 'Turas',
                 initials: 'T',
@@ -188,6 +229,7 @@ export function Shell({
               manage: saved ? (thread) => edit(thread.id) : undefined,
               current: saved ? conversation.selected : messages.length ? 'current' : undefined,
               open: (id) => {
+                review(false);
                 if (saved) {
                   conversation.reopen(id);
                   setDraft('');
@@ -234,13 +276,15 @@ export function Shell({
       {enabled && saved && manage && (
         <ManageChat thread={manage} close={() => edit(undefined)} save={conversation.sync} />
       )}
-      {enabled && isReviewer && binding && queue && (
+      {reviewing && (
         <ReviewSources
+          inert={menu}
+          pendingChanged={setPendingContext}
           binding={binding}
           close={() => review(false)}
           updated={() => {
             conversation.reset();
-            if (profiles) location.reload();
+            void conversation.sync({ action: 'list' });
           }}
         />
       )}
@@ -259,7 +303,7 @@ export function Shell({
               : 'Chat history is limited to this page. Leaving the page clears the conversation.'}
           </p>
           <div className="ceBetween">
-            <form method="post" action="/session">
+            <form method="post" action="/session" onSubmit={conversation.reset}>
               <button type="submit" name="action" value="logout">
                 Sign out
               </button>
@@ -290,8 +334,13 @@ export function Shell({
         >
           <Icon name="menu" />
         </button>
-        <span className={delivery || (profiles && enabled) ? 'ceCrumb' : undefined}>
-          {profiles && (navigation || enabled) ? (
+        <span className={reviewing || delivery || (profiles && enabled) ? 'ceCrumb' : undefined}>
+          {reviewing ? (
+            <>
+              <span>Administration / </span>
+              <strong>Context Management</strong>
+            </>
+          ) : profiles && (navigation || enabled) ? (
             <>
               <span>Delivery / </span>
               <strong>{pageName}</strong>
@@ -330,7 +379,7 @@ export function Shell({
           </form>
         )}
       </header>
-      {profiles && (
+      {!reviewing && profiles && (
         <div className="profileViewport" inert={menu}>
           {delivery ? (
             <Engagements
@@ -353,7 +402,7 @@ export function Shell({
           )}
         </div>
       )}
-      {profiles && (
+      {!reviewing && profiles && (
         <button
           type="button"
           className="bubble"
@@ -361,7 +410,7 @@ export function Shell({
           aria-expanded={popup}
           inert={menu}
           onClick={() => {
-            if (popup) conversation.reset();
+            if (popup && !saved) conversation.reset();
             toggle(!popup);
             if (!popup) requestAnimationFrame(() => editor.current?.focus());
           }}
@@ -369,7 +418,7 @@ export function Shell({
           ✦
         </button>
       )}
-      {(!profiles || popup) && (
+      {!reviewing && (!profiles || popup) && (
         <section
           inert={menu}
           id="turi"

@@ -214,6 +214,8 @@ export type ViewResult =
 // Only adapters with workload assessment support accept expanded directory requests.
 export type ViewAdapter = ((request: ViewRequest, signal: AbortSignal) => Promise<ViewResult>) & {
   assessedDirectory?: true;
+  // Bound by the service adapter. Fixtures use their own clock.
+  profilePeriod?: Profile['period'];
 };
 
 export type Profile = {
@@ -275,3 +277,24 @@ export type Profile = {
     useCase?: string;
   }[];
 };
+
+// Use only the authorized projection. The first open stage can have several
+// independent requirements and assessment rows can arrive in any order.
+export function workloadBrief(p: Profile) {
+  const latest = p.healthHistory?.at(-1);
+  const gaps = p.milestones.filter((m) => m.next && /^S[1-7]\./.test(m.code));
+  const first = Math.min(...gaps.map((m) => Number(m.code[1])));
+  return [
+    p.label + ' · ' + p.decidedAt.slice(0, 10),
+    p.stage === null ? 'No Verified Stage' : 'Stage ' + p.stage,
+    'Operator · ' + (p.operators.join(', ') || 'Unknown'),
+    ...(latest ? [`Health · ${latest.score}% · ${latest.date.slice(0, 10)}`] : []),
+    ...p.products.flatMap((item) =>
+      item.adoption === undefined ? [] : [`${item.name} adoption · ${item.adoption}%`],
+    ),
+    ...p.measures.map(
+      (m) => `${m.definition} · ${m.baseline} → ${m.observed} ${m.unit} · ${m.population}`,
+    ),
+    ...gaps.filter((m) => Number(m.code[1]) === first).map((m) => `${m.code} · ${m.next}`),
+  ].join('\n');
+}

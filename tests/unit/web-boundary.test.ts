@@ -514,6 +514,19 @@ test('public search stops on invalid receipts, lost access or cancellation', asy
 
 test('research requests reject extra fields, mixed identities and stalled uploads', async () => {
   const { command } = await import('../../src/app/public-research/history.ts');
+  assert.ok(command.safeParse({ action: 'pendingCount' }).success);
+  assert.ok(!command.safeParse({ action: 'pendingCount', reviewer: true }).success);
+  // Review and removal must remain available when wider discovery is rolled back.
+  const source = 'https://example.com/public';
+  const erase = {
+    action: 'eraseSource',
+    organization: 'Browserbase',
+    source,
+    confirm: source,
+    revision: '2',
+  };
+  assert.ok(command.safeParse(erase).success);
+  assert.ok(!command.safeParse({ ...erase, organization: 'user@example.com' }).success);
   const ask = {
     action: 'ask',
     id: crypto.randomUUID(),
