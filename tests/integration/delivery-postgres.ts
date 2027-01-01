@@ -877,15 +877,46 @@ export async function inspectReports(
       [a.status, b.status].sort().join(',') === 'committed,conflict',
   );
   if (basis.customerVerified) return;
-  // A second revision stays pending for the separately authenticated browser reviewer.
-  const second = await transact(false, {
+  // The reviewer disputes an exception. Neither the submission nor the
+  // return can replace the approved workaround, even on a lost response.
+  const disputed = await transact(false, {
     ...proposal,
     key: randomUUID(),
     expected: winner.head,
+    recovery: 'exception',
+    summary: 'Requested deferral of independent verification',
+    day: '2026-12-20',
+  });
+  ensure(disputed.status === 'committed' && disputed.published === winner.published);
+  const correction = {
+    ...review,
+    key: randomUUID(),
+    revision: disputed.effect,
+    expected: disputed.head,
+    decision: 'return',
+    reason: 'Record who owns fallback before requesting an exception.',
+    day: '2026-12-21',
+  };
+  const returned = await transact(true, correction);
+  ensure(returned.status === 'committed' && returned.published === winner.published);
+  // A corrected submission stays pending for the separately authenticated browser reviewer.
+  const second = await transact(false, {
+    ...proposal,
+    key: randomUUID(),
+    expected: returned.head,
     summary: 'Fallback remains available',
     day: '2026-12-22',
   });
   ensure(second.status === 'committed' && second.published === winner.published);
+  const historical = await transact(true, correction);
+  ensure(
+    historical.status === 'committed' &&
+      historical.effect === returned.effect &&
+      historical.head === second.head &&
+      historical.published === winner.published,
+  );
+  const stale = await transact(true, { ...correction, key: randomUUID(), decision: 'approve' });
+  ensure(stale.status === 'conflict' && stale.head === second.head);
 }
 
 import { decideReport, reportCommand, type Submission } from '../../src/server/delivery-review.ts';
