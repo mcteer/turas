@@ -306,9 +306,18 @@ function Detail({
       if (
         mode === 'activity' &&
         (!text('work') || hours * 60 + minutes < 1 || hours * 60 + minutes > 1440)
-      )
+      ) {
+        form
+          .querySelector<HTMLElement>(
+            !text('work') ? '[name=work]' : hours === 24 ? '[name=minutes]' : '[name=hours]',
+          )
+          ?.focus();
         return warn('Enter the work and a duration between one minute and 24 hours.');
-      if (mode === 'note' && !text('text')) return warn('Enter a note.');
+      }
+      if (mode === 'note' && !text('text')) {
+        form.querySelector('textarea')?.focus();
+        return warn('Enter a note.');
+      }
       const key = crypto.randomUUID(),
         expected = item.head;
       pending.current =
@@ -343,29 +352,31 @@ function Detail({
   return (
     <>
       <a className="ceBack" href="/current-engagements">
-        Current Engagements
+        <span aria-hidden="true">←</span> Current Engagements
       </a>
       <div className="ceBetween">
         <div className="ceTitle">
           <div>
             <div className="ceTitleLine">
-              <h1>{item.customer}</h1>
+              <h1>
+                <a
+                  aria-label="Open Customer Profile"
+                  href={
+                    '/customer-profile-details?' +
+                    new URLSearchParams({ selection: item.profile, tab: 'Engagements' })
+                  }
+                >
+                  {item.customer}
+                </a>
+              </h1>
               <Status health={item.health} />
             </div>
             <p>{item.title}</p>
-            <a
-              href={
-                '/customer-profile-details?' +
-                new URLSearchParams({ selection: item.profile, tab: 'Engagements' })
-              }
-            >
-              Open Customer Profile
-            </a>
           </div>
         </div>
         {item.canLog && (
           <button type="button" className="ceButton ceSave" onClick={() => open('activity')}>
-            Log Activity
+            <span aria-hidden="true">＋</span> Log Activity
           </button>
         )}
       </div>
@@ -391,7 +402,7 @@ function Detail({
         <div className="ceStack">
           <section className="cePanel ceBox">
             <div className="ceBetween">
-              <h2>Latest Status Report</h2>
+              <h2>Latest Engineer Update</h2>
               <small>{day(item.reportDay)}</small>
             </div>
             <p className="ceLead">{item.report}</p>
@@ -445,27 +456,29 @@ function Detail({
           </section>
         </div>
         <div className="ceStack">
-          <section className="cePanel ceBox">
-            <h2>Activity Log</h2>
-            {item.log.map((a, i) => (
-              <details className="ceHistory" key={a.id} open={i === 0}>
-                <summary>
-                  <span>{a.work}</span>
-                  <small>
-                    {a.author} · {day(a.day)} · {a.minutes} min
-                  </small>
-                </summary>
-                {[a.diagnosis, a.solution, a.result].map(
-                  (t, i) =>
-                    t && (
-                      <p key={['Diagnosis', 'Solution', 'Result'][i]}>
-                        {['Diagnosis', 'Solution', 'Result'][i]} · {t}
-                      </p>
-                    ),
-                )}
-              </details>
-            ))}
-          </section>
+          {item.log.length > 0 && (
+            <section className="cePanel ceBox">
+              <h2>Activity Log</h2>
+              {item.log.map((a, i) => (
+                <details className="ceHistory" key={a.id} open={i === 0}>
+                  <summary>
+                    <span>{a.work}</span>
+                    <small>
+                      {a.author} · {day(a.day)} · {a.minutes} min
+                    </small>
+                  </summary>
+                  {[a.diagnosis, a.solution, a.result].map(
+                    (t, i) =>
+                      t && (
+                        <p key={['Diagnosis', 'Solution', 'Result'][i]}>
+                          {['Diagnosis', 'Solution', 'Result'][i]} · {t}
+                        </p>
+                      ),
+                  )}
+                </details>
+              ))}
+            </section>
+          )}
           {item.notes && (
             <section className="cePanel ceBox">
               <div className="ceBetween">
@@ -478,10 +491,12 @@ function Detail({
               </div>
               {item.notes.map((n) => (
                 <article className="ceComment" key={n.id}>
-                  <small>
-                    {n.author} · {day(n.day)}
-                  </small>
-                  <p>{n.text}</p>
+                  <div>
+                    <small>
+                      {n.author} · {day(n.day)}
+                    </small>
+                    <p>{n.text}</p>
+                  </div>
                 </article>
               ))}
             </section>
@@ -564,7 +579,7 @@ function Detail({
             )}
           </fieldset>
           <p role="alert">{problem}</p>
-          <div className="ceBetween">
+          <div className="ceBetween ceActions">
             <button
               type="button"
               disabled={busy}

@@ -1422,3 +1422,69 @@ fieldset.bands {
     grid-column: span 2;
   }
 }
+
+#portfolio .ceBack,
+#portfolio .ceTitle h1 a {
+  text-decoration: none;
+  color: inherit;
+}
+#portfolio .ceTitle h1 {
+  font-size: clamp(1.42rem, 3cqw, 2rem);
+  margin: 0;
+  line-height: 1.24;
+  letter-spacing: -0.045em;
+}
+#portfolio .ceTitle h1 a:hover {
+  text-decoration: underline;
+}
+#portfolio .ceTitle p,
+#portfolio .ceBox p {
+  margin-bottom: 0;
+}
+#portfolio .ceBox h2 {
+  margin: 0;
+}
+#portfolio dialog {
+  overflow: hidden;
+  padding: clamp(14px, 4vw, 24px);
+}
+#portfolio dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(90dvh - 52px);
+}
+#portfolio dialog fieldset {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding-inline: 5px;
+}
+#portfolio .ceActions {
+  flex-shrink: 0;
+}
+#portfolio dialog p:empty {
+  display: none;
+}
+@media (max-width: 600px) {
+  header .ceCrumb {
+    display: block;
+    font-size: 0.81rem;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+@container (max-width: 500px) {
+  #ceTabs {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    justify-content: start;
+  }
+  #ceTabs button:last-child {
+    grid-column: span 2;
+    justify-self: start;
+  }
+  #portfolio .ceTitleLine {
+    gap: 8px;
+  }
+}
