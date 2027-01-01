@@ -128,7 +128,7 @@ export function handoffGap(exercise: unknown, f: Readiness) {
   return null;
 }
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { authorizeDelivery, type DeliveryGrant, type DeliveryRequest } from './delivery-policy.ts';
 import { reviewDates } from './delivery-windows.ts';
 
@@ -167,8 +167,10 @@ export function advanceHandoff(
   exercise: unknown,
   facts: Readiness,
   now: number,
+  key: string,
 ) {
   if (
+    !validId(key) ||
     !grant?.assigned ||
     !instant(facts.asOf) ||
     Date.parse(facts.asOf) > now ||
@@ -262,9 +264,35 @@ export function advanceHandoff(
       state.stage = 'transferred';
       break;
   }
+  // The next revision is allocated on each read. Confirm the current
+  // revision and the exact effect, including a change of local calendar day.
+  const dates = action === 'transfer' ? reviewDates(new Date(now).toISOString(), state.zone) : [];
+  const command = {
+    key,
+    expected,
+    action,
+    dates,
+    receiver: current.receiver,
+    reviewer: current.reviewer,
+    operator: current.operator,
+    baseline: current.baseline,
+    test: facts.test,
+    exercisedAt: (exercise as { exercisedAt: string }).exercisedAt,
+    evidence: facts.evidence,
+    exceptions: facts.exceptions,
+    owner: facts.owner,
+    runbook: facts.runbook,
+    support: facts.support,
+    scope: facts.scope,
+    demonstrator: state.demonstrator,
+    verifier: state.verifier,
+    acceptedBy: state.acceptedBy,
+  };
   return {
-    status: 'recorded',
+    status: 'apply',
+    command,
+    digest: createHash('sha256').update(JSON.stringify(command)).digest('hex'),
     state,
-    dates: action === 'transfer' ? reviewDates(new Date(now).toISOString(), state.zone) : [],
+    dates,
   } as const;
 }
