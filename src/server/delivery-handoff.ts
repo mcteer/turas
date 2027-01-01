@@ -181,6 +181,18 @@ export function advanceHandoff(
     current.operator !== facts.operator.revisionId
   )
     return { status: 'conflict' } as const;
+  // A verifier cannot record or accept their own demonstration, even
+  // if one membership has been assigned multiple duties.
+  const roles = [current.recorder, current.reviewer, current.receiver];
+  if (new Set(roles.map((id) => id.toLowerCase())).size !== roles.length)
+    return { status: 'unavailable' } as const;
+  if (
+    (current.stage === 'proposed' &&
+      (current.proof !== null || current.demonstrator !== null || current.verifier !== null)) ||
+    ((current.stage === 'proposed' || current.stage === 'demonstrated') &&
+      current.acceptedBy !== null)
+  )
+    return { status: 'conflict' } as const;
   const next =
     current.stage === 'proposed'
       ? 'demonstrate'

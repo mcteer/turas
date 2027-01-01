@@ -154,6 +154,18 @@ test('transfer needs a separately verified demonstration, exact head and a curre
       .status,
     'unavailable',
   );
+  assert.equal(
+    transition({ ...initial, reviewer: initial.receiver }, 'demonstrate').status,
+    'unavailable',
+  );
+  assert.equal(
+    transition({ ...initial, reviewer: initial.recorder }, 'demonstrate').status,
+    'unavailable',
+  );
+  assert.equal(
+    transition({ ...initial, verifier: initial.reviewer }, 'demonstrate').status,
+    'conflict',
+  );
   const shown = transition(initial, 'demonstrate');
   assert.ok(shown.status === 'recorded');
   assert.equal(transition(shown.state, 'verify', actor).status, 'unavailable');
@@ -169,6 +181,11 @@ test('transfer needs a separately verified demonstration, exact head and a curre
   );
   assert.equal(
     transition({ ...verified.state, receiver: actor }, 'accept', actor).status,
+    'unavailable',
+  );
+  assert.equal(
+    transition({ ...verified.state, receiver: initial.reviewer }, 'accept', initial.reviewer)
+      .status,
     'unavailable',
   );
   const accepted = transition(verified.state, 'accept', id(17));
