@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright-core';
 
 import { converse, homeConversation } from './conversation.spec.ts';
-import { engagements } from './engagements.spec.ts';
+import { deliveryChanges, engagements } from './engagements.spec.ts';
 import { milestones } from './milestones.spec.ts';
 export async function profiles(
   page: Page,
@@ -59,6 +59,7 @@ export async function profiles(
     await milestones(second, false);
     step('chat');
     await converse(second, false, step);
+    await deliveryChanges(second, step);
     await review();
     step('reload');
     const checks = await Promise.allSettled(
@@ -87,5 +88,5 @@ export async function profiles(
   assert.doesNotMatch(await page.locator('body').innerText(), /Alder/);
   step('home');
   await homeConversation(page);
-  await engagements(page);
+  await engagements(page, step);
 }

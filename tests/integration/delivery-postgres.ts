@@ -998,6 +998,7 @@ export async function exerciseReports(
   reviewer: Issuer,
   transaction: ReportTransaction,
   verified = false,
+  shared = false,
 ) {
   const load = async (client: Client, key: string) => {
     const { rows } = await client.query<{ basis: ReportBasis | null }>(
@@ -1118,9 +1119,10 @@ export async function exerciseReports(
       ensure(
         frame?.verified === true &&
           frame.health === 'On Track' &&
-          frame.history.length === 1 &&
-          frame.objectives.length === 2 &&
-          frame.objectives.every((o: { complete: boolean }) => o.complete),
+          frame.history.length === (shared ? 2 : 1) &&
+          frame.history[0].current &&
+          frame.objectives.length === (shared ? 5 : 2) &&
+          frame.objectives.filter((o: { complete: boolean }) => o.complete).length === 2,
       );
     });
 }
