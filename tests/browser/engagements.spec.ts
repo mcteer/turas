@@ -40,9 +40,21 @@ export async function engagements(page: Page, step: (id: string) => void) {
     }
   }
   await checkBrief(true);
-  // The account lead changes coverage in a separate chat after the
-  // reviewer has confirmed the report on the profile.
+  // The reviewer reopens the other author's submission in a fresh chat.
+  // Coverage changes only after that decision has been acknowledged.
   const editor = page.getByRole('textbox', { name: 'Message Turi' });
+  step('del-approve');
+  await editor.fill(
+    'Approve report for Alder / Supplier onboarding: Maintain the workaround pending verification',
+  );
+  await editor.press('Enter');
+  const approval = page.getByRole('log').getByText(/approve.*Fallback remains available/);
+  assert.match(
+    await approval.innerText(),
+    /Audience: authorized delivery team.*Accepted baseline.*revision.*observed/,
+  );
+  await page.getByRole('button', { name: 'Confirm change' }).click();
+  await page.getByText('Report approved.', { exact: true }).waitFor();
   const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   step('del-contact');
   const reassignment =
@@ -231,7 +243,7 @@ export async function engagements(page: Page, step: (id: string) => void) {
 }
 
 // Commit before the independent maturity review. Reopen the resulting
-// coverage and reports from a fresh page after the review.
+// reports from a fresh page after the review.
 export async function deliveryChanges(page: Page, step: (id: string) => void) {
   step('del-chat');
   const editor = page.getByRole('textbox', { name: 'Message Turi' });
@@ -256,7 +268,7 @@ export async function deliveryChanges(page: Page, step: (id: string) => void) {
     .getByRole('log')
     .getByText(/Submit for review.*Drill pending/)
     .waitFor();
-  await page.getByRole('button', { name: 'Confirm change' }).click();
+  await page.getByRole('button', { name: 'Confirm change' }).press('Enter');
   await page.getByText('Report submitted for review.', { exact: true }).waitFor();
   await editor.fill('Approve report for Alder / Release readiness: Looks good');
   await editor.press('Enter');
@@ -265,16 +277,4 @@ export async function deliveryChanges(page: Page, step: (id: string) => void) {
     .getByText(/No change prepared/)
     .waitFor();
   assert.equal(await page.getByRole('button', { name: 'Confirm change' }).count(), 0);
-  step('del-approve');
-  await editor.fill(
-    'Approve report for Alder / Supplier onboarding: Maintain the workaround pending verification',
-  );
-  await editor.press('Enter');
-  const approval = page.getByRole('log').getByText(/approve.*Fallback remains available/);
-  assert.match(
-    await approval.innerText(),
-    /Audience: authorized delivery team.*Accepted baseline.*revision.*observed/,
-  );
-  await page.getByRole('button', { name: 'Confirm change' }).click();
-  await page.getByText('Report approved.', { exact: true }).waitFor();
 }
