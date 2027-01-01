@@ -319,10 +319,12 @@ export function recordOutcome(
   if (raw.expected !== basis.head) return { status: 'conflict' } as const;
   const decision = windowDecision(basis, raw);
   if (!decision) return { status: 'unavailable' } as const;
+  const reassessment = { window, due, evidence: proof, baseline };
   return {
     status: 'apply',
     decision,
     digest,
-    reassessment: { window, due, evidence: proof, baseline },
+    reassessment,
+    command: { action: 'outcome', key, expected: basis.head, ...reassessment, decision },
   } as const;
 }

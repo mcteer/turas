@@ -226,6 +226,29 @@ test('a window correction links only current proof and keeps the original due da
     evidence: basis.proof,
     baseline: basis.baseline,
   });
+  const { prepareDeliveryReview } = await import('../../src/server/delivery-command.ts');
+  const binding = { ...grant, chat: id(17), action: 'outcome', audience: 'delivery' } as const;
+  const approval = prepareDeliveryReview(grant, binding, effect, 3);
+  assert.ok(approval);
+  assert.deepEqual(approval.preview.command, {
+    action: 'outcome',
+    key: id(11),
+    expected: basis.head,
+    window: basis.window,
+    due: basis.due,
+    evidence: basis.proof,
+    baseline: basis.baseline,
+    decision: effect.decision,
+  });
+  const reply = { action: 'confirm', token: approval.preview.token };
+  const altered = { ...effect, command: { ...effect.command, evidence: id(18) } };
+  assert.equal(approval.consume(grant, binding, reply, altered, 4), 'unavailable');
+  assert.equal(
+    approval.consume(grant, { ...binding, chat: id(18) }, reply, effect, 4),
+    'unavailable',
+  );
+  assert.equal(approval.consume(grant, binding, reply, effect, 4), 'confirmed');
+  assert.equal(approval.consume(grant, binding, reply, effect, 4), 'unavailable');
   const prior = { key: id(11), digest: effect.digest, effect: id(12) };
   const updated = { ...basis, head: id(12) };
   const reviewed = {

@@ -1501,13 +1501,47 @@ export async function exerciseOutcomes(
       audiences: ['delivery'] as const,
     };
   }
-  async function commit(k: string, input: typeof request) {
-    return transaction(reviewer, async (client) => {
+  async function commit(
+    k: string,
+    input: typeof request,
+    answer: 'confirm' | 'cancel' = 'confirm',
+  ) {
+    const chat = randomUUID();
+    const binding = {
+      workspace: reviewer.workspace,
+      customer,
+      engagement,
+      workload,
+      actor: reviewer.actor,
+      epoch: reviewer.access,
+      chat,
+      action: 'outcome' as const,
+      audience: 'delivery' as const,
+    };
+    const resolve = async (client: Client) => {
       const basis = await load(client, proof, k);
       ensure(basis);
       const locked = { ...basis, workspace: reviewer.workspace, customer, workload };
-      const result = recordOutcome(authority(locked), locked, k, input, basis.prior, Date.now());
+      const grant = authority(locked);
+      return { grant, result: recordOutcome(grant, locked, k, input, basis.prior, Date.now()) };
+    };
+    const prepared = await transaction(reviewer, resolve);
+    if (prepared.result.status !== 'apply') return prepared.result;
+    const review = prepareDeliveryReview(prepared.grant, binding, prepared.result, Date.now());
+    ensure(review && review.preview.command.key === k && review.preview.engagement === engagement);
+    // The synthetic reviewer answers the exact preview. Reopen current
+    // evidence and authority after the decision, before any database write.
+    return transaction(reviewer, async (client) => {
+      const { grant, result } = await resolve(client);
       if (result.status !== 'apply') return result;
+      const status = review.consume(
+        grant,
+        binding,
+        { action: answer, token: review.preview.token },
+        result,
+        Date.now(),
+      );
+      if (status !== 'confirmed') return { status } as const;
       ensure(result.decision.outcome === 'corrective' && result.reassessment.due === frame?.due);
       const persist = async (decision: unknown) =>
         (
@@ -1546,6 +1580,7 @@ export async function exerciseOutcomes(
     observed: { ...request.observed, assistance: 0, independent: true },
   };
   ensure((await commit(randomUUID(), contradiction)).status === 'unavailable');
+  ensure((await commit(key, request, 'cancel')).status === 'cancelled');
   const original = await commit(key, request);
   ensure(original.status === 'committed');
   const replay = await commit(key, request);
