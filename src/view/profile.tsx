@@ -9,6 +9,7 @@ import {
   type ViewAdapter,
   type ViewResult,
 } from './contracts';
+import { day as engagementDay, Status as EngagementStatus } from './engagements';
 import { Milestones, stages } from './milestones';
 import { Icon } from './sidebar';
 
@@ -377,7 +378,16 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
                 ))}
             </select>
           </label>
-          <nav aria-label="Profile sections">
+          <nav
+            aria-label="Profile sections"
+            ref={(el) => {
+              if (el && tab === 'Engagements')
+                el.querySelector('[aria-current="page"]')?.scrollIntoView({
+                  block: 'nearest',
+                  inline: 'nearest',
+                });
+            }}
+          >
             {tabs.map((name) => (
               <button
                 type="button"
@@ -395,26 +405,27 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
             ))}
           </nav>
           {tab === 'Engagements' && (
-            <section>
-              <h2>Current Engagements</h2>
+            <section className="ceProfile">
+              <h2>Services Engagements</h2>
+              {screen.engagements && <small>Active {screen.engagements.length}</small>}
               {screen.engagements?.length ? (
                 screen.engagements.map((row) => (
-                  <p key={row.selection}>
-                    <a
-                      href={
-                        '/engagement-details?' + new URLSearchParams({ selection: row.selection })
-                      }
-                    >
-                      {row.title}
-                    </a>{' '}
-                    · {row.health ?? 'Unknown'}
-                    <br />
-                    {row.summary}
-                    <br />
+                  <article key={row.selection}>
+                    <div className="ceBetween">
+                      <a
+                        href={
+                          '/engagement-details?' + new URLSearchParams({ selection: row.selection })
+                        }
+                      >
+                        {row.title}
+                      </a>
+                      <EngagementStatus health={row.health} />
+                    </div>
+                    <p>{row.summary}</p>
                     <small>
-                      {row.lead} · {row.team} · {row.day ?? 'Date unavailable'}
+                      {row.lead} · {row.team} · {engagementDay(row.day)}
                     </small>
-                  </p>
+                  </article>
                 ))
               ) : (
                 <p>

@@ -7,7 +7,7 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import { provision } from '../../src/access.ts';
+import { cookieName, lifetime, provision, startSession } from '../../src/access.ts';
 import { assertHomePage } from '../../tests/browser/smoke.spec.ts';
 import { type Exit, report } from './command.ts';
 import { inspectAsset } from './security.ts';
@@ -54,6 +54,7 @@ async function checkServer(shutdown: AbortSignal) {
   const deadline = AbortSignal.any([shutdown, AbortSignal.timeout(60_000)]);
   const accounts = ['first', 'second', 'third'].map((name) => ({ name, password: randomUUID() }));
   const config = await provision(accounts);
+  const secret = randomBytes(32).toString('hex');
   const server = spawn(
     process.execPath,
     ['--import', guard, next, 'start', '--hostname', host, '--port', String(port)],
@@ -61,7 +62,7 @@ async function checkServer(shutdown: AbortSignal) {
       env: {
         ...process.env,
         TURAS_BUILD_ACCESS: config,
-        TURAS_SESSION_KEY: randomBytes(32).toString('hex'),
+        TURAS_SESSION_KEY: secret,
       },
       stdio: ['ignore', 'pipe', 'ignore'],
     },
@@ -93,6 +94,29 @@ async function checkServer(shutdown: AbortSignal) {
     await response.body?.cancel();
     if (response.status !== 303) throw Error('server not ready');
     console.log(`Server startup: ${Math.round(performance.now() - started)} ms`);
+    // A cookie is present, so these requests must pass through the page's
+    // session verifier instead of the proxy's anonymous redirect.
+    const expired = await startSession(
+      accounts[0],
+      config,
+      secret,
+      Math.floor(Date.now() / 1000) - lifetime - 60,
+    );
+    if (!expired) throw Error('expired fixture unavailable');
+    for (const route of ['/current-engagements', '/engagement-details']) {
+      const url = new URL(route, `http://${host}:${port}`);
+      const result = await fetch(url, {
+        headers: { cookie: cookieName + '=' + expired },
+        redirect: 'manual',
+        signal: deadline,
+      });
+      await result.body?.cancel();
+      if (
+        result.status !== 307 ||
+        new URL(result.headers.get('location') ?? '', url).href !== url.origin + '/login'
+      )
+        throw Error('expired engagement session');
+    }
     await assertHomePage(inspectAsset, undefined, undefined, accounts);
     if (server.exitCode !== null || server.signalCode !== null) throw Error('server exited');
   } finally {

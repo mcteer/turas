@@ -11,7 +11,7 @@ import type {
 const statuses = ['All', 'On Track', 'At Risk', 'Blocked', 'My Engagements'] as const;
 const columns = ['Customer', 'Status', 'Progress', 'Latest Engineer Update'] as const;
 const tones = ['', 'ceGood', 'ceCaution', 'ceBlocked', 'ceMine'];
-function day(value: string | null) {
+export function day(value: string | null) {
   return value
     ? new Intl.DateTimeFormat('en-US', {
         month: 'short',
@@ -35,7 +35,7 @@ function Avatar({ name }: { name: string }) {
     </span>
   );
 }
-function Status({ health }: { health: EngagementSummary['health'] }) {
+export function Status({ health }: { health: EngagementSummary['health'] }) {
   return (
     <span className={`ceFlag ${health ? tones[statuses.indexOf(health)] : ''}`}>
       <i />

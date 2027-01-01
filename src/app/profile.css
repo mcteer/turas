@@ -327,7 +327,8 @@ fieldset.bands {
   --ink: var(--fg);
   --c-border: var(--edge);
 }
-#portfolio {
+#portfolio,
+.ceProfile {
   --ce-card: #fff;
   --ce-stroke: #dedfe3;
   --ce-bar: #2274eb;
@@ -338,7 +339,8 @@ fieldset.bands {
   --ce-ink: #43464d;
   container-type: inline-size;
 }
-[data-theme="dark"] #portfolio {
+[data-theme="dark"] #portfolio,
+[data-theme="dark"] .ceProfile {
   --ce-card: #16171a;
   --ce-stroke: #303239;
   --ce-bar: #5693ff;
@@ -435,13 +437,16 @@ fieldset.bands {
   color: var(--muted);
   font-weight: 450;
 }
-#portfolio .ceGood {
+#portfolio .ceGood,
+.ceProfile .ceGood {
   --signal: var(--ce-ok);
 }
-#portfolio .ceCaution {
+#portfolio .ceCaution,
+.ceProfile .ceCaution {
   --signal: var(--ce-risk);
 }
-#portfolio .ceBlocked {
+#portfolio .ceBlocked,
+.ceProfile .ceBlocked {
   --signal: var(--ce-stop);
 }
 #ceTabs i,
@@ -1584,4 +1589,52 @@ fieldset.bands {
 }
 #portfolio .ceActions button {
   flex: 1;
+}
+
+.profiles nav:has(+ .ceProfile) {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 0;
+}
+.profiles nav:has(+ .ceProfile) button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.profiles nav:has(+ .ceProfile) [aria-current] {
+  background: none;
+  border-bottom: 2px solid currentColor;
+  border-radius: 0;
+}
+.profiles .ceProfile {
+  padding: 16px 0 0;
+  overflow-wrap: anywhere;
+}
+.ceProfile > h2,
+.ceProfile > small {
+  margin: 0 16px 8px;
+}
+.ceProfile > small {
+  display: inline-block;
+  background: var(--hover);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.ceProfile article {
+  border-top: 1px solid var(--line);
+  padding: 16px;
+}
+.ceProfile article a {
+  text-decoration: none;
+  color: inherit;
+  font-weight: 550;
+}
+.ceProfile article a:hover {
+  text-decoration: underline;
+}
+.ceProfile article p {
+  font-size: 0.89rem;
+  line-height: 1.55;
+}
+.ceProfile article small {
+  color: var(--muted);
 }
