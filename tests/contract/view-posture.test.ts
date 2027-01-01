@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { directory, type Scope } from '../../src/server/view-directory.ts';
+import { workloadBrief } from '../../src/view/contracts.ts';
 
 function subject(label: string): Scope {
   return {
@@ -198,6 +199,23 @@ test('missing assessment withholds maturity and claims even if other data is pre
   assert.deepEqual(measured.profile.healthHistory, [{ date: '2026-02-02T00:00:00Z', score: 0 }]);
   assert.equal(measured.profile.products[0].adoption, 76.5);
   assert.equal(measured.profile.stage, 2);
+  const gap = (code: string) => ({
+    code,
+    result: 'missing',
+    reason: null,
+    next: 'Show proof',
+    proof: [],
+  });
+  const brief = workloadBrief({
+    ...measured.profile,
+    milestones: [gap('S7.test'), gap('S3.test'), gap('S3.independent')],
+  });
+  assert.match(brief, /Stage 2/);
+  assert.match(brief, /Health · 0% · 2026-02-02/);
+  assert.match(brief, /Framework adoption · 76.5%/);
+  assert.match(brief, /S3.test · Show proof/);
+  assert.match(brief, /S3.independent · Show proof/);
+  assert.doesNotMatch(brief, /S7.test|restricted/);
   assert.ok(usablePosture(measured));
   assert.ok(
     !usablePosture({

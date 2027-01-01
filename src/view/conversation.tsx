@@ -8,6 +8,7 @@ import type {
   ViewAdapter,
   ViewResult,
 } from './contracts';
+import { workloadBrief } from './contracts';
 import { type Answer, research, useResearchLease } from './public-reports';
 
 function describe(result: ViewResult) {
@@ -20,17 +21,7 @@ function describe(result: ViewResult) {
         .join('\n') || 'Evidence incomplete.'
     );
   if ('profile' in result && result.profile) {
-    const p = result.profile;
-    return [
-      p.label + ' · ' + p.decidedAt.slice(0, 10),
-      'Operator · ' + (p.operators.join(', ') || 'Unknown'),
-      ...p.measures.map(
-        (m) => `${m.definition} · ${m.baseline} → ${m.observed} ${m.unit} · ${m.population}`,
-      ),
-      ...p.milestones
-        .filter((m) => m.next && m.code.startsWith('S2.'))
-        .map((m) => `${m.code} · ${m.next}`),
-    ].join('\n');
+    return workloadBrief(result.profile);
   }
   if (result.status === 'needs_detail') return 'Which customer and workload do you mean?';
   if (result.status === 'blocked')
