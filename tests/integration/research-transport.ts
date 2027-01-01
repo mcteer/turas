@@ -1,7 +1,7 @@
-import { type Budget, reserveLookup, settle } from '../../src/server/run-budget.ts';
 import type { SearchApproval } from '../../src/server/research-policy.ts';
 import { publicQuestion, type ResearchAttempt } from '../../src/server/research-search.ts';
 import { searchClaim } from '../../src/server/research-store.ts';
+import { type Budget, reserveLookup, settle } from '../../src/server/run-budget.ts';
 import { id, oracle } from './research-oracle.ts';
 
 /** Deterministic isolated replay. No fetch, credentials, timers or supplier SDK. */
