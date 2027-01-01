@@ -7,7 +7,6 @@ import { parseDelivery } from './view-contract.ts';
 import { type Access, type Scope, subjectOf } from './view-directory.ts';
 
 type Internal = {
-  profile: DatedRecord | null;
   assessment: Posture | null;
   measures: (ReturnType<typeof postureMeasure> & { id: string })[];
   handoffs: DatedRecord[];
@@ -19,7 +18,6 @@ function text(value: unknown) {
   if (typeof value !== 'string' || !value.trim()) throw Error('Missing customer field');
   return value;
 }
-const optionalText = (value: unknown) => (value == null ? null : text(value));
 function internal(row: Internal, subject: Scope, period: Profile['period']): Profile | null {
   const a = row.assessment;
   if (
@@ -62,17 +60,7 @@ function internal(row: Internal, subject: Scope, period: Profile['period']): Pro
       });
     }
   }
-  const account = row.profile?.data;
   return {
-    account:
-      account && Date.parse(text(account.effective_from)) < Date.parse(period.to)
-        ? {
-            lifecycle: text(account.lifecycle),
-            footprint: text(account.footprint),
-            entryMotion: text(account.entry_motion),
-            effectiveFrom: text(account.effective_from),
-          }
-        : null,
     label: subject.label,
     track: a.track,
     revision: a.approvedRevision,
@@ -112,41 +100,18 @@ function internal(row: Internal, subject: Scope, period: Profile['period']): Pro
         d.fde_intervention === false &&
         d.operator_id === d.performer_id,
     })),
-    timeline: row.observations
-      .filter(
-        ({ data: d }) =>
-          d.scope_revision_id === subject.scope.revisionId &&
-          Date.parse(text(d.observed_at)) >= Date.parse(period.from) &&
-          Date.parse(text(d.observed_at)) < Date.parse(period.to),
-      )
-      .map(({ data: d }) => ({
-        kind: text(d.kind),
-        date: text(d.observed_at),
-        text: text(d.text),
-        owner: optionalText(row.operators.find((o) => o.id === d.owner_id)?.data.party_ref),
-        status: optionalText(d.status),
-        due: optionalText(d.due_at),
-        historicalRule: d.original_rule ? text(d.original_rule) : null,
-      })),
-    products: row.products
-      .filter(
-        ({ data: d }) =>
-          a.members.some((m) => m.workloadRevisionId === d.workload_revision_id) &&
-          Date.parse(text(d.observed_from)) < Date.parse(period.to) &&
-          (!d.observed_to || Date.parse(text(d.observed_to)) > Date.parse(period.from)),
-      )
-      .map(({ id, data: d }) => ({
-        revision: id,
-        name: text(d.reported_name),
-        feature: optionalText(d.feature),
-        vendor: optionalText(d.vendor),
-        environment: optionalText(d.environment),
-        entitlement: d.kind === 'entitlement' ? optionalText(d.entitlement_state) : null,
-        from: text(d.observed_from),
-        to: optionalText(d.observed_to),
-        kind: text(d.kind),
-        version: d.reported_version ? text(d.reported_version) : null,
-      })),
+    timeline: row.observations.map(({ data: d }) => ({
+      kind: text(d.kind),
+      date: text(d.observed_at),
+      text: text(d.text),
+      historicalRule: d.original_rule ? text(d.original_rule) : null,
+    })),
+    products: row.products.map(({ id, data: d }) => ({
+      revision: id,
+      name: text(d.reported_name),
+      kind: text(d.kind),
+      version: d.reported_version ? text(d.reported_version) : null,
+    })),
   };
 }
 
@@ -189,24 +154,5 @@ export function projectProfile(
     return { status: profile ? 'complete' : 'partial', profile };
   } catch {
     return denied;
-  }
-}
-
-// Never let an incomplete batch or a different workload lend a stage to this tile.
-export function directoryStage(result: CustomerResult, scope: Scope, period: Profile['period']) {
-  const items = result.items;
-  if (
-    scope.deliveryOnly ||
-    result.status !== 'complete' ||
-    !Array.isArray(items) ||
-    !isDeepStrictEqual(result.coverage, { total: items.length, complete: items.length })
-  )
-    return;
-  const matching = items.filter((i) => isDeepStrictEqual(i?.subject, subjectOf(scope)));
-  if (matching.length !== 1) return;
-  try {
-    return internal(matching[0], scope, period)?.stage;
-  } catch {
-    return;
   }
 }

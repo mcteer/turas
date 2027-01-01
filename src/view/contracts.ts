@@ -211,7 +211,10 @@ export type ViewResult =
   | { status: 'complete' | 'partial'; delivery: readonly DeliveryFact[] }
   | { status: 'complete' | 'partial'; profile: Profile | null }
   | { status: 'complete'; general: string };
-export type ViewAdapter = (request: ViewRequest, signal: AbortSignal) => Promise<ViewResult>;
+// Only adapters with workload assessment support accept expanded directory requests.
+export type ViewAdapter = ((request: ViewRequest, signal: AbortSignal) => Promise<ViewResult>) & {
+  assessedDirectory?: true;
+};
 
 export type Profile = {
   account?: {
@@ -253,21 +256,21 @@ export type Profile = {
     date: string;
     text: string;
     historicalRule: string | null;
-    owner: string | null;
-    status: string | null;
-    due: string | null;
+    owner?: string | null;
+    status?: string | null;
+    due?: string | null;
   }[];
   products: {
     revision: string;
     name: string;
     kind: string;
     version: string | null;
-    feature: string | null;
-    vendor: string | null;
-    environment: string | null;
-    entitlement: string | null;
-    from: string;
-    to: string | null;
+    feature?: string | null;
+    vendor?: string | null;
+    environment?: string | null;
+    entitlement?: string | null;
+    from?: string;
+    to?: string | null;
     adoption?: number;
     useCase?: string;
   }[];

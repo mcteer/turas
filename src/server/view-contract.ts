@@ -198,12 +198,6 @@ export function parseRequest(raw: unknown): ViewRequest | null {
       };
     }
     case 'directory':
-      if (value.assessed === true) {
-        if (!Object.hasOwn(value, 'cursor') && shape(value, [...common, 'assessed']))
-          return { version: 1, action: 'directory', assessed: true };
-        if (shape(value, [...common, 'assessed', 'cursor']) && validId(value.cursor))
-          return { version: 1, action: 'directory', assessed: true, cursor: value.cursor };
-      }
       if (!Object.hasOwn(value, 'cursor') && shape(value, common))
         return { version: 1, action: 'directory' };
       if (shape(value, [...common, 'cursor']) && validId(value.cursor))
@@ -428,16 +422,7 @@ const status = one('complete');
 const failed = fields({
   status: one('invalid', 'unavailable', 'needs_detail', 'blocked', 'conflict', 'pending'),
 });
-const identity = { selection: id, group: id, label: text, customer: text };
-const tile = fields(identity);
-const assessedTile = fields({
-  ...identity,
-  stage: nullable((v: unknown): v is number => count(v) && v >= 1 && v <= 7),
-});
-const directory = arrayOf(
-  (value: unknown): value is import('../view/contracts.ts').Tile =>
-    tile(value) || assessedTile(value),
-);
+const directory = arrayOf(fields({ selection: id, group: id, label: text, customer: text }));
 const listShape = fields({ status, engagements: arrayOf(fields(summary)) });
 function list(value: unknown): value is { status: 'complete'; engagements: EngagementSummary[] } {
   return (
@@ -455,14 +440,6 @@ function timestamp(value: unknown): value is string {
   );
 }
 const profileShape = fields({
-  account: nullable(
-    fields({
-      lifecycle: one('active', 'inactive', 'prospect'),
-      footprint: one('greenfield', 'web', 'agent-gateway', 'mixed'),
-      entryMotion: one('agent-first', 'citizen-first', 'gateway-first', 'web-first', 'ADLC-first'),
-      effectiveFrom: timestamp,
-    }),
-  ),
   label: text,
   track: one('business', 'engineering'),
   revision: id,
@@ -493,31 +470,8 @@ const profileShape = fields({
     }),
   ),
   handoffs: arrayOf(fields({ progress: text, test: text, accepted: timestamp, independent: flag })),
-  timeline: arrayOf(
-    fields({
-      kind: text,
-      date: timestamp,
-      text,
-      historicalRule: nullable(text),
-      owner: nullable(text),
-      status: nullable(text),
-      due: nullable(timestamp),
-    }),
-  ),
-  products: arrayOf(
-    fields({
-      revision: id,
-      name: text,
-      kind: one('interest', 'proposal', 'entitlement', 'observed-use'),
-      version: nullable(text),
-      feature: nullable(text),
-      vendor: nullable(text),
-      environment: nullable(text),
-      entitlement: nullable(text),
-      from: timestamp,
-      to: nullable(timestamp),
-    }),
-  ),
+  timeline: arrayOf(fields({ kind: text, date: timestamp, text, historicalRule: nullable(text) })),
+  products: arrayOf(fields({ revision: id, name: text, kind: text, version: nullable(text) })),
 });
 
 function posture(value: unknown) {

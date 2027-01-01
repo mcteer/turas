@@ -46,7 +46,7 @@ async function read(
       {
         version: 1,
         action: 'directory',
-        ...(!detail ? { assessed: true as const } : {}),
+        ...(!detail && adapter.assessedDirectory ? { assessed: true as const } : {}),
         ...(cursor ? { cursor } : {}),
       },
       signal,
@@ -549,7 +549,8 @@ function Content({ profile: p, tab, go }: { profile: Profile; tab: Tab; go: (tab
                     item.vendor,
                     item.environment,
                     item.entitlement,
-                    item.from.slice(0, 10) + (item.to ? ' – ' + item.to.slice(0, 10) : ''),
+                    item.from &&
+                      item.from.slice(0, 10) + (item.to ? ' – ' + item.to.slice(0, 10) : ''),
                   ]
                     .filter(Boolean)
                     .join(' · ')}
