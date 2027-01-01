@@ -2108,6 +2108,9 @@ import { advanceHandoff } from '../../src/server/delivery-handoff.ts';
 // Issued only by the synthetic fixture after the independently observed
 // recovery. These references are never accepted from a browser request.
 type TransferProof = {
+  recorder: string;
+  receiver: string;
+  reviewer: string;
   engagement: string;
   evidence: string;
   operator: string;
@@ -2177,7 +2180,10 @@ function transferReader(person: Issuer, workload: string, proof?: TransferProof)
       return row &&
         row.actor === person.actor &&
         row.epoch === person.access &&
-        row.scope === proof?.scope &&
+        row.actor === proof?.recorder &&
+        row.receiver === proof.receiver &&
+        row.reviewer === proof.reviewer &&
+        row.scope === proof.scope &&
         row.team === proof.team &&
         row.operator === proof.operator &&
         row.proof === proof.evidence

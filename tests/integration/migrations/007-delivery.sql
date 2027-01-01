@@ -78,6 +78,8 @@ CREATE TABLE customer_data.engagement_assignment (
 
 CREATE UNIQUE INDEX engagement_open_coverage ON customer_data.engagement_assignment
  (workspace_id,customer_id,engagement_id,workload_id) WHERE responsibility='Coverage' AND valid_to IS NULL;
+CREATE UNIQUE INDEX engagement_open_receiver ON customer_data.engagement_assignment
+ (workspace_id,customer_id,engagement_id,workload_id) WHERE responsibility='Receiving operator' AND valid_to IS NULL;
 CREATE UNIQUE INDEX engagement_roster ON customer_data.engagement_assignment
  (workspace_id,customer_id,engagement_id,workload_id,contact_id) WHERE responsibility='Eligible contact' AND valid_to IS NULL;
 
@@ -438,6 +440,14 @@ BEGIN
          AND state='active' AND role='User' FOR SHARE) THEN RAISE EXCEPTION 'invalid successor'; END IF;
       INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
         VALUES(w,c,e,l,receiver,CASE WHEN other_workload IS NULL THEN 'Receiving operator' ELSE 'Reviewer' END,'2026-01-01');
+      IF drill AND other_workload IS NULL THEN
+        BEGIN
+          INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
+            VALUES(w,c,e,l,a,'Receiving operator','2026-02-01');
+          RAISE EXCEPTION 'ambiguous receiving assignment accepted';
+        EXCEPTION WHEN unique_violation THEN NULL;
+        END;
+      END IF;
     END IF;
     IF drill THEN
       IF original_contact IS NOT NULL THEN
@@ -994,8 +1004,6 @@ END $$;
 REVOKE ALL ON FUNCTION customer_data.publish_window FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.publish_window TO turas_consumer;
 
--- Synthetic transfer replay checks independent engineering or business
--- recovery. No access to this setup routine is available to service callers.
 -- Resolve the sole accepted recovery on this workload. A transfer changes
 -- follow-up responsibility only. It never grants access or closes delivery.
 CREATE FUNCTION customer_data.transfer_basis(c uuid,e uuid,l uuid,k uuid)
@@ -1021,7 +1029,7 @@ BEGIN
         FROM engagement_operation o WHERE
         (o.workspace_id,o.customer_id,o.engagement_id,o.actor_id,o.intent_key)=(auth.workspace,c,e,auth.actor,k)
         AND o.action='transfer' AND o.epoch=auth.access))
-    INTO basis FROM engagement x
+    INTO STRICT basis FROM engagement x
     JOIN engagement_baseline b ON (b.workspace_id,b.customer_id,b.engagement_id)=(x.workspace_id,c,e)
     JOIN engagement_report approved ON (approved.workspace_id,approved.customer_id,approved.engagement_id,
       approved.baseline_id,approved.id)=(x.workspace_id,c,e,b.id,(frame->>'reportId')::uuid)
@@ -1047,6 +1055,8 @@ BEGIN
       AND verified_recovery(auth.workspace,c,e,l,b.id,exact_handoff=>h.id)
     FOR SHARE OF b,reviewer,receiver,contact,rm,vm;
     RETURN basis;
+EXCEPTION WHEN no_data_found OR too_many_rows THEN
+    RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION customer_data.transfer_basis FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.transfer_basis TO turas_service;
@@ -1073,6 +1083,8 @@ END $$;
 REVOKE ALL ON FUNCTION customer_data.record_transfer FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.record_transfer TO turas_service;
 
+-- Synthetic transfer replay checks independent engineering or business
+-- recovery. No access to this setup routine is available to service callers.
 CREATE FUNCTION customer_data.rehearse_windows(w uuid,c uuid,l uuid,a uuid,proof uuid,reviewer uuid,contact uuid,business boolean DEFAULT false)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE criterion text:=CASE WHEN business THEN 'Manual fallback, reconciliation and restoration' ELSE 'Rollback' END;
