@@ -10,7 +10,7 @@ const homeGraph = {
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/engagement-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/engagements.tsx': '2b24e8862344231334d74ef7cfe251facd0be545d76394063737fe14f6775288',
+  'src/view/engagements.tsx': 'ec07b6de5d9555e4ac4e717cb82687e45739c6382c862233a12ef5fb08ef2e05',
   'src/app/login/page.tsx': '205c90451c07c7f6aeccdd6de9c624cc73a11a7280086dd15ec40136b63eb27d',
   'src/app/session/route.ts': 'fa7dc4ac01903bc384b944dbc1def48cb98ac2326a97e283dae029a433aa190d',
   'src/view/password.tsx': '7df6036d1bda7a44958b0b57a190164097abb312a0d6c0ba2a137554ee3a4503',
@@ -20,17 +20,17 @@ const homeGraph = {
   'src/app/page.tsx': '2852be56608db965ac25b723d05aac4f0eb4928a6fd8950e52567ba4066a425c',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'b1ec65d5b2095134b2185f66f26db0651bd4bb52d9010e57271fd626d8bbf901',
-  'src/view/contracts.ts': 'c50b5d233570ead0afdd6aaefbeaad7e448a18c147fe7395393433fc205471a7',
-  'src/view/shell.tsx': '02da26cba47a35f427c717e2971a9faf7dadcde7505c83188d4809c181222739',
+  'src/view/contracts.ts': '03a8b2966988d26d2879b9ef8fb36d46cc77f7c5d49f1d6b8a2ea9affb922e3c',
+  'src/view/shell.tsx': '89e9a23c91f62c62f0f43175a79f40a379137396d9b7dcfa12bb6b55e63b6f49',
   'src/view/sidebar.tsx': '095e68555b977d3801e185d8170340f8951e103c637eb8baf7a1d228a915a78a',
-  'src/app/profile.css': '1153f59a5517d4bcc9a47be3694bc33fabafc295281ec4d71b805d6c50869d67',
+  'src/app/profile.css': 'dc45ce0060863203e2cb5c1106a488591862048b83d02b44d6640bc5ccd53be0',
   'src/app/customer-profiles/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/view/profile.tsx': '1f9fe7c020b4a3139295fe4dff2f3283837b6af4366f7a74c156a0d6e2099fe2',
   'src/view/milestones.tsx': '0a63a1488cca62c872d91abbacf865b488f18e2e0934161217725917b34f5660',
-  'src/view/conversation.tsx': '2bebe96e99a025630e2874edec5b7e47b369fa5b030f007f61c10ee67620354b',
+  'src/view/conversation.tsx': '973e7d9d1b58e9e4662a38efd0147cb7523869ac724b6056ac96dd8438fb6164',
 };
 
 function verifyHome(root: string, fail: () => never) {

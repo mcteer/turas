@@ -167,6 +167,24 @@ function List({
           </div>
         </div>
       </div>
+      <div className="ceCompactOrder">
+        <small>{latest ? 'As of ' + day(latest) : 'Date unknown'}</small>
+        <select
+          aria-label="Sort engagements"
+          value={order.key + ':' + order.direction}
+          onChange={(event) => {
+            const [key, direction] = event.target.value.split(':');
+            sort({ key: Number(key), direction: direction === '1' ? 1 : -1 });
+          }}
+        >
+          {columns.map((label, index) => (
+            <optgroup key={label} label={label}>
+              <option value={index + ':1'}>{index === 3 ? 'Oldest first' : label + ' ↑'}</option>
+              <option value={index + ':-1'}>{index === 3 ? 'Newest first' : label + ' ↓'}</option>
+            </optgroup>
+          ))}
+        </select>
+      </div>
       <div id="ceResult" role="status">
         {rows.length} {rows.length === 1 ? 'engagement' : 'engagements'}
       </div>
@@ -242,6 +260,9 @@ function List({
                       aria-label={`${row.customer} · ${row.title}`}
                       href={`/engagement-details?selection=${encodeURIComponent(row.selection)}`}
                     >
+                      <span className="ceLogo">
+                        <Avatar name={row.customer} />
+                      </span>
                       <span>
                         <strong>{row.customer}</strong>
                         <small>{row.title}</small>
@@ -373,8 +394,11 @@ function Detail({
       <a className="ceBack" href="/current-engagements">
         <span aria-hidden="true">←</span> Current Engagements
       </a>
-      <div className="ceBetween">
+      <div className="ceBetween ceReportHeading">
         <div className="ceTitle">
+          <span className="ceLogo">
+            <Avatar name={item.customer} />
+          </span>
           <div>
             <div className="ceTitleLine">
               <h1>
@@ -413,7 +437,10 @@ function Detail({
         ].map(([label, v]) => (
           <div key={label}>
             <span>{label}</span>
-            <strong>{v}</strong>
+            <strong>
+              {label === 'Lead Engineer' && <Avatar name={item.lead} />}
+              {v}
+            </strong>
           </div>
         ))}
       </section>
@@ -421,13 +448,95 @@ function Detail({
         <div className="ceStack">
           <section className="cePanel ceBox">
             <div className="ceBetween">
-              <h2>Latest Engineer Update</h2>
+              <h2>
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2 12h5l3-9 4 18 3-9h5" />
+                </svg>
+                Latest Engineer Update
+              </h2>
               <small>{day(item.reportDay)}</small>
             </div>
             <p className="ceLead">{item.report}</p>
+            {!!item.history?.some((r) => !r.current) && (
+              <details>
+                <summary>Recent approved updates</summary>
+                <ol>
+                  {item.history.map((r) => (
+                    <li key={r.revision}>
+                      <time dateTime={r.day}>{day(r.day)}</time> · {r.health ?? 'Health unknown'} ·{' '}
+                      {r.summary}
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
+            {item.coverage && (
+              <details>
+                <summary>Coverage commitments</summary>
+                <p>
+                  {item.coverage.own ? 'You are the current ' : 'Current contact role · '}
+                  {item.coverage.kind}
+                </p>
+                <ul>
+                  {item.coverage.commitments.map((task) => (
+                    <li key={`${task.day}:${task.action}`}>
+                      <time dateTime={task.day}>{day(task.day)}</time> · <span>{task.action}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {item.reviews && (
+              <details>
+                <summary>Post-transfer reviews</summary>
+                {item.reviews.length ? (
+                  <ol>
+                    {item.reviews.map((review) => (
+                      <li key={`${review.days}-${review.due}`}>
+                        Day {review.days} · <time dateTime={review.due}>{day(review.due)}</time> ·{' '}
+                        {review.state}
+                        {review.outcome === 'corrective'
+                          ? ' · Corrective action required'
+                          : review.outcome === 'independent'
+                            ? ' · Independent operation verified'
+                            : review.outcome === 'unknown'
+                              ? ' · Evidence incomplete'
+                              : null}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p>No review dates scheduled.</p>
+                )}
+              </details>
+            )}
+            {item.reporting?.pending && (
+              <details>
+                <summary>Pending review · {day(item.reporting.pending.day)}</summary>
+                <p>{item.reporting.pending.summary}</p>
+                <p>{item.reporting.pending.blocker}</p>
+                <p>{item.reporting.pending.next}</p>
+              </details>
+            )}
             <p>
-              Effort · {item.minutes ?? 'Unknown'} min logged · {item.commitment ?? 'Unknown'} min
-              committed
+              {item.reviewedEffort
+                ? `${day(item.reviewedEffort.from)} – ${day(item.reviewedEffort.through)} · ${item.reviewedEffort.minutes} min logged`
+                : 'Reviewed effort unknown'}{' '}
+              ·{' '}
+              {item.commitment === null ? 'Commitment unknown' : `${item.commitment} min committed`}
+              <br />
+              {item.minutes === null ? 'Lifetime effort unknown' : `${item.minutes} min lifetime`} ·
+              {item.context?.forecast ?? 'Forecast unconfirmed'}
             </p>
             {item.blocker && (
               <div className="ceRisk ceBlocked">
@@ -472,6 +581,19 @@ function Detail({
             <div className="ceGoal">
               <strong>Target Outcome</strong>
               <p>{item.goal}</p>
+              {item.context && (
+                <details>
+                  <summary>Outcome and recovery evidence</summary>
+                  <p>{item.context.outcome}</p>
+                  <p>{item.context.source}</p>
+                  <p>{item.context.test ?? 'Recovery test unavailable'}</p>
+                  <p>
+                    {item.context.verified
+                      ? 'Customer verified'
+                      : 'Independent recovery unverified'}
+                  </p>
+                </details>
+              )}
             </div>
           </section>
         </div>
@@ -555,7 +677,12 @@ function Detail({
           </div>
           <h2 id="entryTitle">{notes ? 'Add Note' : 'Log Activity'}</h2>
           <p className="ceEntrySubject">
-            <strong>{item.customer}</strong> · {item.title}
+            <span className="ceLogo">
+              <Avatar name={item.customer} />
+            </span>
+            <span>
+              <strong>{item.customer}</strong> · {item.title}
+            </span>
           </p>
           <fieldset disabled={busy || !!pending.current}>
             {notes ? (

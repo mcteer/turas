@@ -596,6 +596,7 @@ fieldset.bands {
   border-top: 1px solid var(--line);
 }
 .ceTable tbody tr {
+  position: relative;
   cursor: pointer;
 }
 .ceTable tbody tr:hover,
@@ -624,6 +625,12 @@ fieldset.bands {
   color: var(--ink);
   gap: 13px;
   line-height: 1.34;
+}
+/* The same native link handles row clicks, keyboard activation and modified clicks. */
+.ceCustomer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 .ceCustomer:hover {
   text-decoration: none;
@@ -1099,13 +1106,35 @@ fieldset.bands {
     padding: 0 11px;
   }
 }
+.ceCompactOrder {
+  display: none;
+}
 @container (max-width: 760px) {
+  .ceCompactOrder {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 0 12px;
+    color: var(--muted);
+  }
+  .ceCompactOrder select {
+    appearance: none;
+    min-height: 36px;
+    max-width: 54%;
+    padding: 5px 8px;
+    color: var(--fg);
+    font-size: 0.81rem;
+    background: var(--ce-card);
+    border: 1px solid var(--ce-stroke);
+    border-radius: 8px;
+  }
   .ceWrap {
     width: calc(100% - 32px);
     margin-top: 23px;
   }
   .ceAsOf {
-    font-size: 0.76rem;
+    display: none;
   }
   .ceTools {
     margin: 18px 0 14px;
@@ -1222,9 +1251,6 @@ fieldset.bands {
   .ceHeading h1 {
     font-size: 1.47rem;
   }
-  .ceAsOf {
-    display: none;
-  }
   #ceTabs {
     gap: 0;
     justify-content: space-between;
@@ -1311,6 +1337,22 @@ fieldset.bands {
   min-width: 0;
   width: 100%;
   accent-color: var(--ce-bar);
+  appearance: none;
+  background: var(--ce-stroke);
+  border: none;
+  border-radius: 10px;
+  overflow: hidden;
+}
+#portfolio progress::-webkit-progress-bar {
+  background: var(--ce-stroke);
+}
+#portfolio progress::-webkit-progress-value {
+  background: var(--ce-bar);
+  border-radius: 10px;
+}
+#portfolio progress::-moz-progress-bar {
+  background: var(--ce-bar);
+  border-radius: 10px;
 }
 #portfolio dialog {
   color: inherit;
@@ -1637,4 +1679,86 @@ fieldset.bands {
 }
 .ceProfile article small {
   color: var(--muted);
+}
+
+#portfolio .cePerson {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--ce-bar) 22%, var(--ce-card));
+}
+#portfolio .ceLogo .cePerson {
+  width: 100%;
+  height: 100%;
+  font-size: 0.83rem;
+  border-radius: 24%;
+}
+#portfolio dialog h2 {
+  margin-bottom: 0;
+}
+#portfolio .ceEntrySubject {
+  margin-block: 12px 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#portfolio .ceEntrySubject span,
+#portfolio .ceTitle h1,
+#portfolio .ceBand strong {
+  overflow-wrap: anywhere;
+}
+#portfolio .ceTitle,
+#portfolio .ceTitle > div,
+#portfolio .ceCustomer > span {
+  min-width: 0;
+}
+@container (max-width: 535px) {
+  #portfolio .ceReportHeading {
+    position: relative;
+    align-items: flex-start;
+  }
+  #portfolio .ceReportHeading .ceTitle {
+    width: 100%;
+    align-items: flex-start;
+  }
+  #portfolio .ceReportHeading:has(.ceSave) .ceTitleLine {
+    padding-right: 110px;
+    min-height: 36px;
+  }
+  #portfolio .ceReportHeading .ceSave {
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: 34px;
+    font-size: 0.78rem;
+    padding-inline: 8px;
+  }
+  #portfolio .ceWrap {
+    margin-bottom: 96px;
+  }
+}
+
+/* Keep Turi available without covering the progress figures in compact rows. */
+@media (max-width: 760px) {
+  header:has(.ceCrumb) {
+    padding-right: 60px;
+    gap: 8px;
+  }
+  header:has(.ceCrumb) .ceCrumb {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  header:has(.ceCrumb) ~ .bubble {
+    top: 11px;
+    right: 14px;
+    bottom: auto;
+    width: 36px;
+    height: 36px;
+    font-size: 20px;
+  }
+  header:has(.ceCrumb) ~ #turi.floating {
+    top: 58px;
+    bottom: auto;
+    max-height: calc(100dvh - 74px);
+  }
 }

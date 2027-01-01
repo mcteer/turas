@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import type { ViewAdapter, ViewResult } from './contracts';
+import type { CoverageInput, EntryInput, ReportInput, ViewAdapter, ViewResult } from './contracts';
 
 function describe(result: ViewResult) {
   if ('brief' in result) return result.brief.answer;
@@ -30,6 +30,133 @@ function describe(result: ViewResult) {
   return 'Current evidence is unavailable.';
 }
 
+type Review = {
+  selection: string;
+  change:
+    | { action: 'coverage'; coverage: CoverageInput }
+    | { action: 'saveEntry'; entry: EntryInput }
+    | { action: 'report'; report: ReportInput };
+  token: string;
+  chat: string;
+  expires: number;
+};
+
+// Only explicit, fully named requests enter the review flow. A page hint
+// or a model response can never provide a missing target.
+async function draftEntry(adapter: ViewAdapter, text: string, chat: string, signal: AbortSignal) {
+  const match =
+    /^(add a note to|log (\d{1,4}) minutes on|change coverage for|submit report for|approve report for|return report for) ([^/:]+) \/ ([^/:]+): ([\s\S]+)$/i.exec(
+      text,
+    );
+  if (!match) return null;
+  const [, verb, minutes, customer, title, body] = match;
+  const list = await adapter({ version: 1, action: 'engagements' }, signal);
+  if (!('engagements' in list)) return null;
+  const same = (left: string, right: string) =>
+    left.trim().toLowerCase() === right.trim().toLowerCase();
+  const matches = list.engagements.filter(
+    (row) => same(row.customer, customer) && same(row.title, title),
+  );
+  if (matches.length !== 1) return null;
+  const { selection } = matches[0];
+  const result = await adapter({ version: 1, action: 'engagement', selection }, signal);
+  if (!('engagement' in result)) return null;
+  const item = result.engagement;
+  if (item.selection !== selection || !same(item.customer, customer) || !same(item.title, title))
+    return null;
+  const base = { key: crypto.randomUUID(), expected: item.head };
+  if (verb.toLowerCase() === 'change coverage for') {
+    const parts = body.split('|').map((field) => field.trim());
+    if (parts.length !== 3 || parts.some((v) => !v)) return null;
+    const [contact, day, commitment] = parts;
+    const change = { action: 'coverage' as const, coverage: { ...base, contact, day, commitment } };
+    const response = await adapter(
+      { version: 1, selection, ...change, review: { chat, action: 'prepare' } },
+      signal,
+    );
+    if (!('preview' in response)) return null;
+    const { token, summary, expires } = response.preview;
+    return { summary, review: { selection, change, chat, token, expires } };
+  }
+  if (verb.toLowerCase().endsWith('report for')) {
+    const reporting = item.reporting;
+    if (!reporting) return null;
+    const common = {
+      ...base,
+      baseline: reporting.baseline,
+      day: item.today,
+      evidence: [reporting.evidence],
+    };
+    let report: ReportInput;
+    if (/^submit/i.test(verb)) {
+      if (reporting.action !== 'submit' || !item.objectives) return null;
+      const fields = body.split('|').map((v) => v.trim());
+      const [health, recovery, summary, blocker, next] = fields;
+      if (
+        fields.length !== 5 ||
+        !(
+          recovery === 'open' ||
+          recovery === 'verified' ||
+          recovery === 'workaround' ||
+          recovery === 'exception'
+        ) ||
+        !(health === 'Blocked' || health === 'At Risk' || health === 'On Track')
+      )
+        return null;
+      report = {
+        ...common,
+        action: 'submit',
+        health,
+        recovery,
+        summary,
+        blocker,
+        next,
+        complete: item.objectives.filter((o) => o.complete).map((o) => o.id),
+      };
+    } else {
+      if (reporting.action !== 'review' || !reporting.pending) return null;
+      report = {
+        ...common,
+        action: 'review',
+        revision: reporting.pending.revision,
+        decision: /^approve/i.test(verb) ? 'approve' : 'return',
+        reason: body,
+      };
+    }
+    const change = { action: 'report' as const, report };
+    const result = await adapter(
+      { version: 1, selection, ...change, review: { chat, action: 'prepare' } },
+      signal,
+    );
+    if (!('preview' in result)) return null;
+    const { token, summary, expires } = result.preview;
+    return { summary, review: { selection, change, chat, token, expires } };
+  }
+  const entry: EntryInput = minutes
+    ? {
+        ...base,
+        action: 'activity',
+        day: item.today,
+        hours: Math.floor(Number(minutes) / 60),
+        minutes: Number(minutes) % 60,
+        work: body,
+        diagnosis: '',
+        solution: '',
+        result: '',
+      }
+    : { ...base, action: 'note', text: body };
+  const response = await adapter(
+    { version: 1, action: 'saveEntry', selection, entry, review: { action: 'prepare', chat } },
+    signal,
+  );
+  if (!('preview' in response)) return null;
+  const { token, summary, expires } = response.preview;
+  return {
+    summary,
+    review: { selection, change: { action: 'saveEntry' as const, entry }, chat, token, expires },
+  };
+}
+
 export function useConversation(adapter?: ViewAdapter) {
   const [messages, show] = useState<{ id: number; question: string; answer: string }[]>([]);
   // The list holds only session-local routing data. A reopened brief must be read again.
@@ -37,12 +164,25 @@ export function useConversation(adapter?: ViewAdapter) {
   const [selected, select] = useState<string>();
   const [busy, waiting] = useState(false);
   const pending = useRef<AbortController | null>(null);
+  const [review, offer] = useState<Review | null>(null);
+  useEffect(() => {
+    if (!review) return;
+    const timeout = window.setTimeout(
+      () => {
+        offer(null);
+        show([]);
+      },
+      Math.max(0, review.expires - Date.now()),
+    );
+    return () => clearTimeout(timeout);
+  }, [review]);
   const chat = useRef('');
   const sequence = useRef(0);
   useEffect(() => {
     const clear = () => {
       pending.current?.abort();
       pending.current = null;
+      offer(null);
       list([]);
       select(undefined);
       show([]);
@@ -60,9 +200,49 @@ export function useConversation(adapter?: ViewAdapter) {
     waiting(false);
     show([]);
     select(undefined);
+    offer(null);
     chat.current = '';
     if (adapter && location.hash.startsWith('#chat-'))
       history.replaceState(history.state, '', location.pathname + location.search);
+  }
+  async function answerReview(action: 'confirm' | 'cancel') {
+    if (!adapter || !review || pending.current || review.chat !== chat.current) return;
+    const { chat: key, token, selection, change } = review;
+    const controller = new AbortController();
+    pending.current = controller;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(9000)]);
+    waiting(true);
+    offer(null);
+    show([]);
+    let answer = 'Unable to confirm the change. Check the engagement before trying again.';
+    try {
+      const result = await adapter(
+        { version: 1, ...change, selection, review: { chat: key, action, token } },
+        signal,
+      );
+      if (
+        'general' in result &&
+        (action === 'cancel' || change.action === 'report' || change.action === 'coverage')
+      )
+        answer = result.general;
+      if (
+        change.action === 'saveEntry' &&
+        'engagement' in result &&
+        result.receipt === change.entry.key &&
+        action === 'confirm'
+      )
+        answer = change.entry.action === 'note' ? 'Note saved.' : 'Activity saved.';
+      if (result.status === 'conflict')
+        answer = 'This engagement changed. Reopen it before trying again.';
+    } catch {
+      // A dropped reply does not establish whether the write took effect.
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        waiting(false);
+        show([{ id: ++sequence.current, question: '', answer }]);
+      }
+    }
   }
   async function ask(question: string) {
     if (pending.current) return;
@@ -82,6 +262,7 @@ export function useConversation(adapter?: ViewAdapter) {
         : crypto.randomUUID();
       history.replaceState(history.state, '', '#chat-' + chat.current);
     }
+    offer(null);
     // No prior protected answer remains on screen while the next authority is checked.
     show([]);
     waiting(true);
@@ -89,6 +270,24 @@ export function useConversation(adapter?: ViewAdapter) {
     pending.current = current;
     const signal = AbortSignal.any([current.signal, AbortSignal.timeout(9000)]);
     try {
+      if (
+        /^(add a note to|log \d+ minutes on|change coverage for|(?:submit|approve|return) report for) /i.test(
+          question,
+        )
+      ) {
+        const draft = await draftEntry(adapter, question, chat.current, signal);
+        if (signal.aborted) return;
+        offer(draft?.review ?? null);
+        show([
+          {
+            id,
+            question: '',
+            answer:
+              draft?.summary ?? 'No change prepared. Check the customer, engagement and entry.',
+          },
+        ]);
+        return;
+      }
       const hint = new URLSearchParams(location.search).get('selection');
       const result = await adapter(
         {
@@ -140,5 +339,5 @@ export function useConversation(adapter?: ViewAdapter) {
     list((rows) => rows.map((row) => (row.id === id ? { ...row, archived } : row)));
     if (id === selected) reset();
   }
-  return { ask, reset, messages, busy, threads, selected, reopen, archive };
+  return { ask, reset, review, answerReview, messages, busy, threads, selected, reopen, archive };
 }
