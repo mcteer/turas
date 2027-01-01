@@ -182,4 +182,21 @@ export async function engagements(page: Page) {
   assert.equal(await search.inputValue(), 'release');
   assert.equal(await page.getByLabel('Delivery Team').inputValue(), 'FDE');
   await page.locator('.ceCustomer:focus').waitFor();
+  const viewport = page.viewportSize();
+  assert.ok(viewport);
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const sort = page.getByLabel('Sort engagements');
+    await sort.selectOption('0:1');
+    assert.equal(await page.locator('.ceTable th').first().getAttribute('aria-sort'), 'ascending');
+    await page
+      .locator('.ceCompactOrder')
+      .getByText(/^As of /)
+      .waitFor();
+    const bubble = await page.getByRole('button', { name: 'Open Turi' }).boundingBox();
+    const content = await page.locator('#portfolio').boundingBox();
+    assert.ok(bubble && content && bubble.y + bubble.height <= content.y);
+  } finally {
+    await page.setViewportSize(viewport);
+  }
 }
