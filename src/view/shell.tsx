@@ -32,11 +32,17 @@ export function Shell({
   const profiles =
     delivery || path === '/customer-profiles' || path === '/customer-profile-details';
   const [query, setQuery] = useState('');
+  const account = useRef<HTMLDialogElement>(null);
+  const [archived, setArchived] = useState(false);
+
   const [menu, setMenu] = useState(false);
   const [draft, setDraft] = useState('');
   const enabled = publicResearch && !adapter;
   const conversation = useConversation(adapter, enabled);
   const { messages, busy } = conversation;
+  useEffect(() => {
+    if (!messages.length) setArchived(false);
+  }, [messages.length]);
   const [popup, toggle] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -133,16 +139,32 @@ export function Shell({
               aria-label="Search Chats"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              disabled={!navigation}
+              disabled={!navigation && !enabled}
             />
           </label>
-          {enabled && (
-            <a href="/customer-profiles" aria-current={profiles && !delivery ? 'page' : undefined}>
-              <Icon name="engagements" />
-              Customer Profiles
-            </a>
-          )}
         </div>
+        {enabled && (
+          <Sidebar
+            query={query}
+            navigation={{
+              items: ['Customer Profiles'],
+              active: profiles && !delivery ? 'Customer Profiles' : undefined,
+              select: () => location.assign('/customer-profiles'),
+              account: { name: 'Turas', initials: 'T', role: 'Build account' },
+              settings: () => account.current?.showModal(),
+              threads: messages.length
+                ? [{ id: 'current', title: 'Current conversation', archived }]
+                : [],
+              current: messages.length ? 'current' : undefined,
+              open: () => {
+                setMenu(false);
+                if (profiles) toggle(true);
+                requestAnimationFrame(() => editor.current?.focus());
+              },
+              archive: (_, value) => setArchived(value),
+            }}
+          />
+        )}
         {navigation && (
           <Sidebar
             navigation={{
@@ -174,6 +196,28 @@ export function Shell({
           />
         )}
       </aside>
+      {enabled && (
+        <dialog
+          onClose={() => document.getElementById('chatAccount')?.focus()}
+          ref={account}
+          className="cpAccount"
+          aria-label="Account"
+        >
+          <h2>Account</h2>
+          <p>Build account · Public research</p>
+          <p>Chat history is limited to this page. Leaving the page clears the conversation.</p>
+          <div className="ceBetween">
+            <form method="post" action="/session">
+              <button type="submit" name="action" value="logout">
+                Sign out
+              </button>
+            </form>
+            <button type="button" onClick={() => account.current?.close()}>
+              Close
+            </button>
+          </div>
+        </dialog>
+      )}
       {menu && (
         <button
           type="button"
@@ -194,8 +238,8 @@ export function Shell({
         >
           <Icon name="menu" />
         </button>
-        <span className={delivery ? 'ceCrumb' : undefined}>
-          {profiles && navigation ? (
+        <span className={delivery || (profiles && enabled) ? 'ceCrumb' : undefined}>
+          {profiles && (navigation || enabled) ? (
             <>
               <span>Delivery / </span>
               <strong>{pageName}</strong>
@@ -206,8 +250,9 @@ export function Shell({
             'New Chat'
           )}
         </span>
+        {navigation && adapter && <small className="cpSample">Sample Data</small>}
         <Appearance />
-        {!navigation && (
+        {!navigation && !enabled && (
           <form className="logout" method="post" action="/session">
             <button
               type="submit"

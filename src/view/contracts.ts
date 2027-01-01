@@ -214,6 +214,8 @@ export type ViewResult =
 export type ViewAdapter = (request: ViewRequest, signal: AbortSignal) => Promise<ViewResult>;
 
 export type Profile = {
+  // Optional observations must come from the scoped workload response.
+  healthHistory?: readonly { date: string; score: number }[];
   label: string;
   track: 'engineering' | 'business';
   revision: string;
@@ -241,5 +243,12 @@ export type Profile = {
   }[];
   handoffs: { progress: string; test: string; accepted: string; independent: boolean }[];
   timeline: { kind: string; date: string; text: string; historicalRule: string | null }[];
-  products: { revision: string; name: string; kind: string; version: string | null }[];
+  products: {
+    revision: string;
+    name: string;
+    kind: string;
+    version: string | null;
+    adoption?: number;
+    useCase?: string;
+  }[];
 };

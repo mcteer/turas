@@ -1,6 +1,7 @@
 'use client';
 import { useRef, useState } from 'react';
 import type { Profile } from './contracts';
+import { Icon } from './sidebar';
 
 export const stages = [
   'First Value',
@@ -21,24 +22,58 @@ const dimensions: Record<string, string> = {
   L: 'Portfolio, Lifecycle & Ownership',
 };
 
-export function Milestones({ profile }: { profile: Profile }) {
+export function Milestones({ profile, assess }: { assess?: () => void; profile?: Profile }) {
+  const compact = Boolean(assess);
   const dialog = useRef<HTMLDialogElement>(null);
   const invoker = useRef<HTMLButtonElement>(null);
   const [selected, select] = useState(0);
-  const requirements = profile.milestones.filter((item) =>
-    item.code.startsWith(`S${selected + 1}.`),
-  );
+  const requirements =
+    profile?.milestones.filter((item) => item.code.startsWith(`S${selected + 1}.`)) ?? [];
   return (
     <>
       <section>
-        <h2>Workload Maturity</h2>
-        <p>Select a workload to review its evidence. Each follows the same seven stages.</p>
-        <strong>{profile.label}</strong>
+        <div className="ceBetween">
+          <h2>
+            <Icon name="maturity" />
+            {compact ? 'Maturity Journey' : 'Workload Maturity'}
+          </h2>
+          {assess && (
+            <button type="button" onClick={assess}>
+              View assessment
+            </button>
+          )}
+        </div>
+        {profile ? (
+          <>
+            <p>Select a workload to review its evidence. Each follows the same seven stages.</p>
+            <strong>{profile.label}</strong>
+          </>
+        ) : (
+          <p>Public research does not include workload assessments.</p>
+        )}
+        {compact && (
+          <h3>
+            {profile?.stage
+              ? stages[profile.stage - 1]
+              : profile?.stage === null
+                ? 'No Verified Stage'
+                : 'Assessment unavailable'}
+          </h3>
+        )}
         <ol className="journey">
           {stages.map((stage, index) => (
-            <li key={stage}>
+            <li key={stage} data-verified={index < (profile?.stage ?? 0)}>
               <button
                 type="button"
+                title={stage}
+                aria-label={
+                  stage +
+                  (!profile
+                    ? ' · Unknown'
+                    : index < (profile?.stage ?? 0)
+                      ? ' · Verified'
+                      : ' · Unverified')
+                }
                 onClick={(event) => {
                   invoker.current = event.currentTarget;
                   select(index);
@@ -46,29 +81,39 @@ export function Milestones({ profile }: { profile: Profile }) {
                 }}
               >
                 <span>{index + 1}</span>
-                {stage}
-                <small>{index < (profile.stage ?? 0) ? 'Verified' : 'Unverified'}</small>
+                {!compact && stage}
+                <small>
+                  {!profile ? 'Unknown' : index < (profile?.stage ?? 0) ? 'Verified' : 'Unverified'}
+                </small>
               </button>
             </li>
           ))}
         </ol>
+        {compact && (
+          <p className="cpNote">
+            {profile?.milestones.find((m) => m.next)?.next ??
+              'Select a stage to inspect its evidence.'}
+          </p>
+        )}
       </section>
-      <section>
-        <h2>Capability Evidence · {profile.label}</h2>
-        <p>Only verified stage requirements establish the workload’s maturity.</p>
-        {profile.dimensions.map(({ key, score, basis }) => (
-          <div key={key} className="capability">
-            <h3>{dimensions[key]}</h3>
-            <span>
-              {basis === 'unknown'
-                ? 'Unknown'
-                : basis === 'inapplicable'
-                  ? 'Not Applicable'
-                  : `${score} / 4 · ${basis}`}
-            </span>
-          </div>
-        ))}
-      </section>
+      {profile && !compact && (
+        <section>
+          <h2>Capability Evidence · {profile.label}</h2>
+          <p>Only verified stage requirements establish the workload’s maturity.</p>
+          {profile.dimensions.map(({ key, score, basis }) => (
+            <div key={key} className="capability">
+              <h3>{dimensions[key]}</h3>
+              <span>
+                {basis === 'unknown'
+                  ? 'Unknown'
+                  : basis === 'inapplicable'
+                    ? 'Not Applicable'
+                    : `${score} / 4 · ${basis}`}
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
       <dialog ref={dialog} aria-labelledby="stage-name" onClose={() => invoker.current?.focus()}>
         <button
           className="exit"
@@ -79,7 +124,7 @@ export function Milestones({ profile }: { profile: Profile }) {
           ×
         </button>
         <small>
-          {profile.label} / Stage {selected + 1}
+          {profile?.label ?? 'Maturity Journey'} / Stage {selected + 1}
         </small>
         <h2 id="stage-name">{stages[selected]}</h2>
         {!requirements.length && <p>No evidence available for this stage.</p>}
