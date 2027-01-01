@@ -304,6 +304,30 @@ if (existsSync('agent'))
       assert.equal(reads, expected.length ? 2 : 0);
       assert.equal(sent, expected.length ? 1 : 0);
     }
+    if (existsSync('agent/skills/execution-explanation/SKILL.md')) {
+      for (const [question, skill] of [
+        ['What changed for Alder Release readiness?', 'execution-explanation'],
+        ['Who owns recovery for Alder Release readiness?', 'engagement-health-and-risk'],
+        ['What are the incident roles for Alder Release readiness?', 'tam-support-guidance'],
+      ] as const) {
+        const brief = { revision: turn, observed: '2026-02-02', answer: 'Verification pending' };
+        let reads = 0;
+        const answers: unknown[] = [];
+        const result = await controlledTurn(
+          question,
+          AbortSignal.timeout(5000),
+          async (release) => {
+            reads++;
+            release({ status: 'complete', brief });
+          },
+          (r) => answers.push(r),
+        );
+        assert.deepEqual(result.skills, [skill]);
+        assert.equal(result.verified, true);
+        assert.equal(reads, 2);
+        assert.deepEqual(answers, [{ status: 'complete', brief }]);
+      }
+    }
     for (const { arguments: args } of outbound.mock.calls)
       assert.equal(String(args[0]), 'https://ai-gateway.vercel.sh/v1/models/catalog');
   });
