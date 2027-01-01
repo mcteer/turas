@@ -65,11 +65,23 @@ export function handoffGap(exercise: unknown, f: Readiness) {
     scopeRevisionId: string;
     acceptanceTest: string;
     exercisedAt: string;
+    deliveryState: string;
+    exerciseKind: string;
+    acceptedAt: string | null;
+    acceptedBy: string | null;
     proof: { evidenceRevisionId: string } | null;
   };
   if (
     (record.deliveryMode !== 'customer-led' &&
       record.deliveryLeadId.toLowerCase() === operator.revisionId.toLowerCase()) ||
+    // Match the recovery evidence required by the transfer repository.
+    // The operator's drill acknowledgement never approves the transfer itself.
+    record.deliveryState !== 'complete' ||
+    record.exerciseKind !== 'recovery' ||
+    record.acceptedBy !== operator.revisionId ||
+    !record.acceptedAt ||
+    Date.parse(record.acceptedAt) < Date.parse(record.exercisedAt) ||
+    Date.parse(record.acceptedAt) > at ||
     record.scopeRevisionId !== f.scope ||
     record.acceptanceTest !== f.test ||
     Date.parse(record.exercisedAt) > at
