@@ -285,7 +285,12 @@ export async function discover(
       const lead = sourceLead(company, raw, Date.now());
       if (!lead || seen.has(lead.source)) continue;
       seen.add(lead.source);
-      if (!video && recording.test(lead.source)) video = lead;
+      if (
+        !video &&
+        recording.test(lead.source) &&
+        (!ports.target || lead.products.includes(ports.target))
+      )
+        video = lead;
       leads.push(lead);
     }
     await ports.record(step, id, credits, signal.aborted || !(await ports.allowed()) ? [] : leads);

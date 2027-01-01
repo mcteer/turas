@@ -44,7 +44,11 @@ export function Shell({
   const [draft, setDraft] = useState('');
   const enabled = publicResearch && !adapter;
   const conversation = useConversation(adapter, enabled, enabled && !!saved);
-  const [manage, edit] = useState<Navigation['threads'][number]>();
+  const [manageId, edit] = useState<string>();
+  const manage = conversation.threads.find((t) => t.id === manageId);
+  useEffect(() => {
+    if (!manage) edit(undefined);
+  }, [manage]);
   const [queue, review] = useState(false);
   const isReviewer = saved === 'reviewer';
   const current = conversation.threads.find((t) => t.id === conversation.selected);
@@ -176,7 +180,7 @@ export function Shell({
                 : messages.length
                   ? [{ id: 'current', title: 'Current conversation', archived }]
                   : [],
-              manage: saved ? edit : undefined,
+              manage: saved ? (thread) => edit(thread.id) : undefined,
               current: saved ? conversation.selected : messages.length ? 'current' : undefined,
               open: (id) => {
                 if (saved) {

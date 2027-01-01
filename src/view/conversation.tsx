@@ -249,6 +249,7 @@ export async function historyRequest(command: object, signal: AbortSignal): Prom
 }
 export function useConversation(adapter?: ViewAdapter, publicResearch = false, saved = false) {
   const [messages, show] = useState<StoredMessage[]>([]);
+  const [listRevision, mark] = useState<string>();
   const [notice, notify] = useState('');
   const [threads, list] = useState<{ id: string; title: string; archived: boolean }[]>([]);
   const [selected, select] = useState<string>();
@@ -271,6 +272,7 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, s
       const state = await historyRequest(command, request.signal);
       if (request.signal.aborted || document.hidden) return;
       list(state.threads);
+      mark(state.revision);
       if (state.messages && command.id) {
         const page = state.messages;
         show((items) =>
@@ -288,6 +290,7 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, s
       if (!request.signal.aborted) {
         show([]);
         list([]);
+        mark(undefined);
         select(undefined);
         notify(error instanceof Error ? error.message : 'History unavailable.');
       }
@@ -298,9 +301,14 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, s
       }
     }
   }
-  useResearchLease(messages.find((m) => m.revision)?.revision, () => {
+  useResearchLease(messages.find((m) => m.revision)?.revision ?? listRevision, () => {
     show((items) => items.filter((item) => !item.revision));
-    if (saved && selected && !document.hidden) void sync({ action: 'open', id: selected });
+    if (saved) {
+      list([]);
+      mark(undefined);
+      if (!document.hidden)
+        void sync(selected ? { action: 'open', id: selected } : { action: 'list' });
+    }
   });
   const reloadHistory = useEffectEvent(() => {
     if (document.hidden) {

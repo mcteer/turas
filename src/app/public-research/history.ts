@@ -75,13 +75,20 @@ export async function savedChat(
         input,
       ]);
       if (lost || !(await allowed())) throw Error('expired');
-      return rows[0].result as { revision: string; messages?: { question: string }[] };
+      return rows[0].result as {
+        threads: { id: string; archived: boolean }[];
+        revision: string;
+        messages?: { question: string }[];
+      };
     } finally {
       await client.end();
     }
   }
   if (cmd.action !== 'ask') return run(cmd);
   const state = await run(cmd.create ? { action: 'list' } : { action: 'open', id: cmd.id });
+  // Check writability before spending. The transaction rechecks it after discovery.
+  const current = state.threads.find((t) => t.id === cmd.id);
+  if (cmd.create ? !!current : !current || current.archived) return 409;
   const subject = requestFor(cmd.question, state.messages?.at(-1)?.question);
   let reply: object;
   if (subject) {

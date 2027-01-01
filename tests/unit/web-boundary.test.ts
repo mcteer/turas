@@ -388,10 +388,18 @@ test('public search stops on invalid receipts, lost access or cancellation', asy
     const hints = new Map<string, string[]>();
     const run = discover('Notion', controller.signal, {
       hints,
+      target: 'Next.js',
       allowed: async () => failure !== 'revoked' || steps.length < 3,
       search: async () => ({
         ...receipt,
-        results: [{ url, title: 'Notion Next.js', highlights: [] }],
+        results: [
+          {
+            url: 'https://www.youtube.com/watch?v=other123abc',
+            title: 'Notion AI SDK',
+            highlights: [],
+          },
+          { url, title: 'Notion Next.js', highlights: [] },
+        ],
       }),
       readVideo: async () => ({
         ...receipt,
