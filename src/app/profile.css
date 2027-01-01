@@ -1278,18 +1278,18 @@
   }
 }
 @container (max-width: 500px) {
-  :is(#ceTabs, #cpTabs) {
+  #ceTabs {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 3px;
   }
-  :is(#ceTabs, #cpTabs) button {
+  #ceTabs button {
     grid-column: span 2;
     justify-content: center;
     height: 36px;
     width: 100%;
   }
-  :is(#ceTabs, #cpTabs) button:nth-last-child(-n + 2) {
+  #ceTabs button:nth-last-child(-n + 2) {
     grid-column: span 3;
   }
   #portfolio .ceTitleLine {
@@ -1725,7 +1725,6 @@ a.report:hover {
 }
 .cpTile {
   position: relative;
-  min-height: 135px;
 }
 .cpTile h2,
 .cpTitle,
@@ -1770,7 +1769,8 @@ a.report:hover {
 }
 .cpTile a {
   display: grid;
-  margin-top: 12px;
+  line-height: 1.4;
+  margin-top: 14px;
   color: var(--fg);
   gap: 3px;
 }
@@ -1792,8 +1792,9 @@ a.report:hover {
   font-size: 0.8rem;
 }
 .cpTile strong {
-  font-size: 0.94rem;
-  font-weight: 550;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.018em;
 }
 .cpTitle {
   font-size: 0.84375rem;
@@ -1848,7 +1849,8 @@ a.report:hover {
   border-color: currentColor;
 }
 .overview {
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 20px;
 }
 .cpMetrics {
   display: grid;
@@ -2027,13 +2029,84 @@ a.report:hover {
     display: none;
   }
 }
+#accounts .cpTile .ceFlag {
+  font-size: 0.8125rem;
+  background: none;
+  padding: 0;
+  color: var(--ce-ink);
+  font-weight: 400;
+}
+.cpTile .ceFlag i {
+  width: 7px;
+  height: 7px;
+}
+.profiles .ceHeading h1 {
+  letter-spacing: -0.047em;
+  line-height: 1.2;
+}
+@container (max-width: 965px) {
+  .profiles .overview > section:nth-child(-n + 2) {
+    min-height: 269px;
+  }
+}
+@container (max-width: 650px) {
+  .cpTile a {
+    margin-top: 12px;
+  }
+  .cpTile .cpMark {
+    width: 29px;
+    height: 29px;
+  }
+  .cpTitle {
+    gap: 10px;
+  }
+  .cpTitle .cpMark {
+    height: 38px;
+    width: 38px;
+  }
+  .cpActions {
+    margin-left: 48px;
+  }
+  .cpActions button {
+    padding: 6px 10px;
+    font-size: 0.8rem;
+  }
+  .profiles .overview > section.cpHealth:first-child {
+    min-height: 284px;
+  }
+  .profiles .cpName h1 {
+    font-size: 1.47rem;
+  }
+  .profiles nav[aria-label] {
+    gap: 17px;
+    margin: 17px 0 16px;
+  }
+  .profiles nav button {
+    padding-block: 10px;
+  }
+  .profiles .overview > section:not(.cpAdoption) {
+    padding: 15px;
+  }
+}
+@media (max-height: 850px) {
+  .profiles .cpTile {
+    padding-block: 17px;
+  }
+}
 @container (max-width: 500px) {
+  .profiles .ceHeading h1 {
+    font-size: 1.47rem;
+  }
   #cpTabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
   }
-  #cpTabs button:nth-child(n) {
-    grid-column: auto;
+  #cpTabs button {
+    width: auto;
+    height: auto;
+  }
+  .profiles .ceTools {
+    margin-bottom: 14px;
+    gap: 14px;
   }
 }
 .profiles nav {
