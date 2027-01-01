@@ -32,6 +32,10 @@ const exercise = {
 };
 const facts = {
   operator,
+  deliveryMode: 'co-built' as const,
+  deliveryLead: exercise.deliveryLeadId,
+  leadIdentity: id(81),
+  operatorIdentity: id(82),
   team: id(3),
   scope: id(1),
   test: exercise.acceptanceTest,
@@ -63,7 +67,21 @@ test('independent evidence makes a handoff reviewable without advancing it', () 
   assert.equal(handoffGap(exercise, facts), null);
   const same = { ...exercise, deliveryLeadId: exercise.operatorId };
   assert.equal(handoffGap(same, facts), 'independent demonstration');
-  assert.equal(handoffGap({ ...same, deliveryMode: 'customer-led' }, facts), null);
+  const customer = { ...same, deliveryMode: 'customer-led' };
+  assert.equal(handoffGap(customer, facts), 'independent demonstration');
+  assert.equal(
+    handoffGap(exercise, { ...facts, leadIdentity: facts.operatorIdentity }),
+    'independent demonstration',
+  );
+  assert.equal(
+    handoffGap(customer, {
+      ...facts,
+      deliveryMode: 'customer-led',
+      deliveryLead: exercise.operatorId,
+      leadIdentity: facts.operatorIdentity,
+    }),
+    null,
+  );
   for (const patch of [{ performerId: id(4) }, { fdeIntervention: true }, { result: 'failed' }]) {
     assert.equal(handoffGap({ ...exercise, ...patch }, facts), 'independent demonstration');
   }
@@ -117,6 +135,8 @@ test('transfer needs a separately verified demonstration, exact head and a curre
     head: id(20),
     stage: 'proposed',
     operator: operator.revisionId,
+    deliveryMode: facts.deliveryMode,
+    deliveryLead: facts.deliveryLead,
     scope: facts.scope,
     team: facts.team,
     acceptanceTest: facts.test,

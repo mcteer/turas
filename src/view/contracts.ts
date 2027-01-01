@@ -70,6 +70,11 @@ export type EngagementDetail = EngagementSummary & {
     verified: boolean;
     forecast: string | null;
   } | null;
+  coverage?: {
+    kind: 'TAM' | 'account contact';
+    own: boolean;
+    commitments: { day: string; action: string }[];
+  };
   reviewedEffort: { from: string; through: string; minutes: number } | null;
   minutes: number | null;
   commitment: number | null;
