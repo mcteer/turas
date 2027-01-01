@@ -191,6 +191,15 @@ export async function inspectEngagements(fresh: () => ReturnType<typeof viewStor
   );
   const other = await first({ version: 1, action: 'engagement', selection: secondary.selection });
   ensure('engagement' in other && other.engagement.notes === null && !other.engagement.canLog);
+  // The secondary fixture's historical closure no longer has current proof.
+  // Retain the engagement but never reuse the unsupported claim or counts.
+  ensure(
+    other.engagement.health === null &&
+      other.engagement.percent === null &&
+      other.engagement.reportDay === null &&
+      other.engagement.objectives === null &&
+      !JSON.stringify(other).includes('Withdrawn closure'),
+  );
   const request = {
     version: 1,
     action: 'saveEntry',

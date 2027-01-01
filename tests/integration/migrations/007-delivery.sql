@@ -439,6 +439,13 @@ BEGIN
         'blocker','Recovery still requires assistance. Orders remain on hold.',
         'recovery','Operator Rin will schedule an independent drill. Customer proof pending.',
         'decision',CASE WHEN NOT secondary THEN 'The sponsor decides whether to resume the release on 23 December 2026 after the customer rollback test.' END));
+    IF secondary THEN
+      -- Historical approved recovery whose supporting operator is no longer current.
+      INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,baseline_id,author_id,reviewer_id,
+        report_day,health,state,facts) VALUES(w,c,e,b,a,r,'2026-02-03','On Track','approved',
+        jsonb_build_object('complete',jsonb_build_array(first_goal,second_goal),
+          'summary','Withdrawn closure','mode','verified'));
+    END IF;
     WITH activity AS (
       INSERT INTO engagement_entry(workspace_id,customer_id,engagement_id,workload_id,author_id,work_day,kind,body)
       SELECT w,c,e,l,a,DATE '2026-02-01'+n,'activity','Validate the approval runbook'
@@ -572,17 +579,20 @@ BEGIN
     SELECT * INTO report FROM engagement_report WHERE (workspace_id,customer_id,engagement_id,baseline_id)=
       (auth.workspace,c,e,b.id) AND state='approved' AND report_day<=today
       ORDER BY report_day DESC,recorded_at DESC,id DESC LIMIT 1;
-    IF report.facts->>'mode'='verified' AND NOT verified_recovery(auth.workspace,c,e,l,b.id) THEN RETURN NULL; END IF;
+    IF report.facts->>'mode'='verified' AND NOT verified_recovery(auth.workspace,c,e,l,b.id) THEN
+      -- Do not silently restore an older report when a later decision loses support.
+      report:=NULL;
+    END IF;
     RETURN jsonb_build_object('head',item.head,'title',item.title,'team',item.kind,'start',item.starts,
       'target',item.target,'today',today,'goal',b.outcome,'rule',b.rule,'denominator',b.denominator,
       'reportId',report.id,'startPeriod',b.period_start,'endPeriod',b.period_end,
       'role',auth.role,'canLog',assignment.log_work AND auth.destination='profile','commitment',b.committed_minutes,'internal',internal,'day',report.report_day,'health',report.health,
       'summary',report.facts->>'summary','blocker',report.facts->>'blocker','recovery',concat_ws(' · ',report.facts->>'mode',report.facts->>'recovery',report.facts->>'decision'),
       'decision',report.facts->>'decision',
-      'objectives',(SELECT jsonb_agg(jsonb_build_object('id',o.objective_id,'weight',o.weight,
+      'objectives',CASE WHEN report.id IS NOT NULL THEN (SELECT jsonb_agg(jsonb_build_object('id',o.objective_id,'weight',o.weight,
         'title',o.title,'due',o.due_day,'complete',(report.facts->'complete') ? o.objective_id::text)
         ORDER BY o.due_day,o.id) FROM engagement_objective o WHERE
-        (o.workspace_id,o.customer_id,o.engagement_id,o.workload_id,o.baseline_id)=(auth.workspace,c,e,l,b.id)),
+        (o.workspace_id,o.customer_id,o.engagement_id,o.workload_id,o.baseline_id)=(auth.workspace,c,e,l,b.id)) END,
       'entries',(SELECT jsonb_agg(jsonb_build_object('id',x.id,'day',x.work_day,'kind',x.kind,'work',x.body,
         'diagnosis',x.diagnosis,'solution',x.solution,'result',x.result,'minutes',t.minutes,'own',x.author_id=auth.actor)
         ORDER BY x.work_day DESC,x.recorded_at DESC,x.id DESC)
@@ -797,7 +807,8 @@ BEGIN
       'customerVerified',verified_recovery(auth.workspace,c,e,l,b.id),'criteria',frame->'objectives',
       'published',frame->'reportId','baseline',b.id,'evidence',b.evidence_id,'role',auth.role,
       'action',CASE WHEN duty='Reviewer' THEN 'review' ELSE 'submit' END,
-      'objectives',(SELECT jsonb_agg(o->'id' ORDER BY o->>'due',o->>'id') FROM jsonb_array_elements(frame->'objectives') o),
+      'objectives',(SELECT jsonb_agg(o.objective_id ORDER BY o.due_day,o.objective_id) FROM engagement_objective o
+        WHERE (o.workspace_id,o.customer_id,o.engagement_id,o.workload_id,o.baseline_id)=(auth.workspace,c,e,l,b.id)),
       'pending',(SELECT jsonb_build_object('revision',r.id,'author',r.author_id,'health',r.health,
         'facts',r.facts,'recovery',r.facts->'mode','day',r.report_day,'evidence',r.facts->'evidence')
         FROM engagement_report r WHERE (r.workspace_id,r.customer_id,r.engagement_id,r.baseline_id,r.id)=

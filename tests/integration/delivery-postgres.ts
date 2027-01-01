@@ -298,7 +298,7 @@ export function deliveryReader(
         // Questions are synthetic, exact and page-independent. No team notes,
         // operational plaintext or raw evidence enters model context.
         const match = projected.filter(
-          (p) => summaries.has(p.row.selection) && p.row.title === 'Release readiness',
+          (p) => rows.includes(p.row) && p.row.title === 'Release readiness',
         );
         if (match.length !== 1) return;
         const { row, source } = match[0];
@@ -445,12 +445,12 @@ export async function inspectReports(
   transact: (
     reviewer: boolean,
     input: unknown,
-  ) => Promise<{ status: string; head?: string; effect?: string; published?: string }>,
+  ) => Promise<{ status: string; head?: string; effect?: string; published?: string | null }>,
   basis: {
     head: string;
     baseline: string;
     evidence: string;
-    published: string;
+    published: string | null;
     complete: string[];
   },
 ) {
@@ -504,7 +504,7 @@ import { decideReport, reportCommand, type Submission } from '../../src/server/d
 type ReportBasis = {
   customerVerified: boolean;
   head: string;
-  published: string;
+  published: string | null;
   day: string;
   start: string;
   evidence: string;
