@@ -4697,7 +4697,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     ensure(approval === initial.approvedRevision);
     return { handoffs, sales, approval };
   };
-  // The approved scope covers both teams. The reviewer has only the
+  // The approved scope covers both teams. The receiving operator has only the
   // purchasing assignment and must not see even a partial denominator.
   const combined = await fixtureCall(run, async (write) => {
     const pair = await issueScope(write, admin, [f.procurement, f.engineering], 91);
@@ -4707,7 +4707,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     );
     return write(async (client) => {
       const { rows } = await client.query(
-        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,other_workload=>$7) AS id',
+        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,other_workload=>$7,receiver=>$8) AS id',
         [
           actor.workspace,
           actor.customerId,
@@ -4716,19 +4716,23 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
           admin.actor,
           proof.accepted.revision,
           f.engineering.workloadId,
+          tenants[0].reviewer.actor,
         ],
       );
       return String(rows[0].id);
     });
   });
-  for (const person of [actor, admin])
+  const partial = { ...admin, ...tenants[0].reviewer, access: 1 };
+  for (const person of [actor, admin, partial])
     await accountTransaction(person, async (client) => {
       const { rows } = await client.query(
         'SELECT customer_data.delivery_frame($1,$2,$3,NULL) AS frame',
         [person.customerId, combined, f.procurement.workloadId],
       );
       const frame = rows[0].frame;
-      if (person === admin) return ensure(frame === null);
+      if (person === partial) return ensure(frame === null);
+      ensure(frame.commonDuty === (person === admin ? 'Reviewer' : 'Lead'));
+      ensure(!JSON.stringify(frame).includes('Private shared baseline note'));
       ensure(
         frame &&
           !frame.internal &&

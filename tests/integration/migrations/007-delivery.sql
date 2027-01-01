@@ -46,6 +46,9 @@ CREATE TABLE customer_data.engagement_workload (
     FOREIGN KEY (workspace_id,customer_id,engagement_id) REFERENCES customer_data.engagement(workspace_id,customer_id,id),
     PRIMARY KEY (workspace_id,customer_id,engagement_id,id),
     workload_id uuid NOT NULL,
+    recovery_proof_id uuid,
+    FOREIGN KEY(workspace_id,customer_id,recovery_proof_id) REFERENCES customer_data.evidence_revision(workspace_id,customer_id,id),
+    UNIQUE(workspace_id,customer_id,engagement_id,recovery_proof_id),
     UNIQUE(workspace_id,customer_id,engagement_id,workload_id),
     FOREIGN KEY(workspace_id,customer_id,workload_id) REFERENCES customer_data.workload(workspace_id,customer_id,id)
 );
@@ -465,7 +468,10 @@ BEGIN
       INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id)
         VALUES(w,c,e,other_workload);
       INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
-        VALUES(w,c,e,other_workload,a,'Lead','2026-01-01');
+        VALUES(w,c,e,other_workload,a,'Lead','2026-01-01'),
+              (w,c,e,other_workload,r,'Reviewer','2026-01-01');
+      INSERT INTO engagement_entry(workspace_id,customer_id,engagement_id,workload_id,author_id,work_day,kind,body)
+        VALUES(w,c,e,l,a,'2026-01-03','note','Private shared baseline note');
       UPDATE engagement_objective SET workload_id=other_workload
         WHERE (workspace_id,customer_id,engagement_id,baseline_id,objective_id)=(w,c,e,b,second_goal);
     END IF;
@@ -545,15 +551,27 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
  SELECT EXISTS (
    SELECT FROM engagement_baseline base JOIN engagement delivery ON
      (delivery.workspace_id,delivery.customer_id,delivery.id)=(w,c,e)
+   JOIN engagement_workload part ON (part.workspace_id,part.customer_id,part.engagement_id,part.workload_id)=(w,c,e,l)
+   JOIN evidence_revision basis ON (basis.workspace_id,basis.customer_id,basis.id)=(w,c,base.evidence_id)
+   JOIN evidence anchor ON (anchor.workspace_id,anchor.customer_id,anchor.head_revision_id)=(w,c,basis.id)
    JOIN handoff_revision h ON
-     (h.workspace_id,h.customer_id,h.evidence_revision_id,h.acceptance_test)=
-     (base.workspace_id,base.customer_id,base.evidence_id,base.recovery_test)
+     (h.workspace_id,h.customer_id,h.scope_revision_id,h.acceptance_test)=
+     (base.workspace_id,base.customer_id,basis.scope_revision_id,base.recovery_test)
    JOIN evidence_revision er ON (er.workspace_id,er.customer_id,er.id,er.scope_revision_id)=
-     (w,c,base.evidence_id,h.scope_revision_id)
+     (w,c,h.evidence_revision_id,h.scope_revision_id)
+     AND er.id=coalesce(part.recovery_proof_id, CASE WHEN NOT EXISTS (SELECT FROM engagement_workload other
+        WHERE (other.workspace_id,other.customer_id,other.engagement_id)=(w,c,e) AND other.workload_id<>l)
+        THEN base.evidence_id END)
    JOIN evidence ev ON (ev.workspace_id,ev.customer_id,ev.head_revision_id)=(w,c,er.id)
    JOIN handoff p ON (p.workspace_id,p.customer_id,p.head_revision_id)=(w,c,h.id)
    JOIN capability_scope cs ON (cs.workspace_id,cs.customer_id,cs.head_revision_id)=(w,c,h.scope_revision_id)
    JOIN scope_member sm ON (sm.workspace_id,sm.customer_id,sm.scope_revision_id,sm.workload_id)=(w,c,h.scope_revision_id,l)
+   JOIN team team_head ON (team_head.workspace_id,team_head.customer_id,team_head.id,team_head.head_revision_id)=
+     (w,c,sm.team_id,sm.team_revision_id)
+   JOIN workload work_head ON (work_head.workspace_id,work_head.customer_id,work_head.id,work_head.head_revision_id)=
+     (w,c,l,sm.workload_revision_id)
+   JOIN workload_revision wr ON (wr.workspace_id,wr.customer_id,wr.id,wr.operating_owner_id)=
+     (w,c,sm.workload_revision_id,h.operator_id)
    JOIN relationship_revision r ON (r.workspace_id,r.customer_id,r.id,r.team_id)=(w,c,h.operator_id,sm.team_id)
    JOIN relationship link ON (link.workspace_id,link.customer_id,link.head_revision_id)=(w,c,r.id)
    JOIN relationship_revision lead_role ON (lead_role.workspace_id,lead_role.customer_id,lead_role.id)=(w,c,h.delivery_lead_id)
@@ -562,6 +580,10 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
     AND base.superseded_at IS NULL AND base.accepted_at<=h.exercised_at
     AND (exact_handoff IS NULL OR h.id=exact_handoff)
     AND base.run_id=current_run() AND h.delivery_state='complete'
+    AND (basis.expires_at IS NULL OR basis.expires_at>clock_timestamp())
+    AND NOT EXISTS (SELECT FROM evidence_tombstone x WHERE (x.workspace_id,x.customer_id,x.revision_id)=(w,c,basis.id))
+    AND (SELECT s.state FROM evidence_state s WHERE (s.workspace_id,s.customer_id,s.revision_id)=(w,c,basis.id)
+         ORDER BY s.generation DESC LIMIT 1)='admitted'
     AND (er.expires_at IS NULL OR er.expires_at>clock_timestamp())
     AND NOT EXISTS (SELECT FROM evidence_tombstone x WHERE (x.workspace_id,x.customer_id,x.revision_id)=(w,c,er.id))
     AND (SELECT s.state FROM evidence_state s WHERE (s.workspace_id,s.customer_id,s.revision_id)=(w,c,er.id)
@@ -574,7 +596,7 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
     AND h.operator_id=h.performer_id AND h.operator_id=h.accepted_by
     AND h.exercised_at<=h.accepted_at AND h.accepted_at<=clock_timestamp()
     AND (as_of IS NULL OR (h.accepted_at AT TIME ZONE delivery.zone)::date<=as_of)
-    FOR SHARE OF p,cs,link,lead_link,ev
+    FOR SHARE OF p,cs,link,lead_link,ev,team_head,work_head,part,anchor
  )
 $$;
 REVOKE ALL ON FUNCTION customer_data.workload_recovery FROM PUBLIC;
@@ -620,7 +642,7 @@ CREATE FUNCTION customer_data.delivery_frame(c uuid,e uuid,l uuid,k uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE auth record; item engagement%ROWTYPE; b engagement_baseline%ROWTYPE; proof evidence_revision%ROWTYPE;
     report engagement_report%ROWTYPE; internal boolean; today date; assignment engagement_assignment%ROWTYPE;
-    linked uuid; peer engagement_assignment%ROWTYPE; common_duty boolean:=true;
+    linked uuid; locked_heads integer; peer engagement_assignment%ROWTYPE; common_duty boolean:=true;
 BEGIN
     IF session_user<>'turas_service' OR current_database() NOT IN ('turas_a','turas_b')
        OR current_run() IS NULL OR NOT EXISTS (
@@ -662,6 +684,18 @@ BEGIN
         AND n.generation>s.generation)) THEN RETURN NULL; END IF;
     -- Evidence follows the authorized audience. Notes additionally require a profile grant.
     internal:=internal AND assignment.team_notes AND auth.destination='profile';
+    -- A scope revision alone does not establish that its team or workload
+    -- is still current. Lock all heads until the scoped transaction ends.
+    PERFORM FROM scope_member sm JOIN team th ON
+      (th.workspace_id,th.customer_id,th.id,th.head_revision_id)=(auth.workspace,c,sm.team_id,sm.team_revision_id)
+      JOIN workload wh ON (wh.workspace_id,wh.customer_id,wh.id,wh.head_revision_id)=
+        (auth.workspace,c,sm.workload_id,sm.workload_revision_id)
+      WHERE (sm.workspace_id,sm.customer_id,sm.scope_revision_id)=(auth.workspace,c,proof.scope_revision_id)
+      ORDER BY th.id,wh.id FOR SHARE OF th,wh;
+    GET DIAGNOSTICS locked_heads = ROW_COUNT;
+    IF locked_heads=0 OR locked_heads<>(SELECT count(*) FROM scope_member sm WHERE
+      (sm.workspace_id,sm.customer_id,sm.scope_revision_id)=(auth.workspace,c,proof.scope_revision_id))
+      THEN RETURN NULL; END IF;
     -- A shared baseline is one denominator. Require a current assignment and
     -- the same approved scope for each linked workload before disclosing it.
     FOR linked IN SELECT workload_id FROM engagement_workload
