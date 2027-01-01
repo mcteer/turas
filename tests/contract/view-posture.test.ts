@@ -159,7 +159,7 @@ test('missing assessment withholds maturity and claims even if other data is pre
     },
     assessment,
     measures: [] as ReturnType<typeof metric>[],
-    handoffs: [],
+    handoffs: [] as import('../../src/server/data-records.ts').DatedRecord[],
     operators: [],
     observations: [],
     products: [workload, randomUUID()].map((workload_revision_id, index) => ({
@@ -192,6 +192,68 @@ test('missing assessment withholds maturity and claims even if other data is pre
   assert.equal(projected.profile.products.length, 1);
   assert.equal(projected.profile.products[0].feature, 'Preview');
   assert.equal(projected.profile.products[0].adoption, undefined);
+  const operator = randomUUID();
+  const handoff = {
+    scope_revision_id: alder.scope.revisionId,
+    acceptance_test: 'Rehearse rollback',
+    delivery_state: 'complete',
+    operator_id: operator,
+    performer_id: operator,
+    exercise_kind: 'recovery',
+    result: 'passed',
+    fde_intervention: false,
+    accepted_at: '2026-02-01T00:00:00Z',
+    exercised_at: '2026-02-02T00:00:00Z',
+  };
+  const reviewed = read({
+    ...sample,
+    assessment: {
+      ...assessment,
+      period: { from: handoff.accepted_at, to: '2026-03-01T00:00:00Z' },
+    },
+    handoffs: [
+      { ...handoff, accepted_at: null },
+      { ...handoff, accepted_at: '2025-12-31T23:59:59Z' },
+      { ...handoff, accepted_at: period.from },
+      { ...handoff, accepted_at: period.to },
+      { ...handoff, scope_revision_id: randomUUID() },
+      { ...handoff, exercised_at: '2026-03-01T00:00:00Z' },
+      handoff,
+    ].map((data) => ({ kind: 'handoff', id: randomUUID(), stamp: period.from, data })),
+  });
+  assert.ok('profile' in reviewed && reviewed.profile);
+  assert.deepEqual(
+    reviewed.profile.handoffs.map((h) => h.independent),
+    [false, true],
+  );
+  const ordinary = metric('duration', '95');
+  const current = read({ ...sample, measures: [ordinary] });
+  assert.ok('profile' in current && current.profile);
+  assert.match(workloadBrief(current.profile), /95 percent/);
+  const unknownHead = { ...ordinary };
+  delete unknownHead.currentHead;
+  for (const candidate of [
+    unknownHead,
+    { ...ordinary, currentHead: false },
+    { ...ordinary, scope_revision_id: randomUUID() },
+    { ...ordinary, points: ordinary.points.map((point) => ({ ...point, locator: null })) },
+    {
+      ...ordinary,
+      points: ordinary.points.map((point) => ({ ...point, evidence_revision_id: null })),
+    },
+  ]) {
+    const hidden = read({ ...sample, measures: [candidate] });
+    assert.ok('profile' in hidden && hidden.profile);
+    assert.deepEqual(hidden.profile.measures, []);
+    assert.doesNotMatch(workloadBrief(hidden.profile), /95 percent/);
+  }
+  const narrower = read({
+    ...sample,
+    measures: [ordinary],
+    assessment: { ...assessment, period: { ...period, from: '2026-02-02T00:00:00Z' } },
+  });
+  assert.ok('profile' in narrower && narrower.profile);
+  assert.deepEqual(narrower.profile.measures, []);
   const health = metric('profile.health.v1', '0');
   const adoption = metric('product.adoption.v1/' + sample.products[0].id, '76.5');
   const measured = read({ ...sample, measures: [health, adoption] });

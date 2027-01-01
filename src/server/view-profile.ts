@@ -20,21 +20,31 @@ function text(value: unknown) {
   return value;
 }
 const optionalText = (value: unknown) => (value == null ? null : text(value));
+// A missing head marker is unknown, including records from older adapters.
+// Apply the same evidence boundary before projecting a chart or a chat metric.
+type Measure = Internal['measures'][number];
+function currentMeasure(m: Measure, scope: string) {
+  return m.currentHead === true && m.scope_revision_id === scope && validId(m.id);
+}
+function evidenced(point: Measure['points'][number], period: Profile['period']) {
+  const start = Date.parse(point.period_from);
+  const end = Date.parse(point.period_to);
+  return (
+    start >= Date.parse(period.from) &&
+    start < end &&
+    end <= Math.min(Date.now(), Date.parse(period.to)) &&
+    validId(point.evidence_revision_id) &&
+    !!point.locator?.trim()
+  );
+}
+
 // A chart represents one explicit reported series. Never average conflicting
 // populations or infer adoption from an entitlement or product mention.
 function chart(row: Internal, outcome: string, scope: string, period: Profile['period']) {
-  const series = row.measures.filter(
-    (m) => m.currentHead && m.scope_revision_id === scope && m.outcome === outcome,
-  );
+  const series = row.measures.filter((m) => currentMeasure(m, scope) && m.outcome === outcome);
   if (series.length !== 1) return;
   const [m] = series;
-  if (
-    m.direction !== 'higher' ||
-    m.unit !== 'percent' ||
-    m.aggregation !== 'reported' ||
-    !validId(m.id)
-  )
-    return;
+  if (m.direction !== 'higher' || m.unit !== 'percent' || m.aggregation !== 'reported') return;
   const history: { date: string; score: number }[] = [];
   const from = Date.parse(period.from),
     until = Math.min(Date.parse(period.to), Date.now());
@@ -49,13 +59,10 @@ function chart(row: Internal, outcome: string, scope: string, period: Profile['p
     if (c.status !== 'comparable' || c.baseline === null) return;
     const base = m.points[c.baseline];
     if (
-      Date.parse(base.period_from) < from ||
+      !evidenced(base, period) ||
+      !evidenced(point, period) ||
       !validScore(base.value) ||
-      !validScore(point.value) ||
-      !validId(base.evidence_revision_id) ||
-      !validId(point.evidence_revision_id) ||
-      !base.locator ||
-      !point.locator
+      !validScore(point.value)
     )
       return;
     history.push({ date: point.period_from, score: Number(point.value) });
@@ -90,8 +97,7 @@ function internal(row: Internal, subject: Scope, period: Profile['period']): Pro
     // Dedicated indicators must pass chart validation. The generic before/after
     // list would otherwise expose superseded or out-of-period readings in chat.
     if (
-      m.scope_revision_id !== subject.scope.revisionId ||
-      m.currentHead === false ||
+      !currentMeasure(m, subject.scope.revisionId) ||
       m.outcome === 'profile.health.v1' ||
       m.outcome.startsWith('product.adoption.v1/')
     )
@@ -100,13 +106,7 @@ function internal(row: Internal, subject: Scope, period: Profile['period']): Pro
       if (c.status !== 'comparable' || c.baseline === null || c.observed === null) continue;
       const left = m.points[c.baseline],
         right = m.points[c.observed];
-      if (
-        !(
-          Date.parse(left.period_from) >= Date.parse(period.from) &&
-          Date.parse(right.period_to) <= Date.parse(period.to)
-        )
-      )
-        continue;
+      if (!evidenced(left, a.period) || !evidenced(right, a.period)) continue;
       measures.push({
         definition: text(m.definition),
         population: text(m.population),
@@ -119,6 +119,13 @@ function internal(row: Internal, subject: Scope, period: Profile['period']): Pro
       });
     }
   }
+  const inPeriod = (value: unknown) => {
+    if (typeof value !== 'string') return false;
+    const when = Date.parse(value);
+    return (
+      when >= Date.parse(a.period.from) && when < Date.parse(a.period.to) && when <= Date.now()
+    );
+  };
   const account = row.profile?.data;
   const healthHistory = chart(row, 'profile.health.v1', subject.scope.revisionId, a.period);
   return {
@@ -161,16 +168,25 @@ function internal(row: Internal, subject: Scope, period: Profile['period']): Pro
       .filter((o) => a.members.some((m) => m.operatorId === o.id))
       .map((o) => text(o.data.party_ref)),
     measures,
-    handoffs: row.handoffs.map(({ data: d }) => ({
-      progress: text(d.delivery_state),
-      test: text(d.acceptance_test),
-      accepted: text(d.accepted_at),
-      independent:
-        d.exercise_kind === 'recovery' &&
-        d.result === 'passed' &&
-        d.fde_intervention === false &&
-        d.operator_id === d.performer_id,
-    })),
+    // Acceptance and independent recovery are separate dated facts. A pending
+    // handoff cannot supply an acceptance date or invalidate the whole profile.
+    handoffs: row.handoffs
+      .filter(
+        ({ data: d }) =>
+          d.scope_revision_id === subject.scope.revisionId && inPeriod(d.accepted_at),
+      )
+      .map(({ data: d }) => ({
+        progress: text(d.delivery_state),
+        test: text(d.acceptance_test),
+        accepted: text(d.accepted_at),
+        independent:
+          inPeriod(d.exercised_at) &&
+          validId(d.operator_id) &&
+          d.exercise_kind === 'recovery' &&
+          d.result === 'passed' &&
+          d.fde_intervention === false &&
+          d.operator_id === d.performer_id,
+      })),
     timeline: row.observations
       .filter(
         ({ data: d }) =>
