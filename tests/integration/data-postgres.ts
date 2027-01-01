@@ -81,6 +81,7 @@ import {
   mutablePair,
   type Pair,
   proofLog,
+  receivingDrill,
   recordFixture,
   reportFor,
   reviewerEvidence,
@@ -4517,12 +4518,20 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
             )
           ).rows[0].ready;
         ensure((await rehearse(f.opposing.accepted.revision)) === false);
+        const trial = receivingDrill('business', workload, workload.operator);
+        ensure(
+          trial &&
+            trial.denied === 1 &&
+            trial.changes === 2 &&
+            trial.recovered === 1 &&
+            trial.duplicates === 0,
+        );
         const proof = await operations.admit(
           randomUUID(),
           reportFor(
             workload,
             'approval-recovery',
-            'Operator repeated the approval change, verified denial, resumed after interruption through manual fallback, reconciled once and restored without assistance.',
+            `Manual fallback restored independently. Approvals ${trial.changes}, denials ${trial.denied}, reconciled ${trial.recovered}, duplicates ${trial.duplicates}.`,
             '1',
             { kind: 'recovery', performerId: workload.operator, acceptanceTest, result: 'passed' },
           ),

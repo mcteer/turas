@@ -292,3 +292,26 @@ test('only completed recovery accepted by its operator after the drill counts at
   }
   assert.equal(handoffGap({ ...exercise, acceptedAt: facts.asOf }, facts), null);
 });
+
+test('the receiving operator must reconcile the offline approval and restore the original release', async () => {
+  const { receivingDrill } = await import('../integration/data-fixtures.ts');
+  for (const track of ['engineering', 'business'] as const) {
+    const pair = { operator: id(2), workloadId: id(3) };
+    assert.equal(receivingDrill(track, pair, id(4)), null);
+    assert.equal(receivingDrill(track, pair, pair.operator, { assisted: true }), null);
+    assert.equal(receivingDrill(track, pair, pair.operator, { restore: false }), null);
+    assert.equal(receivingDrill(track, pair, pair.operator, { interrupt: false }), null);
+    const observed = receivingDrill(track, pair, pair.operator);
+    assert.ok(observed);
+    assert.equal(observed.performerId, pair.operator);
+    assert.equal(observed.workloadId, pair.workloadId);
+    assert.equal(observed.denied, 1);
+    assert.equal(observed.changes, 2);
+    assert.equal(observed.recovered, 1);
+    assert.equal(observed.duplicates, 0);
+  }
+  assert.equal(
+    receivingDrill('business', { operator: id(2), workloadId: id(3) }, id(2), { reconcile: false }),
+    null,
+  );
+});
