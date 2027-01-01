@@ -8,8 +8,9 @@ const scoped = `WITH evidence AS (
  SELECT organization,source,products,finding,published::text,
  (observed AT TIME ZONE 'UTC')::date::text AS observed,
  organization||' | '||array_to_string(products,', ')||' | '||coalesce(finding,'unreviewed source') AS passage
- FROM public_research.evidence
- WHERE ($1::text IS NULL OR organization=$1) AND ($2::text IS NULL OR $2=ANY(products))
+ FROM public_research.evidence e
+ WHERE ($1::text IS NULL OR organization=$1) AND ($2::text IS NULL OR $2=ANY(products) OR EXISTS (
+ SELECT FROM public_research.profile_observations o WHERE o.organization=e.organization AND o.source=e.source AND o.signal=$2))
 ), active AS (
  SELECT e.*,v.embedding FROM evidence e LEFT JOIN public_research.embeddings v USING(organization,source,passage)
 )`;
@@ -57,11 +58,21 @@ export async function retrieve(
   }
   const { rows } = await client.query<PublicReport>(
     scoped +
-      `, ranked AS (
- SELECT *,row_number() OVER (PARTITION BY organization ORDER BY finding IS NULL,published DESC NULLS LAST,source) AS position,
- embedding OPERATOR(public.<=>) $3::public.vector AS distance FROM active)
- SELECT organization,source,products,finding,published,observed FROM ranked WHERE position<=12
- ORDER BY CASE WHEN $1::text IS NULL THEN position END,finding IS NULL,distance NULLS LAST,published DESC NULLS LAST,organization,source LIMIT 720`,
+      `, enriched AS (
+ SELECT a.*,signals.story,signals.additional,greatest(a.observed,signals.last_seen) AS latest
+ FROM active a CROSS JOIN LATERAL (
+   SELECT coalesce(bool_or(o.signal='customer story'),false) AS story,
+     coalesce(array_agg(o.signal ORDER BY o.signal) FILTER (WHERE o.signal<>'customer story' AND NOT o.signal=ANY(a.products)),'{}') AS additional,
+     max((o.observed AT TIME ZONE 'UTC')::date)::text AS last_seen
+   FROM public_research.profile_observations o WHERE o.organization=a.organization AND o.source=a.source
+ ) signals
+ ), ranked AS (
+ SELECT *,row_number() OVER (PARTITION BY organization ORDER BY finding IS NULL,story DESC,latest DESC,published DESC NULLS LAST,source) AS position,
+ bool_or(finding IS NOT NULL OR story) OVER (PARTITION BY organization) AS established,
+ embedding OPERATOR(public.<=>) $3::public.vector AS distance FROM enriched)
+ SELECT organization,source,products,finding,published,observed,story,additional,latest FROM ranked
+ WHERE position<=12 AND ($1::text IS NOT NULL OR established)
+ ORDER BY CASE WHEN $1::text IS NULL THEN position END,finding IS NULL,story DESC,distance NULLS LAST,latest DESC,published DESC NULLS LAST,organization,source LIMIT 720`,
     [...scope, vector],
   );
   return { reports: rows, indexed: vector !== null };

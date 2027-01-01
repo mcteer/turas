@@ -171,8 +171,8 @@ export function ReviewSources({
         </button>
       </div>
       <p>
-        Verify the publisher, date and evidence of use independently before approving. A mention
-        alone is insufficient.
+        Verify the publisher, date, Vercel customer relationship and product use independently
+        before approving. A mention alone is insufficient.
       </p>
       <input
         type="search"

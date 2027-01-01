@@ -494,8 +494,32 @@ export async function signedInResearch(
           errors.push('noncanonical');
         requests.push(data.company);
       }
+      const visible = reports.map((r, i) =>
+        i === 0 && requests.length === 2
+          ? { ...r, additional: ['AI SDK'], latest: '2026-12-03' }
+          : r,
+      );
+      const unverified = {
+        ...reports[0],
+        organization: 'Ramp',
+        finding: null,
+        source: 'https://example.com/mention',
+      };
+      const customer = {
+        ...reports[0],
+        organization: 'Chatbase',
+        finding: null,
+        story: true,
+        source: 'https://vercel.com/customers/chatbase',
+      };
       return route.fulfill({
-        json: { reports, revision: '1', complete: true, indexed: true, matched: [] },
+        json: {
+          reports: req.method() === 'GET' ? [...visible, unverified, customer] : visible,
+          revision: '1',
+          complete: true,
+          indexed: true,
+          matched: [],
+        },
       });
     });
     step?.('form');
@@ -520,7 +544,9 @@ export async function signedInResearch(
     assert.deepEqual(requests, ['Notion']);
     step?.('profiles');
     await page.getByRole('button', { name: 'Customer Profiles', exact: true }).click();
-    await page.locator('.cpTile a').click();
+    await page.getByRole('link', { name: /^Chatbase · Vercel customer story/ }).waitFor();
+    assert.equal(await page.getByRole('link', { name: /^Ramp ·/ }).count(), 0);
+    await page.getByRole('link', { name: /^Notion ·/ }).click();
     await page.locator('.overview').waitFor();
     const brief = page.getByRole('button', { name: 'Account Brief' });
     await brief.click();
@@ -534,6 +560,17 @@ export async function signedInResearch(
     );
     await page.keyboard.press('Escape');
     await page.locator('button:focus').filter({ hasText: 'Account Brief' }).waitFor();
+    const updated = page
+      .locator('.overview')
+      .getByText(/Additional matches awaiting review · AI SDK/);
+    assert.equal(await updated.count(), 0);
+    await page.getByRole('button', { name: 'Open Turi' }).click();
+    await input.fill('Which products is Notion currently using?');
+    await page.locator('button[aria-label="Send Message"]:enabled').waitFor();
+    await input.press('Enter');
+    await updated.waitFor();
+    await page.getByRole('button', { name: 'Close Turi' }).click();
+    assert.deepEqual(requests, ['Notion', 'Notion']);
     step?.('mobile');
     await page.setViewportSize({ width: 390, height: 844 });
     for (const name of ['Products', 'Engagements', 'Sentiment', 'Timeline', 'Maturity']) {
@@ -558,7 +595,7 @@ export async function signedInResearch(
       ).status(),
       303,
     );
-    assert.deepEqual(requests, ['Notion']);
+    assert.deepEqual(requests, ['Notion', 'Notion']);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

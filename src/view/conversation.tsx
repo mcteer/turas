@@ -254,6 +254,7 @@ export async function historyRequest(
 export function useConversation(adapter?: ViewAdapter, publicResearch = false, binding?: string) {
   const saved = !!binding;
   const [messages, show] = useState<StoredMessage[]>([]);
+  const [profileRefresh, refreshProfiles] = useState(0);
   const [listRevision, mark] = useState<string>();
   const [notice, notify] = useState('');
   const [threads, list] = useState<{ id: string; title: string; archived: boolean }[]>([]);
@@ -281,6 +282,7 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
       mark(state.revision);
       if (state.messages && command.id) {
         const page = state.messages;
+        if (command.action === 'ask' && page.at(-1)?.reports) refreshProfiles((n) => n + 1);
         show((items) =>
           command.before && items[0]?.revision === state.revision ? [...page, ...items] : page,
         );
@@ -445,6 +447,8 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
           ).catch(() => ({
             answer: 'Research could not finish. Check your connection and try again.',
           }));
+          if (pending.current === controller && 'reports' in result && result.reports)
+            refreshProfiles((n) => n + 1);
           if (pending.current === controller)
             show((items) => [
               ...items.filter((item) => !item.revision).slice(-19),
@@ -558,6 +562,7 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
   }
   return {
     sync,
+    profileRefresh,
     notice,
     ask,
     reset,

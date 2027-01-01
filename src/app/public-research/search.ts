@@ -87,6 +87,7 @@ export function sourceLead(organization: Company, row: unknown, now: number): Pu
   const products = signals.filter((product) =>
     new RegExp(`\\b${product.replace('.', '\\.')}\\b`, 'i').test(body),
   );
+  if (!products.length && storyPath(organization, url)) products.push('Vercel');
   if (!products.length || products.length > 16) return null;
   const published =
     typeof day === 'string' && /^\d{4}-\d\d-\d\dT/.test(day) && Date.parse(day) <= now
@@ -194,9 +195,9 @@ export async function discover(
     ? [
         ports.target
           ? 'conference talk YouTube Vercel'
-          : 'engineering deployment platform conference talk transcript Vercel',
+          : 'Vercel customer story engineering deployment platform conference talk transcript',
         'Vercel migration alternatives moved away customer infrastructure',
-        'Vercel products customer infrastructure',
+        'Vercel customer case study products infrastructure site:vercel.com/customers',
       ]
     : [
         'Vercel customer deployment case study',
@@ -204,6 +205,7 @@ export async function discover(
         'limitations risks alternatives incidents',
       ];
   const seen = new Set<string>();
+  const observed = new Map<string, Set<string>>();
   let video: PublicReport | undefined;
   for (const [index, suffix] of queries.entries()) {
     const step = index + 1;
@@ -261,7 +263,13 @@ export async function discover(
         continue;
       }
       const lead = sourceLead(company, raw, Date.now());
-      if (!lead || seen.has(lead.source)) continue;
+      if (!lead) continue;
+      const previous = observed.get(lead.source) ?? new Set<string>();
+      lead.products = lead.products.filter((product) => !previous.has(product));
+      if (!lead.products.length) continue;
+      for (const product of lead.products) previous.add(product);
+      observed.set(lead.source, previous);
+      if (video?.source === lead.source) video = { ...lead, products: [...previous] };
       seen.add(lead.source);
       if (
         !video &&
@@ -298,40 +306,80 @@ export async function verifyPci(
     signal.throwIfAborted();
     const results = await Promise.all(
       checks.map(async ([url, phrases]) => {
-        const response = await read(url, {
-          signal,
-          credentials: 'omit',
-          cache: 'no-store',
-          redirect: 'error',
-        });
-        if (
-          !response.ok ||
-          !response.headers.get('content-type')?.startsWith('text/html') ||
-          !response.body
-        ) {
-          await response.body?.cancel();
-          return false;
-        }
-        const reader = response.body.getReader();
-        const bytes = Buffer.alloc(1048576);
-        let offset = 0;
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (offset + value.length > bytes.length) return false;
-            bytes.set(value, offset);
-            offset += value.length;
-          }
-          const page = bytes.toString('utf8', 0, offset).replace(/\s+/g, ' ');
-          return phrases.every((p) => page.includes(p));
-        } finally {
-          await reader.cancel();
-          reader.releaseLock();
-        }
+        const page = await referencePage(url, signal, read);
+        return !!page && phrases.every((p) => page.includes(p));
       }),
     );
     return !signal.aborted && results.every(Boolean);
+  } catch {
+    return false;
+  }
+}
+
+type ReadPage = (url: string, options: RequestInit) => Promise<Response>;
+async function referencePage(url: string, signal: AbortSignal, read: ReadPage) {
+  const response = await read(url, {
+    signal,
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'error',
+  });
+  if (
+    !response.ok ||
+    !response.headers.get('content-type')?.startsWith('text/html') ||
+    !response.body
+  ) {
+    await response.body?.cancel();
+    return null;
+  }
+  const reader = response.body.getReader();
+  const bytes = Buffer.alloc(1048576);
+  let offset = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (offset + value.length > bytes.length) return null;
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+    const page = bytes.toString('utf8', 0, offset).replace(/\s+/g, ' ');
+    return page;
+  } finally {
+    await reader.cancel();
+    reader.releaseLock();
+  }
+}
+
+// The search result only nominates a slug. Verify the publisher's page itself,
+// without cookies, redirects, query strings or any caller-selected origin.
+export function storyPath(company: Company, source: string) {
+  const slug = /^https:\/\/vercel\.com\/customers\/([a-z0-9-]{2,180})$/.exec(source)?.[1];
+  if (!slug || !companies.includes(company)) return;
+  const name = company.toLowerCase().replaceAll(' ', '-');
+  if (('-' + slug + '-').includes('-' + name + '-')) return slug;
+}
+
+export async function verifyStory(lead: PublicReport, parent: AbortSignal, read: ReadPage = fetch) {
+  const slug = storyPath(lead.organization, lead.source);
+  if (!slug || parent.aborted) return false;
+  const url = 'https://vercel.com/customers/' + slug;
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(4500)]);
+  try {
+    const page = await referencePage(url, signal, read);
+    if (!page || signal.aborted || !page.includes('<link rel="canonical" href="' + url + '"'))
+      return false;
+    const title = /<title>([^<]{1,300})<\/title>/i.exec(page)?.[1]?.toLowerCase();
+    if (!title || !title.endsWith(' - customers')) return false;
+    const subject = title.replace(/^(how|why) /, '');
+    const company = lead.organization.toLowerCase();
+    // A name prefix alone can refer to a different company (Square vs Square Enix).
+    // Only accept an unambiguous subject. Other titles stay in review.
+    if (!subject.startsWith(company)) return false;
+    const tail = subject.slice(company.length);
+    return /^(?:: |[’']s | (?:builds|built|kept|uses|used|moved|moves|migrated|migrates|scaled|scales|delivers|delivered|reduced|cuts|cut|launched|launches|runs|improved|improves|ships|shipped|powers|chose|switched|achieved|grew|accelerates|deploys|adopted) )/.test(
+      tail,
+    );
   } catch {
     return false;
   }

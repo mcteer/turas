@@ -110,6 +110,7 @@ export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answe
       ))}
       {reports.map((row) => (
         <div className="report" key={row.source}>
+          {row.story && <p>Vercel customer story · Customer relationship reported by Vercel</p>}
           <strong>
             {row.finding
               ? row.products.join(' · ')
@@ -120,13 +121,18 @@ export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answe
             {row.published ? `Published ${row.published}` : `Found ${row.observed}`}
             {matched.includes(row.source) ? ' · Matched this search' : ''}
           </small>
+          {!!row.additional?.length && (
+            <p>
+              Additional matches awaiting review · {row.additional.join(', ')} · {row.latest}
+            </p>
+          )}
           {!!row.captionTimes?.length && (
             <p>
               Caption matches for review · {row.captionTimes.join(', ')}. Speaker and use
               unverified.
             </p>
           )}
-          {row.finding ? (
+          {row.finding || row.story ? (
             <Citation source={row.source} />
           ) : (
             <div className="source">{row.source}</div>
@@ -136,7 +142,16 @@ export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answe
     </>
   );
 }
-export function PublicProfiles({ detail, binding }: { binding?: string; detail: boolean }) {
+export function PublicProfiles({
+  detail,
+  binding,
+  refresh,
+}: {
+  binding?: string;
+  detail: boolean;
+  refresh: number;
+}) {
+  const [generation, reload] = useState(0);
   const [revision, track] = useState<string>();
   const [rows, set] = useState<PublicReport[]>([]);
   const [notice, status] = useState('Loading public research…');
@@ -145,18 +160,30 @@ export function PublicProfiles({ detail, binding }: { binding?: string; detail: 
     () => {
       set([]);
       track(undefined);
-      status('Refresh this page to load current evidence.');
+      status('Loading public research…');
+      if (!document.hidden) reload((n) => n + 1);
     },
     binding,
   );
   const [tab, change] = useState<(typeof tabs)[number]>('Overview');
   const [company, select] = useState<string | null>(null);
   useEffect(() => {
+    function resume() {
+      if (!document.hidden) reload((n) => n + 1);
+    }
+    document.addEventListener('visibilitychange', resume);
+    return () => document.removeEventListener('visibilitychange', resume);
+  }, []);
+  useEffect(() => {
+    // A completed lookup can add sources without invalidating older answers.
+    // Refresh from Neon, never repeat a paid discovery.
+    if (document.hidden) return;
+    if (refresh || generation) status('Updating public research…');
     const controller = new AbortController();
     change(tabs.find((t) => t === new URLSearchParams(location.search).get('tab')) ?? 'Overview');
     select(companyName(new URLSearchParams(location.search).get('company')));
     fetch(endpoint, {
-      headers,
+      headers: binding ? { ...headers, 'x-turas-binding': binding } : headers,
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
       cache: 'no-store',
       redirect: 'error',
@@ -164,20 +191,25 @@ export function PublicProfiles({ detail, binding }: { binding?: string; detail: 
       .then(async (response) => {
         if (!response.ok) throw Error();
         const data: PublicResult = await response.json();
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || document.hidden) return;
         if (!data.revision) throw Error();
         track(data.revision);
         set(data.reports);
         status(data.reports.length ? '' : 'No public evidence yet.');
       })
       .catch(() => {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
+          set([]);
+          track(undefined);
           status('Public profiles are unavailable. Try again in a minute.');
+        }
       });
     return () => controller.abort();
-  }, []);
+  }, [refresh, generation, binding]);
 
   const groups = Map.groupBy(rows, (row) => row.organization);
+  for (const [name, records] of groups)
+    if (!records.some((r) => r.story || r.finding)) groups.delete(name);
   const items: Tile[] = Array.from(groups, ([name, reports]) => {
     const count = reports.filter((row) => row.finding).length;
     return {
@@ -187,7 +219,7 @@ export function PublicProfiles({ detail, binding }: { binding?: string; detail: 
 
       label: count
         ? 'Public research · ' + count + (count === 1 ? ' report' : ' reports')
-        : 'Search matches awaiting review',
+        : 'Vercel customer story · Product details awaiting review',
     };
   });
   const selected = items.find((i) => i.customer === company);
@@ -200,7 +232,7 @@ export function PublicProfiles({ detail, binding }: { binding?: string; detail: 
     ...new Set(reports.filter((row) => row.finding).flatMap((row) => row.products)),
   ];
   const latest = (detail ? reports : rows)
-    .map((row) => row.observed)
+    .map((row) => row.latest ?? row.observed)
     .sort()
     .at(-1);
   const evidence = (
