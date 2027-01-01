@@ -743,7 +743,7 @@ function Detail({
               </span>
             )}
             <span>
-              <strong>{item.customer}</strong> · {item.title}
+              {notes ? item.customer : <strong>{item.customer}</strong>} · {item.title}
             </span>
           </p>
           <fieldset disabled={busy || !!pending.current}>
@@ -849,7 +849,7 @@ function Detail({
               </>
             )}
           </fieldset>
-          <small>Use sample data. Saving adds this entry to the engagement.</small>
+          <small>Saves to this engagement. Use sample data.</small>
           <p role="alert">{problem}</p>
           <div className={notes ? 'ceActions ceFoot' : 'ceBetween ceActions'}>
             <button

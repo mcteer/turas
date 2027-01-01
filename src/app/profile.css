@@ -1818,11 +1818,25 @@ fieldset.bands {
 #portfolio .ceNoteDialog .ceEntrySubject {
   border: 0;
   padding: 0;
-  margin-top: 0;
+  margin-top: 14px;
+  font-size: 1rem;
+  color: var(--ce-ink);
+}
+#portfolio .ceNoteDialog textarea {
+  line-height: 1.15;
+  font-size: 0.92rem;
+}
+#portfolio .ceNoteDialog label {
+  margin-bottom: 4px;
+  gap: 8px;
+}
+#portfolio .ceNoteDialog form > small {
+  margin-bottom: 0;
+  font-size: 0.82rem;
 }
 #portfolio .ceNoteDialog .ceFoot button {
   flex: none;
-  padding-inline: 16px;
+  padding-inline: 11px;
 }
 #portfolio .cePick .ci {
   display: inline-flex;
