@@ -681,12 +681,47 @@ export async function savedJourney(account: { name: string; password: string }) 
     assert.equal(await page.locator('[data-binding]').count(), 0);
     const log = page.getByRole('log');
     await log.getByText('Previous context.').waitFor();
+    assert.equal(
+      await page.evaluate(() => sessionStorage.getItem('turas.currentThread')),
+      thread.id,
+    );
+    await page.goto(localOrigin + '/current-engagements');
+    await button(title).waitFor();
+    await button('Open Turi').click();
+    await log.getByText('Previous context.').waitFor();
+    await button('Close Turi').click();
+    await button('Open Turi').click();
+    await log.getByText('Previous context.').waitFor();
+    await page.goto(localOrigin + '/');
+    await log.getByText('Previous context.').waitFor();
+    await page.locator('#chatAccount').click();
+    await button('Sign out').click();
+    await page.waitForURL(localOrigin + '/login');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('turas.currentThread')), null);
+    assert.equal((await page.request.get(localOrigin + '/', { maxRedirects: 0 })).status(), 303);
+    await page.getByLabel('Username').fill(account.name);
+    await page.locator('input[name=password]').fill(account.password);
+    await button('Sign in').click();
+    await button(title).waitFor();
+    assert.equal(await log.innerText(), '');
+    await button(title).click();
+    await log.getByText('Previous context.').waitFor();
     await button('Chat options').click();
     await page.getByLabel('Conversation title').fill('Recovery');
     await button('Save').click();
     await button('Recovery').waitFor();
     revision = '2';
     await page.reload();
+    // Reopen automatically through the server, without replaying stale content.
+    await log.getByText('This context was replaced by updated information.').waitFor();
+    await button('New Chat').click();
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('turas.currentThread')), null);
+    // A previous account's hint must never trigger an open request.
+    await page.evaluate(() => sessionStorage.setItem('turas.currentThread', crypto.randomUUID()));
+    await page.reload();
+    await button('Recovery').waitFor();
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('turas.currentThread')), null);
+    assert.equal(await log.innerText(), '');
     await button('Recovery').click();
     await log.getByText('An earlier version.').waitFor();
     await log.getByText('This context was replaced by updated information.').waitFor();
@@ -709,6 +744,9 @@ export async function savedJourney(account: { name: string; password: string }) 
     await button('Confirm deletion').click();
     await button('Recovery').waitFor({ state: 'hidden' });
     assert.ok(deleted);
+    await page.reload();
+    await button('New Chat').waitFor();
+    assert.equal(await log.innerText(), '');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

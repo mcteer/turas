@@ -259,7 +259,7 @@ export function Shell({
               : 'Chat history is limited to this page. Leaving the page clears the conversation.'}
           </p>
           <div className="ceBetween">
-            <form method="post" action="/session">
+            <form method="post" action="/session" onSubmit={conversation.reset}>
               <button type="submit" name="action" value="logout">
                 Sign out
               </button>
@@ -361,7 +361,7 @@ export function Shell({
           aria-expanded={popup}
           inert={menu}
           onClick={() => {
-            if (popup) conversation.reset();
+            if (popup && !saved) conversation.reset();
             toggle(!popup);
             if (!popup) requestAnimationFrame(() => editor.current?.focus());
           }}
