@@ -1003,6 +1003,10 @@ export async function executeData(run: DataRun) {
         return { operation, history: 0, control: 0, remaining: 0, verified: true };
       }
       ensure(await installed(client));
+      if (operation === 'verify') {
+        const denied = await client.query('SELECT customer_data.retire_delivery(true) AS removed');
+        ensure(denied.rows[0].removed === false);
+      }
       if (operation === 'cleanup' || operation === 'cleaned') {
         if (operation === 'cleanup') await client.query('SET CONSTRAINTS ALL DEFERRED');
         ensure(
@@ -4773,6 +4777,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   await stage(158, () =>
     exerciseCoverage(
       engagement[0],
+      engagement[1],
       f.procurement.workloadId,
       actor,
       fx.contributor,

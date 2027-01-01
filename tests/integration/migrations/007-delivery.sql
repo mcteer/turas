@@ -484,18 +484,42 @@ GRANT EXECUTE ON FUNCTION customer_data.seed_delivery TO turas_fixture;
 -- Cleanup runs before the parent workload and evidence rows are removed.
 CREATE FUNCTION customer_data.retire_delivery(clean boolean)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE rel text; remains boolean;
+DECLARE retiring_run uuid:=current_run();
 BEGIN
-    IF current_database() NOT IN ('turas_a','turas_b') OR current_run() IS NULL THEN RETURN false; END IF;
-    IF clean AND session_user<>'turas_cleanup' THEN RETURN false; END IF;
-    FOREACH rel IN ARRAY ARRAY['engagement_operation','engagement_decision','engagement_window','engagement_transfer',
-      'engagement_effort','engagement_entry','engagement_report','engagement_objective','engagement_baseline',
-      'engagement_assignment','engagement_workload','engagement'] LOOP
-        IF clean THEN EXECUTE format('DELETE FROM customer_data.%I WHERE run_id=customer_data.current_run()',rel); END IF;
-        EXECUTE format('SELECT EXISTS(SELECT FROM customer_data.%I WHERE run_id=customer_data.current_run())',rel) INTO remains;
-        IF remains THEN RETURN false; END IF;
-    END LOOP;
-    RETURN true;
+    IF current_database() NOT IN ('turas_a','turas_b') OR retiring_run IS NULL OR clean IS NULL
+       OR retiring_run='00000000-0000-0000-0000-000000000000'::uuid THEN RETURN false; END IF;
+    IF clean THEN
+        IF session_user<>'turas_cleanup' OR NOT EXISTS (
+            SELECT FROM probe WHERE run_id=retiring_run AND kind='exercise'
+        ) THEN RETURN false; END IF;
+        DELETE FROM customer_data.engagement_operation WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_decision WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_window WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_transfer WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_effort WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_entry WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_report WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_objective WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_baseline WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_assignment WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_workload WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement WHERE run_id=retiring_run;
+    ELSIF session_user NOT IN ('turas_cleanup','turas_verifier') THEN RETURN false;
+    END IF;
+    RETURN NOT EXISTS (
+        SELECT 1 FROM customer_data.engagement_operation WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_decision WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_window WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_transfer WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_effort WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_entry WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_report WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_objective WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_baseline WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_assignment WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_workload WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement WHERE run_id=retiring_run
+    );
 END $$;
 REVOKE ALL ON FUNCTION customer_data.retire_delivery FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.retire_delivery TO turas_cleanup,turas_verifier;
@@ -573,8 +597,15 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,custo
 DECLARE auth record; item engagement%ROWTYPE; b engagement_baseline%ROWTYPE; proof evidence_revision%ROWTYPE;
     report engagement_report%ROWTYPE; internal boolean; today date; assignment engagement_assignment%ROWTYPE;
 BEGIN
+    IF session_user<>'turas_service' OR current_database() NOT IN ('turas_a','turas_b')
+       OR current_run() IS NULL OR NOT EXISTS (
+         SELECT FROM probe WHERE run_id=current_run() AND kind='exercise'
+       ) THEN RETURN NULL; END IF;
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
-    IF NOT FOUND OR auth.destination NOT IN ('profile','conversation') THEN RETURN NULL; END IF;
+    IF NOT FOUND OR auth.active IS NOT TRUE OR auth.customer IS DISTINCT FROM c
+       OR auth.purpose IS DISTINCT FROM 'delivery' OR auth.destination NOT IN ('profile','conversation')
+       OR auth.role NOT IN ('Admin','User','Partner') OR auth.audience NOT IN ('internal','delivery')
+       THEN RETURN NULL; END IF;
     internal:=auth.audience='internal' AND auth.role IN ('Admin','User');
     SELECT * INTO item FROM engagement WHERE (workspace_id,customer_id,id)=(auth.workspace,c,e)
         AND delivery='active' FOR UPDATE;
@@ -677,7 +708,8 @@ BEGIN
           AND (internal OR x.kind='activity')),
       'prior',(SELECT jsonb_build_object('key',intent_key,'digest',command_hash,'effect',effect_id)
         FROM engagement_operation op WHERE (op.workspace_id,op.customer_id,op.engagement_id,op.actor_id,op.intent_key)=
-          (auth.workspace,c,e,auth.actor,k) AND (internal OR op.action='activity')
+          (auth.workspace,c,e,auth.actor,k) AND op.epoch=auth.access
+          AND auth.destination='profile' AND (op.action='activity' OR (internal AND op.action='note'))
           AND EXISTS (SELECT FROM engagement_entry x WHERE (x.workspace_id,x.customer_id,x.engagement_id,x.workload_id,x.id)=
             (auth.workspace,c,e,l,op.effect_id))));
 END $$;
@@ -689,14 +721,25 @@ CREATE FUNCTION customer_data.append_delivery(c uuid,e uuid,l uuid,k uuid,prior 
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE auth record; frame jsonb; effect uuid:=gen_random_uuid(); successor uuid:=gen_random_uuid();
 BEGIN
+    IF session_user<>'turas_service' OR k IS NULL OR prior IS NULL OR h IS NULL
+       OR d IS NULL OR NOT isfinite(d) OR body_text IS NULL OR body_text !~ '[^[:space:]]'
+       OR category IS NULL OR category NOT IN ('note','activity') THEN RETURN false; END IF;
     frame:=delivery_frame(c,e,l,k);
-    IF current_setting('turas.destination',true) IS DISTINCT FROM 'profile' OR frame IS NULL OR (frame->>'head')::uuid IS DISTINCT FROM prior OR frame->>'prior' IS NOT NULL
-       OR d IS NULL OR d NOT BETWEEN (frame->>'start')::date AND (frame->>'today')::date
-       OR category NOT IN ('note','activity') OR category IS NULL
-       OR (category='note' AND (frame->>'internal'<>'true' OR minutes_spent IS NOT NULL))
-       OR (category='activity' AND (minutes_spent IS NULL OR frame->>'canLog'<>'true')) THEN RETURN false; END IF;
+    IF frame IS NULL OR (frame->>'head')::uuid IS DISTINCT FROM prior
+       OR frame->'prior' IS DISTINCT FROM 'null'::jsonb
+       OR d NOT BETWEEN (frame->>'start')::date AND (frame->>'today')::date THEN RETURN false; END IF;
+    IF category='note' THEN
+        IF frame->>'internal' IS DISTINCT FROM 'true' OR d IS DISTINCT FROM (frame->>'today')::date
+           OR length(body_text)>2000 OR num_nonnulls(minutes_spent,diagnosis_text,solution_text,result_text)<>0
+           THEN RETURN false; END IF;
+    ELSIF frame->>'canLog' IS DISTINCT FROM 'true' OR length(body_text)>750
+       OR minutes_spent IS NULL OR minutes_spent NOT BETWEEN 1 AND 1440
+       OR greatest(length(diagnosis_text),length(solution_text),length(result_text))>3000
+       THEN RETURN false;
+    END IF;
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
-    IF NOT FOUND THEN RETURN false; END IF;
+    IF NOT FOUND OR auth.destination IS DISTINCT FROM 'profile' OR auth.active IS NOT TRUE
+       OR auth.customer IS DISTINCT FROM c THEN RETURN false; END IF;
     INSERT INTO engagement_entry(workspace_id,customer_id,engagement_id,workload_id,id,author_id,work_day,
       kind,body,diagnosis,solution,result)
       VALUES(auth.workspace,c,e,l,effect,auth.actor,d,category,body_text,diagnosis_text,solution_text,result_text);
