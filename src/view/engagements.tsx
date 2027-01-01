@@ -639,7 +639,7 @@ function Detail({
               </>
             )}
           </fieldset>
-          <small>Saved to the engagement. Use sample data.</small>
+          <small>Use sample data. Saving adds this entry to the engagement.</small>
           <p role="alert">{problem}</p>
           <div className="ceBetween ceActions">
             <button
