@@ -4785,7 +4785,13 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
         [person.customerId, combined, f.procurement.workloadId],
       );
       const frame = rows[0].frame;
-      if (person === partial) return ensure(frame === null);
+      const schedule = await client.query(
+        'SELECT customer_data.review_schedule($1,$2,$3) AS schedule',
+        [person.customerId, combined, f.procurement.workloadId],
+      );
+      if (person === partial) return ensure(frame === null && schedule.rows[0].schedule === null);
+      if (person === admin) ensure(schedule.rows[0].schedule?.windows.length === 0);
+      else ensure(schedule.rows[0].schedule === null);
       ensure(frame.commonDuty === (person === admin ? 'Reviewer' : 'Lead'));
       ensure(!JSON.stringify(frame).includes('Private shared baseline note'));
       ensure(
