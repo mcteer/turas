@@ -1655,10 +1655,11 @@ function recordReader(
                 )
               ).rows;
             return (
-              await client.query<DatedRecord>(
-                'SELECT * FROM customer_data.profile_record_page($1,$2,$3)',
-                [customer, cursor?.stamp ?? null, cursor?.id ?? null],
-              )
+              await client.query<DatedRecord>('SELECT * FROM customer_data.record_page($1,$2,$3)', [
+                customer,
+                cursor?.stamp ?? null,
+                cursor?.id ?? null,
+              ])
             ).rows;
           },
         });
