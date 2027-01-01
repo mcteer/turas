@@ -88,7 +88,7 @@ def reconcile(out, proof):
             check(read(name + '.quiescent') == dict(run=expected['run'], nonce=nonce,
                   container=target['container'], operation=op, processes=0, active=False, grant=False))
             if op in ('fresh', 'rollback'):
-                data.knowledge_report(json.dumps(read(name + '.knowledge')), grant, proof)
+                data.knowledge_report(json.dumps(read(name + '.knowledge'), separators=(',', ':')), grant, proof)
             if op in ('exercise', 'rollback'):
                 data.runtime_report(json.dumps(read(name + '.runtime')), grant, proof)
             if op == 'exercise':

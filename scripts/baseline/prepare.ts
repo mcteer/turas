@@ -86,7 +86,7 @@ export function publicInput(path: string) {
 }
 // Only post-install checks may ignore generated roots. Initial admission always
 // uses the stricter inputs() below; neither mode follows links into other trees.
-export function sourceEntries(root: string, installed = false) {
+export function sourceEntries(root: string, installed = false, capture?: Map<string, Buffer>) {
   const entries: [string, string][] = [];
   function walk(relative: string) {
     const path = join(root, relative),
@@ -119,7 +119,9 @@ export function sourceEntries(root: string, installed = false) {
     }
     if (!stat.isFile() || stat.nlink !== 1 || !buildInput(relative))
       throw Error('unexpected input');
-    entries.push([relative, createHash('sha256').update(readFileSync(path)).digest('hex')]);
+    const bytes = readFileSync(path);
+    entries.push([relative, createHash('sha256').update(bytes).digest('hex')]);
+    capture?.set(relative, bytes);
   }
   walk('');
   if (!required.every((name) => entries.some(([file]) => file === name)))

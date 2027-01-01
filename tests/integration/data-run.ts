@@ -1,9 +1,7 @@
 import { once } from 'node:events';
 import fs from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { digest } from '../../scripts/baseline/evidence.ts';
-import { sourceEntries } from '../../scripts/baseline/prepare.ts';
-import { storageManifest } from '../../scripts/baseline/storage-manifest.ts';
+import { livePackage } from '../../scripts/baseline/storage-manifest.ts';
 import {
   type CustomerResult,
   type CustomerStore,
@@ -128,8 +126,7 @@ function admit() {
   const descriptor = JSON.parse(bytes.toString('utf8'));
   validateDataAdmission(descriptor, {
     run: descriptor.run,
-    input: digest(sourceEntries('.', true)),
-    storage: storageManifest().digest,
+    ...livePackage(),
     sql: sha(fs.readFileSync('tests/integration/migrations/002-customer.sql')),
     owner: st.uid,
     mode: st.mode & 0o7777,
@@ -157,8 +154,8 @@ function admit() {
   Object.freeze(descriptor.target);
   function check() {
     bound();
-    ensure(digest(sourceEntries('.', true)) === descriptor.input);
-    ensure(storageManifest().digest === descriptor.storage);
+    const current = livePackage();
+    ensure(current.input === descriptor.input && current.storage === descriptor.storage);
     ensure(Date.now() < descriptor.expires && fs.readFileSync(journal, 'utf8') === grant);
   }
   check();

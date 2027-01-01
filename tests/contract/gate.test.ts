@@ -531,6 +531,12 @@ test('post-install exclusions never relax clean admission or follow output symli
 });
 
 const regressionFloors = {
+  'tests/contract/delivery-handoff.test.ts': 2,
+  'tests/contract/delivery-list.test.ts': 2,
+  'tests/contract/delivery-review.test.ts': 3,
+  'tests/unit/delivery-windows.test.ts': 2,
+  'tests/contract/delivery-policy.test.ts': 3,
+  'tests/unit/delivery-progress.test.ts': 4,
   'tests/unit/deployment-copy.test.ts': 5,
   'tests/contract/data-access.test.ts': 36,
   'tests/contract/data-customer.test.ts': 34,
@@ -625,7 +631,7 @@ for (const [file, floor] of Object.entries(regressionFloors)) {
 test('the pinned Node summary must be complete, unique and consistent', async () => {
   const { testSummary } = await import('../../scripts/baseline/check.ts');
   const { counts, passed } = coverageFixture();
-  assert.equal(passed.length, 63);
+  assert.equal(passed.length, 69);
   for (const n of [0, 1, 4, 5, 8, 9, 10, 11, 12, 13, 14]) {
     const report = JSON.stringify({
       counts: { ...counts, passed: counts.passed + n - 11, tests: counts.tests + n - 11 },

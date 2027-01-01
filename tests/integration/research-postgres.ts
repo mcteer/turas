@@ -11,7 +11,11 @@ const question =
   "INSERT INTO knowledge.research_check(workspace,chat,turn_id,scope,expires) VALUES($1,$2,$3,sha256(uuid_send($4::uuid)),clock_timestamp()+interval '60 seconds')";
 
 /** A deferred turn parent may be absent only inside a never-committed probe. */
-export async function inspectResearch(client: Client, run: DataRun) {
+export async function inspectResearch(
+  client: Client,
+  run: DataRun,
+  afterUpgrade?: () => Promise<void>,
+) {
   const bytes = readFileSync(new URL('./migrations/005-research.sql', import.meta.url));
   assertResearchMigration({ version: 1, digest: run.storage }, bytes);
   ensure(Buffer.from(bytes.toString()).equals(bytes));
@@ -77,6 +81,7 @@ export async function inspectResearch(client: Client, run: DataRun) {
   await denied(source, refs, '23503');
   await client.query('ROLLBACK TO SAVEPOINT research_probe');
   const extra = await inspectFollowups(client, run, question, attempt, denied);
+  await afterUpgrade?.();
   if (run.operation === 'rollback') await client.query('ROLLBACK TO SAVEPOINT before_research');
   await priorReader();
   ensure(
