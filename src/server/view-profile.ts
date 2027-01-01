@@ -119,6 +119,13 @@ function internal(row: Internal, subject: Scope, period: Profile['period']): Pro
       });
     }
   }
+  const inPeriod = (value: unknown) => {
+    if (typeof value !== 'string') return false;
+    const when = Date.parse(value);
+    return (
+      when >= Date.parse(a.period.from) && when < Date.parse(a.period.to) && when <= Date.now()
+    );
+  };
   const account = row.profile?.data;
   const healthHistory = chart(row, 'profile.health.v1', subject.scope.revisionId, a.period);
   return {
@@ -161,16 +168,25 @@ function internal(row: Internal, subject: Scope, period: Profile['period']): Pro
       .filter((o) => a.members.some((m) => m.operatorId === o.id))
       .map((o) => text(o.data.party_ref)),
     measures,
-    handoffs: row.handoffs.map(({ data: d }) => ({
-      progress: text(d.delivery_state),
-      test: text(d.acceptance_test),
-      accepted: text(d.accepted_at),
-      independent:
-        d.exercise_kind === 'recovery' &&
-        d.result === 'passed' &&
-        d.fde_intervention === false &&
-        d.operator_id === d.performer_id,
-    })),
+    // Acceptance and independent recovery are separate dated facts. A pending
+    // handoff cannot supply an acceptance date or invalidate the whole profile.
+    handoffs: row.handoffs
+      .filter(
+        ({ data: d }) =>
+          d.scope_revision_id === subject.scope.revisionId && inPeriod(d.accepted_at),
+      )
+      .map(({ data: d }) => ({
+        progress: text(d.delivery_state),
+        test: text(d.acceptance_test),
+        accepted: text(d.accepted_at),
+        independent:
+          inPeriod(d.exercised_at) &&
+          validId(d.operator_id) &&
+          d.exercise_kind === 'recovery' &&
+          d.result === 'passed' &&
+          d.fde_intervention === false &&
+          d.operator_id === d.performer_id,
+      })),
     timeline: row.observations
       .filter(
         ({ data: d }) =>
