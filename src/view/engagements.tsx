@@ -488,8 +488,8 @@ function Detail({
                   {item.coverage.kind}
                 </p>
                 <ul>
-                  {item.coverage.commitments.map((task, index) => (
-                    <li key={task.day + '-' + index}>
+                  {item.coverage.commitments.map((task) => (
+                    <li key={`${task.day}:${task.action}`}>
                       <time dateTime={task.day}>{day(task.day)}</time> · <span>{task.action}</span>
                     </li>
                   ))}
