@@ -59,13 +59,7 @@ export async function profiles(
     await milestones(second, false);
     step('chat');
     await converse(second, false, step);
-    const home = await page.context().newPage();
-    home.setDefaultTimeout(5000);
-    try {
-      await deliveryChanges(home, step);
-    } finally {
-      await home.close();
-    }
+    await deliveryChanges(second, step);
     await review();
     step('reload');
     const checks = await Promise.allSettled(

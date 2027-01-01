@@ -206,7 +206,6 @@ export async function engagements(page: Page, step: (id: string) => void) {
 // coverage and reports from a fresh page after the review.
 export async function deliveryChanges(page: Page, step: (id: string) => void) {
   step('del-chat');
-  await page.goto('http://127.0.0.1:3000/');
   const editor = page.getByRole('textbox', { name: 'Message Turi' });
   await editor.fill('Log 20 minutes on Alder / Release readiness: Cancelled drill');
   await editor.press('Enter');

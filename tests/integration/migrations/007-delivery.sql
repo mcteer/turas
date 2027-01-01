@@ -411,7 +411,7 @@ CREATE POLICY owned ON customer_data.engagement_operation FOR ALL TO turas_migra
 -- This fixture has no callers in the hosted application.
 CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean,former uuid DEFAULT NULL,original_contact uuid DEFAULT NULL,next_contact uuid DEFAULT NULL,drill boolean DEFAULT false,slot integer DEFAULT NULL,receiver uuid DEFAULT NULL,other_workload uuid DEFAULT NULL,first_proof uuid DEFAULT NULL,second_proof uuid DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE e uuid; b uuid; first_goal uuid:=gen_random_uuid(); second_goal uuid:=gen_random_uuid();
+DECLARE e uuid; b uuid; primary_demo uuid; trial uuid; first_goal uuid:=gen_random_uuid(); second_goal uuid:=gen_random_uuid();
 BEGIN
     IF session_user<>'turas_fixture' OR current_database() NOT IN ('turas_a','turas_b') OR a=r
        OR NOT EXISTS (SELECT FROM probe WHERE run_id=current_run() AND kind='exercise')
@@ -476,9 +476,32 @@ BEGIN
         VALUES(w,c,e,l,a,'2026-01-03','note','Private shared baseline note');
       UPDATE engagement_objective SET workload_id=other_workload
         WHERE (workspace_id,customer_id,engagement_id,baseline_id,objective_id)=(w,c,e,b,second_goal);
+      -- Exercise the real transfer trigger without adding due items to the
+      -- separate worker race. The second operator accepted one second later.
+      SELECT id INTO STRICT primary_demo FROM handoff_revision
+        WHERE (workspace_id,customer_id,evidence_revision_id)=(w,c,first_proof);
+      BEGIN
+        INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,contact_id)
+          VALUES(w,c,e,l,a,'Coverage','2026-01-01',original_contact),
+                (w,c,e,l,a,'Eligible contact','2026-01-01',original_contact);
+        BEGIN
+          INSERT INTO engagement_transfer(workspace_id,customer_id,engagement_id,workload_id,baseline_id,handoff_id,followup_owner,transferred_at)
+            VALUES(w,c,e,l,b,primary_demo,a,'2026-02-02T12:00:00Z');
+          RAISE EXCEPTION 'premature shared transfer';
+        EXCEPTION WHEN raise_exception THEN
+          IF SQLERRM<>'handoff unavailable' THEN RAISE; END IF;
+        END;
+        INSERT INTO engagement_transfer(workspace_id,customer_id,engagement_id,workload_id,baseline_id,handoff_id,followup_owner,transferred_at)
+          VALUES(w,c,e,l,b,primary_demo,a,'2026-02-02T12:00:01Z') RETURNING id INTO trial;
+        IF (SELECT count(*) FROM engagement_window WHERE transfer_id=trial)<>2 THEN
+          RAISE EXCEPTION 'missing shared follow-up';
+        END IF;
+        RAISE SQLSTATE 'Z9001' USING MESSAGE='discard isolated schedule';
+      EXCEPTION WHEN SQLSTATE 'Z9001' THEN NULL;
+      END;
     END IF;
     INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,baseline_id,author_id,reviewer_id,
-      report_day,health,state,facts) VALUES(w,c,e,b,a,r,CASE WHEN secondary THEN DATE '2026-02-02' ELSE DATE '2026-12-21' END,'Blocked','approved',
+      report_day,health,state,facts) VALUES(w,c,e,b,a,r,CASE WHEN secondary OR other_workload IS NOT NULL THEN DATE '2026-02-02' ELSE DATE '2026-12-21' END,'Blocked','approved',
       jsonb_build_object('complete',jsonb_build_array(first_goal,second_goal),'summary','Runbook validated',
         'blocker','Recovery still requires assistance. Orders remain on hold.',
         'recovery','Operator Rin will schedule an independent drill. Customer proof pending.',
@@ -548,7 +571,7 @@ GRANT EXECUTE ON FUNCTION customer_data.retire_delivery TO turas_cleanup,turas_v
 -- Scope and lock before selecting any report, reading an intent or releasing a note.
 -- Resolve the exact agreed test through the current scope, operator and handoff.
 -- Called only after authorizing the baseline evidence for this workload.
-CREATE FUNCTION customer_data.workload_recovery(w uuid,c uuid,e uuid,l uuid,b uuid,as_of date DEFAULT NULL,exact_handoff uuid DEFAULT NULL,internal_proof boolean DEFAULT false)
+CREATE FUNCTION customer_data.workload_recovery(w uuid,c uuid,e uuid,l uuid,b uuid,as_of date DEFAULT NULL,exact_handoff uuid DEFAULT NULL,internal_proof boolean DEFAULT false,cutoff timestamptz DEFAULT NULL)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
  SELECT EXISTS (
    SELECT FROM engagement_baseline base JOIN engagement delivery ON
@@ -597,6 +620,7 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
       AND lead_role.parent_id<>r.parent_id AND lead_role.party_ref<>r.party_ref))
     AND h.operator_id=h.performer_id AND h.operator_id=h.accepted_by
     AND h.exercised_at<=h.accepted_at AND h.accepted_at<=clock_timestamp()
+    AND (cutoff IS NULL OR h.accepted_at<=cutoff)
     AND (as_of IS NULL OR (h.accepted_at AT TIME ZONE delivery.zone)::date<=as_of)
     FOR SHARE OF p,cs,link,lead_link,ev,team_head,work_head,part,anchor
  )
@@ -604,12 +628,12 @@ $$;
 REVOKE ALL ON FUNCTION customer_data.workload_recovery FROM PUBLIC;
 
 -- A single successful demonstration cannot close the other workloads.
-CREATE FUNCTION customer_data.verified_recovery(w uuid,c uuid,e uuid,l uuid,b uuid,as_of date DEFAULT NULL,exact_handoff uuid DEFAULT NULL,internal_proof boolean DEFAULT false)
+CREATE FUNCTION customer_data.verified_recovery(w uuid,c uuid,e uuid,l uuid,b uuid,as_of date DEFAULT NULL,exact_handoff uuid DEFAULT NULL,internal_proof boolean DEFAULT false,cutoff timestamptz DEFAULT NULL)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
- SELECT workload_recovery(w,c,e,l,b,as_of,exact_handoff,internal_proof) AND NOT EXISTS (
+ SELECT workload_recovery(w,c,e,l,b,as_of,exact_handoff,internal_proof,cutoff) AND NOT EXISTS (
    SELECT FROM engagement_workload x
    WHERE (x.workspace_id,x.customer_id,x.engagement_id)=(w,c,e) AND x.workload_id<>l
-     AND NOT workload_recovery(w,c,e,x.workload_id,b,as_of,NULL,internal_proof)
+     AND NOT workload_recovery(w,c,e,x.workload_id,b,as_of,NULL,internal_proof,cutoff)
  )
 $$;
 REVOKE ALL ON FUNCTION customer_data.verified_recovery FROM PUBLIC;
@@ -872,7 +896,7 @@ BEGIN
         AND h.accepted_at<=NEW.transferred_at AND h.delivery_state='complete'
         AND b.accepted_at<=NEW.transferred_at AND b.superseded_at IS NULL
         AND m.state='active' FOR SHARE OF p,b,m;
-    IF NOT FOUND OR NOT verified_recovery(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.baseline_id,exact_handoff=>NEW.handoff_id)
+    IF NOT FOUND OR NOT verified_recovery(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.baseline_id,exact_handoff=>NEW.handoff_id,cutoff=>NEW.transferred_at)
       OR NOT coverage_live(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.followup_owner)
       THEN RAISE EXCEPTION 'handoff unavailable'; END IF;
     INSERT INTO engagement_window(workspace_id,customer_id,engagement_id,workload_id,transfer_id,days,due_at,owner_id)
@@ -1284,7 +1308,7 @@ BEGIN
       AND w.owner_id<>auth.actor AND coverage_live(auth.workspace,c,e.id,l,w.owner_id)
       AND w.due_event IS NOT NULL AND NOT w.superseded AND w.due_at<=clock_timestamp()
       AND b.review_targets IS NOT NULL AND b.superseded_at IS NULL
-      AND verified_recovery(auth.workspace,c,e.id,l,b.id,exact_handoff=>t.handoff_id)
+      AND verified_recovery(auth.workspace,c,e.id,l,b.id,exact_handoff=>t.handoff_id,cutoff=>t.transferred_at)
       AND er.observed_at>=w.due_at AND er.verified_at BETWEEN er.observed_at AND clock_timestamp()
       AND er.claim_kind IN ('confirmed-fact','observation') AND er.id<>b.evidence_id
       AND (er.expires_at IS NULL OR er.expires_at>clock_timestamp())

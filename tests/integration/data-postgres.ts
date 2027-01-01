@@ -4729,7 +4729,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
           { kind: 'recovery', performerId: workload.operator, acceptanceTest, result: 'passed' },
         ),
       );
-      const at = demonstration.report.observedAt;
+      const at = track === 'engineering' ? '2026-02-02T12:00:01Z' : demonstration.report.observedAt;
       await operations.commit(writeRecord, randomUUID(), {
         type: 'handoff',
         scopeRevisionId: pair.scopeRevisionId,
@@ -4758,7 +4758,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     const engineering = await demonstrate('engineering', f.engineering);
     const combined = await write(async (client) => {
       const { rows } = await client.query(
-        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,other_workload=>$7,receiver=>$8,first_proof=>$9,second_proof=>$10) AS id',
+        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,other_workload=>$7,receiver=>$8,first_proof=>$9,second_proof=>$10,original_contact=>$11) AS id',
         [
           actor.workspace,
           actor.customerId,
@@ -4770,6 +4770,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
           tenants[0].reviewer.actor,
           business.accepted.revision,
           engineering.accepted.revision,
+          f.owner,
         ],
       );
       return String(rows[0].id);
@@ -4807,6 +4808,15 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       return rows[0].basis.customerVerified;
     });
   ensure((await currentRecovery()) === true);
+  await exerciseReports(
+    combined,
+    f.procurement.workloadId,
+    actor,
+    admin,
+    accountTransaction,
+    true,
+    true,
+  );
   await fixtureCall(run, (write) =>
     recordFixture(write, admin).commit(
       decideEvidence,
@@ -4821,6 +4831,22 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     ),
   );
   ensure((await currentRecovery()) === false);
+  await accountTransaction(admin, async (client) => {
+    const { rows } = await client.query(
+      'SELECT customer_data.delivery_frame($1,$2,$3,NULL) AS frame',
+      [admin.customerId, combined, f.procurement.workloadId],
+    );
+    const frame = rows[0].frame;
+    ensure(
+      frame.reportId === null &&
+        frame.health === null &&
+        !frame.verified &&
+        frame.history.length === 1 &&
+        !frame.history[0].current &&
+        frame.history[0].health === 'Blocked' &&
+        !JSON.stringify(frame).includes('Operator demonstrated rollback'),
+    );
+  });
   const untouched = await independentState();
   const observed = '2026-03-05T18:00:00Z';
   const reviewProof = await fixtureCall(run, (write) =>
