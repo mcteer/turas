@@ -6,9 +6,18 @@ import type { ViewAdapter } from './contracts';
 import { useConversation } from './conversation';
 import { Engagements } from './engagements';
 import { Profiles } from './profile';
+import { PublicProfiles, Sources } from './public-reports';
 import { Icon, type Navigation, Sidebar } from './sidebar';
 
-export function Shell({ navigation, adapter }: { navigation?: Navigation; adapter?: ViewAdapter }) {
+export function Shell({
+  navigation,
+  adapter,
+  publicResearch = false,
+}: {
+  publicResearch?: boolean;
+  navigation?: Navigation;
+  adapter?: ViewAdapter;
+}) {
   const path = usePathname();
   useEffect(() => {
     // Revalidate after history restoration, including after a sign-out.
@@ -25,7 +34,8 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState(false);
   const [draft, setDraft] = useState('');
-  const conversation = useConversation(adapter);
+  const enabled = publicResearch && !adapter;
+  const conversation = useConversation(adapter, enabled);
   const { messages, busy } = conversation;
   const [popup, toggle] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -67,6 +77,10 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
     editor.current?.focus();
     requestAnimationFrame(() => log.current?.scrollTo(0, log.current.scrollHeight));
   }
+  useEffect(() => {
+    if (enabled && messages.length)
+      log.current?.lastElementChild?.scrollIntoView({ block: 'start' });
+  }, [enabled, messages]);
   useEffect(() => {
     if (!menu) return;
     closer.current?.focus();
@@ -122,6 +136,12 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
               disabled={!navigation}
             />
           </label>
+          {enabled && (
+            <a href="/customer-profiles" aria-current={profiles && !delivery ? 'page' : undefined}>
+              <Icon name="engagements" />
+              Customer Profiles
+            </a>
+          )}
         </div>
         {navigation && (
           <Sidebar
@@ -221,6 +241,8 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
               adapter={adapter}
               prepareReview={prepareReview}
             />
+          ) : enabled ? (
+            <PublicProfiles detail={path === '/customer-profile-details'} />
           ) : (
             <Profiles
               detail={path === '/customer-profile-details'}
@@ -255,11 +277,12 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
         >
           <div ref={log} role="log" aria-label="Conversation">
             {busy && <p>Checking current evidence…</p>}
-            {messages.map(({ id, question, answer }) => (
+            {messages.map(({ id, question, answer, ...sources }) => (
               <article key={id}>
                 {question && <p>{question}</p>}
                 <strong>Turi</strong>
                 <p>{answer}</p>
+                {enabled && <Sources {...sources} />}
               </article>
             ))}
             {conversation.review && (
