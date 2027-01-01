@@ -379,6 +379,13 @@ CREATE POLICY owned ON customer_data.engagement_transfer FOR ALL TO turas_migrat
            AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
+-- Only record_transfer needs to insert on behalf of the service. Replacement
+-- remains fixture-only and service callers have no direct table privileges.
+CREATE POLICY record_accepted_transfer ON customer_data.engagement_transfer FOR INSERT TO turas_migrator
+    WITH CHECK (session_user='turas_service' AND current_database() IN ('turas_a','turas_b')
+           AND replaced_at IS NULL AND run_id=customer_data.current_run()
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise'));
+
 ALTER TABLE customer_data.engagement_window ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement_window FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement_window FOR ALL TO turas_migrator

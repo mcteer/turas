@@ -5046,16 +5046,19 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       undefined,
       proof,
     ).views(viewScopes(actor, f), 'internal');
-    async function send(request: ViewRequest) {
+    async function send(request: ViewRequest, code: number) {
       const results: ViewResult[] = [];
-      await reader(request, (r) => results.push(r), AbortSignal.timeout(9000));
-      ensure(results.length === 1 && allowedViewResult(request, results[0]));
+      await stage(code, () => reader(request, (r) => results.push(r), AbortSignal.timeout(9000)));
+      if (results.length !== 1 || !allowedViewResult(request, results[0]))
+        throw new RehearsalFailure(160);
+      if (results[0].status !== (code === 161 ? 'unavailable' : 'complete'))
+        throw new RehearsalFailure(code);
       return results[0];
     }
-    const list = await send({ version: 1, action: 'engagements' });
+    const list = await send({ version: 1, action: 'engagements' }, 151);
     ensure('engagements' in list && list.engagements.length === 1);
     const selection = list.engagements[0].selection;
-    const detail = await send({ version: 1, action: 'engagement', selection });
+    const detail = await send({ version: 1, action: 'engagement', selection }, 158);
     ensure('engagement' in detail && detail.engagement.title === 'Restore service');
     const chat = randomUUID(),
       key = randomUUID();
@@ -5066,29 +5069,32 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       transfer: { key, expected: detail.engagement.head },
       review: { action: 'prepare', chat },
     } as const;
-    const first = await send(draft);
+    const first = await send(draft, 152);
     ensure(
       'preview' in first &&
         first.preview.summary.includes(evidence) &&
         first.preview.summary.includes(pair.operator),
     );
-    const cancel = await send({
-      ...draft,
-      review: { chat, action: 'cancel', token: first.preview.token },
-    });
+    const cancel = await send(
+      {
+        ...draft,
+        review: { chat, action: 'cancel', token: first.preview.token },
+      },
+      153,
+    );
     ensure('general' in cancel && cancel.general === 'Change cancelled.');
-    const second = await send(draft);
+    const second = await send(draft, 152);
     ensure('preview' in second);
     const confirm = {
       ...draft,
       review: { chat, action: 'confirm', token: second.preview.token },
     } as const;
     ensure(
-      (await send({ ...confirm, transfer: { key, expected: randomUUID() } })).status ===
+      (await send({ ...confirm, transfer: { key, expected: randomUUID() } }, 161)).status ===
         'unavailable',
     );
-    for (const _ of [1, 2]) {
-      const result = await send(confirm);
+    for (const code of [159, 155]) {
+      const result = await send(confirm, code);
       ensure('general' in result && result.general === 'Transfer recorded.');
     }
     const observed = await accountTransaction(
