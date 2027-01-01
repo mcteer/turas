@@ -107,7 +107,7 @@ export async function engagements(page: Page, step: (id: string) => void) {
   await page.getByText('Verify fallback independently', { exact: true }).waitFor();
   assert.equal(await page.getByText('Cancelled drill', { exact: true }).count(), 0);
   await page.getByText('45%', { exact: true }).waitFor();
-  await page.getByText(/^2 of 5/).waitFor();
+  await page.getByText('2 completed · 3 open', { exact: true }).waitFor();
   await page.getByText('Outcome and recovery evidence').click();
   await page.getByText('60 → 15 minutes', { exact: true }).waitFor();
   await page.getByText('Independent recovery unverified', { exact: true }).waitFor();

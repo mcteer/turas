@@ -13,15 +13,24 @@ import { Icon } from './sidebar';
 const statuses = ['All', 'On Track', 'At Risk', 'Blocked', 'My Engagements'] as const;
 const columns = ['Customer', 'Status', 'Progress', 'Latest Engineer Update'] as const;
 const tones = ['', 'ceGood', 'ceCaution', 'ceBlocked', 'ceMine'];
-export function day(value: string | null) {
+export function day(value: string | null, compact = false) {
   return value
     ? new Intl.DateTimeFormat('en-US', {
         month: 'short',
         day: 'numeric',
-        year: 'numeric',
+        year: compact ? undefined : 'numeric',
         timeZone: 'UTC',
       }).format(new Date(value))
     : 'Unavailable';
+}
+export function ShortDate({ value }: { value: string | null }) {
+  return value ? (
+    <time dateTime={value} title={day(value)}>
+      {day(value, true)}
+    </time>
+  ) : (
+    <>Unavailable</>
+  );
 }
 export function ReviewDates({ reviews }: { reviews: NonNullable<EngagementDetail['reviews']> }) {
   return (
@@ -41,7 +50,7 @@ export function ReviewDates({ reviews }: { reviews: NonNullable<EngagementDetail
     </ol>
   );
 }
-function Avatar({ name }: { name: string }) {
+export function Avatar({ name }: { name: string }) {
   const initials = name
     .trim()
     .split(/\s+/u)
@@ -313,7 +322,7 @@ function List({
                       <span>·</span>
                       {row.team}
                       <span>·</span>
-                      {day(row.day)}
+                      <ShortDate value={row.day} />
                     </div>
                   </td>
                   <td aria-hidden="true">→</td>
@@ -495,7 +504,7 @@ function Detail({
       </section>
       <div className="ceDetailGrid">
         <div className="ceStack">
-          <section className="cePanel ceBox">
+          <section tabIndex={-1} id="latest-report" className="cePanel ceBox">
             <div className="ceBetween">
               <h2>
                 <svg
@@ -513,7 +522,9 @@ function Detail({
                 </svg>
                 Latest Engineer Update
               </h2>
-              <small>{day(item.reportDay)}</small>
+              <small>
+                <ShortDate value={item.reportDay} />
+              </small>
             </div>
             <p className="ceLead">{item.report}</p>
             {!!item.history?.some((r) => !r.current) && (
@@ -583,11 +594,14 @@ function Detail({
           </section>
           <section className="cePanel ceBox">
             <div className="ceBetween ceObjectivesHead">
-              <h2>Engagement Objectives</h2>
+              <h2>
+                <Icon name="tasks" />
+                Engagement Objectives
+              </h2>
               {item.objectives && (
                 <small>
-                  {item.objectives.filter((o) => o.complete).length} of {item.objectives.length}{' '}
-                  complete
+                  {item.objectives.filter((o) => o.complete).length} completed ·{' '}
+                  {item.objectives.filter((o) => !o.complete).length} open
                 </small>
               )}{' '}
             </div>
@@ -600,13 +614,13 @@ function Detail({
                       aria-label={o.complete ? 'Complete' : 'Open'}
                       className={o.complete ? 'ceObjective ceDone' : 'ceObjective ceOpen'}
                     >
-                      {o.complete ? '✓' : ''}
+                      {o.complete && <Icon name="check" />}
                     </span>
                     <div>
                       <strong>{o.title}</strong>
                       <small>{o.owner}</small>
                     </div>
-                    <time dateTime={o.due}>{day(o.due)}</time>
+                    <ShortDate value={o.due} />
                   </li>
                 ))}
               </ul>
@@ -641,7 +655,7 @@ function Detail({
                   <summary>
                     <span>{a.work}</span>
                     <small>
-                      {a.author} · {day(a.day)} · {a.minutes} min
+                      {a.author} · <ShortDate value={a.day} /> · {a.minutes} min
                     </small>
                   </summary>
                   {[a.diagnosis, a.solution, a.result].map(
@@ -659,7 +673,10 @@ function Detail({
           {item.notes && (
             <section className="cePanel ceBox">
               <div className="ceBetween">
-                <h2>Team Notes</h2>
+                <h2>
+                  <Icon name="chat" />
+                  Team Notes
+                </h2>
                 {item.canNote && (
                   <button
                     type="button"
@@ -667,6 +684,7 @@ function Detail({
                     disabled={stale}
                     onClick={() => open('note')}
                   >
+                    <Icon name="plus" />
                     Add Note
                   </button>
                 )}
@@ -677,7 +695,9 @@ function Detail({
                   <div>
                     <div className="ceBetween">
                       <strong>{n.author}</strong>
-                      <small>{day(n.day)}</small>
+                      <small>
+                        <ShortDate value={n.day} />
+                      </small>
                     </div>
                     <p>{n.text}</p>
                   </div>
@@ -733,6 +753,7 @@ function Detail({
                 <textarea
                   placeholder="Record a decision, concern, or follow-up…"
                   className="ceNoteText"
+                  rows={5}
                   name="text"
                   required
                   maxLength={2000}
@@ -900,6 +921,11 @@ export function Engagements({ adapter, detail }: { adapter?: ViewAdapter; detail
       window.removeEventListener('pagehide', clear);
     };
   }, [adapter, detail]);
+  const showingDetail = detail && !!data;
+  useEffect(() => {
+    if (showingDetail && location.hash === '#latest-report')
+      document.getElementById('latest-report')?.focus();
+  }, [showingDetail]);
   if (!adapter || data === null)
     return (
       <section className="profiles">

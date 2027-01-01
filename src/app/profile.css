@@ -399,7 +399,7 @@ fieldset.bands {
 .ceAsOf .ci,
 .ceFilters .ci,
 .ceBack .ci,
-.ceButton .ci {
+.ceButton svg {
   width: 16px;
   height: 16px;
 }
@@ -621,6 +621,9 @@ fieldset.bands {
   height: 100%;
   margin: 0;
 }
+#portfolio .ceCustomer {
+  text-decoration: none;
+}
 .ceCustomer {
   color: var(--ink);
   gap: 13px;
@@ -820,7 +823,7 @@ fieldset.bands {
   letter-spacing: -0.03em;
   line-height: 1.38;
 }
-.ceBox h2 .ci {
+.ceBox h2 svg {
   color: var(--muted);
   width: 18px;
   height: 18px;
@@ -889,7 +892,7 @@ fieldset.bands {
   background: color-mix(in srgb, currentColor 10%, transparent);
   border: 1.5px solid currentColor;
 }
-.ceDone .ci {
+.ceDone svg {
   width: 12px;
   height: 12px;
   stroke-width: 3;
@@ -1335,7 +1338,7 @@ fieldset.bands {
     gap: 3px;
     padding-inline: 7px;
   }
-  .ceBox h2 .ci {
+  .ceBox h2 svg {
     display: none;
   }
   .ceBand > div {
@@ -1567,7 +1570,9 @@ fieldset.bands {
   max-width: 565px;
 }
 #portfolio .ceNoteDialog textarea {
-  min-height: 136px;
+  min-height: 0;
+  border-radius: 10px;
+  padding: 12px;
 }
 #portfolio .ceBy {
   line-height: 19px;
@@ -1616,8 +1621,21 @@ fieldset.bands {
 }
 #portfolio dialog :is(input, textarea) {
   font-weight: 400;
-  font-size: max(0.89rem, 16px);
+  font-size: 0.89rem;
   line-height: 1.45;
+  background: var(--paper);
+  padding: 8px 11px;
+}
+@media (max-width: 525px) {
+  #portfolio dialog :is(input, textarea) {
+    font-size: 1rem;
+  }
+}
+@media (max-height: 830px) {
+  #portfolio .ceActivityDialog textarea {
+    min-height: 50px;
+    padding-block: 6px;
+  }
 }
 #portfolio dialog input {
   height: 38px;
@@ -1661,11 +1679,31 @@ fieldset.bands {
   padding: 16px 0 0;
   overflow-wrap: anywhere;
 }
-.ceProfile > h2,
-.ceProfile > small {
-  margin: 0 16px 8px;
+.ceProfile > header {
+  margin: 0 24px 12px;
+  flex-wrap: wrap;
 }
-.ceProfile > small {
+.ceProfile > header h2,
+.ceProfileByline a,
+.profiles nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ceProfile > header h2 {
+  margin: 0;
+}
+.ceProfileByline,
+.ceProfileByline .ceBy {
+  flex-wrap: wrap;
+}
+.ceProfileByline .ceBy {
+  margin: 0;
+}
+.ceProfileByline a {
+  font-size: 0.82rem;
+}
+.ceProfile > header small {
   display: inline-block;
   background: var(--hover);
   border-radius: 6px;
@@ -1673,7 +1711,7 @@ fieldset.bands {
 }
 .ceProfile article {
   border-top: 1px solid var(--line);
-  padding: 16px;
+  padding: 18px 24px;
 }
 .ceProfile article a {
   text-decoration: none;

@@ -20,6 +20,17 @@ const icons = {
     'M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21v-2q0-4 5-4h4q5 0 5 4v2M17 4q6 4 0 8M19 15q3 1 3 6',
   'User Access': 'M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6',
 
+  overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  products: 'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
+  maturity: 'M3 20V14M9 20V10M15 20V6M21 20V2',
+  engagements:
+    'M9 6V4q0-2 2-2h2q2 0 2 2v2 M4 6h16q2 0 2 2v11q0 2-2 2H4q-2 0-2-2V8q0-2 2-2z M7 6v15M17 6v15',
+  sentiment: 'M21 15a3 3 0 0 1-3 3H9l-6 4V6q0-3 3-3h12q3 0 3 3zM8 9h8M8 13h5',
+  tasks: 'M3 6l2 2 3-4m3 2h10M3 14l2 2 3-4m3 2h10M11 20h10',
+  check: 'M5 12l5 5L20 7',
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
+  back: 'M20 12H4m7 7-7-7 7-7',
+  file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6M8 12h8M8 16h6',
   plus: 'M12 5v14M5 12h14',
   search: 'M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2 6 6 6',
   light:
