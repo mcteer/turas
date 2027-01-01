@@ -36,6 +36,21 @@ export async function profiles(
   const tile = page.getByRole('link', { name: /Alder Procurement/ });
   await tile.click();
   assert.doesNotMatch(page.url(), /Alder|Procurement/i);
+  await page.locator('.overview .journey button').first().waitFor();
+  assert.equal(await page.locator('.overview .journey button').count(), 7);
+  const brief = page.getByRole('button', { name: 'Account Brief', exact: true });
+  await brief.click();
+  const dialog = page.getByRole('dialog', { name: /Account Brief/ });
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /Alder Procurement/);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.ok(await brief.evaluate((el) => el.matches(':focus')));
+  await page.getByRole('button', { name: 'View assessment' }).click();
+  await page
+    .locator('nav button[aria-current="page"]:focus')
+    .filter({ hasText: 'Maturity' })
+    .waitFor();
   step('tabs');
   for (const name of ['Products', 'Engagements', 'Sentiment', 'Timeline', 'Overview', 'Maturity']) {
     const button = page.getByRole('button', { name, exact: true });

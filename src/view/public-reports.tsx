@@ -1,4 +1,7 @@
 import { useEffect, useEffectEvent, useState } from 'react';
+import { type Tile, tabs } from './contracts';
+import { Milestones } from './milestones';
+import { Directory, HealthPanel, ProductPanel, ProfileHeader } from './profile';
 import {
   companyName,
   companyQuestion,
@@ -10,6 +13,7 @@ import {
   topicNamed,
   transferFor,
 } from './public-companies';
+import { Icon } from './sidebar';
 
 export type Answer = {
   answer: string;
@@ -153,9 +157,6 @@ export async function research(text: string, signal: AbortSignal): Promise<Answe
   };
 }
 
-function profile(name: string) {
-  return `/customer-profile-details?company=${encodeURIComponent(name)}`;
-}
 export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answer>) {
   return (
     <>
@@ -193,9 +194,11 @@ export function PublicProfiles({ detail }: { detail: boolean }) {
     track(undefined);
     status('Refresh this page to load current evidence.');
   });
+  const [tab, change] = useState<(typeof tabs)[number]>('Overview');
   const [company, select] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
+    change(tabs.find((t) => t === new URLSearchParams(location.search).get('tab')) ?? 'Overview');
     select(companyName(new URLSearchParams(location.search).get('company')));
     fetch(endpoint, {
       headers,
@@ -218,38 +221,148 @@ export function PublicProfiles({ detail }: { detail: boolean }) {
       });
     return () => controller.abort();
   }, []);
-  const selected = rows.filter((r) => r.organization === company);
-  return (
-    <section className="profiles">
-      {detail && (
-        <a className="source" href="/customer-profiles">
-          ← Customer Profiles
-        </a>
-      )}
-      <h1>{detail ? (company ?? 'Profile unavailable') : 'Customer Profiles'}</h1>
-      <h2>Public research</h2>
+
+  const groups = Map.groupBy(rows, (row) => row.organization);
+  const items: Tile[] = Array.from(groups, ([name, reports]) => {
+    const count = reports.filter((row) => row.finding).length;
+    return {
+      group: name,
+      customer: name,
+      selection: 'company-' + name.replaceAll(' ', '-'),
+
+      label: count
+        ? 'Public research · ' + count + (count === 1 ? ' report' : ' reports')
+        : 'Search matches awaiting review',
+    };
+  });
+  const selected = items.find((i) => i.customer === company);
+  const href = (item: Tile, section: (typeof tabs)[number]) =>
+    '/customer-profile-details?' + new URLSearchParams({ company: item.customer, tab: section });
+  const reports = rows
+    .filter((row) => row.organization === company)
+    .sort((a, b) => (b.published ?? b.observed).localeCompare(a.published ?? a.observed));
+  const products = [
+    ...new Set(reports.filter((row) => row.finding).flatMap((row) => row.products)),
+  ];
+  const latest = (detail ? reports : rows)
+    .map((row) => row.observed)
+    .sort()
+    .at(-1);
+  const evidence = (
+    <>
       <p>
         These reports describe past use. Current deployments and customer status are unconfirmed.
       </p>
-      {notice && <p role="status">{notice}</p>}
-      {detail ? (
-        <Sources reports={selected} />
-      ) : (
-        <div className="publicGrid">
-          {[...new Set(rows.map((r) => r.organization))].sort().map((name) => {
-            const reports = rows.filter((r) => r.organization === name && r.finding);
-            return (
-              <a className="report" key={name} href={profile(name)}>
-                <strong>{name}</strong>
-                <p>
-                  {[...new Set(reports.flatMap((r) => r.products))].join(' · ') ||
-                    'Search matches awaiting review'}
-                </p>
-              </a>
-            );
-          })}
-        </div>
-      )}
+      <Sources reports={reports} />
+    </>
+  );
+  const [focusTab, focus] = useState(false);
+  const go = (name: (typeof tabs)[number]) => {
+    if (!selected) return;
+    history.replaceState(history.state, '', href(selected, name));
+    focus(true);
+    change(name);
+  };
+  const adoption = (
+    <ProductPanel
+      products={products.map((name) => ({ name }))}
+      open={tab === 'Overview' ? () => go('Products') : undefined}
+    />
+  );
+  const engagements = (
+    <section>
+      <h2>
+        <Icon name="engagements" /> Services Engagements
+      </h2>
+      <p>Engagement records are unavailable in public research.</p>
     </section>
+  );
+  const sentiment = (
+    <section>
+      <h2>
+        <Icon name="sentiment" /> Customer Sentiment
+      </h2>
+      <p>No verified sentiment assessment available.</p>
+    </section>
+  );
+  return (
+    <div id="accounts">
+      <div className="profiles ceWrap">
+        {notice || (detail && !selected) ? (
+          <>
+            {detail && (
+              <a href="/customer-profiles" className="ceBack">
+                ← Customer Profiles
+              </a>
+            )}
+            <h1>Customer Profiles</h1>
+            <p role="status">{notice || 'Profile unavailable.'}</p>
+            {!notice.startsWith('Loading') && (
+              <button type="button" onClick={() => location.reload()}>
+                Refresh
+              </button>
+            )}
+          </>
+        ) : detail && selected ? (
+          <>
+            <ProfileHeader
+              selected={selected}
+              date={latest}
+              tab={tab}
+              focusTab={focusTab}
+              onTab={go}
+              brief={evidence}
+            >
+              {selected.label}
+            </ProfileHeader>
+            {tab === 'Overview' && (
+              <div className="overview">
+                <HealthPanel>
+                  <dl className="cpMetrics">
+                    {['Product Adoption', 'Sentiment', 'Milestones'].map((metric) => (
+                      <div key={metric}>
+                        <dt>{metric}</dt>
+                        <dd>Unknown</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </HealthPanel>
+                <Milestones assess={() => go('Maturity')} />
+                {adoption}
+                {engagements}
+                {sentiment}
+                <section>
+                  <h2>Public research</h2>
+                  {evidence}
+                </section>
+              </div>
+            )}
+            {tab === 'Products' && (
+              <>
+                {adoption}
+                <section>
+                  <h2>Public research</h2>
+                  {evidence}
+                </section>
+              </>
+            )}
+            {tab === 'Maturity' && <Milestones />}
+            {tab === 'Engagements' && engagements}
+            {tab === 'Sentiment' && sentiment}
+            {tab === 'Timeline' && (
+              <section>
+                <h2>Public research timeline</h2>
+                {evidence}
+              </section>
+            )}
+          </>
+        ) : (
+          <>
+            <Directory items={items} href={href} date={latest} />
+            <p>Public research · Current deployments and customer status are unconfirmed.</p>
+          </>
+        )}
+      </div>
+    </div>
   );
 }

@@ -11,193 +11,6 @@
   padding: clamp(28px, 4.6vh, 60px) clamp(16px, 3.8vw, 66px) 100px;
   container-type: inline-size;
 }
-.profiles h1 {
-  justify-content: flex-start;
-  font-size: clamp(26px, 3vw, 30px);
-  font-weight: 600;
-  margin: 0 0 26px;
-}
-.profiles h2,
-.profiles h3 {
-  margin: 0;
-  font-size: 1.12rem;
-  font-weight: 550;
-  letter-spacing: -0.03em;
-}
-.profiles h3 {
-  font-size: 0.96rem;
-}
-.profiles p,
-.profiles small,
-.profiles span {
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.profiles a {
-  color: var(--accent);
-  text-decoration: none;
-}
-.profiles button,
-.filters input {
-  border: 1px solid var(--edge);
-  padding: 9px 14px;
-  border-radius: 10px;
-  font-size: 0.9rem;
-}
-.filters,
-.profiles nav,
-.capability {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.filters,
-.capability {
-  justify-content: space-between;
-}
-.profiles nav {
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 12px;
-}
-.tiles,
-.journey {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin-top: 22px;
-}
-.profiles section,
-.profiles dialog {
-  background: var(--rail);
-  color: var(--fg);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: clamp(18px, 2cqw, 24px);
-}
-.profiles > section {
-  margin-top: 20px;
-}
-.tileHeading,
-.bands {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.tileHeading {
-  justify-content: space-between;
-  margin-bottom: 18px;
-}
-.bands button {
-  height: 36px;
-  font-size: 0.86rem;
-  gap: 7px;
-  border: 0;
-  padding: 8px 10px;
-  color: var(--muted);
-}
-.bands button[aria-pressed="true"],
-.profiles nav [aria-current="page"] {
-  background: var(--hover);
-  color: var(--fg);
-}
-.tiles {
-  margin-top: 16px;
-  gap: clamp(14px, 1.65cqw, 22px);
-}
-.tiles a {
-  display: grid;
-  gap: 3px;
-  color: var(--fg);
-  font-weight: 500;
-  line-height: 1.4;
-  padding: 0;
-}
-.tiles a + a {
-  margin-top: 9px;
-}
-.tiles a:focus-visible,
-.tiles a:hover {
-  color: var(--accent);
-  text-decoration: underline;
-}
-.overview {
-  display: grid;
-  grid-template-columns: 1.1fr 1fr;
-  gap: 18px;
-  margin-top: 24px;
-}
-.overview section,
-.tiles section {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.profiles select {
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--rail);
-  max-width: 70%;
-}
-.profiles label {
-  margin-bottom: 20px;
-}
-@container (max-width: 965px) {
-  .tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@container (max-width: 760px) {
-  .overview {
-    grid-template-columns: 1fr;
-  }
-}
-@container (max-width: 650px) {
-  .tiles {
-    grid-template-columns: 1fr;
-  }
-  .filters input {
-    width: 100%;
-  }
-}
-.capability,
-.finding {
-  padding: 16px 0;
-  border-top: 1px solid var(--line);
-}
-.journey {
-  padding: 0;
-  list-style: none;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
-}
-.journey button {
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
-  width: 100%;
-  height: 100%;
-}
-.journey small {
-  margin-top: auto;
-}
-.profiles dialog {
-  max-width: min(90vw, 540px);
-  max-height: 80dvh;
-}
-.profiles dialog::backdrop {
-  background: #0008;
-}
-.profiles .exit {
-  float: right;
-}
-.profiles nav button {
-  border-color: transparent;
-}
-.profiles button:hover,
-.tiles a:hover {
-  background: var(--hover);
-}
 .bubble {
   position: fixed;
   right: 24px;
@@ -226,98 +39,8 @@
   box-shadow: 0 8px 36px #0003;
 }
 
-fieldset.bands {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
-}
-.customerSearch,
-.tileHeading small {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.customerSearch {
-  max-width: 100%;
-  gap: 10px;
-}
-.customerSearch input,
-.customerSearch select {
-  height: 36px;
-  font-size: 0.844rem;
-  border: 1px solid var(--edge);
-  background: var(--rail);
-  border-radius: 8px;
-  min-width: 0;
-}
-.customerSearch input {
-  width: min(25cqw, 260px);
-}
-.customerSearch select {
-  width: 150px;
-}
-.bands button span {
-  font-size: 0.8rem;
-}
-[data-health] {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  display: inline-block;
-}
-[data-health="Healthy"] {
-  background: #42d69f;
-}
-[data-health="Watch"] {
-  background: #ffbc4b;
-}
-[data-health="At Risk"] {
-  background: #ff7377;
-}
-[data-health="Health unknown"] {
-  display: none;
-}
-.tiles a span {
-  font-size: 0.8125rem;
-}
-.tiles strong {
-  font-size: 0.9375rem;
-  font-weight: 500;
-  letter-spacing: -0.018em;
-}
-.tiles h2 {
-  font-size: 1.0625rem;
-}
-@container (max-width: 650px) {
-  .customerSearch {
-    order: -1;
-    width: 100%;
-  }
-  .customerSearch input {
-    flex: 1;
-  }
-  .customerSearch select {
-    width: 122px;
-  }
-}
-.customerSearch svg {
-  pointer-events: none;
-  color: var(--muted);
-  width: 16px;
-  margin-right: -26px;
-  transform: translateX(11px);
-  z-index: 1;
-}
-.filters .customerSearch input,
-.filters .customerSearch select {
-  padding-left: 35px;
-}
-.tiles section {
-  min-height: 135px;
-}
-
 /* Current Engagements reference sizes, status colors and responsive layout. */
+#accounts,
 #portfolio {
   grid-area: 1 / 1;
   min-width: 0;
@@ -328,6 +51,7 @@ fieldset.bands {
   --c-border: var(--edge);
 }
 #portfolio,
+#accounts,
 .ceProfile {
   --ce-card: #fff;
   --ce-stroke: #dedfe3;
@@ -339,6 +63,7 @@ fieldset.bands {
   --ce-ink: #43464d;
   container-type: inline-size;
 }
+[data-theme="dark"] #accounts,
 [data-theme="dark"] #portfolio,
 [data-theme="dark"] .ceProfile {
   --ce-card: #16171a;
@@ -360,8 +85,8 @@ fieldset.bands {
 .ceFilters,
 .ceSearch,
 .cePick,
-#ceTabs,
-#ceTabs button,
+:is(#ceTabs, #cpTabs),
+:is(#ceTabs, #cpTabs) button,
 .ceAsOf,
 .ceCustomer,
 .ceFlag,
@@ -408,11 +133,11 @@ fieldset.bands {
   flex-wrap: wrap;
   gap: 15px;
 }
-#ceTabs {
+:is(#ceTabs, #cpTabs) {
   gap: 4px;
   flex-wrap: wrap;
 }
-#ceTabs button {
+:is(#ceTabs, #cpTabs) button {
   padding: 8px 11px;
   line-height: 20px;
   border-radius: 8px;
@@ -422,17 +147,17 @@ fieldset.bands {
   white-space: nowrap;
   font-weight: 500;
 }
-#ceTabs button:hover,
+:is(#ceTabs, #cpTabs) button:hover,
 .ceButton:hover {
   background: var(--c-soft);
   color: var(--ink);
 }
-#ceTabs button[aria-pressed="true"] {
+:is(#ceTabs, #cpTabs) button[aria-pressed="true"] {
   background: var(--chat-hover);
   color: var(--ink);
   font-weight: 600;
 }
-#ceTabs button span {
+:is(#ceTabs, #cpTabs) button span {
   font-size: 0.8rem;
   color: var(--muted);
   font-weight: 450;
@@ -449,7 +174,7 @@ fieldset.bands {
 .ceProfile .ceBlocked {
   --signal: var(--ce-stop);
 }
-#ceTabs i,
+:is(#ceTabs, #cpTabs) i,
 .ceFlag i {
   height: 7px;
   width: 7px;
@@ -1081,10 +806,10 @@ fieldset.bands {
   .ceSearch {
     width: 172px;
   }
-  #ceTabs {
+  :is(#ceTabs, #cpTabs) {
     gap: 0;
   }
-  #ceTabs button {
+  :is(#ceTabs, #cpTabs) button {
     padding-inline: 8px;
     font-size: 0.816rem;
   }
@@ -1161,11 +886,11 @@ fieldset.bands {
     flex: 1;
     width: auto;
   }
-  #ceTabs {
+  :is(#ceTabs, #cpTabs) {
     gap: 3px;
     width: 100%;
   }
-  #ceTabs button {
+  :is(#ceTabs, #cpTabs) button {
     font-size: 0.83rem;
     gap: 6px;
   }
@@ -1264,16 +989,16 @@ fieldset.bands {
   .ceHeading h1 {
     font-size: 1.47rem;
   }
-  #ceTabs {
+  :is(#ceTabs, #cpTabs) {
     gap: 0;
     justify-content: space-between;
   }
-  #ceTabs button {
+  :is(#ceTabs, #cpTabs) button {
     font-size: 0.775rem;
     padding: 6px;
     gap: 5px;
   }
-  #ceTabs button span {
+  :is(#ceTabs, #cpTabs) button span {
     font-size: 0.75rem;
   }
   .ceSearch {
@@ -1300,10 +1025,10 @@ fieldset.bands {
   }
 }
 @container (max-width: 370px) {
-  #ceTabs i {
+  :is(#ceTabs, #cpTabs) i {
     display: none;
   }
-  #ceTabs button {
+  :is(#ceTabs, #cpTabs) button {
     font-size: 0.75rem;
     gap: 3px;
     padding-inline: 5px;
@@ -1859,22 +1584,6 @@ fieldset.bands {
 #portfolio .ceButton:focus-visible {
   scroll-margin-block: 96px;
 }
-.tools a {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  text-decoration: none;
-  color: var(--fg);
-}
-.tools a:hover,
-.tools a[aria-current] {
-  background: var(--edge);
-}
-.publicGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 14px;
-}
 .report {
   display: block;
   padding: 16px;
@@ -1898,4 +1607,626 @@ a.report:hover {
   font-size: 0.875rem;
   margin: 8px 0;
   text-underline-offset: 3px;
+}
+/* Customer Profiles share the Delivery toolbar and panel palette. */
+#accounts {
+  --chat-hover: var(--hover);
+  --c-soft: var(--hover);
+  scrollbar-width: thin;
+}
+#accounts .profiles {
+  padding: 0 0 70px;
+  overflow: visible;
+  container-type: normal;
+}
+.profiles :is(h1, h2, h3) {
+  margin: 0;
+  letter-spacing: -0.035em;
+  font-weight: 600;
+}
+.profiles h1 {
+  font-size: clamp(1.7rem, 2.12vw, 2rem);
+  line-height: 1.23;
+  justify-content: flex-start;
+}
+.profiles h2 {
+  font-size: 1.06rem;
+}
+.profiles h3 {
+  font-size: 0.94rem;
+}
+.profiles a {
+  text-decoration: none;
+}
+.profiles p,
+.profiles small,
+.cpProduct span,
+.cpTitle,
+.capability span {
+  color: var(--muted);
+}
+.profiles :is(button, a):hover {
+  background: var(--hover);
+}
+.profiles button {
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 0.875rem;
+}
+.profiles :is(section, dialog),
+.cpTile {
+  background: var(--ce-card);
+  border: 1px solid var(--ce-stroke);
+  border-radius: 14px;
+  padding: clamp(18px, 2cqw, 24px);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
+.profiles > section {
+  margin-top: 20px;
+}
+#cpTabs {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+#accounts [data-health] {
+  --signal: var(--muted);
+}
+#accounts [data-health="Healthy"] {
+  --signal: var(--ce-ok);
+}
+#accounts [data-health="Watch"] {
+  --signal: var(--ce-risk);
+}
+#accounts [data-health="At Risk"] {
+  --signal: var(--ce-stop);
+}
+#accounts .ceFlag {
+  width: auto;
+  padding-inline: 9px;
+  flex: none;
+}
+.customerSearch {
+  max-width: 100%;
+}
+.customerSearch svg {
+  width: 16px;
+  flex: none;
+  pointer-events: none;
+}
+.customerSearch .cePick svg {
+  position: absolute;
+  left: 11px;
+}
+.customerSearch .cePick:after {
+  content: "";
+  position: absolute;
+  right: 13px;
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  pointer-events: none;
+}
+.customerSearch select {
+  background: transparent;
+  border: 0;
+  width: 153px;
+}
+.tiles,
+.overview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(14px, 1.65cqw, 22px);
+}
+.cpTile {
+  position: relative;
+}
+.cpTile h2,
+.cpTitle,
+.cpActions,
+.cpName,
+.cpTile .ceBetween {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.cpTile h2 {
+  font-size: 1.13rem;
+  line-height: 1.2;
+}
+.cpTile .ceBetween,
+.cpHead,
+.cpName,
+.cpActions {
+  flex-wrap: wrap;
+}
+.cpMark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--fg);
+  width: 30px;
+  height: 30px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.cpMark svg {
+  width: 88%;
+  height: 88%;
+}
+.cpMark:has(svg) {
+  background: transparent;
+}
+[data-theme="dark"] .cpMark svg {
+  filter: invert(1);
+}
+.cpTile a {
+  display: grid;
+  line-height: 1.4;
+  margin-top: 14px;
+  color: var(--fg);
+  gap: 3px;
+}
+.cpTile a:only-of-type:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+}
+.cpTile:has(a:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+.cpTile:hover {
+  background: var(--ce-shade);
+  border-color: var(--muted);
+}
+.cpTile a span {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.cpTile strong {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.018em;
+}
+.cpTitle {
+  font-size: 0.84375rem;
+  gap: 15px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cpTitle .cpMark {
+  width: 48px;
+  height: 48px;
+  font-size: 1.12rem;
+}
+.cpName {
+  color: var(--fg);
+  margin-bottom: 3px;
+}
+.cpActions {
+  gap: 20px;
+}
+.cpActions button,
+.cpActions button:hover {
+  background: var(--fg);
+  color: var(--inverse);
+  padding: 9px 14px;
+}
+.cpTitle select {
+  border: 1px solid var(--edge);
+  background: var(--ce-card);
+  border-radius: 6px;
+  padding: 3px 6px;
+  max-width: 100%;
+}
+.profiles nav {
+  display: flex;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  margin: 17px 0 24px;
+  gap: 18px;
+}
+.profiles nav button {
+  white-space: nowrap;
+  flex: none;
+  border-radius: 0;
+  color: var(--muted);
+  padding: 12px 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+.profiles nav button[aria-current] {
+  background: none;
+  color: var(--fg);
+  border-color: currentColor;
+}
+.overview {
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 20px;
+}
+.cpMetrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 28px 0 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  gap: 10px;
+}
+.cpMetrics dt {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.cpMetrics dd {
+  margin: 4px 0;
+  font-weight: 550;
+}
+.capability,
+.finding,
+.cpProduct {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.capability,
+.cpProduct {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.journey {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  padding: 0;
+  list-style: none;
+  margin: 22px 0 0;
+}
+.journey li {
+  min-width: 0;
+  position: relative;
+}
+.journey li:not(:last-child):before {
+  content: "";
+  position: absolute;
+  top: 17px;
+  left: 50%;
+  width: 100%;
+  height: 2px;
+  background: var(--edge);
+}
+.journey button {
+  flex-direction: column;
+  position: relative;
+  width: 100%;
+  font-size: 0.73rem;
+  padding: 0 3px;
+  text-align: center;
+  gap: 8px;
+  hyphens: auto;
+}
+.journey span {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--ce-shade);
+  border: 1px solid var(--edge);
+  font-size: 0.9rem;
+}
+.journey [data-verified="true"] span {
+  background: #1768df;
+  color: white;
+}
+.overview .journey small {
+  display: none;
+}
+.profiles dialog {
+  max-width: min(90vw, 540px);
+  max-height: 80dvh;
+  width: 100%;
+}
+.profiles dialog::backdrop {
+  background: #0008;
+}
+.profiles .exit {
+  float: right;
+  font-size: 1.2rem;
+}
+@container (max-width: 965px) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 760px) {
+  .cpHead {
+    gap: 15px;
+  }
+  .customerSearch .cePick select {
+    width: 130px;
+  }
+  .customerSearch .ceSearch {
+    min-width: 0;
+  }
+  .cpActions .ceAsOf {
+    display: none;
+  }
+}
+@container (max-width: 650px) {
+  .tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .customerSearch {
+    order: -1;
+    width: 100%;
+  }
+  .customerSearch .ceSearch {
+    flex: 1;
+  }
+  .journey {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .journey li:before {
+    display: none;
+  }
+  .journey button {
+    flex-direction: row;
+    text-align: left;
+    font-size: 0.84rem;
+  }
+  .journey span {
+    flex: none;
+  }
+  .cpMetrics {
+    grid-template-columns: 1fr;
+  }
+  .cpMetrics div {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+}
+.cpAccount {
+  padding: 24px;
+  color: var(--fg);
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  width: min(400px, 90vw);
+  font-size: 0.875rem;
+}
+.cpAccount::backdrop {
+  background: #0007;
+}
+.cpAccount h2 {
+  margin: 0;
+}
+.cpAccount button {
+  background: var(--hover);
+  padding: 8px 14px;
+  border-radius: 8px;
+}
+.cpSample {
+  font-size: 0.8rem;
+  color: var(--muted);
+  white-space: nowrap;
+  margin-left: auto;
+}
+@media (max-width: 600px) {
+  .cpSample {
+    display: none;
+  }
+}
+#accounts .cpTile .ceFlag {
+  font-size: 0.8125rem;
+  background: none;
+  padding: 0;
+  color: var(--ce-ink);
+  font-weight: 400;
+}
+.cpTile .ceFlag i {
+  width: 7px;
+  height: 7px;
+}
+.profiles .ceHeading h1 {
+  letter-spacing: -0.047em;
+  line-height: 1.2;
+}
+@container (max-width: 965px) {
+  .profiles .overview > section:nth-child(-n + 2) {
+    min-height: 269px;
+  }
+}
+@container (max-width: 650px) {
+  .cpTile a {
+    margin-top: 12px;
+  }
+  .cpTile .cpMark {
+    width: 29px;
+    height: 29px;
+  }
+  .cpTitle {
+    gap: 10px;
+  }
+  .cpTitle .cpMark {
+    height: 38px;
+    width: 38px;
+  }
+  .cpActions {
+    margin-left: 48px;
+  }
+  .cpActions button {
+    padding: 6px 10px;
+    font-size: 0.8rem;
+  }
+  .profiles .overview > section.cpHealth:first-child {
+    min-height: 284px;
+  }
+  .profiles .cpName h1 {
+    font-size: 1.47rem;
+  }
+  .profiles nav[aria-label] {
+    gap: 17px;
+    margin: 17px 0 16px;
+  }
+  .profiles nav button {
+    padding-block: 10px;
+  }
+  .profiles .overview > section:not(.cpAdoption) {
+    padding: 15px;
+  }
+}
+@media (max-height: 850px) {
+  .profiles .cpTile {
+    padding-block: 17px;
+  }
+}
+@container (max-width: 500px) {
+  .profiles .ceHeading h1 {
+    font-size: 1.47rem;
+  }
+  #cpTabs {
+    width: 100%;
+  }
+  #cpTabs button {
+    width: auto;
+    height: auto;
+  }
+  .profiles .ceTools {
+    margin-bottom: 14px;
+    gap: 14px;
+  }
+}
+.profiles nav {
+  gap: 26px;
+  margin-top: 22px;
+}
+.profiles section h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.profiles section .ceBetween {
+  flex-wrap: wrap;
+}
+.profiles section .ceBetween button {
+  color: var(--ce-ink);
+  padding: 4px 0;
+}
+.cpHealth select {
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--ce-card);
+  padding: 6px;
+}
+.cpHealth strong {
+  font-size: 2.9rem;
+  font-weight: 600;
+  letter-spacing: -0.05em;
+}
+.cpHealth .ceBetween > svg {
+  color: var(--ce-ok);
+}
+.cpHealth > p {
+  margin: 36px 0 42px;
+}
+.cpMetrics dd {
+  font-size: 1.12rem;
+}
+.cpNote {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  margin-bottom: 0;
+}
+.overview h3 {
+  font-size: 1.6rem;
+  letter-spacing: -0.045em;
+}
+.profiles .cpAdoption {
+  padding-inline: 0;
+  overflow: hidden;
+}
+.cpAdoption > .ceBetween,
+.cpAdoption > p {
+  padding-inline: clamp(18px, 2cqw, 24px);
+}
+.cpAdoption table {
+  width: 100%;
+  margin-top: 16px;
+  text-align: left;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.84rem;
+}
+.cpAdoption thead {
+  background: var(--ce-shade);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.cpAdoption :is(td, th) {
+  border-top: 1px solid var(--line);
+  padding: 13px 10px;
+  font-weight: 400;
+}
+.cpAdoption th:first-child {
+  padding-left: clamp(18px, 2cqw, 24px);
+}
+.cpAdoption th[scope] {
+  font-weight: 550;
+}
+.cpAdoption progress {
+  width: 52%;
+  height: 8px;
+  margin-right: 8px;
+  accent-color: var(--ce-bar);
+}
+@container (min-width: 651px) {
+  .overview > section:nth-child(-n + 2) {
+    min-height: 308px;
+  }
+  .profiles > section .journey button {
+    font-size: 0.84rem;
+    overflow-wrap: normal;
+  }
+}
+@container (max-width: 650px) {
+  .overview .journey {
+    grid-template-columns: repeat(7, 1fr);
+    gap: 0;
+  }
+  .overview .journey button {
+    justify-content: center;
+  }
+  .overview .journey span {
+    width: 27px;
+    height: 27px;
+  }
+  .overview .journey li:not(:last-child):before {
+    display: block;
+    top: 14px;
+  }
+}
+
+.journey [data-current="true"] span {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ce-bar) 18%, transparent);
+}
+.journey [data-verified="true"]:not([data-current="true"]):before {
+  background: #1768df;
+}
+@media (min-width: 601px) {
+  .cpSample + fieldset {
+    margin-left: 4px;
+  }
 }
