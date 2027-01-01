@@ -406,14 +406,16 @@ CREATE POLICY owned ON customer_data.engagement_operation FOR ALL TO turas_migra
 
 -- Build a reviewed synthetic starting position using existing customer identities.
 -- This fixture has no callers in the hosted application.
-CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean,former uuid DEFAULT NULL,original_contact uuid DEFAULT NULL,next_contact uuid DEFAULT NULL,drill boolean DEFAULT false)
+CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean,former uuid DEFAULT NULL,original_contact uuid DEFAULT NULL,next_contact uuid DEFAULT NULL,drill boolean DEFAULT false,slot integer DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE e uuid; b uuid; first_goal uuid:=gen_random_uuid(); second_goal uuid:=gen_random_uuid();
 BEGIN
-    IF current_database() NOT IN ('turas_a','turas_b') OR a=r THEN RAISE EXCEPTION 'fixture denied'; END IF;
+    IF session_user<>'turas_fixture' OR current_database() NOT IN ('turas_a','turas_b') OR a=r
+       OR NOT EXISTS (SELECT FROM probe WHERE run_id=current_run() AND kind='exercise')
+       OR (slot IS NOT NULL AND (slot NOT BETWEEN 1 AND 52 OR secondary OR drill)) THEN RAISE EXCEPTION 'fixture denied'; END IF;
     INSERT INTO engagement(workspace_id,customer_id,external_ref,title,kind,starts,target,zone,commercial,delivery)
-      VALUES(w,c,CASE WHEN drill THEN 'rollback' WHEN secondary THEN 'supplier' ELSE 'release' END,
-      CASE WHEN drill THEN 'Restore service' WHEN secondary THEN 'Supplier onboarding' ELSE 'Release readiness' END,
+      VALUES(w,c,CASE WHEN slot IS NOT NULL THEN 'scale-'||slot::text WHEN drill THEN 'rollback' WHEN secondary THEN 'supplier' ELSE 'release' END,
+      CASE WHEN slot>50 THEN 'Restricted scale marker' WHEN drill THEN 'Restore service' WHEN secondary THEN 'Supplier onboarding' ELSE 'Release readiness' END,
       CASE WHEN secondary THEN 'Partner' ELSE 'FDE' END,'2026-01-01','2027-03-31','UTC','sold','active') RETURNING id INTO e;
     INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,log_work,team_notes,account_lead)
@@ -461,6 +463,7 @@ BEGIN
         jsonb_build_object('complete',jsonb_build_array(first_goal,second_goal),
           'summary','Withdrawn closure','mode','verified'));
     END IF;
+    IF slot IS NOT NULL THEN RETURN e; END IF;
     WITH activity AS (
       INSERT INTO engagement_entry(workspace_id,customer_id,engagement_id,workload_id,author_id,work_day,kind,body)
       SELECT w,c,e,l,a,DATE '2026-02-01'+n,'activity','Validate the approval runbook'

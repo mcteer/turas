@@ -196,7 +196,16 @@ export function reportFor(
     protectedRef: null,
   };
 }
-export async function seedRecords(write: Writer, auth: Issuer, footprint: string, full: boolean) {
+export async function seedRecords(
+  write: Writer,
+  auth: Issuer,
+  footprint: string,
+  full: boolean,
+  capture?: (
+    pair: { scopeId: string; scopeRevisionId: string; workloadId: string },
+    proof: string,
+  ) => void,
+) {
   const { commit, admit } = recordFixture(write, auth);
   const target = (n: number) => id((auth.customerId === id(1) ? 1000 : 2000) + n);
   async function party(n: number, name: string, role: string, teamId: string | null = null) {
@@ -285,6 +294,7 @@ export async function seedRecords(write: Writer, auth: Issuer, footprint: string
     origin: `local-${auth.customerId}`,
   };
   const logged = await admit(target(17), report);
+  capture?.(procurement, logged.accepted.revision);
   if (!full) return;
   const engineering = await pair(20, 'Engineering', 'Kai');
   const rollback = await admit(

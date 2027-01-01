@@ -2000,7 +2000,85 @@ async function importRace(run: DataRun, auth: Issuer, f: Fixture, reader: Client
     }),
   );
 }
+
+import { allowedViewResult } from '../../src/server/view-contract.ts';
+import type { ViewResult } from '../../src/view/contracts.ts';
+
+type PortfolioScope = {
+  customerId: string;
+  pair: Pick<Fixture['procurement'], 'scopeId' | 'scopeRevisionId' | 'workloadId'>;
+  proof: string;
+};
+async function portfolioScale(run: DataRun, auth: Issuer, accounts: PortfolioScope[]) {
+  ensure(accounts.length === 2);
+  const t = tenants[0];
+  const request = { version: 1, action: 'engagements' } as const;
+  const samples: number[] = [];
+  for (const { customerId, pair, proof } of accounts) {
+    const reader = { ...auth, customerId };
+    const ids = await fixtureCall(run, (write) =>
+      write(async (client) =>
+        (
+          await client.query<{ id: string }>(
+            `SELECT customer_data.seed_delivery($1,$2,$3,CASE WHEN n<=50 THEN $4::uuid ELSE $5::uuid END,$6,$7,false,slot=>n) AS id FROM generate_series(1,52) n ORDER BY n`,
+            [
+              reader.workspace,
+              customerId,
+              pair.workloadId,
+              reader.actor,
+              t.contributor.actor,
+              t.user.actor,
+              proof,
+            ],
+          )
+        ).rows.map((r) => r.id),
+      ),
+    );
+    ensure(new Set(ids).size === 52);
+    const customer = customerId === t.alder ? 'Alder' : 'Birch';
+    const scopes: Access['subjects'] = [
+      {
+        customer,
+        label: customer + ' Procurement',
+        customerId,
+        scope: { id: pair.scopeId, revisionId: pair.scopeRevisionId },
+        track: 'business',
+      },
+    ];
+    async function read(choices: string[]) {
+      const view = customerCallers(run, reader, undefined, { procurement: pair }, choices).views(
+        scopes,
+        'internal',
+      );
+      const replies: ViewResult[] = [];
+      const start = performance.now();
+      await view(request, (result) => replies.push(result), AbortSignal.timeout(8000));
+      samples.push(performance.now() - start);
+      const [result] = replies;
+      ensure(
+        replies.length === 1 &&
+          allowedViewResult(request, result) &&
+          'engagements' in result &&
+          result.engagements.length === 50,
+      );
+      ensure(new Set(result.engagements.map((row) => row.selection)).size === 50);
+      return result.engagements.map(({ selection: _selection, profile: _profile, ...row }) => {
+        ensure(
+          row.customer === customer &&
+            row.title === 'Release readiness' &&
+            row.percent === 45 &&
+            row.health === 'Blocked',
+        );
+        return row;
+      });
+    }
+    const clean = await read(ids.slice(0, 50));
+    ensure(isDeepStrictEqual(clean, await read([ids[50], ...ids.slice(0, 50), ids[51]])));
+  }
+  ensure(samples.length === 4 && samples.every((t) => t < 8000));
+}
 async function exerciseRecords(run: DataRun) {
+  const accounts: PortfolioScope[] = [];
   const t = tenants[0];
   const auth = { ...issuer(run), customerId: t.alder, access: 3 };
   for (const [tenant, customerId, footprint] of [
@@ -2014,6 +2092,7 @@ async function exerciseRecords(run: DataRun) {
         { ...auth, ...tenant.admin, customerId, access: tenant === t ? auth.access : 1 },
         footprint,
         false,
+        tenant === t ? (pair, proof) => accounts.push({ customerId, pair, proof }) : undefined,
       ),
     );
   }
@@ -2021,6 +2100,12 @@ async function exerciseRecords(run: DataRun) {
     seedRecords(recordWriter(client, run), auth, 'mixed', true),
   );
   ensure(fixture);
+  accounts.push({
+    customerId: t.alder,
+    pair: fixture.procurement,
+    proof: fixture.logged.accepted.revision,
+  });
+  await stage(152, () => portfolioScale(run, auth, accounts));
   const observed = await connect(run, 'service', (first) =>
     connect(run, 'service', async (second) => {
       ensure(fixture.rollback.decision.contentDigest);
@@ -2919,7 +3004,7 @@ export function customerCallers(
   run: DataRun,
   a: Issuer | Reviewer,
   hold?: { payloads: number; revoke?: boolean; status?: string; loseAck?: boolean },
-  fixture?: Fixture,
+  fixture?: { engineering?: PortfolioScope['pair']; procurement: PortfolioScope['pair'] },
   engagement?: readonly string[],
 ) {
   const handle = Object.freeze({});
