@@ -82,6 +82,7 @@ export function parseRequest(raw: unknown): ViewRequest | null {
       if (shape(value, [...common, 'selection']) && validId(value.selection))
         return { version: 1, action: 'engagement', selection: value.selection };
       break;
+    case 'transfer':
     case 'outcome':
     case 'coverage':
     case 'report':
@@ -106,6 +107,23 @@ export function parseRequest(raw: unknown): ViewRequest | null {
           review = { action: r.action, chat: r.chat, token: r.token };
         else return null;
       } else if (!shape(value, fields)) return null;
+      if (value.action === 'transfer') {
+        const input = value.transfer;
+        if (
+          !review ||
+          !shape(input, ['key', 'expected']) ||
+          !validId(input.key) ||
+          !validId(input.expected)
+        )
+          return null;
+        return {
+          version: 1,
+          action: 'transfer',
+          selection: value.selection,
+          review,
+          transfer: { key: input.key, expected: input.expected },
+        };
+      }
       if (value.action === 'outcome') {
         const input = value.outcome;
         if (!review || !shape(input, ['key', 'due', 'evidence', 'followUp'])) return null;
@@ -550,6 +568,7 @@ export function allowedViewResult(request: ViewRequest, result: unknown): boolea
         selected(result.engagement, request.selection)
       );
     case 'saveEntry':
+    case 'transfer':
     case 'outcome':
     case 'coverage':
     case 'report':
@@ -563,6 +582,7 @@ export function allowedViewResult(request: ViewRequest, result: unknown): boolea
         );
       if (!shape(result, ['status', 'general']) || !status(result.status)) return false;
       if (request.review?.action === 'cancel') return result.general === 'Change cancelled.';
+      if (request.action === 'transfer') return result.general === 'Transfer recorded.';
       if (request.action === 'outcome')
         return (
           result.general ===

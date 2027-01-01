@@ -440,6 +440,11 @@ BEGIN
         VALUES(w,c,e,l,receiver,CASE WHEN other_workload IS NULL THEN 'Receiving operator' ELSE 'Reviewer' END,'2026-01-01');
     END IF;
     IF drill THEN
+      IF original_contact IS NOT NULL THEN
+        INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,contact_id)
+          VALUES(w,c,e,l,a,'Coverage','2026-01-01',original_contact),
+                (w,c,e,l,a,'Eligible contact','2026-01-01',original_contact);
+      END IF;
       INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
         initial_value,target_value,unit,period_start,period_end,rule)
         VALUES(w,c,e,'2026-01-01',proof,'Recover independently','Rollback',1,0,'interventions','2026-01-01','2026-06-30','equal')
@@ -987,6 +992,83 @@ GRANT EXECUTE ON FUNCTION customer_data.publish_window TO turas_consumer;
 
 -- Synthetic transfer replay checks independent engineering or business
 -- recovery. No access to this setup routine is available to service callers.
+-- Resolve the sole accepted recovery on this workload. A transfer changes
+-- follow-up responsibility only. It never grants access or closes delivery.
+CREATE FUNCTION customer_data.transfer_basis(c uuid,e uuid,l uuid,k uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
+DECLARE auth record; frame jsonb; basis jsonb;
+BEGIN
+    frame:=delivery_frame(c,e,l,NULL);
+    IF frame IS NULL OR frame->>'commonDuty' IS DISTINCT FROM 'Lead' OR k IS NULL
+       OR frame->>'role' NOT IN ('Admin','User') OR frame->>'reportId' IS NULL THEN RETURN NULL; END IF;
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND OR auth.active IS NOT TRUE OR auth.destination<>'profile'
+      OR auth.audience<>'internal' OR auth.purpose<>'delivery' OR auth.customer<>c THEN RETURN NULL; END IF;
+    SELECT jsonb_build_object('head',x.head,'title',x.title,'zone',x.zone,'day',frame->>'today',
+      'role',auth.role,'actor',auth.actor,'epoch',auth.access,'baseline',b.id,'test',b.recovery_test,
+      'handoff',h.id,'operator',h.operator_id,'receiver',receiver.member_id,'reviewer',reviewer.member_id,
+      'proof',h.evidence_revision_id,'scope',h.scope_revision_id,'team',op.team_id,
+      'lead',h.delivery_lead_id,'operatorIdentity',op.parent_id,'leadIdentity',dl.parent_id,
+      'mode',h.delivery_mode,'locator',h.locator,'exercised',h.exercised_at,'accepted',h.accepted_at,
+      'validFrom',op.valid_from,'validTo',op.valid_to,'owner',contact.member_id,'contact',contact.contact_id,
+      'transfer', (SELECT t.id FROM engagement_transfer t WHERE
+        (t.workspace_id,t.customer_id,t.engagement_id,t.workload_id)=(auth.workspace,c,e,l) AND t.replaced_at IS NULL),
+      'prior',(SELECT jsonb_build_object('digest',o.command_hash,'effect',o.effect_id,'expected',o.prior_head)
+        FROM engagement_operation o WHERE
+        (o.workspace_id,o.customer_id,o.engagement_id,o.actor_id,o.intent_key)=(auth.workspace,c,e,auth.actor,k)
+        AND o.action='transfer' AND o.epoch=auth.access))
+    INTO basis FROM engagement x
+    JOIN engagement_baseline b ON (b.workspace_id,b.customer_id,b.engagement_id)=(x.workspace_id,c,e)
+    JOIN engagement_report approved ON (approved.workspace_id,approved.customer_id,approved.engagement_id,
+      approved.baseline_id,approved.id)=(x.workspace_id,c,e,b.id,(frame->>'reportId')::uuid)
+    JOIN handoff_revision h ON (h.workspace_id,h.customer_id,h.evidence_revision_id)=(x.workspace_id,c,b.evidence_id)
+    JOIN relationship_revision op ON (op.workspace_id,op.customer_id,op.id)=(x.workspace_id,c,h.operator_id)
+    JOIN relationship_revision dl ON (dl.workspace_id,dl.customer_id,dl.id)=(x.workspace_id,c,h.delivery_lead_id)
+    JOIN engagement_assignment reviewer ON (reviewer.workspace_id,reviewer.customer_id,reviewer.engagement_id,reviewer.workload_id,reviewer.member_id)=
+      (x.workspace_id,c,e,l,approved.reviewer_id) AND reviewer.responsibility='Reviewer'
+    JOIN engagement_assignment receiver ON (receiver.workspace_id,receiver.customer_id,receiver.engagement_id,receiver.workload_id)=
+      (x.workspace_id,c,e,l) AND receiver.responsibility='Receiving operator'
+    JOIN engagement_assignment contact ON (contact.workspace_id,contact.customer_id,contact.engagement_id,contact.workload_id)=
+      (x.workspace_id,c,e,l) AND contact.responsibility='Coverage' AND contact.valid_to IS NULL
+    JOIN membership rm ON (rm.workspace_id,rm.id)=(x.workspace_id,receiver.member_id)
+    JOIN membership vm ON (vm.workspace_id,vm.id)=(x.workspace_id,reviewer.member_id)
+    WHERE (x.workspace_id,x.customer_id,x.id)=(auth.workspace,c,e)
+      AND approved.state='approved' AND approved.facts->>'mode'='verified' AND approved.author_id=auth.actor
+      AND reviewer.member_id<>auth.actor AND receiver.member_id NOT IN (auth.actor,reviewer.member_id)
+      AND rm.state='active' AND vm.state='active' AND rm.role IN ('Admin','User') AND vm.role IN ('Admin','User')
+      AND reviewer.valid_from<=clock_timestamp() AND (reviewer.valid_to IS NULL OR reviewer.valid_to>clock_timestamp())
+      AND receiver.valid_from<=clock_timestamp() AND (receiver.valid_to IS NULL OR receiver.valid_to>clock_timestamp())
+      AND contact.valid_from<=clock_timestamp() AND coverage_live(auth.workspace,c,e,l,contact.member_id)
+      AND b.superseded_at IS NULL AND h.risk_notes IS NULL
+      AND verified_recovery(auth.workspace,c,e,l,b.id,exact_handoff=>h.id)
+    FOR SHARE OF b,reviewer,receiver,contact,rm,vm;
+    RETURN basis;
+END $$;
+REVOKE ALL ON FUNCTION customer_data.transfer_basis FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.transfer_basis TO turas_service;
+
+CREATE FUNCTION customer_data.record_transfer(c uuid,e uuid,l uuid,k uuid,expected jsonb,digest customer_data.digest)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
+DECLARE auth record; live jsonb; effect uuid:=gen_random_uuid(); moment timestamptz;
+BEGIN
+    live:=transfer_basis(c,e,l,k);
+    IF live IS NULL OR live IS DISTINCT FROM expected OR digest IS NULL OR live->>'prior' IS NOT NULL
+       OR live->>'transfer' IS NOT NULL THEN RETURN NULL; END IF;
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND OR auth.active IS NOT TRUE OR auth.actor<>(live->>'actor')::uuid THEN RETURN NULL; END IF;
+    moment:=clock_timestamp();
+    IF (moment AT TIME ZONE (live->>'zone'))::date<>(live->>'day')::date THEN RETURN NULL; END IF;
+    INSERT INTO engagement_transfer(workspace_id,customer_id,engagement_id,workload_id,id,baseline_id,handoff_id,followup_owner,transferred_at)
+      VALUES(auth.workspace,c,e,l,effect,(live->>'baseline')::uuid,(live->>'handoff')::uuid,(live->>'owner')::uuid,moment);
+    INSERT INTO engagement_operation(workspace_id,customer_id,engagement_id,actor_id,intent_key,command_hash,epoch,action,prior_head,next_head,effect_id)
+      VALUES(auth.workspace,c,e,auth.actor,k,digest,auth.access,'transfer',(live->>'head')::uuid,effect,effect);
+    UPDATE engagement SET head=effect WHERE (workspace_id,customer_id,id,head)=(auth.workspace,c,e,(live->>'head')::uuid);
+    IF NOT FOUND THEN RAISE EXCEPTION 'transfer changed'; END IF;
+    RETURN effect;
+END $$;
+REVOKE ALL ON FUNCTION customer_data.record_transfer FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.record_transfer TO turas_service;
+
 CREATE FUNCTION customer_data.rehearse_windows(w uuid,c uuid,l uuid,a uuid,proof uuid,reviewer uuid,contact uuid,business boolean DEFAULT false)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE criterion text:=CASE WHEN business THEN 'Manual fallback, reconciliation and restoration' ELSE 'Rollback' END;

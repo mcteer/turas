@@ -53,6 +53,7 @@ export function viewStore(
         request.action === 'engagement' ||
         request.action === 'coverage' ||
         request.action === 'report' ||
+        request.action === 'transfer' ||
         request.action === 'outcome' ||
         request.action === 'saveEntry' ||
         request.action === 'rememberList')
@@ -61,6 +62,7 @@ export function viewStore(
       const review =
         (request.action === 'saveEntry' ||
           request.action === 'report' ||
+          request.action === 'transfer' ||
           request.action === 'outcome' ||
           request.action === 'coverage') &&
         request.review

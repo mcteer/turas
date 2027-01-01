@@ -200,3 +200,31 @@ test('completed review calendars are profile-only and never increase the active 
     );
   assert.equal(allowedViewResult(scope, { ...response, followUps: [calendar, calendar] }), false);
 });
+
+test('transfer confirmation accepts only a selection, current head, intent and bound chat', async () => {
+  const { allowedViewResult } = await import('../../src/server/view-contract.ts');
+  const transfer = { key: id, expected: id };
+  const action = {
+    version: 1,
+    action: 'transfer',
+    selection: id,
+    transfer,
+    review: { chat: id, action: 'prepare' },
+  };
+  const parsed = parseRequest(action);
+  assert.ok(parsed);
+  assert.deepEqual(parsed, action);
+  const completed = { status: 'complete', general: 'Transfer recorded.' };
+  assert.equal(allowedViewResult(parsed, completed), false);
+  for (const patch of [
+    { review: undefined },
+    { review: { chat: id, action: 'confirm' } },
+    { transfer: { ...transfer, owner: id } },
+    { transfer: { ...transfer, expected: 'stale' } },
+  ])
+    assert.equal(parseRequest({ ...action, ...patch }), null);
+  const confirmed = parseRequest({ ...action, review: { chat: id, action: 'confirm', token: id } });
+  assert.ok(confirmed);
+  assert.equal(allowedViewResult(confirmed, completed), true);
+  assert.equal(allowedViewResult(confirmed, { ...completed, general: 'Coverage updated.' }), false);
+});
