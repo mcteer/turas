@@ -10,6 +10,11 @@ type Exception = {
 };
 type Readiness = {
   operator: Parameters<typeof independentHandoff>[1];
+  // Resolve both stable relationship IDs and their active revisions under lock.
+  deliveryMode: 'customer-led' | 'partner-assisted' | 'co-built';
+  deliveryLead: string;
+  leadIdentity: string;
+  operatorIdentity: string;
   team: string;
   scope: string;
   test: string;
@@ -20,6 +25,19 @@ type Readiness = {
   accessVerified: boolean;
   evidence: string | null;
   controlsVerified: boolean;
+  track: 'engineering' | 'business';
+  // Resolved from the same authorized observation as the operator's exercise.
+  drill: {
+    source: string;
+    repeatedChange: boolean;
+    interruption: boolean;
+    denial: boolean;
+    restored: boolean;
+    assistance: number;
+    rollback?: boolean;
+    reconciliation?: boolean;
+    manualFallback?: boolean;
+  } | null;
   risksReviewed: boolean;
   operatorAcknowledged: boolean;
   owner: string | null;
@@ -52,11 +70,26 @@ export function handoffGap(exercise: unknown, f: Readiness) {
     scopeRevisionId: string;
     acceptanceTest: string;
     exercisedAt: string;
+    deliveryState: string;
+    exerciseKind: string;
+    acceptedAt: string | null;
+    acceptedBy: string | null;
     proof: { evidenceRevisionId: string } | null;
   };
   if (
-    (record.deliveryMode !== 'customer-led' &&
-      record.deliveryLeadId.toLowerCase() === operator.revisionId.toLowerCase()) ||
+    record.deliveryMode !== f.deliveryMode ||
+    record.deliveryLeadId !== f.deliveryLead ||
+    !validId(f.leadIdentity) ||
+    !validId(f.operatorIdentity) ||
+    (f.deliveryMode !== 'customer-led' &&
+      (f.leadIdentity.toLowerCase() === f.operatorIdentity.toLowerCase() ||
+        f.deliveryLead.toLowerCase() === operator.revisionId.toLowerCase())) ||
+    record.deliveryState !== 'complete' ||
+    record.exerciseKind !== 'recovery' ||
+    record.acceptedBy !== operator.revisionId ||
+    !record.acceptedAt ||
+    Date.parse(record.acceptedAt) < Date.parse(record.exercisedAt) ||
+    Date.parse(record.acceptedAt) > at ||
     record.scopeRevisionId !== f.scope ||
     record.acceptanceTest !== f.test ||
     Date.parse(record.exercisedAt) > at
@@ -64,6 +97,20 @@ export function handoffGap(exercise: unknown, f: Readiness) {
     return 'independent demonstration';
   if (!validId(f.evidence) || record.proof?.evidenceRevisionId !== f.evidence)
     return 'current evidence';
+  const drill = f.drill;
+  if (
+    !drill ||
+    drill.source !== f.evidence ||
+    drill.assistance !== 0 ||
+    drill.repeatedChange !== true ||
+    drill.interruption !== true ||
+    drill.denial !== true ||
+    drill.restored !== true ||
+    (f.track === 'engineering'
+      ? drill.rollback !== true
+      : f.track !== 'business' || drill.manualFallback !== true || drill.reconciliation !== true)
+  )
+    return 'recovery drill';
   if (
     f.exceptions.some(
       (e) =>
@@ -89,6 +136,8 @@ type HandoffState = Omit<DeliveryRequest, 'actor' | 'action' | 'audience'> & {
   head: string;
   stage: 'proposed' | 'demonstrated' | 'accepted' | 'transferred';
   operator: string;
+  deliveryMode: Readiness['deliveryMode'];
+  deliveryLead: string;
   // Relationship revisions identify the operator. These membership IDs
   // independently bind who may acknowledge and transfer the workload.
   recorder: string;
@@ -99,6 +148,7 @@ type HandoffState = Omit<DeliveryRequest, 'actor' | 'action' | 'audience'> & {
   scope: string;
   team: string;
   acceptanceTest: string;
+  track: Readiness['track'];
   baseline: string;
   zone: string;
   proof: string | null;
@@ -132,12 +182,27 @@ export function advanceHandoff(
     !validId(current.receiver) ||
     !validId(current.reviewer) ||
     !validId(current.transferLead) ||
+    facts.deliveryMode !== current.deliveryMode ||
+    facts.deliveryLead !== current.deliveryLead ||
+    facts.track !== current.track ||
     facts.scope !== current.scope ||
     facts.team !== current.team ||
     facts.test !== current.acceptanceTest ||
     (action === 'transfer' && current.acceptedBy !== current.receiver) ||
     facts.baseline !== current.baseline ||
     current.operator !== facts.operator.revisionId
+  )
+    return { status: 'conflict' } as const;
+  // A verifier cannot record or accept their own demonstration, even
+  // if one membership has been assigned multiple duties.
+  const roles = [current.recorder, current.reviewer, current.receiver];
+  if (new Set(roles.map((id) => id.toLowerCase())).size !== roles.length)
+    return { status: 'unavailable' } as const;
+  if (
+    (current.stage === 'proposed' &&
+      (current.proof !== null || current.demonstrator !== null || current.verifier !== null)) ||
+    ((current.stage === 'proposed' || current.stage === 'demonstrated') &&
+      current.acceptedBy !== null)
   )
     return { status: 'conflict' } as const;
   const next =

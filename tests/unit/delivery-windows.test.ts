@@ -75,3 +75,193 @@ test('after skipped dates both due windows stay eligible and assistance needs co
     { eligible: 1, independent: 1, overdue: 0 },
   );
 });
+
+test('an overdue window needs current proof, accountable corrective work and an exact decision head', async () => {
+  const { windowDecision } = await import('../../src/server/delivery-windows.ts');
+  const key = (n: number) => 'aaaa0000-0000-4000-8000-' + String(n).padStart(12, '0');
+  const basis = {
+    due: '2026-03-04',
+    today: '2026-04-04',
+    replaced: '2026-03-19',
+    reviewer: key(1),
+    owner: key(2),
+    head: key(3),
+    proof: key(4),
+    baseline: key(5),
+    targets: { usage: 2, quality: 95, minutes: 30, costCents: 600 },
+  };
+  const observation = {
+    usage: 3,
+    quality: 96,
+    minutes: 22,
+    costCents: 200,
+    independent: true,
+    fallback: false,
+    assistance: 1,
+  };
+  const record = {
+    expected: basis.head,
+    baseline: basis.baseline,
+    evidence: basis.proof,
+    observed: observation,
+    corrective: { owner: basis.owner, day: '2026-04-11', action: 'Repeat without intervention' },
+  };
+  assert.equal(windowDecision(basis, record)?.outcome, 'corrective');
+  assert.equal(windowDecision(basis, { ...record, corrective: null }), null);
+  assert.equal(
+    windowDecision(basis, {
+      ...record,
+      observed: { ...observation, assistance: 0 },
+      corrective: null,
+    })?.outcome,
+    'independent',
+  );
+  for (const patch of [
+    { reviewer: basis.owner },
+    { owner: null },
+    { head: key(8) },
+    { proof: null },
+    { baseline: key(9) },
+    { replaced: '2026-03-03' },
+    { today: '2026-03-03' },
+  ])
+    assert.equal(windowDecision({ ...basis, ...patch }, record), null);
+  assert.equal(
+    windowDecision(basis, { ...record, corrective: { ...record.corrective, day: '2026-03-07' } }),
+    null,
+  );
+  assert.equal(
+    windowDecision(basis, { ...record, observed: { ...observation, claim: 'promote' } }),
+    null,
+  );
+});
+
+test('bounded review dispatch fences expired claims and stops on uncertain publication', async () => {
+  const { dispatchReviews } = await import('../../src/worker/delivery-reviews.ts');
+  const first = { window_id: '20000000-0000-4000-8000-000000000001', lease_generation: 2 };
+  const second = { ...first, window_id: '20000000-0000-4000-8000-000000000002' };
+  const scope = {
+    claim: async () => [first, second],
+    publish: async (row: typeof first) =>
+      row.window_id === first.window_id ? null : second.window_id,
+  };
+  assert.deepEqual(await dispatchReviews(scope, 2), { published: 1, held: 1 });
+  await assert.rejects(dispatchReviews(scope, 1));
+  await assert.rejects(dispatchReviews(scope, 21));
+  await assert.rejects(dispatchReviews({ ...scope, claim: async () => [first, first] }, 2));
+  const attempted: string[] = [];
+  await assert.rejects(
+    dispatchReviews(
+      {
+        ...scope,
+        publish: async (row) => {
+          attempted.push(row.window_id);
+          throw Error('lost reply');
+        },
+      },
+      2,
+    ),
+    /lost reply/,
+  );
+  assert.deepEqual(attempted, [first.window_id]);
+});
+
+test('a window correction links only current proof and keeps the original due day', async () => {
+  const { recordOutcome, reviewedOutcome } = await import('../../src/server/delivery-windows.ts');
+  const id = (n: number) => `20000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const grant = {
+    workspace: id(1),
+    customer: id(2),
+    workload: id(3),
+    engagement: id(4),
+    actor: id(5),
+    epoch: 1,
+    role: 'User',
+    active: true,
+    assigned: true,
+    from: 1,
+    until: 20,
+    actions: ['outcome'],
+    audiences: ['delivery'],
+  } as const;
+  const targets = { usage: 3, quality: 98, minutes: 60, costCents: 1000 };
+  const basis = {
+    ...grant,
+    due: '2026-03-04',
+    today: '2026-06-18',
+    replaced: '2026-03-19',
+    window: id(6),
+    reviewer: grant.actor,
+    owner: id(7),
+    head: id(8),
+    proof: id(9),
+    baseline: id(10),
+    measured: { ...targets, independent: true, fallback: false, assistance: 0 },
+    targets,
+  };
+  const raw = {
+    expected: basis.head,
+    baseline: basis.baseline,
+    evidence: basis.proof,
+    observed: { ...targets, independent: true, fallback: false, assistance: 0 },
+    corrective: null,
+  };
+  assert.equal(
+    recordOutcome(
+      grant,
+      { ...basis, measured: { ...basis.measured, assistance: 1 } },
+      id(11),
+      raw,
+      null,
+      3,
+    ).status,
+    'unavailable',
+  );
+  const effect = recordOutcome(grant, basis, id(11), raw, null, 3);
+  assert.equal(effect.status, 'apply');
+  if (effect.status !== 'apply') return;
+  assert.deepEqual(effect.reassessment, {
+    window: basis.window,
+    due: basis.due,
+    evidence: basis.proof,
+    baseline: basis.baseline,
+  });
+  const prior = { key: id(11), digest: effect.digest, effect: id(12) };
+  const updated = { ...basis, head: id(12) };
+  const reviewed = {
+    ...updated,
+    current: { decision: id(12), evidence: basis.proof, outcome: 'independent' as const },
+  };
+  assert.deepEqual(reviewedOutcome(grant, reviewed, 4), {
+    ...effect.reassessment,
+    decision: id(12),
+    outcome: 'independent',
+  });
+  for (const change of [
+    { current: null },
+    { head: id(13) },
+    { proof: id(13) },
+    { customer: id(13) },
+    { measured: { ...basis.measured, assistance: 1 } },
+  ])
+    assert.equal(reviewedOutcome(grant, { ...reviewed, ...change }, 4), null);
+  assert.equal(reviewedOutcome(grant, reviewed, 20), null);
+  assert.deepEqual(recordOutcome(grant, updated, id(11), raw, prior, 4), {
+    status: 'committed',
+    effect: id(12),
+  });
+  assert.equal(
+    recordOutcome(grant, { ...updated, proof: null }, id(11), raw, prior, 4).status,
+    'unavailable',
+  );
+  assert.equal(
+    recordOutcome(grant, updated, id(11), { ...raw, expected: id(12) }, prior, 4).status,
+    'conflict',
+  );
+  assert.equal(recordOutcome(grant, updated, id(11), raw, prior, 20).status, 'unavailable');
+  assert.equal(
+    recordOutcome(grant, { ...basis, customer: id(13) }, id(11), raw, null, 4).status,
+    'unavailable',
+  );
+  assert.equal(recordOutcome(grant, basis, id(11), raw, undefined, 4).status, 'pending');
+});

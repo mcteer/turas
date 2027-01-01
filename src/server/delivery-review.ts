@@ -34,9 +34,19 @@ export function reviewReport(
   now: number,
 ) {
   if (
+    !validId(state.reviewer) ||
     !authorizeDelivery(
       grant,
-      { ...report, actor: state.reviewer, action: 'review', audience: 'delivery' },
+      {
+        workspace: report.workspace,
+        customer: report.customer,
+        engagement: report.engagement,
+        workload: report.workload,
+        epoch: report.epoch,
+        actor: state.reviewer,
+        action: 'review',
+        audience: 'delivery',
+      },
       now,
     ) ||
     !validId(report.author) ||
@@ -167,6 +177,7 @@ export function decideReport(
   if (
     !grant ||
     !c ||
+    (c.action === 'review' && grant.actor !== frame.reviewer) ||
     !authorizeDelivery(grant, { ...grant, action: c.action, audience: 'delivery' }, now)
   )
     return { status: 'unavailable' } as const;
@@ -195,6 +206,8 @@ export function decideReport(
   if (frame.head !== c.expected || frame.baseline !== c.baseline)
     return { status: 'conflict' } as const;
   if (c.action === 'submit') {
+    // A replacement requires a decision on the outstanding report first.
+    if (frame.pending !== null) return { status: 'conflict' } as const;
     if (
       (c.recovery === 'verified' && frame.customerVerified !== true) ||
       !ids(frame.objectives) ||

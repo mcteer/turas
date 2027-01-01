@@ -32,6 +32,10 @@ const exercise = {
 };
 const facts = {
   operator,
+  deliveryMode: 'co-built' as const,
+  deliveryLead: exercise.deliveryLeadId,
+  leadIdentity: id(81),
+  operatorIdentity: id(82),
   team: id(3),
   scope: id(1),
   test: exercise.acceptanceTest,
@@ -42,6 +46,17 @@ const facts = {
   accessVerified: true,
   evidence: id(5),
   controlsVerified: true,
+  track: 'business' as const,
+  drill: {
+    source: id(5),
+    repeatedChange: true,
+    interruption: true,
+    denial: true,
+    restored: true,
+    assistance: 0,
+    reconciliation: true,
+    manualFallback: true,
+  },
   risksReviewed: true,
   operatorAcknowledged: true,
   owner: id(9),
@@ -52,7 +67,21 @@ test('independent evidence makes a handoff reviewable without advancing it', () 
   assert.equal(handoffGap(exercise, facts), null);
   const same = { ...exercise, deliveryLeadId: exercise.operatorId };
   assert.equal(handoffGap(same, facts), 'independent demonstration');
-  assert.equal(handoffGap({ ...same, deliveryMode: 'customer-led' }, facts), null);
+  const customer = { ...same, deliveryMode: 'customer-led' };
+  assert.equal(handoffGap(customer, facts), 'independent demonstration');
+  assert.equal(
+    handoffGap(exercise, { ...facts, leadIdentity: facts.operatorIdentity }),
+    'independent demonstration',
+  );
+  assert.equal(
+    handoffGap(customer, {
+      ...facts,
+      deliveryMode: 'customer-led',
+      deliveryLead: exercise.operatorId,
+      leadIdentity: facts.operatorIdentity,
+    }),
+    null,
+  );
   for (const patch of [{ performerId: id(4) }, { fdeIntervention: true }, { result: 'failed' }]) {
     assert.equal(handoffGap({ ...exercise, ...patch }, facts), 'independent demonstration');
   }
@@ -106,9 +135,12 @@ test('transfer needs a separately verified demonstration, exact head and a curre
     head: id(20),
     stage: 'proposed',
     operator: operator.revisionId,
+    deliveryMode: facts.deliveryMode,
+    deliveryLead: facts.deliveryLead,
     scope: facts.scope,
     team: facts.team,
     acceptanceTest: facts.test,
+    track: facts.track,
     recorder: actor,
     receiver: id(17),
     reviewer: id(16),
@@ -142,6 +174,18 @@ test('transfer needs a separately verified demonstration, exact head and a curre
       .status,
     'unavailable',
   );
+  assert.equal(
+    transition({ ...initial, reviewer: initial.receiver }, 'demonstrate').status,
+    'unavailable',
+  );
+  assert.equal(
+    transition({ ...initial, reviewer: initial.recorder }, 'demonstrate').status,
+    'unavailable',
+  );
+  assert.equal(
+    transition({ ...initial, verifier: initial.reviewer }, 'demonstrate').status,
+    'conflict',
+  );
   const shown = transition(initial, 'demonstrate');
   assert.ok(shown.status === 'recorded');
   assert.equal(transition(shown.state, 'verify', actor).status, 'unavailable');
@@ -157,6 +201,11 @@ test('transfer needs a separately verified demonstration, exact head and a curre
   );
   assert.equal(
     transition({ ...verified.state, receiver: actor }, 'accept', actor).status,
+    'unavailable',
+  );
+  assert.equal(
+    transition({ ...verified.state, receiver: initial.reviewer }, 'accept', initial.reviewer)
+      .status,
     'unavailable',
   );
   const accepted = transition(verified.state, 'accept', id(17));
@@ -201,4 +250,45 @@ test('transfer needs a separately verified demonstration, exact head and a curre
     ).status,
     'gap',
   );
+});
+
+test('business fallback and engineering rollback require independent, current proof', () => {
+  for (const change of [
+    { repeatedChange: false },
+    { interruption: false },
+    { restored: false },
+    { denial: false },
+    { assistance: 1 },
+    { manualFallback: false },
+    { reconciliation: false },
+    { source: id(31) },
+  ]) {
+    assert.equal(
+      handoffGap(exercise, { ...facts, drill: { ...facts.drill, ...change } }),
+      'recovery drill',
+    );
+  }
+  const release = { ...exercise, acceptanceTest: 'Restore the last stable release' };
+  const engineering = { ...facts, test: release.acceptanceTest, track: 'engineering' as const };
+  assert.equal(handoffGap(release, engineering), 'recovery drill');
+  const drill = { ...facts.drill, rollback: true };
+  assert.equal(handoffGap(release, { ...engineering, drill }), null);
+  assert.equal(
+    handoffGap({ ...release, fdeIntervention: true }, { ...engineering, drill }),
+    'independent demonstration',
+  );
+});
+
+test('only completed recovery accepted by its operator after the drill counts at review time', () => {
+  for (const patch of [
+    { deliveryState: 'active' },
+    { exerciseKind: 'change' },
+    { acceptedAt: null, acceptedBy: null },
+    { acceptedBy: exercise.deliveryLeadId },
+    { acceptedAt: '2026-12-01T09:59:59Z' },
+    { acceptedAt: '2026-12-02T10:00:01Z' },
+  ]) {
+    assert.equal(handoffGap({ ...exercise, ...patch }, facts), 'independent demonstration');
+  }
+  assert.equal(handoffGap({ ...exercise, acceptedAt: facts.asOf }, facts), null);
 });

@@ -70,6 +70,7 @@ import {
   leaseDue,
   recoverUncertain,
 } from '../../src/worker/data-delivery.ts';
+import { dispatchReviews } from '../../src/worker/delivery-reviews.ts';
 import {
   assessmentFixture,
   assessmentId,
@@ -99,7 +100,13 @@ import {
 } from './data-proof.ts';
 import { consumeAdmission, controlledCallers, type DataRun, RehearsalFailure } from './data-run.ts';
 import { type CrashJob, interrupt } from './data-worker.ts';
-import { deliveryReader, exerciseReports, inspectDelivery } from './delivery-postgres.ts';
+import {
+  deliveryReader,
+  exerciseCoverage,
+  exerciseOutcomes,
+  exerciseReports,
+  inspectDelivery,
+} from './delivery-postgres.ts';
 import { installKnowledge, recordUpgrade } from './knowledge-postgres.ts';
 import { inspectRisk } from './knowledge-risk.ts';
 import { inspectIntake } from './knowledge-turn.ts';
@@ -191,7 +198,7 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
   AND ($1 = 'migrator' OR NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('customer_data')
     AND (has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') OR has_function_privilege(f.oid,'EXECUTE') <>
       (f.proname='current_run' OR ($1 IN ('verifier','cleanup') AND f.proname='retire_delivery') OR ($1='verifier' AND f.proname IN ('probe_keys','probe_proposal')) OR
-       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('report_basis','record_report','delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
+       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('window_basis','record_outcome','coverage_basis','change_coverage','report_basis','record_report','delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
   AND ($1 = 'migrator' OR NOT EXISTS (
     SELECT FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(priv)
     WHERE c.relnamespace = to_regnamespace('customer_data') AND c.relkind = 'r' AND (
@@ -994,6 +1001,10 @@ export async function executeData(run: DataRun) {
         return { operation, history: 0, control: 0, remaining: 0, verified: true };
       }
       ensure(await installed(client));
+      if (operation === 'verify') {
+        const denied = await client.query('SELECT customer_data.retire_delivery(true) AS removed');
+        ensure(denied.rows[0].removed === false);
+      }
       if (operation === 'cleanup' || operation === 'cleaned') {
         if (operation === 'cleanup') await client.query('SET CONSTRAINTS ALL DEFERRED');
         ensure(
@@ -4317,24 +4328,33 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
           (error) => ensure(error.code === '23503'),
         );
       await client.query('ROLLBACK TO SAVEPOINT foreign_delivery');
+      const rehearse = async (
+        reviewer: string,
+        workload: string,
+        evidence = f.rollback.accepted.revision,
+        contact = f.owner,
+      ) => {
+        const { rows } = await client.query(
+          'SELECT customer_data.rehearse_windows($1,$2,$3,$4,$5,$6,$7) AS ready',
+          [actor.workspace, actor.customerId, workload, actor.actor, evidence, reviewer, contact],
+        );
+        return rows[0].ready;
+      };
+      ensure((await rehearse(actor.actor, f.engineering.workloadId)) === false);
+      ensure((await rehearse(admin.actor, f.procurement.workloadId)) === false);
       ensure(
-        (
-          await client.query('SELECT customer_data.rehearse_windows($1,$2,$3,$4,$5) AS ready', [
-            actor.workspace,
-            actor.customerId,
-            f.engineering.workloadId,
-            actor.actor,
-            f.rollback.accepted.revision,
-          ])
-        ).rows[0].ready === true,
+        (await rehearse(admin.actor, f.engineering.workloadId, f.logged.accepted.revision)) ===
+          false,
       );
+      ensure(
+        (await rehearse(admin.actor, f.engineering.workloadId, undefined, randomUUID())) === false,
+      );
+      ensure((await rehearse(admin.actor, f.engineering.workloadId)) === true);
     }),
   );
-  await consumerCall(run, (write) =>
+  const oldest = await consumerCall(run, (write) =>
     write(async (client) => {
-      const claim = async () =>
-        (await client.query('SELECT * FROM customer_data.claim_windows(2)')).rows;
-      const rows = await claim();
+      const rows = (await client.query('SELECT * FROM customer_data.claim_windows(1)')).rows;
       ensure(rows.length === 1 && rows[0].lease_generation === 3);
       const publish = async (epoch: number) =>
         (
@@ -4343,16 +4363,46 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
             epoch,
           ])
         ).rows[0].id;
-      ensure((await claim()).length === 0 && (await publish(2)) === null);
+      // A repeated poll may claim the two replacement windows but must not
+      // return the leased one. Roll back just the poll for the competing ticks.
+      await client.query('SAVEPOINT duplicate_poll');
+      const repeat = (await client.query('SELECT * FROM customer_data.claim_windows(3)')).rows;
+      ensure(repeat.length === 2 && repeat.every((row) => row.window_id !== rows[0].window_id));
+      await client.query('ROLLBACK TO SAVEPOINT duplicate_poll');
+      ensure((await publish(2)) === null);
       const receipt = await publish(3);
-      ensure(!!receipt && receipt === (await publish(3)) && (await claim()).length === 0);
+      ensure(!!receipt && receipt === (await publish(3)));
+      return String(rows[0].window_id);
     }),
   );
+  // Bounded competing consumers must drain the two missed dates once.
+  const tick = () =>
+    consumerCall(run, (write) =>
+      write(async (client) =>
+        dispatchReviews(
+          {
+            claim: async (limit) =>
+              (await client.query('SELECT * FROM customer_data.claim_windows($1)', [limit])).rows,
+            publish: async ({ window_id, lease_generation }) =>
+              (
+                await client.query('SELECT customer_data.publish_window($1,$2) AS id', [
+                  window_id,
+                  lease_generation,
+                ])
+              ).rows[0].id,
+          },
+          1,
+        ),
+      ),
+    );
+  const ticks = await Promise.all([tick(), tick()]);
+  ensure(ticks.every((row) => row.published === 1 && row.held === 0));
+  ensure((await tick()).published === 0);
   const engagement = await fixtureCall(run, (write) =>
     write(async (client) =>
       (
         await client.query(
-          'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,secondary) AS id FROM (VALUES(true),(false)) items(secondary) ORDER BY secondary DESC',
+          'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,secondary,$7,$8,$9) AS id FROM (VALUES(true),(false)) items(secondary) ORDER BY secondary DESC',
           [
             actor.workspace,
             actor.customerId,
@@ -4360,6 +4410,9 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
             actor.actor,
             admin.actor,
             f.logged.accepted.revision,
+            fx.contributor.actor,
+            f.owner,
+            f.successor,
           ],
         )
       ).rows.map((row) => String(row.id)),
@@ -4368,31 +4421,76 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   const reader = () =>
     customerCallers(run, actor, undefined, f, engagement).views(viewScopes(actor, f), 'internal');
   await stage(151, () => inspectEngagements(reader));
-  await stage(157, () =>
-    exerciseReports(engagement[0], f.procurement.workloadId, actor, admin, (person, work) =>
-      serviceCall(run, (write) =>
-        write(
-          async (client) => {
-            const { workspace, actor, principal, access, policy, customerId } = person;
-            await setAccountContext(
-              client,
-              {
-                workspace,
-                actor,
-                principal,
-                access,
-                policy,
-                customers: [customerId],
-                allowedAudience: 'internal',
-                destination: 'profile',
-              },
-              'internal',
-            );
-            return work(client);
-          },
-          () => ensure(person.active && person.expires > Date.now()),
-        ),
+  const accountTransaction: Parameters<typeof exerciseReports>[4] = (person, work) =>
+    serviceCall(run, (write) =>
+      write(
+        async (client) => {
+          const { workspace, actor, principal, access, policy, customerId } = person;
+          await setAccountContext(
+            client,
+            {
+              workspace,
+              actor,
+              principal,
+              access,
+              policy,
+              customers: [customerId],
+              allowedAudience: 'internal',
+              destination: 'profile',
+            },
+            'internal',
+          );
+          return work(client);
+        },
+        () => ensure(person.active && person.expires > Date.now()),
       ),
+    );
+  const observed = '2026-03-05T18:00:00Z';
+  const reviewProof = await fixtureCall(run, (write) =>
+    recordFixture(write, admin).admit(randomUUID(), {
+      ...reportFor(
+        f.engineering,
+        'engineering-followup-30',
+        JSON.stringify({
+          window: oldest,
+          due: '2026-03-04',
+          observed: {
+            usage: 3,
+            quality: 98,
+            minutes: 60,
+            costCents: 1000,
+            independent: false,
+            fallback: false,
+            assistance: 1,
+          },
+        }),
+      ),
+      observedAt: observed,
+      capturedAt: observed,
+      verifiedAt: observed,
+    }),
+  );
+  await exerciseOutcomes(
+    oldest,
+    f.engineering.workloadId,
+    reviewProof.accepted.revision,
+    f.rollback.accepted.revision,
+    admin,
+    actor,
+    accountTransaction,
+  );
+  await stage(157, () =>
+    exerciseReports(engagement[0], f.procurement.workloadId, actor, admin, accountTransaction),
+  );
+  await stage(158, () =>
+    exerciseCoverage(
+      engagement[0],
+      engagement[1],
+      f.procurement.workloadId,
+      actor,
+      fx.contributor,
+      f.successor,
+      accountTransaction,
     ),
   );
   const browser = reader();

@@ -182,12 +182,24 @@ export async function inspectEngagements(fresh: () => ReturnType<typeof viewStor
       objectives?.length === 5 &&
       objectives.filter((row) => row.complete).length === 2 &&
       health === 'Blocked' &&
-      minutes === 60 &&
-      commitment === 60 &&
-      day === '2026-02-02',
+      minutes === 480 &&
+      detail.engagement.log.length === 100 &&
+      new Set(detail.engagement.log.map((event) => event.id)).size === 100 &&
+      commitment === 480 &&
+      day === '2026-12-21' &&
+      detail.engagement.recovery?.includes('23 December 2026'),
   );
   const other = await first({ version: 1, action: 'engagement', selection: secondary.selection });
   ensure('engagement' in other && other.engagement.notes === null && !other.engagement.canLog);
+  // The secondary fixture's historical closure no longer has current proof.
+  // Retain the engagement but never reuse the unsupported claim or counts.
+  ensure(
+    other.engagement.health === null &&
+      other.engagement.percent === null &&
+      other.engagement.reportDay === null &&
+      other.engagement.objectives === null &&
+      !JSON.stringify(other).includes('Withdrawn closure'),
+  );
   const request = {
     version: 1,
     action: 'saveEntry',

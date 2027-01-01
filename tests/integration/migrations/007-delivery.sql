@@ -63,11 +63,20 @@ CREATE TABLE customer_data.engagement_assignment (
     FOREIGN KEY (workspace_id,customer_id,engagement_id,workload_id) REFERENCES customer_data.engagement_workload(workspace_id,customer_id,engagement_id,workload_id),
     PRIMARY KEY (workspace_id,customer_id,engagement_id,workload_id,id),
     member_id uuid NOT NULL, responsibility customer_data.passage NOT NULL,
+    account_lead boolean NOT NULL DEFAULT false, contact_id uuid, commitments jsonb,
+    CHECK((responsibility IN ('Coverage','Eligible contact'))=(contact_id IS NOT NULL)),
+    CHECK(commitments IS NULL OR (responsibility='Coverage' AND jsonb_typeof(commitments)='array')),
+    FOREIGN KEY(workspace_id,customer_id,contact_id) REFERENCES customer_data.relationship_revision(workspace_id,customer_id,id),
     log_work boolean NOT NULL DEFAULT false, team_notes boolean NOT NULL DEFAULT false,
     valid_from customer_data.instant NOT NULL, valid_to customer_data.instant,
     CHECK(valid_to>valid_from),
     FOREIGN KEY(workspace_id,member_id) REFERENCES customer_data.membership(workspace_id,id)
 );
+
+CREATE UNIQUE INDEX engagement_open_coverage ON customer_data.engagement_assignment
+ (workspace_id,customer_id,engagement_id,workload_id) WHERE responsibility='Coverage' AND valid_to IS NULL;
+CREATE UNIQUE INDEX engagement_roster ON customer_data.engagement_assignment
+ (workspace_id,customer_id,engagement_id,workload_id,contact_id) WHERE responsibility='Eligible contact' AND valid_to IS NULL;
 
 CREATE TABLE customer_data.engagement_baseline (
     workspace_id uuid NOT NULL,
@@ -84,6 +93,7 @@ CREATE TABLE customer_data.engagement_baseline (
     evidence_id uuid NOT NULL, outcome customer_data.passage NOT NULL,
     recovery_test customer_data.passage, initial_value numeric NOT NULL, target_value numeric NOT NULL, unit customer_data.passage NOT NULL,
     period_start date NOT NULL, period_end date NOT NULL CHECK(period_end>=period_start),
+    review_targets jsonb CHECK(jsonb_typeof(review_targets)='object'),
     committed_minutes integer CHECK(committed_minutes>=0),
     rule text CHECK(rule IN ('equal','weighted')), denominator bigint CHECK(denominator>0),
     CHECK((denominator IS NOT NULL)=(rule IS NOT DISTINCT FROM 'weighted')),
@@ -393,7 +403,7 @@ CREATE POLICY owned ON customer_data.engagement_operation FOR ALL TO turas_migra
 
 -- Build a reviewed synthetic starting position using existing customer identities.
 -- This fixture has no callers in the hosted application.
-CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean)
+CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean,former uuid DEFAULT NULL,original_contact uuid DEFAULT NULL,next_contact uuid DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE e uuid; b uuid; first_goal uuid:=gen_random_uuid(); second_goal uuid:=gen_random_uuid();
 BEGIN
@@ -403,13 +413,19 @@ BEGIN
       CASE WHEN secondary THEN 'Supplier onboarding' ELSE 'Release readiness' END,
       CASE WHEN secondary THEN 'Partner' ELSE 'FDE' END,'2026-01-01','2027-03-31','UTC','sold','active') RETURNING id INTO e;
     INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
-    INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,log_work,team_notes)
-      VALUES(w,c,e,l,a,'Lead','2026-01-01',NOT secondary,NOT secondary);
+    INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,log_work,team_notes,account_lead)
+      VALUES(w,c,e,l,a,'Lead','2026-01-01',NOT secondary,NOT secondary,true);
+    IF secondary AND former IS NOT NULL THEN
+      INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,contact_id)
+        VALUES(w,c,e,l,former,'Coverage','2026-01-01',original_contact),
+              (w,c,e,l,former,'Eligible contact','2026-01-01',original_contact),
+              (w,c,e,l,r,'Eligible contact','2026-01-01',next_contact);
+    END IF;
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
       VALUES(w,c,e,l,r,'Reviewer','2026-01-01');
     INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
       initial_value,target_value,unit,period_start,period_end,rule,denominator,committed_minutes)
-      VALUES(w,c,e,'2026-01-01',proof,'Recover stalled purchase approvals independently','Manual fallback, reconciliation and restoration',60,15,'minutes','2026-01-01','2027-03-31','weighted',100,60)
+      VALUES(w,c,e,'2026-01-01',proof,'Recover stalled purchase approvals independently','Manual fallback, reconciliation and restoration',60,15,'minutes','2026-01-01','2027-03-31','weighted',100,CASE WHEN secondary THEN 60 ELSE 480 END)
       RETURNING id INTO b;
     INSERT INTO engagement_objective(workspace_id,customer_id,engagement_id,workload_id,baseline_id,objective_id,title,owner_id,due_day,weight)
       VALUES(w,c,e,l,b,first_goal,'Document the approval process',a,'2026-01-15',20),
@@ -418,14 +434,24 @@ BEGIN
             (w,c,e,l,b,gen_random_uuid(),'Reconcile outstanding approvals',a,'2027-02-15',20),
             (w,c,e,l,b,gen_random_uuid(),'Verify unassisted recovery',a,'2027-03-31',20);
     INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,baseline_id,author_id,reviewer_id,
-      report_day,health,state,facts) VALUES(w,c,e,b,a,r,'2026-02-02','Blocked','approved',
+      report_day,health,state,facts) VALUES(w,c,e,b,a,r,CASE WHEN secondary THEN DATE '2026-02-02' ELSE DATE '2026-12-21' END,'Blocked','approved',
       jsonb_build_object('complete',jsonb_build_array(first_goal,second_goal),'summary','Runbook validated',
-        'blocker','Recovery still requires assistance. Orders remain on hold.','recovery','Rin will schedule an independent drill. Customer proof pending.'));
+        'blocker','Recovery still requires assistance. Orders remain on hold.',
+        'recovery','Operator Rin will schedule an independent drill. Customer proof pending.',
+        'decision',CASE WHEN NOT secondary THEN 'The sponsor decides whether to resume the release on 23 December 2026 after the customer rollback test.' END));
+    IF secondary THEN
+      -- Historical approved recovery whose supporting operator is no longer current.
+      INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,baseline_id,author_id,reviewer_id,
+        report_day,health,state,facts) VALUES(w,c,e,b,a,r,'2026-02-03','On Track','approved',
+        jsonb_build_object('complete',jsonb_build_array(first_goal,second_goal),
+          'summary','Withdrawn closure','mode','verified'));
+    END IF;
     WITH activity AS (
       INSERT INTO engagement_entry(workspace_id,customer_id,engagement_id,workload_id,author_id,work_day,kind,body)
-      VALUES(w,c,e,l,a,'2026-02-01','activity','Validate the approval runbook') RETURNING id
+      SELECT w,c,e,l,a,DATE '2026-02-01'+n,'activity','Validate the approval runbook'
+        FROM generate_series(0,CASE WHEN secondary THEN 0 ELSE 99 END) n RETURNING id,work_day
     ) INSERT INTO engagement_effort(workspace_id,customer_id,engagement_id,workload_id,id,minutes)
-      SELECT w,c,e,l,id,60 FROM activity;
+      SELECT w,c,e,l,id,CASE WHEN secondary THEN 60 WHEN work_day<DATE '2026-02-21' THEN 4 ELSE 5 END FROM activity;
     RETURN e;
 END $$;
 REVOKE ALL ON FUNCTION customer_data.seed_delivery FROM PUBLIC;
@@ -434,18 +460,42 @@ GRANT EXECUTE ON FUNCTION customer_data.seed_delivery TO turas_fixture;
 -- Cleanup runs before the parent workload and evidence rows are removed.
 CREATE FUNCTION customer_data.retire_delivery(clean boolean)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE rel text; remains boolean;
+DECLARE retiring_run uuid:=current_run();
 BEGIN
-    IF current_database() NOT IN ('turas_a','turas_b') OR current_run() IS NULL THEN RETURN false; END IF;
-    IF clean AND session_user<>'turas_cleanup' THEN RETURN false; END IF;
-    FOREACH rel IN ARRAY ARRAY['engagement_operation','engagement_decision','engagement_window','engagement_transfer',
-      'engagement_effort','engagement_entry','engagement_report','engagement_objective','engagement_baseline',
-      'engagement_assignment','engagement_workload','engagement'] LOOP
-        IF clean THEN EXECUTE format('DELETE FROM customer_data.%I WHERE run_id=customer_data.current_run()',rel); END IF;
-        EXECUTE format('SELECT EXISTS(SELECT FROM customer_data.%I WHERE run_id=customer_data.current_run())',rel) INTO remains;
-        IF remains THEN RETURN false; END IF;
-    END LOOP;
-    RETURN true;
+    IF current_database() NOT IN ('turas_a','turas_b') OR retiring_run IS NULL OR clean IS NULL
+       OR retiring_run='00000000-0000-0000-0000-000000000000'::uuid THEN RETURN false; END IF;
+    IF clean THEN
+        IF session_user<>'turas_cleanup' OR NOT EXISTS (
+            SELECT FROM probe WHERE run_id=retiring_run AND kind='exercise'
+        ) THEN RETURN false; END IF;
+        DELETE FROM customer_data.engagement_operation WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_decision WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_window WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_transfer WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_effort WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_entry WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_report WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_objective WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_baseline WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_assignment WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement_workload WHERE run_id=retiring_run;
+        DELETE FROM customer_data.engagement WHERE run_id=retiring_run;
+    ELSIF session_user NOT IN ('turas_cleanup','turas_verifier') THEN RETURN false;
+    END IF;
+    RETURN NOT EXISTS (
+        SELECT 1 FROM customer_data.engagement_operation WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_decision WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_window WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_transfer WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_effort WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_entry WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_report WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_objective WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_baseline WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_assignment WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement_workload WHERE run_id=retiring_run UNION ALL
+        SELECT 1 FROM customer_data.engagement WHERE run_id=retiring_run
+    );
 END $$;
 REVOKE ALL ON FUNCTION customer_data.retire_delivery FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.retire_delivery TO turas_cleanup,turas_verifier;
@@ -453,7 +503,7 @@ GRANT EXECUTE ON FUNCTION customer_data.retire_delivery TO turas_cleanup,turas_v
 -- Scope and lock before selecting any report, reading an intent or releasing a note.
 -- Resolve the exact agreed test through the current scope, operator and handoff.
 -- Called only after authorizing the baseline evidence for this workload.
-CREATE FUNCTION customer_data.verified_recovery(w uuid,c uuid,e uuid,l uuid,b uuid)
+CREATE FUNCTION customer_data.verified_recovery(w uuid,c uuid,e uuid,l uuid,b uuid,exact_handoff uuid DEFAULT NULL)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
  SELECT EXISTS (
    SELECT FROM engagement_baseline base JOIN handoff_revision h ON
@@ -469,6 +519,7 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
    JOIN relationship link ON (link.workspace_id,link.customer_id,link.head_revision_id)=(w,c,r.id)
    WHERE (base.workspace_id,base.customer_id,base.engagement_id,base.id)=(w,c,e,b)
     AND base.superseded_at IS NULL AND base.accepted_at<=h.exercised_at
+    AND (exact_handoff IS NULL OR h.id=exact_handoff)
     AND base.run_id=current_run() AND h.delivery_state='complete'
     AND (er.expires_at IS NULL OR er.expires_at>clock_timestamp())
     AND NOT EXISTS (SELECT FROM evidence_tombstone x WHERE (x.workspace_id,x.customer_id,x.revision_id)=(w,c,er.id))
@@ -483,19 +534,53 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
 $$;
 REVOKE ALL ON FUNCTION customer_data.verified_recovery FROM PUBLIC;
 
+-- A contact change never grants membership. Once coverage is managed, a lapse
+-- must hold routing, including prior leases. A historical transfer without a
+-- contact rotation still uses its independently accepted follow-up owner.
+CREATE FUNCTION customer_data.coverage_live(w uuid,c uuid,e uuid,l uuid,member uuid)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
+ SELECT EXISTS (
+   SELECT FROM engagement_assignment a
+   JOIN engagement_assignment roster ON
+     (roster.workspace_id,roster.customer_id,roster.engagement_id,roster.workload_id,roster.member_id,roster.contact_id)=
+     (w,c,e,l,member,a.contact_id)
+   JOIN relationship_revision r ON (r.workspace_id,r.customer_id,r.id)=(w,c,a.contact_id)
+   JOIN relationship p ON (p.workspace_id,p.customer_id,p.head_revision_id)=(w,c,r.id)
+   JOIN membership m ON (m.workspace_id,m.id)=(w,member)
+   WHERE (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id,a.member_id)=(w,c,e,l,member)
+     AND a.responsibility='Coverage' AND a.valid_from<=clock_timestamp()
+     AND (a.valid_to IS NULL OR a.valid_to>clock_timestamp())
+     AND roster.responsibility='Eligible contact' AND roster.valid_from<=clock_timestamp()
+     AND (roster.valid_to IS NULL OR roster.valid_to>clock_timestamp())
+     AND m.state='active' AND m.role IN ('Admin','User')
+     AND r.role IN ('TAM','strategic-owner') AND r.valid_from<=clock_timestamp()
+     AND (r.valid_to IS NULL OR r.valid_to>clock_timestamp())
+     FOR SHARE OF a,roster,p,m
+ )
+$$;
+REVOKE ALL ON FUNCTION customer_data.coverage_live FROM PUBLIC;
+
 CREATE FUNCTION customer_data.delivery_frame(c uuid,e uuid,l uuid,k uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE auth record; item engagement%ROWTYPE; b engagement_baseline%ROWTYPE;
     report engagement_report%ROWTYPE; internal boolean; today date; assignment engagement_assignment%ROWTYPE;
 BEGIN
+    IF session_user<>'turas_service' OR current_database() NOT IN ('turas_a','turas_b')
+       OR current_run() IS NULL OR NOT EXISTS (
+         SELECT FROM probe WHERE run_id=current_run() AND kind='exercise'
+       ) THEN RETURN NULL; END IF;
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
-    IF NOT FOUND OR auth.destination NOT IN ('profile','conversation') THEN RETURN NULL; END IF;
+    IF NOT FOUND OR auth.active IS NOT TRUE OR auth.customer IS DISTINCT FROM c
+       OR auth.purpose IS DISTINCT FROM 'delivery' OR auth.destination NOT IN ('profile','conversation')
+       OR auth.role NOT IN ('Admin','User','Partner') OR auth.audience NOT IN ('internal','delivery')
+       THEN RETURN NULL; END IF;
     internal:=auth.audience='internal' AND auth.role IN ('Admin','User');
     SELECT * INTO item FROM engagement WHERE (workspace_id,customer_id,id)=(auth.workspace,c,e)
         AND delivery='active' FOR UPDATE;
     IF NOT FOUND THEN RETURN NULL; END IF;
     SELECT * INTO assignment FROM engagement_assignment WHERE (workspace_id,customer_id,engagement_id,workload_id,member_id)=
-      (auth.workspace,c,e,l,auth.actor) AND valid_from<=clock_timestamp()
+      (auth.workspace,c,e,l,auth.actor) AND responsibility<>'Eligible contact'
+      AND (responsibility<>'Coverage' OR coverage_live(auth.workspace,c,e,l,auth.actor)) AND valid_from<=clock_timestamp()
       AND (valid_to IS NULL OR valid_to>clock_timestamp()) ORDER BY valid_from DESC,id DESC LIMIT 1 FOR SHARE;
     IF NOT FOUND THEN RETURN NULL; END IF;
     today:=(clock_timestamp() AT TIME ZONE item.zone)::date;
@@ -526,16 +611,20 @@ BEGIN
     SELECT * INTO report FROM engagement_report WHERE (workspace_id,customer_id,engagement_id,baseline_id)=
       (auth.workspace,c,e,b.id) AND state='approved' AND report_day<=today
       ORDER BY report_day DESC,recorded_at DESC,id DESC LIMIT 1;
-    IF report.facts->>'mode'='verified' AND NOT verified_recovery(auth.workspace,c,e,l,b.id) THEN RETURN NULL; END IF;
+    IF report.facts->>'mode'='verified' AND NOT verified_recovery(auth.workspace,c,e,l,b.id) THEN
+      -- Do not silently restore an older report when a later decision loses support.
+      report:=NULL;
+    END IF;
     RETURN jsonb_build_object('head',item.head,'title',item.title,'team',item.kind,'start',item.starts,
       'target',item.target,'today',today,'goal',b.outcome,'rule',b.rule,'denominator',b.denominator,
       'reportId',report.id,'startPeriod',b.period_start,'endPeriod',b.period_end,
       'role',auth.role,'canLog',assignment.log_work AND auth.destination='profile','commitment',b.committed_minutes,'internal',internal,'day',report.report_day,'health',report.health,
-      'summary',report.facts->>'summary','blocker',report.facts->>'blocker','recovery',concat_ws(' · ',report.facts->>'mode',report.facts->>'recovery'),
-      'objectives',(SELECT jsonb_agg(jsonb_build_object('id',o.objective_id,'weight',o.weight,
+      'summary',report.facts->>'summary','blocker',report.facts->>'blocker','recovery',concat_ws(' · ',report.facts->>'mode',report.facts->>'recovery',report.facts->>'decision'),
+      'decision',report.facts->>'decision',
+      'objectives',CASE WHEN report.id IS NOT NULL THEN (SELECT jsonb_agg(jsonb_build_object('id',o.objective_id,'weight',o.weight,
         'title',o.title,'due',o.due_day,'complete',(report.facts->'complete') ? o.objective_id::text)
         ORDER BY o.due_day,o.id) FROM engagement_objective o WHERE
-        (o.workspace_id,o.customer_id,o.engagement_id,o.workload_id,o.baseline_id)=(auth.workspace,c,e,l,b.id)),
+        (o.workspace_id,o.customer_id,o.engagement_id,o.workload_id,o.baseline_id)=(auth.workspace,c,e,l,b.id)) END,
       'entries',(SELECT jsonb_agg(jsonb_build_object('id',x.id,'day',x.work_day,'kind',x.kind,'work',x.body,
         'diagnosis',x.diagnosis,'solution',x.solution,'result',x.result,'minutes',t.minutes,'own',x.author_id=auth.actor)
         ORDER BY x.work_day DESC,x.recorded_at DESC,x.id DESC)
@@ -544,7 +633,8 @@ BEGIN
           AND (internal OR x.kind='activity')),
       'prior',(SELECT jsonb_build_object('key',intent_key,'digest',command_hash,'effect',effect_id)
         FROM engagement_operation op WHERE (op.workspace_id,op.customer_id,op.engagement_id,op.actor_id,op.intent_key)=
-          (auth.workspace,c,e,auth.actor,k) AND (internal OR op.action='activity')
+          (auth.workspace,c,e,auth.actor,k) AND op.epoch=auth.access
+          AND auth.destination='profile' AND (op.action='activity' OR (internal AND op.action='note'))
           AND EXISTS (SELECT FROM engagement_entry x WHERE (x.workspace_id,x.customer_id,x.engagement_id,x.workload_id,x.id)=
             (auth.workspace,c,e,l,op.effect_id))));
 END $$;
@@ -556,14 +646,25 @@ CREATE FUNCTION customer_data.append_delivery(c uuid,e uuid,l uuid,k uuid,prior 
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE auth record; frame jsonb; effect uuid:=gen_random_uuid(); successor uuid:=gen_random_uuid();
 BEGIN
+    IF session_user<>'turas_service' OR k IS NULL OR prior IS NULL OR h IS NULL
+       OR d IS NULL OR NOT isfinite(d) OR body_text IS NULL OR body_text !~ '[^[:space:]]'
+       OR category IS NULL OR category NOT IN ('note','activity') THEN RETURN false; END IF;
     frame:=delivery_frame(c,e,l,k);
-    IF current_setting('turas.destination',true) IS DISTINCT FROM 'profile' OR frame IS NULL OR (frame->>'head')::uuid IS DISTINCT FROM prior OR frame->>'prior' IS NOT NULL
-       OR d IS NULL OR d NOT BETWEEN (frame->>'start')::date AND (frame->>'today')::date
-       OR category NOT IN ('note','activity') OR category IS NULL
-       OR (category='note' AND (frame->>'internal'<>'true' OR minutes_spent IS NOT NULL))
-       OR (category='activity' AND (minutes_spent IS NULL OR frame->>'canLog'<>'true')) THEN RETURN false; END IF;
+    IF frame IS NULL OR (frame->>'head')::uuid IS DISTINCT FROM prior
+       OR frame->'prior' IS DISTINCT FROM 'null'::jsonb
+       OR d NOT BETWEEN (frame->>'start')::date AND (frame->>'today')::date THEN RETURN false; END IF;
+    IF category='note' THEN
+        IF frame->>'internal' IS DISTINCT FROM 'true' OR d IS DISTINCT FROM (frame->>'today')::date
+           OR length(body_text)>2000 OR num_nonnulls(minutes_spent,diagnosis_text,solution_text,result_text)<>0
+           THEN RETURN false; END IF;
+    ELSIF frame->>'canLog' IS DISTINCT FROM 'true' OR length(body_text)>750
+       OR minutes_spent IS NULL OR minutes_spent NOT BETWEEN 1 AND 1440
+       OR greatest(length(diagnosis_text),length(solution_text),length(result_text))>3000
+       THEN RETURN false;
+    END IF;
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
-    IF NOT FOUND THEN RETURN false; END IF;
+    IF NOT FOUND OR auth.destination IS DISTINCT FROM 'profile' OR auth.active IS NOT TRUE
+       OR auth.customer IS DISTINCT FROM c THEN RETURN false; END IF;
     INSERT INTO engagement_entry(workspace_id,customer_id,engagement_id,workload_id,id,author_id,work_day,
       kind,body,diagnosis,solution,result)
       VALUES(auth.workspace,c,e,l,effect,auth.actor,d,category,body_text,diagnosis_text,solution_text,result_text);
@@ -613,11 +714,14 @@ BEGIN
       JOIN membership m ON (m.workspace_id,m.id)=(h.workspace_id,NEW.followup_owner)
       WHERE (h.workspace_id,h.customer_id,h.id)=(NEW.workspace_id,NEW.customer_id,NEW.handoff_id)
         AND h.result='passed' AND h.fde_intervention IS FALSE AND h.performer_id=h.operator_id
-        AND h.accepted_by=h.operator_id AND h.exercised_at<=NEW.transferred_at
+        AND h.exercise_kind='recovery' AND h.acceptance_test=b.recovery_test AND h.evidence_revision_id=b.evidence_id
+        AND h.accepted_by=h.operator_id AND h.exercised_at<=h.accepted_at AND h.exercised_at<=NEW.transferred_at
         AND h.accepted_at<=NEW.transferred_at AND h.delivery_state='complete'
         AND b.accepted_at<=NEW.transferred_at AND b.superseded_at IS NULL
         AND m.state='active' FOR SHARE OF p,b,m;
-    IF NOT FOUND THEN RAISE EXCEPTION 'handoff unavailable'; END IF;
+    IF NOT FOUND OR NOT verified_recovery(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.baseline_id,exact_handoff=>NEW.handoff_id)
+      OR NOT coverage_live(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.followup_owner)
+      THEN RAISE EXCEPTION 'handoff unavailable'; END IF;
     INSERT INTO engagement_window(workspace_id,customer_id,engagement_id,workload_id,transfer_id,days,due_at,owner_id)
       SELECT NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.id,offset_days,
         (((NEW.transferred_at AT TIME ZONE tz)::date+offset_days)::timestamp AT TIME ZONE tz),NEW.followup_owner
@@ -638,7 +742,8 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,
         JOIN membership m ON (m.workspace_id,m.id)=(w.workspace_id,w.owner_id)
         JOIN engagement_transfer t ON (t.workspace_id,t.customer_id,t.engagement_id,t.workload_id,t.id)=
           (w.workspace_id,w.customer_id,w.engagement_id,w.workload_id,w.transfer_id)
-      WHERE w.run_id=current_run() AND m.state='active' AND w.due_event IS NULL AND NOT w.superseded
+      WHERE w.run_id=current_run() AND m.state='active'
+        AND coverage_live(w.workspace_id,w.customer_id,w.engagement_id,w.workload_id,w.owner_id) AND w.due_event IS NULL AND NOT w.superseded
         AND w.due_at<=statement_timestamp() AND (t.replaced_at IS NULL OR t.replaced_at>=w.due_at)
         AND (w.lease_until IS NULL OR w.lease_until<=statement_timestamp())
       ORDER BY w.due_at,w.id LIMIT CASE WHEN batch BETWEEN 1 AND 20 THEN batch ELSE 0 END
@@ -661,6 +766,8 @@ BEGIN
     PERFORM 1 FROM membership WHERE (workspace_id,id)=(entry.workspace_id,entry.owner_id)
       AND state='active' FOR SHARE;
     IF NOT FOUND THEN RETURN NULL; END IF;
+    IF NOT coverage_live(entry.workspace_id,entry.customer_id,entry.engagement_id,entry.workload_id,entry.owner_id)
+      THEN RETURN NULL; END IF;
     IF entry.due_event IS NOT NULL THEN RETURN entry.due_event; END IF;
     UPDATE engagement_window SET due_event=gen_random_uuid(),lease_until=NULL
       WHERE id=key_id AND run_id=current_run() AND generation=epoch
@@ -672,20 +779,54 @@ GRANT EXECUTE ON FUNCTION customer_data.publish_window TO turas_consumer;
 
 -- Synthetic transfer replay uses the pre-existing independent engineering
 -- recovery. No access to this setup routine is available to service callers.
-CREATE FUNCTION customer_data.rehearse_windows(w uuid,c uuid,l uuid,a uuid,proof uuid)
+CREATE FUNCTION customer_data.rehearse_windows(w uuid,c uuid,l uuid,a uuid,proof uuid,reviewer uuid,contact uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE e uuid; b uuid; h uuid; t uuid; started timestamptz:='2026-02-02T18:00:00Z';
+DECLARE e uuid; b uuid; h uuid; t uuid; leased record; members integer; started timestamptz:='2026-02-02T18:00:00Z';
 BEGIN
-    SELECT r.id INTO STRICT h FROM handoff_revision r JOIN handoff p
+    IF session_user<>'turas_fixture' OR current_database() NOT IN ('turas_a','turas_b')
+       OR current_run() IS NULL OR a=reviewer OR NOT EXISTS (
+         SELECT FROM probe WHERE kind='exercise' AND run_id=current_run()
+       ) THEN RETURN false; END IF;
+    PERFORM 1 FROM membership WHERE (run_id,workspace_id)=(current_run(),w)
+      AND id IN (a,reviewer) AND state='active' AND role IN ('Admin','User') FOR SHARE;
+    GET DIAGNOSTICS members = ROW_COUNT;
+    IF members<>2 THEN RETURN false; END IF;
+    PERFORM 1 FROM relationship_revision rr JOIN relationship rel
+      ON (rel.workspace_id,rel.customer_id,rel.head_revision_id)=(w,c,rr.id)
+      WHERE (rr.workspace_id,rr.customer_id,rr.id)=(w,c,contact)
+        AND rr.role IN ('TAM','strategic-owner') AND rr.valid_from<=clock_timestamp()
+        AND (rr.valid_to IS NULL OR rr.valid_to>clock_timestamp()) FOR SHARE OF rel;
+    IF NOT FOUND THEN RETURN false; END IF;
+    SELECT r.id INTO h FROM handoff_revision r JOIN handoff p
       ON (p.workspace_id,p.customer_id,p.head_revision_id)=(r.workspace_id,r.customer_id,r.id)
-      WHERE (r.workspace_id,r.customer_id,r.evidence_revision_id)=(w,c,proof);
+      JOIN scope_member sm ON (sm.workspace_id,sm.customer_id,sm.scope_revision_id,sm.workload_id)=
+        (w,c,r.scope_revision_id,l)
+      JOIN evidence_revision er ON (er.workspace_id,er.customer_id,er.scope_revision_id,er.id)=
+        (w,c,r.scope_revision_id,proof)
+      JOIN evidence ev ON (ev.workspace_id,ev.customer_id,ev.head_revision_id)=(w,c,er.id)
+      WHERE (r.run_id,r.workspace_id,r.customer_id,r.evidence_revision_id)=(current_run(),w,c,proof)
+        AND er.observed_at<=r.exercised_at AND er.verified_at BETWEEN er.observed_at AND started
+        AND (er.expires_at IS NULL OR er.expires_at>clock_timestamp())
+        AND r.exercise_kind='recovery' AND r.acceptance_test='Rollback' AND r.accepted_at<=started
+        AND r.accepted_by=r.operator_id AND r.performer_id=r.operator_id AND r.fde_intervention IS FALSE
+        AND r.result='passed' AND r.delivery_state='complete' FOR SHARE OF p,ev;
+    IF NOT FOUND THEN RETURN false; END IF;
     INSERT INTO engagement(workspace_id,customer_id,external_ref,title,kind,starts,zone,commercial,delivery)
       VALUES(w,c,'handoff','Engineering recovery','FDE','2026-01-01','America/New_York','sold','complete') RETURNING id INTO e;
     INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
     INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
-      initial_value,target_value,unit,period_start,period_end,rule)
-      VALUES(w,c,e,'2026-01-01',proof,'Recover independently','Rollback',1,0,'interventions','2026-01-01','2026-06-30','equal')
+      initial_value,target_value,unit,period_start,period_end,rule,review_targets)
+      VALUES(w,c,e,'2026-01-01',proof,'Recover independently','Rollback',1,0,'interventions','2026-01-01','2026-06-30','equal',
+        jsonb_build_object('usage',3,'quality',98,'minutes',60,'costCents',1000))
       RETURNING id INTO b;
+    IF verified_recovery(w,c,e,l,b,exact_handoff=>gen_random_uuid()) THEN
+        RAISE EXCEPTION 'unrelated handoff accepted';
+    END IF;
+    INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
+      VALUES(w,c,e,l,reviewer,'Reviewer','2026-01-01');
+    INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,contact_id)
+      VALUES(w,c,e,l,a,'Coverage','2026-01-01',contact),
+            (w,c,e,l,a,'Eligible contact','2026-01-01',contact);
     INSERT INTO engagement_transfer(workspace_id,customer_id,engagement_id,workload_id,baseline_id,handoff_id,followup_owner,transferred_at)
       VALUES(w,c,e,l,b,h,a,started) RETURNING id INTO t;
     IF (SELECT array_agg(due_at::timestamptz ORDER BY days) FROM engagement_window WHERE transfer_id=t)
@@ -693,8 +834,27 @@ BEGIN
       THEN RETURN false; END IF;
     UPDATE engagement_window SET lease_until=clock_timestamp()-interval '1 second' WHERE transfer_id=t;
     UPDATE engagement_transfer SET replaced_at='2026-03-19T18:00:00Z' WHERE id=t;
-    RETURN (SELECT count(*)=2 AND bool_and(superseded=(days=90) AND generation=2 AND lease_until IS NULL)
-        FROM engagement_window WHERE transfer_id=t);
+    IF NOT (SELECT count(*)=2 AND bool_and(superseded=(days=90) AND generation=2 AND lease_until IS NULL)
+        FROM engagement_window WHERE transfer_id=t) THEN RETURN false; END IF;
+    -- The replacement inherits neither the previous lease nor its schedule.
+    -- The old day 30 remains independently due alongside both new dates.
+    INSERT INTO engagement_transfer(workspace_id,customer_id,engagement_id,workload_id,baseline_id,handoff_id,followup_owner,transferred_at)
+      VALUES(w,c,e,l,b,h,a,'2026-03-19T18:00:00Z');
+    -- Expire the current assignment between claim and publish. Undo only
+    -- this simulation so the competing workers can recover the same dates.
+    BEGIN
+      SELECT * INTO STRICT leased FROM claim_windows(1);
+      UPDATE engagement_assignment SET valid_to=clock_timestamp()
+        WHERE (workspace_id,customer_id,engagement_id,workload_id,member_id)=(w,c,e,l,a)
+          AND responsibility='Coverage' AND valid_to IS NULL;
+      IF NOT FOUND OR publish_window(leased.window_id,leased.lease_generation) IS NOT NULL
+        OR EXISTS (SELECT FROM claim_windows(3)) THEN RETURN false; END IF;
+      RAISE EXCEPTION USING ERRCODE='Z9001';
+    EXCEPTION WHEN SQLSTATE 'Z9001' THEN NULL;
+    END;
+    RETURN (SELECT array_agg(due_at::timestamptz ORDER BY due_at) FROM engagement_window
+      WHERE (workspace_id,customer_id,engagement_id,workload_id)=(w,c,e,l) AND NOT superseded)
+      = ARRAY['2026-03-04T05:00:00Z'::timestamptz,'2026-04-18T04:00:00Z'::timestamptz,'2026-06-17T04:00:00Z'::timestamptz];
 END $$;
 REVOKE ALL ON FUNCTION customer_data.rehearse_windows FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.rehearse_windows TO turas_fixture;
@@ -711,7 +871,7 @@ BEGIN
     IF NOT FOUND OR auth.destination<>'profile' OR auth.audience<>'internal'
        OR auth.role NOT IN ('Admin','User') THEN RETURN NULL; END IF;
     SELECT responsibility INTO duty FROM engagement_assignment
-      WHERE (workspace_id,customer_id,engagement_id,workload_id,member_id)=(auth.workspace,c,e,l,auth.actor)
+      WHERE responsibility IN ('Lead','Reviewer') AND (workspace_id,customer_id,engagement_id,workload_id,member_id)=(auth.workspace,c,e,l,auth.actor)
       AND valid_from<=clock_timestamp() AND (valid_to IS NULL OR valid_to>clock_timestamp())
       ORDER BY valid_from DESC,id DESC LIMIT 1 FOR SHARE;
     IF NOT FOUND OR duty NOT IN ('Lead','Reviewer') THEN RETURN NULL; END IF;
@@ -721,7 +881,8 @@ BEGIN
       'customerVerified',verified_recovery(auth.workspace,c,e,l,b.id),'criteria',frame->'objectives',
       'published',frame->'reportId','baseline',b.id,'evidence',b.evidence_id,'role',auth.role,
       'action',CASE WHEN duty='Reviewer' THEN 'review' ELSE 'submit' END,
-      'objectives',(SELECT jsonb_agg(o->'id' ORDER BY o->>'due',o->>'id') FROM jsonb_array_elements(frame->'objectives') o),
+      'objectives',(SELECT jsonb_agg(o.objective_id ORDER BY o.due_day,o.objective_id) FROM engagement_objective o
+        WHERE (o.workspace_id,o.customer_id,o.engagement_id,o.workload_id,o.baseline_id)=(auth.workspace,c,e,l,b.id)),
       'pending',(SELECT jsonb_build_object('revision',r.id,'author',r.author_id,'health',r.health,
         'facts',r.facts,'recovery',r.facts->'mode','day',r.report_day,'evidence',r.facts->'evidence')
         FROM engagement_report r WHERE (r.workspace_id,r.customer_id,r.engagement_id,r.baseline_id,r.id)=
@@ -748,7 +909,15 @@ BEGIN
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
     IF NOT FOUND THEN RETURN NULL; END IF;
     IF command->>'action'='submit' THEN
-      IF jsonb_typeof(command->'complete') IS DISTINCT FROM 'array'
+      IF basis->'pending' IS DISTINCT FROM 'null'::jsonb
+        OR command - ARRAY['action','key','expected','baseline','day','evidence','summary','blocker','next','recovery','complete','health'] <> '{}'::jsonb
+        OR command->>'health' IS NULL OR command->>'health' NOT IN ('On Track','At Risk','Blocked')
+        OR EXISTS (SELECT FROM unnest(ARRAY['summary','blocker','next']) AS field(name)
+          WHERE jsonb_typeof(command->field.name) IS DISTINCT FROM 'string'
+            OR length(command->>field.name) NOT BETWEEN 1 AND 750
+            OR (command->>field.name) !~ '[^[:space:]]')
+        OR jsonb_typeof(command->'complete') IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
+      IF jsonb_array_length(command->'complete')>100
         OR basis->'objectives' IS NULL OR basis->'objectives'='null'::jsonb
         OR NOT ((basis->'objectives') @> (command->'complete'))
         OR jsonb_array_length(command->'complete')<>(SELECT count(DISTINCT value) FROM jsonb_array_elements(command->'complete'))
@@ -760,7 +929,10 @@ BEGIN
           jsonb_build_object('complete',command->'complete','summary',command->'summary','blocker',command->'blocker',
             'mode',command->'recovery','recovery',command->'next','evidence',command->'evidence'));
     ELSE
-      IF command->>'revision' IS DISTINCT FROM basis->'pending'->>'revision' OR command->>'decision' IS NULL
+      IF command - ARRAY['action','key','expected','baseline','day','evidence','reason','decision','revision'] <> '{}'::jsonb
+          OR jsonb_typeof(command->'reason') IS DISTINCT FROM 'string'
+          OR length(command->>'reason') NOT BETWEEN 1 AND 750 OR (command->>'reason') !~ '[^[:space:]]'
+          OR command->>'revision' IS DISTINCT FROM basis->'pending'->>'revision' OR command->>'decision' IS NULL
           OR command->>'decision' NOT IN ('approve','return') THEN RETURN NULL; END IF;
       -- A fixture assertion or workaround is never customer verification.
       INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,id,baseline_id,author_id,
@@ -784,3 +956,248 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION customer_data.record_report FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.record_report TO turas_service;
+
+-- Pre-approved contacts are not readers. A time-bounded coverage assignment is
+-- required in addition to the current account grant, even for an old selection.
+CREATE FUNCTION customer_data.coverage_basis(c uuid,e uuid,l uuid,k uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
+DECLARE auth record; frame jsonb; candidates jsonb;
+BEGIN
+    frame:=delivery_frame(c,e,l,NULL);
+    IF frame IS NULL THEN RETURN NULL; END IF;
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND OR auth.destination<>'profile' OR auth.audience<>'internal'
+       OR auth.role NOT IN ('Admin','User') THEN RETURN NULL; END IF;
+    PERFORM 1 FROM engagement_assignment WHERE (workspace_id,customer_id,engagement_id,workload_id,member_id)=
+      (auth.workspace,c,e,l,auth.actor) AND account_lead AND valid_from<=clock_timestamp()
+      AND (valid_to IS NULL OR valid_to>clock_timestamp()) FOR SHARE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    SELECT jsonb_agg(jsonb_build_object('revision',x.id,'kind',x.kind) ORDER BY x.id)
+      INTO candidates FROM (
+       SELECT r.id, CASE WHEN r.role='TAM' THEN 'TAM' ELSE 'account contact' END AS kind
+       FROM engagement_assignment a JOIN relationship_revision r ON
+         (r.workspace_id,r.customer_id,r.id)=(a.workspace_id,a.customer_id,a.contact_id)
+       JOIN relationship p ON (p.workspace_id,p.customer_id,p.head_revision_id)=(auth.workspace,c,r.id)
+       JOIN membership m ON (m.workspace_id,m.id)=(a.workspace_id,a.member_id)
+       WHERE (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id)=(auth.workspace,c,e,l)
+         AND a.responsibility='Eligible contact' AND m.state='active' AND m.role IN ('Admin','User')
+         AND r.role IN ('TAM','strategic-owner') AND r.valid_from<=clock_timestamp()
+         AND (r.valid_to IS NULL OR r.valid_to>clock_timestamp())
+         AND a.valid_from<=clock_timestamp() AND (a.valid_to IS NULL OR a.valid_to>clock_timestamp())
+       FOR SHARE OF a,p,m
+      ) x;
+    RETURN jsonb_build_object('head',frame->'head','today',frame->'today','lead',auth.actor,
+      'epoch',auth.access,'role',auth.role,'eligible',coalesce(candidates,'[]'::jsonb),
+      'previous',(SELECT contact_id FROM engagement_assignment WHERE
+        (workspace_id,customer_id,engagement_id,workload_id)=(auth.workspace,c,e,l)
+        AND responsibility='Coverage' AND valid_to IS NULL),
+      'prior',(SELECT jsonb_build_object('key',intent_key,'digest',command_hash,'effect',effect_id)
+        FROM engagement_operation WHERE (workspace_id,customer_id,engagement_id,actor_id,intent_key)=
+         (auth.workspace,c,e,auth.actor,k) AND action='coverage' AND epoch=auth.access));
+END $$;
+REVOKE ALL ON FUNCTION customer_data.coverage_basis FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.coverage_basis TO turas_service;
+
+CREATE FUNCTION customer_data.change_coverage(c uuid,e uuid,l uuid,command jsonb,h customer_data.digest)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
+DECLARE auth record; basis jsonb; k uuid; effect uuid:=gen_random_uuid();
+    prior uuid; contact uuid;
+    worker uuid; changed timestamptz;
+BEGIN
+    IF jsonb_typeof(command) IS DISTINCT FROM 'object' OR h IS NULL THEN RETURN NULL; END IF;
+    IF EXISTS (SELECT FROM unnest(ARRAY['key','expected','contact']) AS field
+               WHERE jsonb_typeof(command->field) IS DISTINCT FROM 'string'
+                 OR command->>field !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+       THEN RETURN NULL; END IF;
+    k:=(command->>'key')::uuid;
+    prior:=(command->>'expected')::uuid;
+    contact:=(command->>'contact')::uuid;
+    basis:=coverage_basis(c,e,l,k);
+    IF basis IS NULL OR prior IS DISTINCT FROM (basis->>'head')::uuid
+       OR basis->'prior' IS DISTINCT FROM 'null'::jsonb OR command->>'day' IS DISTINCT FROM basis->>'today'
+       OR contact IS NOT DISTINCT FROM (basis->>'previous')::uuid
+       OR NOT EXISTS (SELECT FROM jsonb_array_elements(basis->'eligible') x WHERE (x->>'revision')::uuid=contact)
+       OR jsonb_typeof(command->'commitments') IS DISTINCT FROM 'array'
+       THEN RETURN NULL; END IF;
+    IF jsonb_array_length(command->'commitments') NOT BETWEEN 1 AND 20
+       OR command - ARRAY['key','expected','contact','day','commitments'] <> '{}'::jsonb
+       OR EXISTS (
+        SELECT FROM jsonb_array_elements(command->'commitments') item
+        WHERE CASE WHEN jsonb_typeof(item) <> 'object' THEN true ELSE
+          item - ARRAY['day','action'] <> '{}'::jsonb
+          OR jsonb_typeof(item->'action') IS DISTINCT FROM 'string'
+          OR length(item->>'action') NOT BETWEEN 1 AND 750
+          OR (item->>'action') !~ '[^[:space:]]'
+          OR jsonb_typeof(item->'day') IS DISTINCT FROM 'string'
+          OR (item->>'day') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          OR NOT pg_input_is_valid(item->>'day','date')
+          OR item->>'day' < basis->>'today' END
+       ) THEN RETURN NULL; END IF;
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    changed:=clock_timestamp();
+    SELECT member_id INTO STRICT worker FROM engagement_assignment WHERE
+      (workspace_id,customer_id,engagement_id,workload_id,contact_id)=(auth.workspace,c,e,l,contact)
+      AND responsibility='Eligible contact' AND valid_from<=changed AND (valid_to IS NULL OR valid_to>changed);
+    UPDATE engagement_assignment SET valid_to=changed WHERE
+      (workspace_id,customer_id,engagement_id,workload_id)=(auth.workspace,c,e,l)
+      AND responsibility='Coverage' AND valid_to IS NULL;
+    INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,id,member_id,
+      responsibility,contact_id,valid_from,commitments)
+      VALUES(auth.workspace,c,e,l,effect,worker,'Coverage',contact,changed,command->'commitments');
+    UPDATE engagement_window SET owner_id=worker,generation=generation+1,lease_until=NULL
+      WHERE (workspace_id,customer_id,engagement_id,workload_id)=(auth.workspace,c,e,l) AND NOT superseded;
+    INSERT INTO engagement_operation(workspace_id,customer_id,engagement_id,actor_id,intent_key,command_hash,
+        epoch,action,prior_head,next_head,effect_id)
+      VALUES(auth.workspace,c,e,auth.actor,k,h,auth.access,'coverage',prior,effect,effect);
+    UPDATE engagement SET head=effect WHERE (workspace_id,customer_id,id,head)=(auth.workspace,c,e,prior);
+    IF NOT FOUND THEN RAISE EXCEPTION 'coverage changed'; END IF;
+    RETURN effect;
+END $$;
+REVOKE ALL ON FUNCTION customer_data.change_coverage FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.change_coverage TO turas_service;
+
+-- A due receipt authorizes no reader. Resolve the current reviewer and
+-- evidence separately, including when reconciling an earlier decision.
+CREATE FUNCTION customer_data.window_basis(c uuid,l uuid,win uuid,k uuid,source_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
+DECLARE auth record; row_data record; prior jsonb; current_id uuid; reviewed jsonb;
+BEGIN
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND OR auth.destination<>'profile' OR auth.audience<>'internal'
+       OR auth.role NOT IN ('Admin','User') THEN RETURN NULL; END IF;
+    SELECT w.engagement_id AS engagement, w.owner_id AS owner, w.due_event AS receipt,
+      (w.due_at AT TIME ZONE e.zone)::date AS due, (clock_timestamp() AT TIME ZONE e.zone)::date AS today,
+      (t.replaced_at AT TIME ZONE e.zone)::date AS replaced, b.id AS baseline, b.review_targets AS targets,
+      er.id AS proof, er.excerpt AS observation INTO row_data
+    FROM engagement_window w
+    JOIN engagement e ON (e.workspace_id,e.customer_id,e.id)=(w.workspace_id,w.customer_id,w.engagement_id)
+    JOIN engagement_transfer t ON (t.workspace_id,t.customer_id,t.engagement_id,t.workload_id,t.id)=
+      (auth.workspace,c,e.id,l,w.transfer_id)
+    JOIN engagement_baseline b ON (b.workspace_id,b.customer_id,b.engagement_id,b.id)=(auth.workspace,c,e.id,t.baseline_id)
+    JOIN engagement_assignment a ON (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id,a.member_id)=
+      (auth.workspace,c,e.id,l,auth.actor)
+    JOIN membership m ON (m.workspace_id,m.id)=(auth.workspace,w.owner_id)
+    JOIN evidence_revision er ON (er.workspace_id,er.customer_id,er.id)=(auth.workspace,c,source_id)
+    JOIN evidence ev ON (ev.workspace_id,ev.customer_id,ev.head_revision_id)=(auth.workspace,c,er.id)
+    JOIN capability_scope cs ON (cs.workspace_id,cs.customer_id,cs.id,cs.head_revision_id)=
+      (auth.workspace,c,er.scope_id,er.scope_revision_id)
+    JOIN scope_member sm ON (sm.workspace_id,sm.customer_id,sm.scope_revision_id,sm.workload_id)=
+      (auth.workspace,c,er.scope_revision_id,l)
+    JOIN handoff_revision hr ON (hr.workspace_id,hr.customer_id,hr.id,hr.operator_id,hr.evidence_revision_id)=
+      (auth.workspace,c,t.handoff_id,er.observer_id,b.evidence_id)
+    JOIN handoff hp ON (hp.workspace_id,hp.customer_id,hp.head_revision_id)=(auth.workspace,c,hr.id)
+    JOIN evidence_revision base ON (base.workspace_id,base.customer_id,base.id)=(auth.workspace,c,b.evidence_id)
+    JOIN evidence parent ON (parent.workspace_id,parent.customer_id,parent.head_revision_id)=(auth.workspace,c,base.id)
+    WHERE (w.workspace_id,w.customer_id,w.workload_id,w.id)=(auth.workspace,c,l,win)
+      AND (base.expires_at IS NULL OR base.expires_at>clock_timestamp())
+      AND NOT EXISTS (SELECT FROM evidence_tombstone x WHERE (x.workspace_id,x.customer_id,x.revision_id)=(auth.workspace,c,base.id))
+      AND (SELECT s.state FROM evidence_state s WHERE (s.workspace_id,s.customer_id,s.revision_id)=(auth.workspace,c,base.id)
+        ORDER BY s.generation DESC LIMIT 1)='admitted'
+      AND a.responsibility='Reviewer' AND a.valid_from<=clock_timestamp()
+      AND (a.valid_to IS NULL OR a.valid_to>clock_timestamp()) AND m.state='active'
+      AND w.owner_id<>auth.actor AND coverage_live(auth.workspace,c,e.id,l,w.owner_id)
+      AND w.due_event IS NOT NULL AND NOT w.superseded AND w.due_at<=clock_timestamp()
+      AND b.review_targets IS NOT NULL AND b.superseded_at IS NULL
+      AND verified_recovery(auth.workspace,c,e.id,l,b.id,exact_handoff=>t.handoff_id)
+      AND er.observed_at>=w.due_at AND er.verified_at BETWEEN er.observed_at AND clock_timestamp()
+      AND er.claim_kind IN ('confirmed-fact','observation') AND er.id<>b.evidence_id
+      AND (er.expires_at IS NULL OR er.expires_at>clock_timestamp())
+      AND NOT EXISTS (SELECT FROM evidence_tombstone x WHERE (x.workspace_id,x.customer_id,x.revision_id)=(auth.workspace,c,er.id))
+      AND (SELECT s.state FROM evidence_state s WHERE (s.workspace_id,s.customer_id,s.revision_id)=(auth.workspace,c,er.id)
+        ORDER BY s.generation DESC LIMIT 1)='admitted'
+    FOR UPDATE OF w FOR SHARE OF e,t,b,a,m,ev,cs,hp,parent;
+    IF NOT FOUND OR row_data.observation IS NULL THEN RETURN NULL; END IF;
+    IF NOT pg_input_is_valid(row_data.observation,'jsonb') THEN RETURN NULL; END IF;
+    IF row_data.observation::jsonb->>'window' IS DISTINCT FROM win::text
+      OR row_data.observation::jsonb->>'due' IS DISTINCT FROM row_data.due::text
+      OR jsonb_typeof(row_data.observation::jsonb->'observed') IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
+    SELECT d.id, CASE WHEN d.evidence_id=source_id THEN
+        jsonb_build_object('decision',d.id,'evidence',d.evidence_id,'outcome',d.outcome) END
+      INTO current_id,reviewed FROM engagement_decision d
+      WHERE (d.workspace_id,d.customer_id,d.engagement_id,d.workload_id,d.window_id)=
+        (auth.workspace,c,row_data.engagement,l,win) AND d.replaced_at IS NULL FOR UPDATE;
+    SELECT jsonb_build_object('key',intent_key,'digest',command_hash,'effect',effect_id) INTO prior
+      FROM engagement_operation WHERE (workspace_id,customer_id,engagement_id,actor_id,intent_key)=
+       (auth.workspace,c,row_data.engagement,auth.actor,k) AND action='outcome' AND epoch=auth.access;
+    RETURN (to_jsonb(row_data)-'receipt'-'observation') || jsonb_build_object('measured',row_data.observation::jsonb->'observed','head',coalesce(current_id,row_data.receipt),
+      'window',win,'current',reviewed,'prior',prior,'reviewer',auth.actor,'role',auth.role,'epoch',auth.access);
+END $$;
+REVOKE ALL ON FUNCTION customer_data.window_basis FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.window_basis TO turas_service;
+
+CREATE FUNCTION customer_data.record_outcome(c uuid,l uuid,win uuid,k uuid,expected uuid,proof uuid,
+    baseline uuid,decision jsonb,h customer_data.digest)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
+DECLARE basis jsonb; auth record; e uuid; effect uuid; stats jsonb; targets jsonb; correction jsonb;
+    independent boolean; metric text;
+BEGIN
+    basis:=window_basis(c,l,win,k,proof);
+    IF basis IS NULL OR (basis->>'proof')::uuid IS DISTINCT FROM proof
+      OR (basis->>'baseline')::uuid IS DISTINCT FROM baseline THEN RETURN NULL; END IF;
+    IF expected IS NULL OR k IS NULL OR h IS NULL OR jsonb_typeof(decision) IS DISTINCT FROM 'object'
+      OR decision - ARRAY['outcome','observed','corrective'] <> '{}'::jsonb
+      OR decision->'observed' IS DISTINCT FROM basis->'measured'
+      OR (decision->'observed') - ARRAY['usage','quality','minutes','costCents','independent','fallback','assistance'] <> '{}'::jsonb
+      THEN RETURN NULL; END IF;
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND OR auth.actor IS DISTINCT FROM (basis->>'reviewer')::uuid
+       OR auth.access IS DISTINCT FROM (basis->>'epoch')::integer THEN RETURN NULL; END IF;
+    e:=(basis->>'engagement')::uuid;
+    IF basis->'prior'<>'null'::jsonb THEN
+      -- The caller-supplied digest alone cannot identify a previous effect.
+      RETURN (SELECT d.id FROM engagement_decision d JOIN engagement_operation op ON
+        (op.workspace_id,op.customer_id,op.engagement_id,op.effect_id)=(d.workspace_id,d.customer_id,d.engagement_id,d.id)
+        WHERE (d.workspace_id,d.customer_id,d.engagement_id,d.workload_id,d.window_id,d.id)=
+          (auth.workspace,c,e,l,win,(basis#>>'{prior,effect}')::uuid)
+          AND d.evidence_id=proof AND d.observations=decision AND d.reviewer_id=(basis->>'reviewer')::uuid
+          AND op.actor_id=d.reviewer_id AND op.intent_key=k AND op.action='outcome' AND op.prior_head=expected AND op.command_hash=h);
+    END IF;
+    IF (basis->>'head')::uuid IS DISTINCT FROM expected THEN RETURN NULL; END IF;
+    stats:=decision->'observed';
+    targets:=basis->'targets';
+    correction:=decision->'corrective';
+    FOREACH metric IN ARRAY ARRAY['usage','quality','minutes','costCents','assistance'] LOOP
+      IF jsonb_typeof(stats->metric) IS DISTINCT FROM 'number' OR (stats->>metric)!~'^[0-9]{1,16}$'
+        OR (stats->>metric)::numeric>9007199254740991 THEN RETURN NULL; END IF;
+    END LOOP;
+    IF jsonb_typeof(stats->'independent') IS DISTINCT FROM 'boolean'
+      OR jsonb_typeof(stats->'fallback') IS DISTINCT FROM 'boolean'
+      OR (stats->>'quality')::numeric>100 THEN RETURN NULL; END IF;
+    independent:=(stats->>'usage')::numeric>0 AND (stats->>'usage')::numeric>=(targets->>'usage')::numeric
+      AND (stats->>'quality')::numeric>=(targets->>'quality')::numeric
+      AND (stats->>'minutes')::numeric<=(targets->>'minutes')::numeric
+      AND (stats->>'costCents')::numeric<=(targets->>'costCents')::numeric
+      AND (stats->>'independent')::boolean AND NOT (stats->>'fallback')::boolean AND (stats->>'assistance')::numeric=0;
+    IF independent IS NULL OR decision->>'outcome' IS DISTINCT FROM
+        (CASE WHEN independent THEN 'independent' ELSE 'corrective' END)
+      OR (independent AND correction IS DISTINCT FROM 'null'::jsonb)
+      OR (NOT independent AND (jsonb_typeof(correction) IS DISTINCT FROM 'object'
+        OR correction - ARRAY['owner','day','action'] <> '{}'::jsonb
+        OR jsonb_typeof(correction->'action') IS DISTINCT FROM 'string'
+        OR (correction->>'action') !~ '[^[:space:]]'
+        OR (correction->>'day') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+        OR NOT pg_input_is_valid(correction->>'day','date')
+        OR correction->>'owner' IS DISTINCT FROM basis->>'owner'
+        OR (correction->>'day')::date IS NULL OR (correction->>'day')::date<(basis->>'today')::date
+        OR length(trim(coalesce(correction->>'action',''))) NOT BETWEEN 1 AND 750)) THEN RETURN NULL; END IF;
+    -- The initial head is a dispatch receipt. A correction instead has to
+    -- replace precisely the decision locked for this window and current run.
+    IF NOT EXISTS (SELECT FROM engagement_window WHERE run_id=current_run()
+       AND (workspace_id,customer_id,engagement_id,workload_id,id,due_event)=(auth.workspace,c,e,l,win,expected)) THEN
+      UPDATE engagement_decision SET replaced_at=clock_timestamp()
+        WHERE run_id=current_run() AND (workspace_id,customer_id,engagement_id,workload_id,window_id,id)=
+          (auth.workspace,c,e,l,win,expected) AND replaced_at IS NULL;
+      IF NOT FOUND THEN RETURN NULL; END IF;
+    END IF;
+    INSERT INTO engagement_decision(workspace_id,customer_id,engagement_id,workload_id,window_id,reviewer_id,
+      evidence_id,outcome,observations,action_owner,action_due)
+      VALUES(auth.workspace,c,e,l,win,auth.actor,proof,decision->>'outcome',decision,
+        (correction->>'owner')::uuid,(correction->>'day')::date) RETURNING id INTO effect;
+    INSERT INTO engagement_operation(workspace_id,customer_id,engagement_id,actor_id,intent_key,command_hash,
+        epoch,action,prior_head,next_head,effect_id)
+      VALUES(auth.workspace,c,e,auth.actor,k,h,auth.access,'outcome',expected,effect,effect);
+    RETURN effect;
+END $$;
+REVOKE ALL ON FUNCTION customer_data.record_outcome FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.record_outcome TO turas_service;
