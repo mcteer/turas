@@ -95,6 +95,9 @@ CREATE TABLE customer_data.engagement_baseline (
     period_start date NOT NULL, period_end date NOT NULL CHECK(period_end>=period_start),
     review_targets jsonb CHECK(jsonb_typeof(review_targets)='object'),
     committed_minutes integer CHECK(committed_minutes>=0),
+    forecast_minutes integer CHECK(forecast_minutes>=0), forecast_day date,
+    CHECK((forecast_minutes IS NULL)=(forecast_day IS NULL) AND
+      (forecast_day IS NULL OR forecast_day BETWEEN period_start AND period_end)),
     rule text CHECK(rule IN ('equal','weighted')), denominator bigint CHECK(denominator>0),
     CHECK((denominator IS NOT NULL)=(rule IS NOT DISTINCT FROM 'weighted')),
     FOREIGN KEY(workspace_id,customer_id,evidence_id) REFERENCES customer_data.evidence_revision(workspace_id,customer_id,id)
@@ -414,18 +417,20 @@ BEGIN
       CASE WHEN secondary THEN 'Partner' ELSE 'FDE' END,'2026-01-01','2027-03-31','UTC','sold','active') RETURNING id INTO e;
     INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,log_work,team_notes,account_lead)
-      VALUES(w,c,e,l,a,'Lead','2026-01-01',NOT secondary,NOT secondary,true);
+      VALUES(w,c,e,l,a,CASE WHEN secondary THEN 'Reviewer' ELSE 'Lead' END,'2026-01-01',NOT secondary,NOT secondary,true);
     IF secondary AND former IS NOT NULL THEN
-      INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,contact_id)
-        VALUES(w,c,e,l,former,'Coverage','2026-01-01',original_contact),
-              (w,c,e,l,former,'Eligible contact','2026-01-01',original_contact),
-              (w,c,e,l,r,'Eligible contact','2026-01-01',next_contact);
+      -- Only the live coverage assignment permits the outgoing contact's draft.
+      INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,contact_id,team_notes)
+        VALUES(w,c,e,l,former,'Coverage','2026-01-01',original_contact,true),
+              (w,c,e,l,former,'Eligible contact','2026-01-01',original_contact,false),
+              (w,c,e,l,r,'Eligible contact','2026-01-01',next_contact,false);
     END IF;
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
-      VALUES(w,c,e,l,r,'Reviewer','2026-01-01');
+      VALUES(w,c,e,l,r,CASE WHEN secondary THEN 'Lead' ELSE 'Reviewer' END,'2026-01-01');
     INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
-      initial_value,target_value,unit,period_start,period_end,rule,denominator,committed_minutes)
-      VALUES(w,c,e,'2026-01-01',proof,'Recover stalled purchase approvals independently','Manual fallback, reconciliation and restoration',60,15,'minutes','2026-01-01','2027-03-31','weighted',100,CASE WHEN secondary THEN 60 ELSE 480 END)
+      initial_value,target_value,unit,period_start,period_end,rule,denominator,committed_minutes,forecast_minutes,forecast_day)
+      VALUES(w,c,e,'2026-01-01',proof,'Recover stalled purchase approvals independently','Manual fallback, reconciliation and restoration',60,15,'minutes','2026-01-01','2027-03-31','weighted',100,CASE WHEN secondary THEN 60 ELSE 480 END,
+        CASE WHEN secondary THEN 90 END,CASE WHEN secondary THEN DATE '2026-02-01' END)
       RETURNING id INTO b;
     INSERT INTO engagement_objective(workspace_id,customer_id,engagement_id,workload_id,baseline_id,objective_id,title,owner_id,due_day,weight)
       VALUES(w,c,e,l,b,first_goal,'Document the approval process',a,'2026-01-15',20),
@@ -537,7 +542,7 @@ REVOKE ALL ON FUNCTION customer_data.coverage_live FROM PUBLIC;
 
 CREATE FUNCTION customer_data.delivery_frame(c uuid,e uuid,l uuid,k uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE auth record; item engagement%ROWTYPE; b engagement_baseline%ROWTYPE;
+DECLARE auth record; item engagement%ROWTYPE; b engagement_baseline%ROWTYPE; proof evidence_revision%ROWTYPE;
     report engagement_report%ROWTYPE; internal boolean; today date; assignment engagement_assignment%ROWTYPE;
 BEGIN
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
@@ -555,7 +560,7 @@ BEGIN
     SELECT * INTO b FROM engagement_baseline WHERE (workspace_id,customer_id,engagement_id)=(auth.workspace,c,e)
       AND accepted_at<=clock_timestamp() AND superseded_at IS NULL FOR SHARE;
     IF NOT FOUND THEN RETURN NULL; END IF;
-    PERFORM 1 FROM evidence_revision er
+    SELECT er.* INTO proof FROM evidence_revision er
       JOIN evidence ev ON (ev.workspace_id,ev.customer_id,ev.head_revision_id)=(er.workspace_id,er.customer_id,er.id)
       JOIN capability_scope cs ON (cs.workspace_id,cs.customer_id,cs.id,cs.head_revision_id)=
           (er.workspace_id,er.customer_id,er.scope_id,er.scope_revision_id)
@@ -583,14 +588,43 @@ BEGIN
       -- Do not silently restore an older report when a later decision loses support.
       report:=NULL;
     END IF;
-    RETURN jsonb_build_object('head',item.head,'title',item.title,'team',item.kind,'start',item.starts,
+    RETURN jsonb_build_object('sold',CASE WHEN auth.audience='internal' AND auth.destination='profile'
+      THEN item.commercial='sold' END,'head',item.head,'title',item.title,'team',item.kind,'start',item.starts,
       'target',item.target,'today',today,'goal',b.outcome,'rule',b.rule,'denominator',b.denominator,
+      'initial',b.initial_value,'targetValue',b.target_value,'unit',b.unit,
+      'proof',concat('Accepted baseline · ',proof.claim_kind,' · revision ',proof.number),
+      'observed',(proof.observed_at AT TIME ZONE 'UTC')::date,'recoveryTest',b.recovery_test,
+      'verified',coalesce(report.facts->>'mode'='verified',false),
+      'forecast',CASE WHEN b.forecast_day<=report.report_day THEN b.forecast_minutes END,
+      'forecastDay',CASE WHEN b.forecast_day<=report.report_day THEN b.forecast_day END,
+      'lead',(SELECT CASE WHEN count(*)=1 THEN CASE WHEN bool_and(x.member_id=auth.actor)
+         THEN 'You' ELSE 'Delivery lead' END ELSE 'Lead unavailable' END
+         FROM engagement_assignment x JOIN membership m ON (m.workspace_id,m.id)=(x.workspace_id,x.member_id)
+         WHERE (x.workspace_id,x.customer_id,x.engagement_id,x.workload_id)=(auth.workspace,c,e,l)
+           AND x.responsibility='Lead' AND m.state='active' AND x.valid_from<=clock_timestamp()
+           AND (x.valid_to IS NULL OR x.valid_to>clock_timestamp())),
+      'history',CASE WHEN auth.destination='profile' THEN
+        (SELECT jsonb_agg(jsonb_build_object('revision',recent.id,'day',recent.report_day,'health',recent.health,
+          'summary',recent.facts->>'summary','current',coalesce(recent.id=report.id,false))
+          ORDER BY recent.report_day DESC,recent.recorded_at DESC,recent.id DESC) FROM (
+          SELECT r.id,r.report_day,r.health,r.facts,r.recorded_at FROM engagement_report r
+          WHERE (r.workspace_id,r.customer_id,r.engagement_id,r.baseline_id)=(auth.workspace,c,e,b.id)
+            AND r.state='approved' AND r.report_day<=today AND
+              (r.facts->>'mode' IS DISTINCT FROM 'verified' OR verified_recovery(auth.workspace,c,e,l,b.id))
+          ORDER BY r.report_day DESC,r.recorded_at DESC,r.id DESC LIMIT 20
+        ) recent) END,
       'reportId',report.id,'startPeriod',b.period_start,'endPeriod',b.period_end,
       'role',auth.role,'canLog',assignment.log_work AND auth.destination='profile','commitment',b.committed_minutes,'internal',internal,'day',report.report_day,'health',report.health,
       'summary',report.facts->>'summary','blocker',report.facts->>'blocker','recovery',concat_ws(' · ',report.facts->>'mode',report.facts->>'recovery',report.facts->>'decision'),
       'decision',report.facts->>'decision',
       'objectives',CASE WHEN report.id IS NOT NULL THEN (SELECT jsonb_agg(jsonb_build_object('id',o.objective_id,'weight',o.weight,
-        'title',o.title,'due',o.due_day,'complete',(report.facts->'complete') ? o.objective_id::text)
+        'title',o.title,'due',o.due_day,'owner',CASE WHEN o.owner_id=auth.actor THEN 'You'
+          ELSE coalesce((SELECT CASE WHEN x.responsibility='Lead' THEN 'Delivery lead' ELSE 'Reviewer' END
+            FROM engagement_assignment x JOIN membership m ON (m.workspace_id,m.id)=(x.workspace_id,x.member_id)
+            WHERE (x.workspace_id,x.customer_id,x.engagement_id,x.workload_id,x.member_id)=(auth.workspace,c,e,l,o.owner_id)
+              AND x.responsibility IN ('Lead','Reviewer') AND m.state='active' AND x.valid_from<=clock_timestamp()
+              AND (x.valid_to IS NULL OR x.valid_to>clock_timestamp()) ORDER BY x.valid_from DESC,x.id DESC LIMIT 1),
+            'Owner unavailable') END,'complete',(report.facts->'complete') ? o.objective_id::text)
         ORDER BY o.due_day,o.id) FROM engagement_objective o WHERE
         (o.workspace_id,o.customer_id,o.engagement_id,o.workload_id,o.baseline_id)=(auth.workspace,c,e,l,b.id)) END,
       'entries',(SELECT jsonb_agg(jsonb_build_object('id',x.id,'day',x.work_day,'kind',x.kind,'work',x.body,
@@ -806,6 +840,9 @@ BEGIN
     RETURN jsonb_build_object('head',frame->'head','start',frame->'start','day',frame->'today',
       'customerVerified',verified_recovery(auth.workspace,c,e,l,b.id),'criteria',frame->'objectives',
       'published',frame->'reportId','baseline',b.id,'evidence',b.evidence_id,'role',auth.role,
+      'evidenceLabel',(SELECT concat('Accepted baseline · ',er.claim_kind,' · revision ',er.number,' · observed ',
+        (er.observed_at AT TIME ZONE 'UTC')::date) FROM evidence_revision er
+        WHERE (er.workspace_id,er.customer_id,er.id)=(auth.workspace,c,b.evidence_id)),
       'action',CASE WHEN duty='Reviewer' THEN 'review' ELSE 'submit' END,
       'objectives',(SELECT jsonb_agg(o.objective_id ORDER BY o.due_day,o.objective_id) FROM engagement_objective o
         WHERE (o.workspace_id,o.customer_id,o.engagement_id,o.workload_id,o.baseline_id)=(auth.workspace,c,e,l,b.id)),
@@ -887,9 +924,9 @@ BEGIN
       (auth.workspace,c,e,l,auth.actor) AND account_lead AND valid_from<=clock_timestamp()
       AND (valid_to IS NULL OR valid_to>clock_timestamp()) FOR SHARE;
     IF NOT FOUND THEN RETURN NULL; END IF;
-    SELECT jsonb_agg(jsonb_build_object('revision',x.id,'kind',x.kind) ORDER BY x.id)
+    SELECT jsonb_agg(jsonb_build_object('revision',x.id,'kind',x.kind,'name',x.party_ref) ORDER BY x.id)
       INTO candidates FROM (
-       SELECT r.id, CASE WHEN r.role='TAM' THEN 'TAM' ELSE 'account contact' END AS kind
+       SELECT r.id,r.party_ref, CASE WHEN r.role='TAM' THEN 'TAM' ELSE 'account contact' END AS kind
        FROM engagement_assignment a JOIN relationship_revision r ON
          (r.workspace_id,r.customer_id,r.id)=(a.workspace_id,a.customer_id,a.contact_id)
        JOIN relationship p ON (p.workspace_id,p.customer_id,p.head_revision_id)=(auth.workspace,c,r.id)
@@ -925,7 +962,21 @@ BEGIN
        OR contact IS NOT DISTINCT FROM (basis->>'previous')::uuid
        OR NOT EXISTS (SELECT FROM jsonb_array_elements(basis->'eligible') x WHERE (x->>'revision')::uuid=contact)
        OR jsonb_typeof(command->'commitments') IS DISTINCT FROM 'array'
-       OR jsonb_array_length(command->'commitments') NOT BETWEEN 1 AND 20 THEN RETURN NULL; END IF;
+       THEN RETURN NULL; END IF;
+    IF jsonb_array_length(command->'commitments') NOT BETWEEN 1 AND 20
+       OR command - ARRAY['key','expected','contact','day','commitments'] <> '{}'::jsonb
+       OR EXISTS (
+        SELECT FROM jsonb_array_elements(command->'commitments') item
+        WHERE CASE WHEN jsonb_typeof(item) <> 'object' THEN true ELSE
+          item - ARRAY['day','action'] <> '{}'::jsonb
+          OR jsonb_typeof(item->'action') IS DISTINCT FROM 'string'
+          OR length(item->>'action') NOT BETWEEN 1 AND 750
+          OR (item->>'action') !~ '[^[:space:]]'
+          OR jsonb_typeof(item->'day') IS DISTINCT FROM 'string'
+          OR (item->>'day') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          OR NOT pg_input_is_valid(item->>'day','date')
+          OR item->>'day' < basis->>'today' END
+       ) THEN RETURN NULL; END IF;
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
     IF NOT FOUND THEN RETURN NULL; END IF;
     changed:=clock_timestamp();
@@ -1070,3 +1121,42 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION customer_data.record_outcome FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.record_outcome TO turas_service;
+
+-- Only the assigned reviewer sees this workload's calendar. Resolve the
+-- current evidence separately so losing proof never deletes an obligation.
+CREATE FUNCTION customer_data.review_schedule(c uuid,e uuid,l uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
+DECLARE auth record; tz text; item record; reviewed text; windows jsonb:='[]';
+BEGIN
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND OR auth.destination<>'profile' OR auth.audience<>'internal'
+       OR auth.role NOT IN ('Admin','User') THEN RETURN NULL; END IF;
+    SELECT engagement.zone INTO tz FROM engagement JOIN engagement_assignment a
+      ON (a.workspace_id,a.customer_id,a.engagement_id)=(engagement.workspace_id,engagement.customer_id,engagement.id)
+      WHERE (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id,a.member_id)=(auth.workspace,c,e,l,auth.actor)
+      AND a.responsibility='Reviewer' AND a.valid_from<=clock_timestamp()
+      AND (a.valid_to IS NULL OR a.valid_to>clock_timestamp()) FOR SHARE OF engagement,a;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    FOR item IN
+      SELECT w.id, (w.due_at AT TIME ZONE tz)::date AS due,
+        (t.replaced_at AT TIME ZONE tz)::date AS replaced, d.evidence_id
+      FROM engagement_window w JOIN engagement_transfer t ON
+        (t.workspace_id,t.customer_id,t.engagement_id,t.workload_id,t.id)=(auth.workspace,c,e,l,w.transfer_id)
+      LEFT JOIN engagement_decision d ON
+        (d.workspace_id,d.customer_id,d.engagement_id,d.workload_id,d.window_id)=(auth.workspace,c,e,l,w.id)
+        AND d.replaced_at IS NULL
+      WHERE (w.workspace_id,w.customer_id,w.engagement_id,w.workload_id)=(auth.workspace,c,e,l)
+        AND NOT w.superseded
+      ORDER BY w.due_at,w.id LIMIT 101 FOR UPDATE OF w FOR SHARE OF t
+    LOOP
+      -- Withhold a too-large result instead of returning partial totals.
+      IF jsonb_array_length(windows)>=100 THEN RETURN NULL; END IF;
+      reviewed:=CASE WHEN item.evidence_id IS NOT NULL THEN
+        window_basis(c,l,item.id,NULL,item.evidence_id)->'current'->>'outcome' END;
+      windows:=windows||jsonb_build_array(jsonb_build_object('due',item.due,'replaced',item.replaced,
+        'reviewed',reviewed IS NOT NULL,'outcome',reviewed));
+    END LOOP;
+    RETURN jsonb_build_object('today',(clock_timestamp() AT TIME ZONE tz)::date,'windows',windows);
+END $$;
+REVOKE ALL ON FUNCTION customer_data.review_schedule FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.review_schedule TO turas_service;

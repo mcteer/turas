@@ -1,6 +1,7 @@
-import { type DeliveryFact, tabs, type ViewRequest } from '../view/contracts.ts';
+import { type DeliveryFact, type EntryReview, tabs, type ViewRequest } from '../view/contracts.ts';
 import { instant, shape, validateEnvelope, validId } from './data-policy.ts';
-import { entryCommand } from './delivery-command.ts';
+import { calendarDay, entryCommand } from './delivery-command.ts';
+import { reportCommand } from './delivery-review.ts';
 
 // Parse decoded JSON before resolving any session or protected data.
 export function parseRequest(raw: unknown): ViewRequest | null {
@@ -52,13 +53,70 @@ export function parseRequest(raw: unknown): ViewRequest | null {
       if (shape(value, [...common, 'selection']) && validId(value.selection))
         return { version: 1, action: 'engagement', selection: value.selection };
       break;
+    case 'coverage':
+    case 'report':
     case 'saveEntry': {
-      if (!shape(value, [...common, 'selection', 'entry']) || !validId(value.selection))
-        return null;
+      const fields = [
+        ...common,
+        'selection',
+        value.action === 'saveEntry' ? 'entry' : value.action,
+      ];
+      if (!validId(value.selection)) return null;
+      let review: EntryReview | undefined;
+      if (shape(value, [...fields, 'review'])) {
+        const r = value.review;
+        if (shape(r, ['action', 'chat']) && r.action === 'prepare' && validId(r.chat))
+          review = { action: r.action, chat: r.chat };
+        else if (
+          shape(r, ['action', 'chat', 'token']) &&
+          (r.action === 'confirm' || r.action === 'cancel') &&
+          validId(r.chat) &&
+          validId(r.token)
+        )
+          review = { action: r.action, chat: r.chat, token: r.token };
+        else return null;
+      } else if (!shape(value, fields)) return null;
+      if (value.action === 'coverage') {
+        const input = value.coverage;
+        if (!review || !shape(input, ['key', 'expected', 'contact', 'day', 'commitment']))
+          return null;
+        const { key, expected, contact, day, commitment } = input;
+        if (
+          !validId(key) ||
+          !validId(expected) ||
+          !calendarDay(day) ||
+          typeof contact !== 'string' ||
+          !contact.trim() ||
+          contact.length > 120 ||
+          typeof commitment !== 'string' ||
+          !commitment.trim() ||
+          commitment.length > 750 ||
+          [contact, commitment].some((v) => !v.isWellFormed() || /[\p{Cc}|]/u.test(v))
+        )
+          return null;
+        return {
+          version: 1,
+          action: 'coverage',
+          selection: value.selection,
+          review,
+          coverage: { key, expected, contact: contact.trim(), day, commitment: commitment.trim() },
+        };
+      }
+      if (value.action === 'report') {
+        const report = reportCommand(value.report);
+        return report && review
+          ? { version: 1, action: 'report', selection: value.selection, report, review }
+          : null;
+      }
       // Wire validation only. The locked writer applies the current engagement calendar.
       const entry = entryCommand(value.entry, '0001-01-01', '9999-12-31');
       if (!entry) return null;
-      const base = { version: 1, action: 'saveEntry', selection: value.selection } as const;
+      const base = {
+        version: 1,
+        action: 'saveEntry',
+        selection: value.selection,
+        ...(review ? { review } : {}),
+      } as const;
       if (entry.action === 'note') return { ...base, entry };
       const { duration, ...rest } = entry;
       return {

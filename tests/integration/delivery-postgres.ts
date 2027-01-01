@@ -69,7 +69,12 @@ export async function inspectDelivery(client: Client, run: DataRun) {
 import type { Issuer, Writer } from '../../src/server/data-command.ts';
 import { decideEntry, entryCommand } from '../../src/server/delivery-command.ts';
 import { engagementList, type ListCandidate } from '../../src/server/delivery-list.ts';
-import { completion, effort } from '../../src/server/delivery-progress.ts';
+import {
+  completion,
+  deliveryContext,
+  effort,
+  type ReviewedBasis,
+} from '../../src/server/delivery-progress.ts';
 import type { Access, Scope } from '../../src/server/view-directory.ts';
 import type {
   EngagementDetail,
@@ -79,37 +84,47 @@ import type {
   ViewResult,
 } from '../../src/view/contracts.ts';
 
-type Frame = Pick<
-  EngagementDetail,
-  | 'title'
-  | 'head'
-  | 'team'
-  | 'start'
-  | 'target'
-  | 'today'
-  | 'goal'
-  | 'day'
-  | 'health'
-  | 'blocker'
-  | 'recovery'
-> & {
-  role: 'Admin' | 'User' | 'Partner';
-  reportId: string | null;
-  decision: string | null;
-  startPeriod: string;
-  endPeriod: string;
-  internal: boolean;
-  canLog: boolean;
-  commitment: number | null;
-  summary: string | null;
-  rule: 'equal' | 'weighted' | null;
-  denominator: number;
-  objectives:
-    | { id: string; title: string; due: string; weight: number | null; complete: boolean }[]
-    | null;
-  entries: (EngagementDetail['log'][number] & { kind: 'activity' | 'note'; own: boolean })[] | null;
-  prior: { key: string; digest: string; effect: string } | null;
-};
+type Frame = ReviewedBasis &
+  Pick<
+    EngagementDetail,
+    | 'title'
+    | 'head'
+    | 'team'
+    | 'start'
+    | 'target'
+    | 'today'
+    | 'goal'
+    | 'day'
+    | 'health'
+    | 'blocker'
+    | 'recovery'
+  > & {
+    role: 'Admin' | 'User' | 'Partner';
+    reportId: string | null;
+    lead: string;
+    history: EngagementDetail['history'] | null;
+    decision: string | null;
+    internal: boolean;
+    canLog: boolean;
+    commitment: number | null;
+    summary: string | null;
+    rule: 'equal' | 'weighted' | null;
+    denominator: number;
+    objectives:
+      | {
+          id: string;
+          title: string;
+          owner: string;
+          due: string;
+          weight: number | null;
+          complete: boolean;
+        }[]
+      | null;
+    entries:
+      | (EngagementDetail['log'][number] & { kind: 'activity' | 'note'; own: boolean })[]
+      | null;
+    prior: { key: string; digest: string; effect: string } | null;
+  };
 function reviewedEffort(frame: Frame) {
   const { startPeriod: from, endPeriod, day } = frame;
   if (!day || !frame.reportId) return null;
@@ -128,7 +143,12 @@ type Request =
         ReturnType<typeof import('../../src/server/run-session.ts').deliverySkill>
       >;
     }
-  | Extract<ViewRequest, { action: 'engagements' | 'engagement' | 'saveEntry' | 'rememberList' }>;
+  | Extract<
+      ViewRequest,
+      {
+        action: 'engagements' | 'engagement' | 'coverage' | 'report' | 'saveEntry' | 'rememberList';
+      }
+    >;
 
 /** One session-local opaque selection for the isolated single-workload fixture.
  * Re-read after commit, including replay. Never acknowledge a tentative insert. */
@@ -140,6 +160,12 @@ export function deliveryReader(
   audience: Access['audience'],
   writer: (destination: 'conversation' | 'profile') => Writer,
 ) {
+  // The pending capability stays in the authenticated reader, never in the model.
+  let coverage:
+    | { chat: string; selection: string; prepared: NonNullable<ReturnType<typeof prepareCoverage>> }
+    | undefined;
+  let pending: ReturnType<typeof prepareDeliveryReview> = null;
+  let confirmed: { token: string; chat: string; key: string } | undefined;
   const choices = engagements.map((engagement) => ({ engagement, selection: randomUUID() }));
   // Only this server session retains list controls. Re-authorize before restoration.
   let position: Extract<ViewResult, { engagements: unknown }>['position'];
@@ -149,6 +175,7 @@ export function deliveryReader(
     resolve: (id: string) => Scope | null,
     send: (r: ViewResult) => void,
     signal: AbortSignal,
+    bindEntry?: ReturnType<typeof import('./run-view.ts').runtimeReader>['bindEntry'],
   ) => {
     const tile = tiles.find((t) => {
       const s = resolve(t.selection);
@@ -181,6 +208,218 @@ export function deliveryReader(
       actor: a.actor,
       epoch: a.access,
     };
+    if (request.action === 'coverage') {
+      if (!bindEntry || audience !== 'internal') return;
+      const { review, coverage: input } = request;
+      const result = await write(async (client) => {
+        const basis = await coverageBasis(client, a, engagement, workload, input.key);
+        if (!basis) return 'unavailable';
+        const { grant, state } = basis;
+        const matches = state.eligible.filter(
+          (candidate) => candidate.name.toLowerCase() === input.contact.toLowerCase(),
+        );
+        if (matches.length !== 1) return 'unavailable';
+        const contact = matches[0];
+        if (review.action === 'prepare') {
+          const frame = await load(client);
+          if (!frame) return 'unavailable';
+          const prepared = prepareCoverage(
+            grant,
+            state,
+            {
+              key: input.key,
+              expected: input.expected,
+              contact: contact.revision,
+              day: state.today,
+              commitments: [{ day: input.day, action: input.commitment }],
+            },
+            Date.now(),
+          );
+          if (
+            !prepared ||
+            !(await bindEntry(client, review.chat, input.key, prepared.digest, 'prepare'))
+          )
+            return 'unavailable';
+          const summary = [
+            tile.customer,
+            frame.title,
+            'Replace current coverage with ' + contact.name + ' (' + contact.kind + ')',
+            'Effective ' + state.today,
+            input.day + ' · ' + input.commitment,
+            'Audience: authorized delivery team',
+          ].join(' · ');
+          return { prepared, summary };
+        }
+        if (!coverage || coverage.chat !== review.chat || coverage.selection !== selection)
+          return 'unavailable';
+        const { prepared } = coverage;
+        const { command } = prepared;
+        if (
+          (review.action === 'cancel' && state.prior !== null) ||
+          review.token !== prepared.token ||
+          input.key !== command.key ||
+          input.expected !== command.expected ||
+          contact.revision !== command.contact ||
+          input.day !== command.commitments[0].day ||
+          input.commitment !== command.commitments[0].action
+        )
+          return 'unavailable';
+        const decision = confirmCoverage(
+          grant,
+          state,
+          prepared,
+          review.action === 'cancel' ? null : review.token,
+          Date.now(),
+        );
+        if (decision.status === 'cancelled') return 'cancelled';
+        if (decision.status !== 'apply' && decision.status !== 'committed') return 'unavailable';
+        if (
+          !(await bindEntry(
+            client,
+            review.chat,
+            input.key,
+            prepared.digest,
+            decision.status === 'committed' ? 'replay' : 'confirm',
+          ))
+        )
+          return 'unavailable';
+        if (decision.status === 'committed') return 'committed';
+        const { rows } = await client.query(
+          'SELECT customer_data.change_coverage($1,$2,$3,$4,$5) AS effect',
+          [a.customerId, engagement, workload, decision.command, decision.digest],
+        );
+        if (!rows[0].effect) throw Error('coverage unavailable');
+        return 'committed';
+      }, guard);
+      guard();
+      if (typeof result === 'object') {
+        coverage = { chat: review.chat, selection, prepared: result.prepared };
+        return send({
+          status: 'complete',
+          preview: {
+            token: result.prepared.token,
+            expires: result.prepared.until,
+            summary: result.summary,
+          },
+        });
+      }
+      if (result === 'unavailable') return send({ status: result });
+      return send({
+        status: 'complete',
+        general: result === 'cancelled' ? 'Change cancelled.' : 'Coverage updated.',
+      });
+    }
+    if (request.action === 'report') {
+      if (!bindEntry || audience !== 'internal') return;
+      const { review, report } = request;
+      const result = await write(async (client) => {
+        const frame = await currentReport(client, a.customerId, engagement, workload, report.key);
+        if (!frame) return 'unavailable';
+        const { grant, decision } = resolveReport(frame, a, engagement, workload, report);
+        if (decision.status === 'committed') {
+          if (
+            review.action !== 'confirm' ||
+            confirmed?.token !== review.token ||
+            confirmed.key !== report.key ||
+            confirmed.chat !== review.chat ||
+            !frame.prior ||
+            !(await bindEntry(client, review.chat, report.key, frame.prior.digest, 'replay'))
+          )
+            return 'unavailable';
+          return 'committed';
+        }
+        if (decision.status !== 'apply')
+          return decision.status === 'conflict' ? 'conflict' : 'unavailable';
+        const scope = {
+          ...binding,
+          chat: review.chat,
+          action: report.action,
+          audience: 'delivery' as const,
+        };
+        if (review.action === 'prepare') {
+          const capability = prepareDeliveryReview(grant, scope, decision, Date.now());
+          if (
+            !capability ||
+            !(await bindEntry(client, review.chat, report.key, decision.digest, 'prepare'))
+          )
+            return 'unavailable';
+          const { token, expires } = capability.preview;
+          const detail = await load(client);
+          if (!detail) return 'unavailable';
+          if (!frame.evidenceLabel) return 'unavailable';
+          const facts = report.action === 'submit' ? report : reportView(frame).pending;
+          if (!facts) return 'unavailable';
+          const completed = detail.objectives
+            ?.filter((o) => facts.complete.includes(o.id))
+            .map((o) => o.title);
+          if (!completed || completed.length !== facts.complete.length) return 'unavailable';
+          const summary = [
+            tile.customer,
+            detail.title,
+            report.action === 'submit' ? 'Submit for review' : report.decision,
+            'Audience: authorized delivery team',
+            frame.evidenceLabel,
+            'Decision date: ' + report.day,
+            facts.day,
+            facts.health,
+            facts.summary,
+            facts.blocker,
+            facts.recovery,
+            facts.next,
+            'Completed: ' + (completed.join(', ') || 'none'),
+            report.action === 'review' ? report.reason : null,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          return { capability, preview: { token, expires, summary } };
+        }
+        const response = pending?.consume(
+          grant,
+          scope,
+          { action: review.action, token: review.token },
+          decision,
+          Date.now(),
+        );
+        if (response === 'cancelled') return 'cancelled';
+        if (
+          response !== 'confirmed' ||
+          !(await bindEntry(client, review.chat, report.key, decision.digest, 'confirm'))
+        )
+          return 'unavailable';
+        confirmed = { token: review.token, chat: review.chat, key: report.key };
+        const { rows } = await client.query(
+          'SELECT customer_data.record_report($1,$2,$3,$4,$5) AS effect',
+          [a.customerId, engagement, workload, decision.command, decision.digest],
+        );
+        if (!rows[0].effect) throw Error('report unavailable');
+        return 'written';
+      }, guard);
+      guard();
+      if (typeof result === 'object') {
+        pending = result.capability;
+        return send({ status: 'complete', preview: result.preview });
+      }
+      if (result === 'cancelled') return send({ status: 'complete', general: 'Change cancelled.' });
+      if (result === 'unavailable' || result === 'conflict') return send({ status: result });
+      return write(async (client) => {
+        const frame = await currentReport(client, a.customerId, engagement, workload, report.key);
+        if (
+          !frame ||
+          resolveReport(frame, a, engagement, workload, report).decision.status !== 'committed'
+        )
+          return;
+        guard();
+        send({
+          status: 'complete',
+          general:
+            report.action === 'submit'
+              ? 'Report submitted for review.'
+              : report.decision === 'return'
+                ? 'Report returned for correction.'
+                : 'Report approved.',
+        });
+      }, guard);
+    }
     const grant = (frame: Frame) => {
       const team = frame.internal && audience === 'internal';
       return {
@@ -212,13 +451,86 @@ export function deliveryReader(
       return { cmd, decision };
     };
     if (raw) {
+      const review = request.action === 'saveEntry' ? request.review : undefined;
+      if (review && !bindEntry) return send({ status: 'unavailable' });
       const outcome = await write(async (client) => {
         const frame = await load(client);
         if (!frame) return 'unavailable';
         const choice = decide(frame);
         if (!choice) return 'invalid';
         const { cmd, decision } = choice;
-        if (decision.status !== 'apply') return decision.status;
+        if (decision.status !== 'apply') {
+          if (
+            review &&
+            decision.status === 'committed' &&
+            (review.action !== 'confirm' ||
+              confirmed?.token !== review.token ||
+              confirmed.chat !== review.chat ||
+              confirmed.key !== cmd.key)
+          )
+            return 'conflict';
+          if (
+            review &&
+            decision.status === 'committed' &&
+            (!frame.prior ||
+              !(await bindEntry?.(client, review.chat, cmd.key, frame.prior.digest, 'replay')))
+          )
+            return 'unavailable';
+          return decision.status;
+        }
+        if (review) {
+          const scope = {
+            ...binding,
+            chat: review.chat,
+            action: cmd.action,
+            audience: cmd.action === 'note' ? ('team' as const) : ('delivery' as const),
+          };
+          const locked = { ...decision, command: cmd };
+          if (review.action === 'prepare') {
+            const capability = prepareDeliveryReview(grant(frame), scope, locked, Date.now());
+            if (
+              !capability ||
+              !(await bindEntry?.(client, review.chat, cmd.key, decision.digest, 'prepare'))
+            )
+              return 'unavailable';
+            const { token, expires } = capability.preview;
+            const change =
+              cmd.action === 'note'
+                ? 'Team note: ' + cmd.text
+                : [
+                    cmd.day,
+                    cmd.duration + ' min',
+                    cmd.work,
+                    cmd.diagnosis,
+                    cmd.solution,
+                    cmd.result,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+            return {
+              capability,
+              preview: {
+                token,
+                expires,
+                summary: [tile.customer, frame.title, change].join(' · '),
+              },
+            };
+          }
+          const result = pending?.consume(
+            grant(frame),
+            scope,
+            { action: review.action, token: review.token },
+            locked,
+            Date.now(),
+          );
+          if (result === 'cancelled') return 'cancelled';
+          if (
+            result !== 'confirmed' ||
+            !(await bindEntry?.(client, review.chat, cmd.key, decision.digest, 'confirm'))
+          )
+            return 'unavailable';
+          confirmed = { token: review.token, chat: review.chat, key: cmd.key };
+        }
         const values =
           cmd.action === 'activity'
             ? [cmd.day, cmd.work, cmd.duration, cmd.diagnosis, cmd.solution, cmd.result]
@@ -236,8 +548,16 @@ export function deliveryReader(
             ...values,
           ],
         );
+        if (review && !appended.rows[0].ok) throw Error('review not committed');
         return appended.rows[0].ok ? 'committed' : 'conflict';
       }, guard);
+      guard();
+      if (typeof outcome === 'object') {
+        pending = outcome.capability;
+        return send({ status: 'complete', preview: outcome.preview });
+      }
+      if (outcome === 'cancelled')
+        return send({ status: 'complete', general: 'Change cancelled.' });
       if (outcome !== 'committed') return send({ status: outcome });
     }
     function describe(frame: Frame, token: string, subject: Tile) {
@@ -259,7 +579,7 @@ export function deliveryReader(
         customer: subject.customer,
         title,
         team,
-        lead: 'Delivery lead',
+        lead: frame.lead,
         health,
         percent,
         day: latest?.day ?? day,
@@ -314,6 +634,7 @@ export function deliveryReader(
         if (!source.reportId || !source.day || !source.summary) return;
         // Compare the same dated position on every page. Work after the
         // review is not evidence that the earlier report changed.
+        const context = deliveryContext(source);
         const period = reviewedEffort(source);
         const logged = period?.minutes;
         const counts = completion(source.objectives, null);
@@ -330,9 +651,13 @@ export function deliveryReader(
           logged === undefined || source.commitment === null
             ? 'Effort unavailable.'
             : `Through ${period?.through}, ${logged} min logged against ${source.commitment} min committed. Effort does not establish completion.`,
-          source.target
-            ? `Target ${source.target}. Forecast unconfirmed.`
-            : 'Target and forecast unconfirmed.',
+          source.target ? `Target ${source.target}.` : 'Target unconfirmed.',
+          context?.forecast ?? 'Forecast unconfirmed.',
+          context?.source ?? 'Baseline proof unavailable.',
+          context?.outcome,
+          context?.test
+            ? `Recovery test · ${context.test}. ${context.verified ? 'Customer verified.' : 'Independent recovery unverified.'}`
+            : null,
           source.blocker,
           source.recovery,
           source.goal,
@@ -366,6 +691,11 @@ export function deliveryReader(
       }
       const frame = projected[0]?.source;
       if (!frame || !rows.length || (raw && decide(frame)?.decision.status !== 'committed')) return;
+      const reporting =
+        audience === 'internal'
+          ? await currentReport(client, a.customerId, engagement, workload, randomUUID())
+          : null;
+      guard();
       const { head, start, target, today, goal, day, blocker, recovery } = frame;
       const { summary, report } = describe(frame, selection, tile);
       const log: EngagementDetail['log'] = [];
@@ -388,12 +718,12 @@ export function deliveryReader(
           });
       }
       const objectives =
-        frame.objectives?.map(({ id, title, due, complete }) => ({
+        frame.objectives?.map(({ id, title, due, complete, owner }) => ({
           id,
           title,
           due,
           complete,
-          owner: 'Delivery lead',
+          owner,
         })) ?? null;
       send({
         status: 'complete',
@@ -408,7 +738,10 @@ export function deliveryReader(
           commitment: frame.commitment,
           minutes: effort(log, start, today)?.lifetime ?? null,
           reportDay: day,
+          history: frame.history ?? [],
+          ...(reporting ? { reporting: reportView(reporting) } : {}),
           reviewedEffort: reviewedEffort(frame),
+          context: deliveryContext(frame),
           blocker,
           recovery,
           objectives,
@@ -507,11 +840,21 @@ export async function inspectReports(
       winner.effect === winner.published &&
       [a.status, b.status].sort().join(',') === 'committed,conflict',
   );
+  // A second revision stays pending for the separately authenticated browser reviewer.
+  const second = await transact(false, {
+    ...proposal,
+    key: randomUUID(),
+    expected: winner.head,
+    summary: 'Fallback remains available',
+    day: '2026-12-22',
+  });
+  ensure(second.status === 'committed' && second.published === winner.published);
 }
 
 import { decideReport, reportCommand, type Submission } from '../../src/server/delivery-review.ts';
 
 type ReportBasis = {
+  evidenceLabel: string;
   customerVerified: boolean;
   head: string;
   published: string | null;
@@ -522,12 +865,91 @@ type ReportBasis = {
   role: 'Admin' | 'User';
   action: 'submit' | 'review';
   objectives: string[];
-  pending: Pick<
-    Submission,
-    'revision' | 'author' | 'health' | 'recovery' | 'day' | 'evidence'
-  > | null;
+  pending:
+    | (Pick<Submission, 'revision' | 'author' | 'health' | 'recovery' | 'day' | 'evidence'> & {
+        facts: { summary: string; blocker: string; recovery: string; complete: string[] };
+      })
+    | null;
   prior: { key: string; digest: string; effect: string } | null;
 };
+function resolveReport(
+  frame: ReportBasis,
+  person: Issuer,
+  engagement: string,
+  workload: string,
+  cmd: unknown,
+) {
+  const scope = {
+    workspace: person.workspace,
+    customer: person.customerId,
+    engagement,
+    workload,
+    epoch: person.access,
+  };
+  const grant = {
+    ...scope,
+    actor: person.actor,
+    active: person.active,
+    assigned: true,
+    from: 0,
+    until: person.expires,
+    role: frame.role,
+    actions: [frame.action],
+    audiences: ['delivery'],
+  } as const;
+  const decision = decideReport(
+    grant,
+    cmd,
+    {
+      ...frame,
+      reviewer: person.actor,
+      customerVerified: frame.customerVerified,
+      evidence: [frame.evidence],
+      revision: frame.pending?.revision ?? frame.head,
+      pending: frame.pending && {
+        ...scope,
+        ...frame.pending,
+        baseline: frame.baseline,
+        head: frame.head,
+      },
+    },
+    Date.now(),
+  );
+  return { scope, grant, decision };
+}
+
+async function currentReport(
+  client: Client,
+  customer: string,
+  engagement: string,
+  workload: string,
+  key: string,
+) {
+  const { rows } = await client.query<{ basis: ReportBasis | null }>(
+    'SELECT customer_data.report_basis($1,$2,$3,$4) AS basis',
+    [customer, engagement, workload, key],
+  );
+  return rows[0].basis;
+}
+
+function reportView(frame: ReportBasis) {
+  const p = frame.pending;
+  return {
+    action: frame.action,
+    baseline: frame.baseline,
+    evidence: frame.evidence,
+    pending: p && {
+      revision: p.revision,
+      day: p.day,
+      health: p.health ?? 'Unknown',
+      recovery: p.recovery,
+      summary: p.facts.summary,
+      blocker: p.facts.blocker,
+      next: p.facts.recovery,
+      complete: p.facts.complete,
+    },
+  };
+}
 type ReportTransaction = <T>(person: Issuer, work: (client: Client) => Promise<T>) => Promise<T>;
 
 import { prepareDeliveryReview } from '../../src/server/delivery-command.ts';
@@ -588,41 +1010,12 @@ export async function exerciseReports(
       const transact = (approval?: { review: Review; reply: unknown }) =>
         transaction(person, async (client) => {
           const frame = await load(client, cmd.key);
-          const scope = {
-            workspace: person.workspace,
-            customer: person.customerId,
+          const { scope, grant, decision } = resolveReport(
+            frame,
+            person,
             engagement,
             workload,
-            epoch: person.access,
-          };
-          const grant = {
-            ...scope,
-            actor: person.actor,
-            active: person.active,
-            assigned: true,
-            from: 0,
-            until: person.expires,
-            role: frame.role,
-            actions: [frame.action],
-            audiences: ['delivery'],
-          } as const;
-          const decision = decideReport(
-            grant,
             cmd,
-            {
-              ...frame,
-              reviewer: person.actor,
-              customerVerified: frame.customerVerified,
-              evidence: [frame.evidence],
-              revision: frame.pending?.revision ?? frame.head,
-              pending: frame.pending && {
-                ...scope,
-                ...frame.pending,
-                baseline: frame.baseline,
-                head: frame.head,
-              },
-            },
-            Date.now(),
           );
           if (decision.status !== 'apply')
             return { ...decision, head: frame.head, published: frame.published };
@@ -671,6 +1064,41 @@ export async function exerciseReports(
 
 import { confirmCoverage, prepareCoverage } from '../../src/server/delivery-continuity.ts';
 
+async function coverageBasis(
+  client: Client,
+  lead: Issuer,
+  engagement: string,
+  workload: string,
+  key: string,
+) {
+  type Basis = Omit<Parameters<typeof prepareCoverage>[1], 'eligible'> & {
+    role: 'Admin' | 'User';
+    eligible: readonly { revision: string; kind: 'TAM' | 'account contact'; name: string }[];
+  };
+  const args = [lead.customerId, engagement, workload, key];
+  const { rows } = await client.query<{ basis: Basis }>(
+    'SELECT customer_data.coverage_basis($1,$2,$3,$4) AS basis',
+    args,
+  );
+  const stored = rows[0].basis;
+  if (!stored) return null;
+  ensure(stored.lead === lead.actor && stored.epoch === lead.access);
+  const scope = { workspace: lead.workspace, customer: lead.customerId, engagement, workload };
+  const grant = {
+    ...scope,
+    actor: lead.actor,
+    role: stored.role,
+    epoch: lead.access,
+    assigned: true,
+    active: lead.active,
+    from: 0,
+    until: lead.expires,
+    actions: ['coverage'] as const,
+    audiences: ['delivery'] as const,
+  };
+  return { grant, state: { ...stored, ...scope } };
+}
+
 /** Use a fresh authorized transaction for confirmation, reconciliation and the former contact. */
 export async function exerciseCoverage(
   engagement: string,
@@ -680,7 +1108,6 @@ export async function exerciseCoverage(
   contact: string,
   transaction: ReportTransaction,
 ) {
-  type Basis = Parameters<typeof prepareCoverage>[1] & { role: 'Admin' | 'User' };
   const key = randomUUID();
   const args = [lead.customerId, engagement, workload, key];
   const visible = () =>
@@ -695,28 +1122,11 @@ export async function exerciseCoverage(
         ).rows[0].ok,
     );
   ensure(await visible());
-  const current = async (client: Client) => {
-    const { rows } = await client.query<{ basis: Basis }>(
-      'SELECT customer_data.coverage_basis($1,$2,$3,$4) AS basis',
-      args,
-    );
-    const stored = rows[0].basis;
-    ensure(stored && stored.lead === lead.actor && stored.epoch === lead.access);
-    const scope = { workspace: lead.workspace, customer: lead.customerId, engagement, workload };
-    const grant = {
-      ...scope,
-      actor: lead.actor,
-      role: stored.role,
-      epoch: lead.access,
-      assigned: true,
-      active: lead.active,
-      from: 0,
-      until: lead.expires,
-      actions: ['coverage'] as const,
-      audiences: ['delivery'] as const,
-    };
-    return { grant, state: { ...stored, ...scope } };
-  };
+  async function current(client: Client) {
+    const basis = await coverageBasis(client, lead, engagement, workload, key);
+    ensure(basis);
+    return basis;
+  }
   const proposal = await transaction(lead, async (client) => {
     const { grant, state } = await current(client);
     const planned = prepareCoverage(
@@ -737,6 +1147,21 @@ export async function exerciseCoverage(
     ensure(
       confirmCoverage(grant, state, planned, planned.token, Date.now()).status === 'unavailable',
     );
+    // A caller bypassing the wire parser cannot store a backdated or
+    // unscoped commitment through the database routine.
+    for (const item of [
+      { day: '2000-01-01', action: 'Past' },
+      { day: state.today, action: ' ' },
+      { day: state.today, action: 'Unexpected owner', owner: former.actor },
+      { day: '2027-02-29', action: 'Impossible date' },
+    ]) {
+      const bad = { ...planned.command, key: randomUUID(), commitments: [item] };
+      const { rows } = await client.query(
+        'SELECT customer_data.change_coverage($1,$2,$3,$4,$5) AS effect',
+        [lead.customerId, engagement, workload, bad, planned.digest],
+      );
+      ensure(rows[0].effect === null);
+    }
     const fresh = prepareCoverage(grant, state, planned.command, Date.now());
     ensure(fresh && fresh.token !== planned.token);
     return fresh;
@@ -758,7 +1183,11 @@ export async function exerciseCoverage(
   ensure(effect === (await apply()) && !(await visible()));
 }
 
-import { recordOutcome, reviewedOutcome } from '../../src/server/delivery-windows.ts';
+import {
+  eligibleOutcomes,
+  recordOutcome,
+  reviewedOutcome,
+} from '../../src/server/delivery-windows.ts';
 
 /** Use a reviewed post-transfer observation. An earlier handoff or a due
  * notification alone cannot demonstrate continued independent operation. */
@@ -801,6 +1230,24 @@ export async function exerciseOutcomes(
       frame.due === '2026-03-04' &&
       frame.replaced === '2026-03-19',
   );
+  // A missed dispatch or a lost source must not shrink the population.
+  const engagement = frame.engagement;
+  const population = (actor: Issuer, scope = workload) =>
+    transaction(actor, async (client) => {
+      const result = await client.query<{
+        schedule: { today: string; windows: Parameters<typeof eligibleOutcomes>[0] } | null;
+      }>('SELECT customer_data.review_schedule($1,$2,$3) AS schedule', [
+        customer,
+        engagement,
+        scope,
+      ]);
+      const schedule = result.rows[0].schedule;
+      return schedule && eligibleOutcomes(schedule.windows, schedule.today);
+    });
+  ensure((await population(owner)) === null);
+  ensure((await population(reviewer, randomUUID())) === null);
+  const initial = await population(reviewer);
+  ensure(initial && initial.eligible === 3 && initial.overdue === 3 && initial.independent === 0);
   const request = {
     expected: frame.head,
     baseline: frame.baseline,
@@ -884,6 +1331,8 @@ export async function exerciseOutcomes(
   const latest = await transaction(reviewer, (client) => load(client, proof, randomUUID()));
   ensure(frame.current === null && latest?.head === corrected.effect && latest.due === frame.due);
   const scope = { ...latest, workspace: reviewer.workspace, customer, workload };
+  const counts = await population(reviewer);
+  ensure(counts && counts.eligible === 3 && counts.overdue === 2 && counts.independent === 0);
   const link = reviewedOutcome(authority(scope), scope, Date.now());
   ensure(
     link?.decision === corrected.effect &&

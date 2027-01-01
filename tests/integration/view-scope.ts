@@ -180,6 +180,9 @@ export async function inspectEngagements(fresh: () => ReturnType<typeof viewStor
   ensure(
     percent === 45 &&
       objectives?.length === 5 &&
+      objectives.every((o) => o.owner === 'You') &&
+      detail.engagement.history?.length === 1 &&
+      detail.engagement.history[0].day === '2026-12-21' &&
       objectives.filter((row) => row.complete).length === 2 &&
       health === 'Blocked' &&
       minutes === 480 &&
@@ -197,6 +200,8 @@ export async function inspectEngagements(fresh: () => ReturnType<typeof viewStor
     other.engagement.health === null &&
       other.engagement.percent === null &&
       other.engagement.reportDay === null &&
+      other.engagement.history?.length === 1 &&
+      other.engagement.history[0].day === '2026-02-02' &&
       other.engagement.objectives === null &&
       !JSON.stringify(other).includes('Withdrawn closure'),
   );
@@ -217,7 +222,26 @@ export async function inspectEngagements(fresh: () => ReturnType<typeof viewStor
     entry: { ...request.entry, expected: other.engagement.head },
   });
   ensure(denied.status === 'unavailable');
-  const saved = await first(request);
+  const chat = randomUUID();
+  const prepare = { ...request, review: { action: 'prepare', chat } } as const;
+  const draft = await first(prepare);
+  ensure('preview' in draft && draft.preview.summary.includes(request.entry.text));
+  const cancel = { action: 'cancel', token: draft.preview.token, chat } as const;
+  const cancelled = await first({ ...request, review: cancel });
+  ensure('general' in cancelled && cancelled.general === 'Change cancelled.');
+  ensure(
+    (await first({ ...request, review: { ...cancel, action: 'confirm' } })).status ===
+      'unavailable',
+  );
+  const nextDraft = await first(prepare);
+  ensure('preview' in nextDraft && nextDraft.preview.token !== cancel.token);
+  const review = { action: 'confirm', token: nextDraft.preview.token, chat } as const;
+  ensure(
+    (await first({ ...request, review: { ...review, chat: randomUUID() } })).status ===
+      'unavailable',
+  );
+  const saved = await first({ ...request, review });
+  ensure(isDeepStrictEqual(await first({ ...request, review }), saved));
   ensure(
     'engagement' in saved && saved.receipt === request.entry.key && saved.engagement.head !== head,
   );
@@ -246,4 +270,56 @@ export async function inspectEngagements(fresh: () => ReturnType<typeof viewStor
       current.engagement.notes[0].text === request.entry.text &&
       current.engagement.minutes === minutes,
   );
+}
+
+/** Prepare under the old assignment. Keep the same reader and selection through
+ * the real account lead's committed reassignment, then exercise stale clients. */
+export async function coverageReplay(read: ReturnType<typeof viewStore>) {
+  async function call(request: ViewRequest) {
+    const replies: ViewResult[] = [];
+    await read(request, (result) => replies.push(result), AbortSignal.timeout(10000));
+    ensure(replies.length === 1);
+    return replies[0];
+  }
+  const portfolio = { version: 1, action: 'engagements' } as const;
+  const list = await call(portfolio);
+  ensure('engagements' in list && list.engagements.length === 1);
+  const { selection, profile, title } = list.engagements[0];
+  ensure(title === 'Supplier onboarding');
+  const detail = { version: 1, action: 'engagement', selection } as const;
+  const current = await call(detail);
+  ensure('engagement' in current && current.engagement.notes !== null);
+  const save = {
+    version: 1,
+    action: 'saveEntry',
+    selection,
+    entry: {
+      key: randomUUID(),
+      expected: current.engagement.head,
+      action: 'note',
+      text: 'Former contact draft',
+    },
+  } as const;
+  const chat = randomUUID();
+  const draft = await call({ ...save, review: { action: 'prepare', chat } });
+  ensure('preview' in draft && draft.preview.summary.includes(save.entry.text));
+  const confirm = {
+    ...save,
+    review: { action: 'confirm', chat, token: draft.preview.token },
+  } as const;
+  return async () => {
+    for (const request of [confirm, confirm, save, detail]) {
+      ensure(isDeepStrictEqual(await call(request), { status: 'unavailable' }));
+    }
+    const tab = {
+      version: 1,
+      action: 'profile',
+      tab: 'Engagements',
+      selection: profile,
+      period,
+    } as const;
+    for (const request of [portfolio, tab]) {
+      ensure(isDeepStrictEqual(await call(request), { status: 'complete', engagements: [] }));
+    }
+  };
 }

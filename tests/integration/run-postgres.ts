@@ -61,6 +61,7 @@ const actors = [
   tenants[0].assigned,
   tenants[0].admin,
   tenants[0].secondAdmin,
+  tenants[0].contributor,
 ];
 
 /** Only the separate migration process may preauthorize these synthetic actors. */
@@ -140,7 +141,10 @@ export async function exerciseTurns(
     ),
   );
   readers.set(run, (access, list, read) => {
-    const identity = actors[1];
+    // The outgoing coverage holder needs a separate synthetic chat.
+    // Never let a change of identity reuse the account lead's capability.
+    const index = access.actor === tenants[0].contributor.actor ? 8 : 1;
+    const identity = actors[index];
     if (
       access.workspace !== identity.workspace ||
       access.actor !== identity.actor ||
@@ -150,7 +154,13 @@ export async function exerciseTurns(
       access.audience !== 'internal'
     )
       return;
-    return runtimeReader((work) => connect(run, 'service', work), user, access, list, read);
+    return runtimeReader(
+      (work) => connect(run, 'service', work),
+      tokens[index],
+      access,
+      list,
+      read,
+    );
   });
   const chat = randomUUID(),
     turn = randomUUID();

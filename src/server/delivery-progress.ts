@@ -52,3 +52,54 @@ export function effort(
   }
   return { period, lifetime };
 }
+
+export type ReviewedBasis = {
+  day: string | null;
+  startPeriod: string;
+  endPeriod: string;
+  initial: number;
+  targetValue: number;
+  unit: string;
+  proof: string | null;
+  observed: string | null;
+  recoveryTest: string | null;
+  verified: boolean;
+  forecast: number | null;
+  forecastDay: string | null;
+};
+
+/** Project only the current, permitted revision. Later evidence cannot justify a historical claim. */
+export function deliveryContext(b: ReviewedBasis) {
+  if (
+    !b.day ||
+    !calendarDay(b.day) ||
+    !b.proof?.trim() ||
+    !b.observed ||
+    !calendarDay(b.observed) ||
+    b.observed > b.day ||
+    !Number.isFinite(b.initial) ||
+    !Number.isFinite(b.targetValue) ||
+    !b.unit.trim()
+  )
+    return null;
+  const forecast =
+    b.forecast !== null &&
+    Number.isSafeInteger(b.forecast) &&
+    b.forecast >= 0 &&
+    b.forecastDay &&
+    calendarDay(b.forecastDay) &&
+    b.forecastDay <= b.day &&
+    calendarDay(b.startPeriod) &&
+    calendarDay(b.endPeriod) &&
+    b.startPeriod <= b.forecastDay &&
+    b.forecastDay <= b.endPeriod
+      ? `${b.forecast} min forecast for ${b.startPeriod} – ${b.endPeriod} as of ${b.forecastDay}`
+      : null;
+  return {
+    outcome: `${b.initial} → ${b.targetValue} ${b.unit}`,
+    source: `${b.proof} · observed ${b.observed}`,
+    test: b.recoveryTest,
+    verified: !!b.recoveryTest?.trim() && b.verified === true,
+    forecast,
+  };
+}

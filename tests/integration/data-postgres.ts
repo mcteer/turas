@@ -130,6 +130,7 @@ import { inspectRecovery, inspectReview } from './run-review.ts';
 import { verifyMaturity } from './run-turn.ts';
 import { joinBrowser } from './view-join.ts';
 import {
+  coverageReplay,
   inspectDenied,
   inspectEngagements,
   inspectViews,
@@ -198,7 +199,7 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
   AND ($1 = 'migrator' OR NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('customer_data')
     AND (has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') OR has_function_privilege(f.oid,'EXECUTE') <>
       (f.proname='current_run' OR ($1 IN ('verifier','cleanup') AND f.proname='retire_delivery') OR ($1='verifier' AND f.proname IN ('probe_keys','probe_proposal')) OR
-       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('window_basis','record_outcome','coverage_basis','change_coverage','report_basis','record_report','delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
+       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('review_schedule','window_basis','record_outcome','coverage_basis','change_coverage','report_basis','record_report','delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
   AND ($1 = 'migrator' OR NOT EXISTS (
     SELECT FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(priv)
     WHERE c.relnamespace = to_regnamespace('customer_data') AND c.relkind = 'r' AND (
@@ -4435,6 +4436,31 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
         () => ensure(person.active && person.expires > Date.now()),
       ),
     );
+  // Compare committed state on fresh connections. A delivery decision cannot
+  // advance a sale, change the maturity assessment or edit the legacy handoff.
+  const independentState = async () => {
+    const handoffs = await connect(run, 'service', async (client) => {
+      const { report } = await reopen(client, run, observer(tenants[0].admin, admin.access));
+      ensure(report.status === 'complete');
+      const items = report.items.filter((r) => r.kind === 'handoff');
+      ensure(items.length >= 2);
+      return items.map(({ id, data }) => ({ id, data })).sort((a, b) => a.id.localeCompare(b.id));
+    });
+    const sales = await accountTransaction(actor, async (client) => {
+      const result = await client.query<{ sold: boolean }>(
+        `SELECT
+        (customer_data.delivery_frame($1,id,$2,NULL)->>'sold')::boolean AS sold
+        FROM unnest($3::uuid[]) AS u(id) ORDER BY id`,
+        [actor.customerId, f.procurement.workloadId, engagement],
+      );
+      ensure(result.rows.length === 2 && result.rows.every((r) => r.sold === true));
+      return result.rows;
+    });
+    const approval = (await requirePosture(run, 1)).approvedRevision;
+    ensure(approval === initial.approvedRevision);
+    return { handoffs, sales, approval };
+  };
+  const untouched = await independentState();
   const observed = '2026-03-05T18:00:00Z';
   const reviewProof = await fixtureCall(run, (write) =>
     recordFixture(write, admin).admit(randomUUID(), {
@@ -4470,7 +4496,15 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     accountTransaction,
   );
   await stage(157, () =>
-    exerciseReports(engagement[0], f.procurement.workloadId, actor, admin, accountTransaction),
+    exerciseReports(engagement[0], f.procurement.workloadId, admin, actor, accountTransaction),
+  );
+  const verifyFormer = await stage(151, () =>
+    coverageReplay(
+      customerCallers(run, fx.contributor, undefined, f, engagement).views(
+        viewScopes(fx.contributor, f),
+        'internal',
+      ),
+    ),
   );
   await stage(158, () =>
     exerciseCoverage(
@@ -4482,6 +4516,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       accountTransaction,
     ),
   );
+  await stage(161, verifyFormer);
   const browser = reader();
   async function inspect(accepted: boolean) {
     // Each reader owns its selections and chats. Drain every check in the
@@ -4497,6 +4532,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     return posture.value;
   }
   const before = await stage(114, () => inspect(false));
+  ensure(isDeepStrictEqual(untouched, await independentState()));
   const snapshot = reviewItems(before[0])[0].assessment;
   const primary = await stage(127, () => primaryReview(run, fx, main));
   const after = await stage(115, () => inspect(true));

@@ -241,3 +241,17 @@ test('business fallback and engineering rollback require independent, current pr
     'independent demonstration',
   );
 });
+
+test('only completed recovery accepted by its operator after the drill counts at review time', () => {
+  for (const patch of [
+    { deliveryState: 'active' },
+    { exerciseKind: 'change' },
+    { acceptedAt: null, acceptedBy: null },
+    { acceptedBy: exercise.deliveryLeadId },
+    { acceptedAt: '2026-12-01T09:59:59Z' },
+    { acceptedAt: '2026-12-02T10:00:01Z' },
+  ]) {
+    assert.equal(handoffGap({ ...exercise, ...patch }, facts), 'independent demonstration');
+  }
+  assert.equal(handoffGap({ ...exercise, acceptedAt: facts.asOf }, facts), null);
+});
