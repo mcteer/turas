@@ -11,21 +11,21 @@ const homeGraph = {
   'src/app/public-research/retrieve.ts':
     '25c141cf9772fc7798bb5afc392dc419f68681f992a7cd3533a958078358f5b4',
   'src/app/public-research/history.ts':
-    '3492327a6bef23bf676f6809b43ee690ef880ccfae1afc9aba543ebaac7a169a',
+    'fe53799e45a4b1f14cdf713515abd02592400a8e336b093381d8d713f74ff852',
   'src/view/manage-chat.tsx': '8990c7df8870f30b87c4c51b5b7d001af81f8b65ec04cd89b2da84ad1c5a0af7',
   'src/app/public-research/route.ts':
     '077ad51d505e79ca30751a72e767e92f61da9f5b712aa921cd94d8a66e016f13',
   'src/app/public-research/search.ts':
     '1244e5020acdb9cf9c3fecfe2ed36ab6eee1e8483fea72c56c008a5748661e7f',
   'src/view/public-companies.ts':
-    'd091f1e1951d3b4cafea8edf41e4054685ce8f8ace37ff9810e7c1e3dedc8964',
-  'src/view/public-reports.tsx': 'dffc14a6ced9cbb15ea8068ff6e3c798c5dd43ad2436dc3242662b2589eef821',
+    '4a61462f484242395f2435a256d9d3c8c5e69bb6166f644049219d82060298a6',
+  'src/view/public-reports.tsx': 'c0893097f8b1672d27e0c6421a75ec46c849df2a57424bad9fed6a8be49f8718',
 
   'src/app/current-engagements/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/engagement-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/engagements.tsx': '4a685f1763d320d8f43d300f46f81493947d68e631d04e533c7524933c3dac7e',
+  'src/view/engagements.tsx': '32487bd4bef29e8a1c8f00ce23f72fe1e2d69e9ff3fd2710e56bea0b036835e8',
   'src/app/login/page.tsx': 'e4011310d69e46156d0812f2e8703246ffa75c9a934ef1ffa25d70c7d9a6674d',
   'src/app/session/route.ts': 'db8ba5d47276709545d13d62693eb4de05e19de3e1e9e506238e0de62b958783',
   'src/view/password.tsx': '7df6036d1bda7a44958b0b57a190164097abb312a0d6c0ba2a137554ee3a4503',
@@ -36,7 +36,7 @@ const homeGraph = {
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'a54e3b9783e866ab0af3225537a097765471bfde3f48296fdb0d4cb2f9cf3047',
   'src/view/contracts.ts': 'c7cf80e5359ddf0576f6433234fbf1fd04531204c4dcf7fa48fa7e8583feede5',
-  'src/view/shell.tsx': '78e0f5da1938e672a0bea69b6b7900d1022dc0b30efb456c180a5fa7acccddc5',
+  'src/view/shell.tsx': '53039a81bfa9fd6d2c53a0feb6816e6bc41bc4d699af55875c5a1fff3424438c',
   'src/view/sidebar.tsx': 'e3720e65a97ff657328148b2b4bb16c0b77178e9a7f0f9871718641113d09ef4',
   'src/app/profile.css': '9299ce2b66e4fc399d6fcb5f06a09f37e28e5523f5db3611e2a04a8b81a6d330',
   'src/app/customer-profiles/page.tsx':

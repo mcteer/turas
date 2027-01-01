@@ -1,7 +1,12 @@
 import pg from 'pg';
 import { z } from 'zod';
 import type { historyAccount } from '../../access';
-import { formatResearch, type PublicResult, type requestFor } from '../../view/public-companies.ts';
+import {
+  deliveryRequest,
+  formatResearch,
+  type PublicResult,
+  type requestFor,
+} from '../../view/public-companies.ts';
 import { boundedJson, resolveResearch } from './search.ts';
 
 const id = z.uuidv4();
@@ -128,9 +133,11 @@ export async function savedChat(
   } else {
     reply = {
       revision: state.revision,
-      answer: /^what is (a )?rollback\??$/i.test(cmd.question)
-        ? 'A rollback restores a previous working version after a change causes a problem.'
-        : 'Which public company or Vercel product should I research? Try “What does Notion use?” or “How should I isolate agent code?”',
+      answer: deliveryRequest(cmd.question)
+        ? 'This account has no access to engagement records or private maturity assessments. No changes were made.'
+        : /^what is (a )?rollback\??$/i.test(cmd.question)
+          ? 'A rollback restores a previous working version after a change causes a problem.'
+          : 'Which public company or Vercel product should I research? Try “What does Notion use?” or “How should I isolate agent code?”',
     };
   }
   return run({ ...cmd, action: 'append', reply });

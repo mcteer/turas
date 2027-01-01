@@ -266,6 +266,7 @@ export function PublicProfiles({
         <Icon name="engagements" /> Services Engagements
       </h2>
       <p>Engagement records are unavailable in public research.</p>
+      {binding && <a href="/current-engagements">Current Engagements</a>}
     </section>
   );
   const sentiment = (

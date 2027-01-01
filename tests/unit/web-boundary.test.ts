@@ -813,3 +813,23 @@ test('dynamic company discovery isolates public terms, captions and independent 
     'Browserbase Vercel Sandbox Vercel migration alternatives moved away customer infrastructure',
   ]);
 });
+
+test('private delivery commands take precedence over a public product match', async () => {
+  const { deliveryRequest, requestFor } = await import('../../src/view/public-companies.ts');
+  for (const question of [
+    'What changed for Alder Next.js?',
+    'What changed for Alder Next.js in the latest release?',
+    'Who owns recovery for Notion Vercel Sandbox?',
+    'What are the incident roles for Alder Release readiness?',
+    'Show my current engagements',
+    'Log 45 minutes on Alder / Next.js: work completed',
+    'What is the maturity score for Notion?',
+  ]) {
+    assert.ok(deliveryRequest(question));
+    assert.equal(requestFor(question), undefined);
+    assert.equal(requestFor('What are the risks?', question), undefined);
+  }
+  assert.equal(requestFor('What changed for Next.js in the latest release?')?.product, 'Next.js');
+  assert.ok(!deliveryRequest('Which products does Notion use?'));
+  assert.ok(!deliveryRequest('How should I isolate agent code?'));
+});

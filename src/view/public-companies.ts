@@ -354,6 +354,19 @@ export function transferFor(product: string, focus: string, context: unknown) {
   return transfers.find((t) => t.from.includes(product) && t.context === context);
 }
 
+// Named engagement questions and mutations cannot use public research, even
+// when the engagement title is also a recognized technical product.
+export function deliveryRequest(text: string) {
+  const release = /^what changed for (.{1,64}) in the (?:latest|new|last) release[?.]?$/i.exec(
+    text.trim().replace(/\s+/g, ' '),
+  );
+  if (release && topics.some(({ product }) => product.toLowerCase() === release[1].toLowerCase()))
+    return false;
+  return /^(?:what changed for|who owns recovery for|what are the incident roles for|add a note to|log \d{1,4} minutes on|review outcome for|transfer responsibility for|change coverage for|submit report for|approve report for|return report for)\b|\b(?:(?:my|current|assigned) engagements?|maturity (?:score|stage|proof))\b/i.test(
+    text.trim().replace(/\s+/g, ' '),
+  );
+}
+
 // Follow-ups can reuse an approved subject, never a previous free-form search string.
 export function productQuestion(text: string, resolve = companyName) {
   const match =
@@ -380,6 +393,7 @@ export function requestFor(text: string, prior?: string, resolve = companyName) 
   // The transient chat also calls this without going through the saved-turn schema.
   if (typeof text !== 'string' || text.length > 4000) return;
   if (typeof prior !== 'string' || prior.length > 4000) prior = undefined;
+  if (deliveryRequest(text)) return;
   const follow =
     /^(?:what about (?:their )?(?:stack|products|services)|(?:show|list)(?: me)? (?:their |the )?(?:sources|evidence)|are they still using (?:it|them))\??$/i.test(
       text.trim(),
@@ -397,6 +411,7 @@ export function requestFor(text: string, prior?: string, resolve = companyName) 
     text.trim(),
   );
   const subject = risks && prior ? prior : text;
+  if (risks && prior && deliveryRequest(prior)) return;
   if (
     companyQuestion(subject, resolve) ||
     /\binternal\b|^(?:how|what|why|when|which) (?:does|is|did|has|products? (?:does|is)) .+? (?:use|using|used|adopted|run|running)\b/i.test(

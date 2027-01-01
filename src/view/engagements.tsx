@@ -949,12 +949,14 @@ function formReset(dialog: HTMLDialogElement | null) {
   dialog?.close();
 }
 export function Engagements({
+  publicOnly = false,
   adapter,
   detail,
   prepareReview,
 }: {
   adapter?: ViewAdapter;
   detail: boolean;
+  publicOnly?: boolean;
   prepareReview?: Draft;
 }) {
   const [data, set] = useState<EngagementSummary[] | EngagementDetail | null>();
@@ -1004,6 +1006,20 @@ export function Engagements({
     if (showingDetail && location.hash === '#latest-report')
       document.getElementById('latest-report')?.focus();
   }, [showingDetail]);
+  if (publicOnly && !adapter && !detail)
+    return (
+      <div id="portfolio">
+        <div className="ceWrap">
+          <div className="ceHeading">
+            <h1>Current Engagements</h1>
+          </div>
+          <div className="ceEmpty">
+            <p>This account has no access to engagement records.</p>
+            <a href="/customer-profiles">Customer Profiles</a>
+          </div>
+        </div>
+      </div>
+    );
   if (!adapter || data === null)
     return (
       <section className="profiles">

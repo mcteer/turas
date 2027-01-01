@@ -686,7 +686,15 @@ export async function savedJourney(account: { name: string; password: string }) 
       await page.evaluate(() => sessionStorage.getItem('turas.currentThread')),
       thread.id,
     );
-    await page.goto(localOrigin + '/current-engagements');
+    await button('Current Engagements').click();
+    await page.waitForURL(localOrigin + '/current-engagements');
+    await page.getByRole('heading', { name: 'Current Engagements', exact: true }).waitFor();
+    assert.equal(await button('Current Engagements').getAttribute('aria-current'), 'page');
+    await page
+      .getByText('This account has no access to engagement records.', { exact: true })
+      .waitFor();
+    assert.equal(await page.locator('a[href*="engagement-details"]').count(), 0);
+    assert.equal(await page.locator('#ceTabs, #portfolio table').count(), 0);
     await button(title).waitFor();
     await button('Open Turi').click();
     await log.getByText('Previous context.').waitFor();
