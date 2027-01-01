@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { createAgent, loadAgent } from 'eve/experimental/agent';
-import { expansionDecision } from '../../src/server/run-binding.ts';
 import { openBudget, reserve, settle } from '../../src/server/run-budget.ts';
 import {
   coordinate,
@@ -11,7 +10,7 @@ import {
   withCoordinator,
 } from '../../src/server/run-children.ts';
 import { withInference } from '../../src/server/run-inference.ts';
-import { expansion, researchExercise } from '../integration/research-turn.ts';
+import { researchExercise } from '../integration/research-turn.ts';
 
 // Compile each declared child as an isolated context. It has no parent tools,
 // conversation history, model key or route outside its reserved synthetic calls.
@@ -110,7 +109,7 @@ export async function inspectRoles(expand = false) {
         if (!a || !b || a !== c) return false;
         for (const owner of staged) if (!(await work(owner))) return false;
         if (!expand) return true;
-        const decision = expansionDecision(expansion, current);
+        const decision = exercise.advice();
         return decision?.laborSaved === 0 && decision.recommendation === 'test-enablement';
       },
       () =>

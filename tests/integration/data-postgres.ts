@@ -81,6 +81,7 @@ import {
   mutablePair,
   type Pair,
   proofLog,
+  receivingDrill,
   recordFixture,
   reportFor,
   reviewerEvidence,
@@ -130,6 +131,7 @@ import { inspectRecovery, inspectReview } from './run-review.ts';
 import { verifyMaturity } from './run-turn.ts';
 import { joinBrowser } from './view-join.ts';
 import {
+  coverageReplay,
   inspectDenied,
   inspectEngagements,
   inspectViews,
@@ -198,22 +200,39 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
   AND ($1 = 'migrator' OR NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('customer_data')
     AND (has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') OR has_function_privilege(f.oid,'EXECUTE') <>
       (f.proname='current_run' OR ($1 IN ('verifier','cleanup') AND f.proname='retire_delivery') OR ($1='verifier' AND f.proname IN ('probe_keys','probe_proposal')) OR
-       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('window_basis','record_outcome','coverage_basis','change_coverage','report_basis','record_report','delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
+       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('review_schedule','window_basis','record_outcome','coverage_basis','change_coverage','report_basis','record_report','delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
   AND ($1 = 'migrator' OR NOT EXISTS (
-    SELECT FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(priv)
-    WHERE c.relnamespace = to_regnamespace('customer_data') AND c.relkind = 'r' AND (
+    -- Compute table access once per relation and privilege in this observation.
+    -- Recheck every live column and grant option against the same snapshot.
+    WITH rights AS MATERIALIZED (
+      SELECT t.oid,t.relname,t.relowner,p.priv,has_table_privilege(t.oid,p.priv) AS granted
+      FROM pg_class t CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(priv)
+      WHERE t.relnamespace = to_regnamespace('customer_data') AND t.relkind = 'r'
+    )
+    SELECT FROM rights c WHERE (
       c.relowner = r.oid OR has_table_privilege(c.oid,priv || ' WITH GRANT OPTION')
-      OR has_table_privilege(c.oid,priv) <> (
+      OR c.granted IS DISTINCT FROM (
         (priv = 'SELECT' AND $1 IN ('verifier','cleanup','fixture') AND c.relname IN ('history','probe')) OR
         (c.relname IN ('probe','workspace','principal','membership','customer') AND
           (($1 = 'fixture' AND priv = 'INSERT') OR ($1 = 'cleanup' AND priv = 'DELETE'))) OR
         (c.relname IN ('workspace','principal','membership','customer','customer_assignment','customer_assignment_revision','operation','receipt','audit_event','outbox','delivery','dispatch_binding','consumer_cursor','refresh_marker','consumer_receipt','sink_receipt','relationship','relationship_revision','customer_profile_revision','business_function','business_unit','team','team_revision','workload','workload_revision','capability_scope','capability_scope_revision','scope_member','customer_observation','customer_observation_revision','handoff','handoff_revision','product','workload_product','workload_product_revision','measure','measure_revision','measure_point','readiness_answer','readiness_answer_revision','evidence','evidence_revision','source_conflict','record_effect','evidence_state','evidence_tombstone','evidence_link','relationship_link','customer_profile_link','team_link','workload_link','capability_scope_link','handoff_link','customer_observation_link','workload_product_link','measure_link','readiness_answer_link','draft_dependency','intake_successor','conflict_candidate','rubric','requirement','requirement_edge','review_grant','assessment','assessment_revision','finding','finding_evidence','assessment_dependency','dependency_member','dimension_score','dimension_evidence','finding_component','proposal','proposal_revision','review_decision') AND
           ((priv = 'SELECT' AND $1 IN ('fixture','cleanup','verifier')) OR (priv = 'DELETE' AND $1 = 'cleanup'))))
       OR CASE WHEN priv IN ('SELECT','INSERT','UPDATE','REFERENCES') THEN
-        EXISTS (SELECT FROM pg_attribute col WHERE col.attrelid=c.oid AND col.attnum>0 AND NOT col.attisdropped
-          AND has_column_privilege(c.oid,col.attnum,priv) <> (has_table_privilege(c.oid,priv) OR
-          ($1='service' AND priv='SELECT' AND c.relname='customer' AND col.attname IN ('workspace_id','id','display_name','delivery_marker'))))
-        OR has_any_column_privilege(c.oid,priv || ' WITH GRANT OPTION') ELSE false END
+        -- PostgreSQL grants the table privilege on every column. Without
+        -- that privilege, reject any column access except the exact service
+        -- projection. Check grant options independently in all three cases.
+        has_any_column_privilege(c.oid,priv || ' WITH GRANT OPTION') IS NOT FALSE
+        OR CASE
+          WHEN c.granted IS TRUE THEN false
+          WHEN $1='service' AND priv='SELECT' AND c.relname='customer' THEN
+            -- Compare the whole readable set, including absence of a required column.
+            (SELECT array_agg(col.attname::text ORDER BY col.attname::text COLLATE "C")
+             FROM pg_attribute col WHERE col.attrelid=c.oid AND col.attnum>0 AND NOT col.attisdropped
+               AND has_column_privilege(c.oid,col.attnum,priv))
+            IS DISTINCT FROM ARRAY['delivery_marker','display_name','id','workspace_id']::text[]
+          ELSE has_any_column_privilege(c.oid,priv) IS NOT FALSE
+        END
+      ELSE false END
     ))) AS "leastPrivilege" FROM pg_roles r WHERE rolname = current_user`;
 
 async function inspect(client: Client, run: DataRun, role: string) {
@@ -2003,7 +2022,90 @@ async function importRace(run: DataRun, auth: Issuer, f: Fixture, reader: Client
     }),
   );
 }
+
+import { allowedViewResult } from '../../src/server/view-contract.ts';
+import type { ViewResult } from '../../src/view/contracts.ts';
+
+type PortfolioScope = {
+  customerId: string;
+  pair: Pick<Fixture['procurement'], 'scopeId' | 'scopeRevisionId' | 'workloadId'>;
+  proof: string;
+};
+async function portfolioScale(run: DataRun, auth: Issuer, accounts: PortfolioScope[]) {
+  ensure(accounts.length === 2);
+  const t = tenants[0];
+  const request = { version: 1, action: 'engagements' } as const;
+  const samples: number[] = [];
+  async function measure({ customerId, pair, proof }: PortfolioScope) {
+    const reader = { ...auth, customerId };
+    const ids = await fixtureCall(run, (write) =>
+      write(async (client) =>
+        (
+          await client.query<{ id: string }>(
+            `SELECT customer_data.seed_delivery($1,$2,$3,CASE WHEN n<=50 THEN $4::uuid ELSE $5::uuid END,$6,$7,false,slot=>n) AS id FROM generate_series(1,52) n ORDER BY n`,
+            [
+              reader.workspace,
+              customerId,
+              pair.workloadId,
+              reader.actor,
+              t.contributor.actor,
+              t.user.actor,
+              proof,
+            ],
+          )
+        ).rows.map((r) => r.id),
+      ),
+    );
+    ensure(new Set(ids).size === 52);
+    const customer = customerId === t.alder ? 'Alder' : 'Birch';
+    const scopes: Access['subjects'] = [
+      {
+        customer,
+        label: customer + ' Procurement',
+        customerId,
+        scope: { id: pair.scopeId, revisionId: pair.scopeRevisionId },
+        track: 'business',
+      },
+    ];
+    async function read(choices: string[]) {
+      const view = customerCallers(run, reader, undefined, { procurement: pair }, choices).views(
+        scopes,
+        'internal',
+      );
+      const replies: ViewResult[] = [];
+      const start = performance.now();
+      await view(request, (result) => replies.push(result), AbortSignal.timeout(8000));
+      samples.push(performance.now() - start);
+      const [result] = replies;
+      ensure(
+        replies.length === 1 &&
+          allowedViewResult(request, result) &&
+          'engagements' in result &&
+          result.engagements.length === 50,
+      );
+      ensure(new Set(result.engagements.map((row) => row.selection)).size === 50);
+      return result.engagements.map(({ selection: _selection, profile: _profile, ...row }) => {
+        ensure(
+          row.customer === customer &&
+            row.title === 'Release readiness' &&
+            row.percent === 45 &&
+            row.health === 'Blocked',
+        );
+        return row;
+      });
+    }
+    const clean = await read(ids.slice(0, 50));
+    ensure(isDeepStrictEqual(clean, await read([ids[50], ...ids.slice(0, 50), ids[51]])));
+  }
+  // The two customer fixtures own separate connections and rows. Drain both
+  // before the supervisor proceeds, including if either measurement failed.
+  ensure(accounts[0].customerId !== accounts[1].customerId);
+  const runs = await Promise.allSettled(accounts.map(measure));
+  for (const result of runs) if (result.status === 'rejected') throw result.reason;
+  ensure(samples.length === 4 && samples.every((t) => t < 8000));
+}
 async function exerciseRecords(run: DataRun) {
+  const accounts: PortfolioScope[] = [];
   const t = tenants[0];
   const auth = { ...issuer(run), customerId: t.alder, access: 3 };
   for (const [tenant, customerId, footprint] of [
@@ -2017,6 +2119,7 @@ async function exerciseRecords(run: DataRun) {
         { ...auth, ...tenant.admin, customerId, access: tenant === t ? auth.access : 1 },
         footprint,
         false,
+        tenant === t ? (pair, proof) => accounts.push({ customerId, pair, proof }) : undefined,
       ),
     );
   }
@@ -2024,6 +2127,12 @@ async function exerciseRecords(run: DataRun) {
     seedRecords(recordWriter(client, run), auth, 'mixed', true),
   );
   ensure(fixture);
+  accounts.push({
+    customerId: t.alder,
+    pair: fixture.procurement,
+    proof: fixture.logged.accepted.revision,
+  });
+  await stage(152, () => portfolioScale(run, auth, accounts));
   const observed = await connect(run, 'service', (first) =>
     connect(run, 'service', async (second) => {
       ensure(fixture.rollback.decision.contentDigest);
@@ -2922,7 +3031,7 @@ export function customerCallers(
   run: DataRun,
   a: Issuer | Reviewer,
   hold?: { payloads: number; revoke?: boolean; status?: string; loseAck?: boolean },
-  fixture?: Fixture,
+  fixture?: { engineering?: PortfolioScope['pair']; procurement: PortfolioScope['pair'] },
   engagement?: readonly string[],
 ) {
   const handle = Object.freeze({});
@@ -4352,7 +4461,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       ensure((await rehearse(admin.actor, f.engineering.workloadId)) === true);
     }),
   );
-  const oldest = await consumerCall(run, (write) =>
+  const { oldest, receipt } = await consumerCall(run, (write) =>
     write(async (client) => {
       const rows = (await client.query('SELECT * FROM customer_data.claim_windows(1)')).rows;
       ensure(rows.length === 1 && rows[0].lease_generation === 3);
@@ -4372,7 +4481,18 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       ensure((await publish(2)) === null);
       const receipt = await publish(3);
       ensure(!!receipt && receipt === (await publish(3)));
-      return String(rows[0].window_id);
+      return { oldest: String(rows[0].window_id), receipt };
+    }),
+  );
+  // A new connection can recover the same receipt even if the worker
+  // lost the reply after commit. A stale claimant cannot learn that receipt.
+  await consumerCall(run, (write) =>
+    write(async (client) => {
+      const { rows } = await client.query(
+        'SELECT customer_data.publish_window($1,3) AS current, customer_data.publish_window($1,2) AS stale',
+        [oldest],
+      );
+      ensure(rows[0].current === receipt && rows[0].stale === null);
     }),
   );
   // Bounded competing consumers must drain the two missed dates once.
@@ -4398,11 +4518,85 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   const ticks = await Promise.all([tick(), tick()]);
   ensure(ticks.every((row) => row.published === 1 && row.held === 0));
   ensure((await tick()).published === 0);
+  // Keep the failed approval drill in the blocked engagement intact.
+  // A separate business rehearsal must reconcile and restore without assistance.
+  await stage(155, () =>
+    fixtureCall(run, (write) =>
+      write(async (client) => {
+        await client.query('SAVEPOINT business_recovery');
+        const operations = recordFixture(async (work, guard) => {
+          run.check();
+          const result = await work(client);
+          guard?.();
+          return result;
+        }, admin);
+        const workload = f.procurement;
+        const acceptanceTest = 'Manual fallback, reconciliation and restoration';
+        const rehearse = async (proof: string) =>
+          (
+            await client.query(
+              'SELECT customer_data.rehearse_windows($1,$2,$3,$4,$5,$6,$7,true) AS ready',
+              [
+                actor.workspace,
+                actor.customerId,
+                workload.workloadId,
+                actor.actor,
+                proof,
+                admin.actor,
+                f.successor,
+              ],
+            )
+          ).rows[0].ready;
+        ensure((await rehearse(f.opposing.accepted.revision)) === false);
+        const trial = receivingDrill('business', workload, workload.operator);
+        ensure(
+          trial &&
+            trial.denied === 1 &&
+            trial.changes === 2 &&
+            trial.recovered === 1 &&
+            trial.duplicates === 0,
+        );
+        const proof = await operations.admit(
+          randomUUID(),
+          reportFor(
+            workload,
+            'approval-recovery',
+            `Manual fallback restored independently. Approvals ${trial.changes}, denials ${trial.denied}, reconciled ${trial.recovered}, duplicates ${trial.duplicates}.`,
+            '1',
+            { kind: 'recovery', performerId: workload.operator, acceptanceTest, result: 'passed' },
+          ),
+        );
+        const at = proof.report.observedAt;
+        await operations.commit(writeRecord, randomUUID(), {
+          type: 'handoff',
+          scopeRevisionId: workload.scopeRevisionId,
+          deliveryMode: 'partner-assisted',
+          deliveryLeadId: f.lead,
+          operatorId: workload.operator,
+          acceptanceTest,
+          deliveryState: 'complete',
+          acceptedAt: at,
+          acceptedBy: workload.operator,
+          exerciseKind: 'recovery',
+          performerId: workload.operator,
+          exercisedAt: at,
+          result: 'passed',
+          fdeIntervention: false,
+          riskNotes: null,
+          nextReviewAt: '2026-03-04T12:00:00Z',
+          proof: { evidenceRevisionId: proof.accepted.revision, locator: proof.report.locator },
+        });
+        await client.query('SET CONSTRAINTS ALL IMMEDIATE');
+        ensure((await rehearse(proof.accepted.revision)) === true);
+        await client.query('ROLLBACK TO SAVEPOINT business_recovery');
+      }),
+    ),
+  );
   const engagement = await fixtureCall(run, (write) =>
     write(async (client) =>
       (
         await client.query(
-          'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,secondary,$7,$8,$9) AS id FROM (VALUES(true),(false)) items(secondary) ORDER BY secondary DESC',
+          'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,secondary,$7,$8,$9,receiver=>CASE WHEN secondary THEN $10::uuid END) AS id FROM (VALUES(true),(false)) items(secondary) ORDER BY secondary DESC',
           [
             actor.workspace,
             actor.customerId,
@@ -4413,6 +4607,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
             fx.contributor.actor,
             f.owner,
             f.successor,
+            tenants[0].reviewer.actor,
           ],
         )
       ).rows.map((row) => String(row.id)),
@@ -4420,7 +4615,6 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   );
   const reader = () =>
     customerCallers(run, actor, undefined, f, engagement).views(viewScopes(actor, f), 'internal');
-  await stage(151, () => inspectEngagements(reader));
   const accountTransaction: Parameters<typeof exerciseReports>[4] = (person, work) =>
     serviceCall(run, (write) =>
       write(
@@ -4445,6 +4639,31 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
         () => ensure(person.active && person.expires > Date.now()),
       ),
     );
+  // Compare committed state on fresh connections. A delivery decision cannot
+  // advance a sale, change the maturity assessment or edit the legacy handoff.
+  const independentState = async () => {
+    const handoffs = await connect(run, 'service', async (client) => {
+      const { report } = await reopen(client, run, observer(tenants[0].admin, admin.access));
+      ensure(report.status === 'complete');
+      const items = report.items.filter((r) => r.kind === 'handoff');
+      ensure(items.length >= 2);
+      return items.map(({ id, data }) => ({ id, data })).sort((a, b) => a.id.localeCompare(b.id));
+    });
+    const sales = await accountTransaction(actor, async (client) => {
+      const result = await client.query<{ sold: boolean }>(
+        `SELECT
+        (customer_data.delivery_frame($1,id,$2,NULL)->>'sold')::boolean AS sold
+        FROM unnest($3::uuid[]) AS u(id) ORDER BY id`,
+        [actor.customerId, f.procurement.workloadId, engagement],
+      );
+      ensure(result.rows.length === 2 && result.rows.every((r) => r.sold === true));
+      return result.rows;
+    });
+    const approval = (await requirePosture(run, 1)).approvedRevision;
+    ensure(approval === initial.approvedRevision);
+    return { handoffs, sales, approval };
+  };
+  const untouched = await independentState();
   const observed = '2026-03-05T18:00:00Z';
   const reviewProof = await fixtureCall(run, (write) =>
     recordFixture(write, admin).admit(randomUUID(), {
@@ -4470,17 +4689,112 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       verifiedAt: observed,
     }),
   );
-  await exerciseOutcomes(
-    oldest,
-    f.engineering.workloadId,
-    reviewProof.accepted.revision,
-    f.rollback.accepted.revision,
-    admin,
-    actor,
-    accountTransaction,
+  // The engagement reader edits a procurement note. The dated outcome
+  // belongs to the engineering transfer and uses a separate connection.
+  const checks = await Promise.allSettled([
+    stage(151, () => inspectEngagements(reader)),
+    exerciseOutcomes(
+      oldest,
+      f.engineering.workloadId,
+      reviewProof.accepted.revision,
+      f.rollback.accepted.revision,
+      admin,
+      actor,
+      accountTransaction,
+    ),
+  ]);
+  for (const result of checks) if (result.status === 'rejected') throw result.reason;
+  // An independent engineering rollback can establish recovery. It cannot
+  // be reused to close the purchasing workflow above.
+  const recoveryEngagement = await fixtureCall(run, (write) =>
+    write(async (client) => {
+      const { rows } = await client.query(
+        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,drill=>true,receiver=>$7) AS id',
+        [
+          actor.workspace,
+          actor.customerId,
+          f.engineering.workloadId,
+          actor.actor,
+          admin.actor,
+          f.rollback.accepted.revision,
+          tenants[0].reviewer.actor,
+        ],
+      );
+      return String(rows[0].id);
+    }),
   );
-  await stage(157, () =>
-    exerciseReports(engagement[0], f.procurement.workloadId, actor, admin, accountTransaction),
+  // The drills use separate engagements, proofs, request keys and connections.
+  // Wait for both reviewer races to settle before the successor reads either history.
+  const drills = await Promise.allSettled([
+    stage(157, () =>
+      exerciseReports(engagement[0], f.procurement.workloadId, admin, actor, accountTransaction),
+    ),
+    stage(154, () =>
+      exerciseReports(
+        recoveryEngagement,
+        f.engineering.workloadId,
+        actor,
+        admin,
+        accountTransaction,
+        true,
+      ),
+    ),
+  ]);
+  for (const result of drills) if (result.status === 'rejected') throw result.reason;
+  // Read as a third person. Neither the outgoing lead nor the approver
+  // can supply the reconstruction. A newer pending draft is not history.
+  const receiver = { ...admin, ...tenants[0].reviewer, access: 1 };
+  for (const [target, workload, impact, owner, decision, missing, next] of [
+    [
+      engagement[0],
+      f.procurement.workloadId,
+      'Orders still on hold',
+      'Rin',
+      'Sponsor retained the hold',
+      'independent fallback evidence',
+      '2026-03-05',
+    ],
+    [
+      recoveryEngagement,
+      f.engineering.workloadId,
+      'Release restored after interruption',
+      'Kai',
+      'Sponsor deferred rollout',
+      'repeat observation',
+      '2026-03-04',
+    ],
+  ] as const) {
+    await stage(157, () =>
+      accountTransaction(receiver, async (client) => {
+        const { rows } = await client.query(
+          'SELECT customer_data.delivery_frame($1,$2,$3,NULL) AS frame',
+          [receiver.customerId, target, workload],
+        );
+        const frame = rows[0].frame;
+        ensure(
+          frame &&
+            !frame.internal &&
+            !frame.canLog &&
+            frame.coverage === null &&
+            frame.history.filter((r: { current: boolean }) => r.current).length === 1 &&
+            frame.history.some(
+              (r: { revision: string; current: boolean }) =>
+                r.current && r.revision === frame.reportId,
+            ) &&
+            frame.blocker === impact &&
+            [owner, decision, missing, next].every((value) => frame.recovery.includes(value)) &&
+            !JSON.stringify(frame).includes('Fallback remains available'),
+        );
+      }),
+    );
+  }
+  const verifyFormer = await stage(151, () =>
+    coverageReplay(
+      customerCallers(run, fx.contributor, undefined, f, engagement).views(
+        viewScopes(fx.contributor, f),
+        'internal',
+      ),
+    ),
   );
   await stage(158, () =>
     exerciseCoverage(
@@ -4489,10 +4803,12 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       f.procurement.workloadId,
       actor,
       fx.contributor,
+      admin,
       f.successor,
       accountTransaction,
     ),
   );
+  await stage(161, verifyFormer);
   const browser = reader();
   async function inspect(accepted: boolean) {
     // Each reader owns its selections and chats. Drain every check in the
@@ -4508,6 +4824,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     return posture.value;
   }
   const before = await stage(114, () => inspect(false));
+  ensure(isDeepStrictEqual(untouched, await independentState()));
   const snapshot = reviewItems(before[0])[0].assessment;
   const primary = await stage(127, () => primaryReview(run, fx, main));
   const after = await stage(115, () => inspect(true));

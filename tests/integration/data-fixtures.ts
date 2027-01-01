@@ -196,7 +196,16 @@ export function reportFor(
     protectedRef: null,
   };
 }
-export async function seedRecords(write: Writer, auth: Issuer, footprint: string, full: boolean) {
+export async function seedRecords(
+  write: Writer,
+  auth: Issuer,
+  footprint: string,
+  full: boolean,
+  capture?: (
+    pair: { scopeId: string; scopeRevisionId: string; workloadId: string },
+    proof: string,
+  ) => void,
+) {
   const { commit, admit } = recordFixture(write, auth);
   const target = (n: number) => id((auth.customerId === id(1) ? 1000 : 2000) + n);
   async function party(n: number, name: string, role: string, teamId: string | null = null) {
@@ -285,8 +294,17 @@ export async function seedRecords(write: Writer, auth: Issuer, footprint: string
     origin: `local-${auth.customerId}`,
   };
   const logged = await admit(target(17), report);
+  capture?.(procurement, logged.accepted.revision);
   if (!full) return;
   const engineering = await pair(20, 'Engineering', 'Kai');
+  const demonstration = receivingDrill('engineering', engineering, engineering.operator);
+  ensure(
+    demonstration &&
+      demonstration.changes === 2 &&
+      demonstration.denied === 1 &&
+      demonstration.duplicates === 0 &&
+      demonstration.recovered === 1,
+  );
   const rollback = await admit(
     target(27),
     reportFor(engineering, 'rollback', 'Engineering rollback passed independently.', '1', {
@@ -561,6 +579,7 @@ export async function seedRecords(write: Writer, auth: Issuer, footprint: string
   return {
     procurement,
     engineering,
+    lead,
     owner,
     successor,
     logged,
@@ -870,5 +889,77 @@ export async function mutablePair(write: Writer, admin: Issuer, owner: string) {
       workloadRevisionId,
       workload: workloadRevisionId,
     },
+  };
+}
+
+/** Isolated operator rehearsal. The offline journal and the application store
+ * survive loss of the active session. No real order or deployment is changed. */
+export function receivingDrill(
+  track: 'business' | 'engineering',
+  pair: { operator: string; workloadId: string },
+  performerId: string,
+  options: { assisted?: boolean; interrupt?: boolean; reconcile?: boolean; restore?: boolean } = {},
+) {
+  const journal = new Map<string, string>();
+  const committed = new Map<string, string>();
+  let online = true,
+    version = 'stable',
+    denied = 0,
+    changes = 0,
+    recovered = 0;
+  function change(actor: string, key: string, value: string) {
+    if (actor !== pair.operator) {
+      denied++;
+      return false;
+    }
+    const store = online ? committed : journal;
+    if (store.has(key)) return store.get(key) === value;
+    store.set(key, value);
+    if (track === 'engineering' && online) version = value;
+    changes++;
+    return true;
+  }
+  if (change('unassigned', 'first', 'unauthorized') || committed.has('first')) return null;
+  if (!change(performerId, 'first', track === 'business' ? 'approved' : 'release-1')) return null;
+  const previous = version;
+  if (track === 'engineering' && !change(performerId, 'second', 'release-2')) return null;
+  if (options.interrupt !== false) online = false;
+  if (online) return null;
+  if (track === 'business' && !change(performerId, 'second', 'approved')) return null;
+  if (options.assisted) return null;
+  // Reopen against only the persisted receipt and fallback journal.
+  if (options.restore !== false) {
+    if (track === 'engineering') {
+      if (version !== 'release-2' || committed.get('first') !== previous) return null;
+      version = previous;
+      recovered++;
+    } else if (options.reconcile !== false) {
+      for (const [key, value] of journal) {
+        if (committed.has(key)) return null;
+        committed.set(key, value);
+        journal.delete(key);
+        recovered++;
+      }
+    }
+    online = true;
+  }
+  if (!online || version !== previous || journal.size || recovered !== 1 || committed.size !== 2)
+    return null;
+  // A late acknowledgement must neither repeat the effect nor overwrite it.
+  const before = changes;
+  if (
+    !change(performerId, 'second', track === 'business' ? 'approved' : 'release-2') ||
+    change(performerId, 'second', 'different') ||
+    changes !== before ||
+    version !== previous
+  )
+    return null;
+  return {
+    workloadId: pair.workloadId,
+    performerId,
+    denied,
+    changes,
+    recovered,
+    duplicates: changes - before,
   };
 }

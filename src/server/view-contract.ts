@@ -1,6 +1,14 @@
-import { type DeliveryFact, tabs, type ViewRequest } from '../view/contracts.ts';
+import {
+  type DeliveryFact,
+  type EngagementSummary,
+  type EntryReview,
+  tabs,
+  type ViewRequest,
+} from '../view/contracts.ts';
 import { instant, shape, validateEnvelope, validId } from './data-policy.ts';
-import { entryCommand } from './delivery-command.ts';
+import { fields, optional as nullable, one } from './data-records.ts';
+import { calendarDay, entryCommand } from './delivery-command.ts';
+import { reportCommand } from './delivery-review.ts';
 
 // Parse decoded JSON before resolving any session or protected data.
 export function parseRequest(raw: unknown): ViewRequest | null {
@@ -52,13 +60,70 @@ export function parseRequest(raw: unknown): ViewRequest | null {
       if (shape(value, [...common, 'selection']) && validId(value.selection))
         return { version: 1, action: 'engagement', selection: value.selection };
       break;
+    case 'coverage':
+    case 'report':
     case 'saveEntry': {
-      if (!shape(value, [...common, 'selection', 'entry']) || !validId(value.selection))
-        return null;
+      const fields = [
+        ...common,
+        'selection',
+        value.action === 'saveEntry' ? 'entry' : value.action,
+      ];
+      if (!validId(value.selection)) return null;
+      let review: EntryReview | undefined;
+      if (shape(value, [...fields, 'review'])) {
+        const r = value.review;
+        if (shape(r, ['action', 'chat']) && r.action === 'prepare' && validId(r.chat))
+          review = { action: r.action, chat: r.chat };
+        else if (
+          shape(r, ['action', 'chat', 'token']) &&
+          (r.action === 'confirm' || r.action === 'cancel') &&
+          validId(r.chat) &&
+          validId(r.token)
+        )
+          review = { action: r.action, chat: r.chat, token: r.token };
+        else return null;
+      } else if (!shape(value, fields)) return null;
+      if (value.action === 'coverage') {
+        const input = value.coverage;
+        if (!review || !shape(input, ['key', 'expected', 'contact', 'day', 'commitment']))
+          return null;
+        const { key, expected, contact, day, commitment } = input;
+        if (
+          !validId(key) ||
+          !validId(expected) ||
+          !calendarDay(day) ||
+          typeof contact !== 'string' ||
+          !contact.trim() ||
+          contact.length > 120 ||
+          typeof commitment !== 'string' ||
+          !commitment.trim() ||
+          commitment.length > 750 ||
+          [contact, commitment].some((v) => !v.isWellFormed() || /[\p{Cc}|]/u.test(v))
+        )
+          return null;
+        return {
+          version: 1,
+          action: 'coverage',
+          selection: value.selection,
+          review,
+          coverage: { key, expected, contact: contact.trim(), day, commitment: commitment.trim() },
+        };
+      }
+      if (value.action === 'report') {
+        const report = reportCommand(value.report);
+        return report && review
+          ? { version: 1, action: 'report', selection: value.selection, report, review }
+          : null;
+      }
       // Wire validation only. The locked writer applies the current engagement calendar.
       const entry = entryCommand(value.entry, '0001-01-01', '9999-12-31');
       if (!entry) return null;
-      const base = { version: 1, action: 'saveEntry', selection: value.selection } as const;
+      const base = {
+        version: 1,
+        action: 'saveEntry',
+        selection: value.selection,
+        ...(review ? { review } : {}),
+      } as const;
       if (entry.action === 'note') return { ...base, entry };
       const { duration, ...rest } = entry;
       return {
@@ -137,4 +202,231 @@ export function parseDelivery(value: unknown): DeliveryFact[] | null {
     facts.push({ status, observedAt, proofNeeded });
   }
   return facts;
+}
+
+// Reject extra properties from PostgreSQL even if the browser would ignore them.
+function arrayOf<T>(check: (v: unknown) => v is T) {
+  return (v: unknown): v is T[] => Array.isArray(v) && v.every(check);
+}
+const text = (v: unknown): v is string =>
+  typeof v === 'string' && v.isWellFormed() && !v.includes('\0');
+const flag = (v: unknown): v is boolean => typeof v === 'boolean';
+const count = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const percent = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 100;
+const health = nullable(one('On Track', 'At Risk', 'Blocked'));
+const day = calendarDay;
+const id = validId;
+const summary = {
+  profile: id,
+  selection: id,
+  customer: text,
+  title: text,
+  team: one('FDE', 'Partner'),
+  lead: text,
+  health,
+  percent: nullable(percent),
+  day: nullable(day),
+  summary: text,
+  assigned: flag,
+};
+const reporting = fields({
+  baseline: id,
+  evidence: id,
+  action: one('submit', 'review'),
+  pending: nullable(
+    fields({
+      revision: id,
+      day,
+      summary: text,
+      blocker: text,
+      next: text,
+      health: one('On Track', 'At Risk', 'Blocked', 'Unknown'),
+      recovery: one('open', 'workaround', 'exception', 'verified'),
+      complete: arrayOf(id),
+    }),
+  ),
+});
+const detail = fields({
+  ...summary,
+  head: id,
+  start: day,
+  target: nullable(day),
+  today: day,
+  goal: text,
+  report: text,
+  reportDay: nullable(day),
+  history: arrayOf(fields({ revision: id, day, health, summary: text, current: flag })),
+  context: nullable(
+    fields({
+      outcome: text,
+      source: text,
+      test: nullable(text),
+      verified: flag,
+      forecast: nullable(text),
+    }),
+  ),
+  reviewedEffort: nullable(fields({ from: day, through: day, minutes: count })),
+  minutes: nullable(count),
+  commitment: nullable(count),
+  blocker: nullable(text),
+  recovery: nullable(text),
+  objectives: nullable(arrayOf(fields({ id, title: text, owner: text, due: day, complete: flag }))),
+  log: arrayOf(
+    fields({
+      id,
+      day,
+      author: text,
+      minutes: count,
+      work: text,
+      diagnosis: text,
+      solution: text,
+      result: text,
+    }),
+  ),
+  notes: nullable(arrayOf(fields({ id, day, author: text, text }))),
+  canNote: flag,
+  canLog: flag,
+});
+const coverage = fields({
+  kind: one('TAM', 'account contact'),
+  own: flag,
+  commitments: arrayOf(fields({ day, action: text })),
+});
+const schedule = arrayOf(
+  fields({
+    days: (v: unknown): v is 30 | 90 => v === 30 || v === 90,
+    due: day,
+    state: one('scheduled', 'due', 'overdue', 'reviewed'),
+    outcome: nullable(one('independent', 'corrective', 'unknown')),
+  }),
+);
+function selected(raw: unknown, selection: string) {
+  if (!raw || typeof raw !== 'object') return false;
+  const { reporting: review, coverage: contact, reviews, ...rest } = raw as Record<string, unknown>;
+  return (
+    (review === undefined || reporting(review)) &&
+    (reviews === undefined ||
+      (reporting(review) &&
+        review.action === 'review' &&
+        schedule(reviews) &&
+        new Set(reviews.map((r) => r.days + '-' + r.due)).size === reviews.length &&
+        reviews.length <= 100 &&
+        reviews.every((r) => (r.state === 'reviewed') === (r.outcome !== null)))) &&
+    (contact === undefined ||
+      (coverage(contact) &&
+        contact.commitments.length >= 1 &&
+        contact.commitments.length <= 20 &&
+        contact.commitments.every(
+          (task) => task.action.trim().length > 0 && task.action.length <= 750,
+        ))) &&
+    detail(rest) &&
+    rest.selection === selection &&
+    (rest.canNote || rest.notes === null)
+  );
+}
+const status = one('complete');
+const failed = fields({
+  status: one('invalid', 'unavailable', 'needs_detail', 'blocked', 'conflict', 'pending'),
+});
+const directory = arrayOf(fields({ selection: id, group: id, label: text, customer: text }));
+const listShape = fields({ status, engagements: arrayOf(fields(summary)) });
+function list(value: unknown): value is { status: 'complete'; engagements: EngagementSummary[] } {
+  return (
+    listShape(value) &&
+    new Set(value.engagements.map((row) => row.selection)).size === value.engagements.length
+  );
+}
+const preview = fields({ status, preview: fields({ token: id, summary: text, expires: count }) });
+
+// The scoped posture reader validates nested records before projecting them.
+function posture(value: unknown) {
+  if (shape(value, ['status', 'delivery']))
+    return (
+      (value.status === 'complete' || value.status === 'partial') && !!parseDelivery(value.delivery)
+    );
+  return (
+    shape(value, ['status', 'profile']) &&
+    ((value.status === 'partial' && value.profile === null) ||
+      (value.status === 'complete' &&
+        !!value.profile &&
+        typeof value.profile === 'object' &&
+        !Array.isArray(value.profile)))
+  );
+}
+
+export function allowedViewResult(request: ViewRequest, result: unknown): boolean {
+  if (failed(result)) return true;
+  switch (request.action) {
+    case 'profile':
+      if (request.tab === 'Engagements')
+        return list(result) && result.engagements.every((row) => row.profile === request.selection);
+      return posture(result);
+    case 'directory':
+      return (
+        (shape(result, ['status', 'items']) ||
+          (shape(result, ['status', 'items', 'cursor']) && id(result.cursor))) &&
+        result.status === 'complete' &&
+        directory(result.items) &&
+        new Set(result.items.map((item) => item.selection)).size === result.items.length
+      );
+    case 'turn':
+      return (
+        posture(result) ||
+        (shape(result, ['status', 'general']) && status(result.status) && text(result.general))
+      );
+    case 'rememberList':
+    case 'engagements': {
+      if (!shape(result, ['status', 'engagements', 'position']))
+        return request.action === 'engagements' && list(result);
+      const { position, ...rest } = result;
+      if (!shape(position, ['search', 'tab', 'team', 'key', 'direction', 'scroll', 'selection']))
+        return false;
+      const { selection, ...state } = position;
+      if (
+        !parseRequest({ version: 1, action: 'rememberList', selection, state }) ||
+        !list(rest) ||
+        !rest.engagements.some((row) => row.selection === selection)
+      )
+        return false;
+      // Restoring a prior position and acknowledging this save are different
+      // operations. Only the exact submitted position can confirm a save.
+      return (
+        request.action === 'engagements' ||
+        (selection === request.selection &&
+          Object.entries(request.state).every(([key, value]) => state[key] === value))
+      );
+    }
+    case 'engagement':
+      return (
+        shape(result, ['status', 'engagement']) &&
+        status(result.status) &&
+        selected(result.engagement, request.selection)
+      );
+    case 'saveEntry':
+    case 'coverage':
+    case 'report':
+      if (request.review?.action === 'prepare') return preview(result);
+      if (request.action === 'saveEntry' && request.review?.action !== 'cancel')
+        return (
+          shape(result, ['status', 'engagement', 'receipt']) &&
+          status(result.status) &&
+          result.receipt === request.entry.key &&
+          selected(result.engagement, request.selection)
+        );
+      if (!shape(result, ['status', 'general']) || !status(result.status)) return false;
+      if (request.review?.action === 'cancel') return result.general === 'Change cancelled.';
+      if (request.action === 'coverage') return result.general === 'Coverage updated.';
+      return (
+        request.action === 'report' &&
+        result.general ===
+          (request.report.action === 'submit'
+            ? 'Report submitted for review.'
+            : request.report.decision === 'return'
+              ? 'Report returned for correction.'
+              : 'Report approved.')
+      );
+    default:
+      return false;
+  }
 }

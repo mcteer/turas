@@ -37,6 +37,57 @@ test('typed reads accept a bounded cursor and authorized selection shape', () =>
     action: 'saveEntry',
     entry: { action: 'note', key: id, expected: id, text: 'Status requested' },
   };
+  const prepare = { ...save, review: { action: 'prepare', chat: id } };
+  assert.deepEqual(parseRequest(prepare), prepare);
+  const review = {
+    ...inquiry,
+    action: 'report',
+    review: prepare.review,
+    report: {
+      action: 'review',
+      key: id,
+      expected: id,
+      baseline: id,
+      day: '2026-12-10',
+      evidence: [id],
+      revision: id,
+      decision: 'return',
+      reason: 'Missing independent verification',
+    },
+  };
+  assert.deepEqual(parseRequest(review), review);
+  const coverage = {
+    ...inquiry,
+    action: 'coverage',
+    review: prepare.review,
+    coverage: {
+      key: id,
+      expected: id,
+      contact: 'Ari',
+      day: '2027-01-02',
+      commitment: 'Check restoration',
+    },
+  };
+  assert.deepEqual(parseRequest(coverage), coverage);
+  assert.equal(parseRequest({ ...coverage, review: undefined }), null);
+  for (const patch of [
+    { lead: id },
+    { contact: '' },
+    { day: '2027-02-29' },
+    { commitment: ' ' },
+    { commitment: 'x'.repeat(751) },
+  ]) {
+    assert.equal(parseRequest({ ...coverage, coverage: { ...coverage.coverage, ...patch } }), null);
+  }
+  assert.equal(parseRequest({ ...review, review: undefined }), null);
+  assert.equal(parseRequest({ ...review, report: { ...review.report, reviewer: id } }), null);
+  for (const action of ['cancel', 'confirm']) {
+    const reply = { ...save, review: { action, chat: id, token: id } };
+    assert.deepEqual(parseRequest(reply), reply);
+    assert.equal(parseRequest({ ...reply, review: { action, chat: id } }), null);
+    assert.equal(parseRequest({ ...reply, review: { ...reply.review, actor: id } }), null);
+  }
+  assert.equal(parseRequest({ ...prepare, review: { ...prepare.review, token: id } }), null);
   for (const request of [inquiry, save, { version: 1, action: 'engagements' }]) {
     assert.deepEqual(parseRequest(request), request);
     assert.equal(parseRequest({ ...request, actor: id }), null);

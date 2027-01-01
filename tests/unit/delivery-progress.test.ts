@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completion, effort } from '../../src/server/delivery-progress.ts';
+import { completion, deliveryContext, effort } from '../../src/server/delivery-progress.ts';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const objectives = [20, 25, 15, 20, 20].map((weight, i) => ({
@@ -61,4 +61,35 @@ test('effort counts each current activity once within inclusive calendar days', 
   assert.equal(measure(null), null);
   assert.equal(measure([...logs, logs[1]]), null);
   assert.equal(measure([{ ...logs[0], day: '2026-02-29' }]), null);
+});
+
+test('dated delivery context keeps proof, measurable outcome and forecast separate from logged effort', () => {
+  const basis = {
+    day: '2026-12-21',
+    startPeriod: '2026-01-01',
+    endPeriod: '2027-03-31',
+    initial: 60,
+    targetValue: 15,
+    unit: 'minutes',
+    proof: 'Observation · revision 2',
+    observed: '2026-12-01',
+    recoveryTest: 'Restore and reconcile',
+    verified: false,
+    forecast: 540,
+    forecastDay: '2026-12-15',
+  };
+  const reviewed = deliveryContext(basis);
+  assert.deepEqual(reviewed, {
+    outcome: '60 → 15 minutes',
+    source: 'Observation · revision 2 · observed 2026-12-01',
+    test: 'Restore and reconcile',
+    verified: false,
+    forecast: '540 min forecast for 2026-01-01 – 2027-03-31 as of 2026-12-15',
+  });
+  assert.equal(deliveryContext({ ...basis, day: null }), null);
+  assert.equal(deliveryContext({ ...basis, proof: null }), null);
+  assert.equal(deliveryContext({ ...basis, observed: '2027-01-01' }), null);
+  assert.equal(deliveryContext({ ...basis, forecastDay: '2026-12-22' })?.forecast, null);
+  assert.equal(deliveryContext({ ...basis, forecast: -1 })?.forecast, null);
+  assert.equal(deliveryContext({ ...basis, verified: true })?.verified, true);
 });

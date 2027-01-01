@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { parseRun } from '../../src/server/run-session.ts';
-import { parseRequest } from '../../src/server/view-contract.ts';
+import { allowedViewResult, parseRequest } from '../../src/server/view-contract.ts';
 import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
 import type { KnowledgeTurn } from './knowledge-turn.ts';
 import type { Reply, RunReader } from './run-progress.ts';
@@ -65,6 +65,7 @@ export async function withViewHost<T>(
       const send = (result: Reply | NonNullable<Awaited<ReturnType<KnowledgeTurn>>>) => {
         if (cancel.signal.aborted || res.writableEnded) return;
         const body = JSON.stringify(result);
+        if (request && !allowedViewResult(request, JSON.parse(body))) return deny(500);
         res
           .writeHead(200, {
             'Content-Type': 'application/json',

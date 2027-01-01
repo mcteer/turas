@@ -50,11 +50,23 @@ export function viewStore(
       delivery &&
       (request.action === 'engagements' ||
         request.action === 'engagement' ||
+        request.action === 'coverage' ||
+        request.action === 'report' ||
         request.action === 'saveEntry' ||
         request.action === 'rememberList')
     ) {
       const tiles = list.page(access)?.items;
-      if (tiles) await delivery(request, tiles, (id) => list.resolve(access, id), release, signal);
+      const review =
+        (request.action === 'saveEntry' ||
+          request.action === 'report' ||
+          request.action === 'coverage') &&
+        request.review
+          ? bind?.(access, list, async () => {
+              throw Error('no posture in entry review');
+            })?.bindEntry
+          : undefined;
+      if (tiles)
+        await delivery(request, tiles, (id) => list.resolve(access, id), release, signal, review);
     }
     if (request.action === 'directory') {
       const query = {

@@ -133,7 +133,34 @@ export function runtimeReader(
       }
     });
   }
+  // The host chooses the capability. Keep the conversation lock and the
+  // delivery transaction on the same connection until the effect commits.
+  async function bindEntry(
+    client: Client,
+    chat: string,
+    key: string,
+    digest: string,
+    mode: 'prepare' | 'confirm' | 'replay',
+  ) {
+    const ask = turnStore(client, token);
+    const canonicalRequest = 'delivery-entry-v1:' + digest;
+    const known = await ask(chat, key, { action: 'identify', canonicalRequest });
+    if (mode === 'replay')
+      return (
+        known.outcome === 'replay' &&
+        known.generation === 1 &&
+        (await ask(chat, key, { action: 'status' })).outcome === 'finished'
+      );
+    if (known.outcome !== 'vacant') return false;
+    if (mode === 'prepare') return true;
+    const began = await ask(chat, key, { action: 'start', canonicalRequest });
+    if (began.outcome !== 'started') return false;
+    if ((await ask(chat, key, { action: 'finish', expected: 1 })).outcome !== 'finished')
+      throw Error('review unavailable');
+    return true;
+  }
   return Object.assign(start, {
+    bindEntry,
     inspect: (input: RunMessage) => connect((client) => inspectOrder(client, token, input)),
   });
 }

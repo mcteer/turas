@@ -160,6 +160,7 @@ export function reportCommand(raw: unknown) {
 
 type LockedReport = ReviewState &
   Readonly<{
+    scope: Omit<DeliveryRequest, 'action' | 'audience'>;
     start: string;
     objectives: readonly string[];
     pending: Submission | null;
@@ -178,7 +179,7 @@ export function decideReport(
     !grant ||
     !c ||
     (c.action === 'review' && grant.actor !== frame.reviewer) ||
-    !authorizeDelivery(grant, { ...grant, action: c.action, audience: 'delivery' }, now)
+    !authorizeDelivery(grant, { ...frame.scope, action: c.action, audience: 'delivery' }, now)
   )
     return { status: 'unavailable' } as const;
   if (
@@ -188,6 +189,17 @@ export function decideReport(
     c.day > frame.day ||
     !ids(frame.evidence) ||
     c.evidence.some((id) => !frame.evidence.includes(id))
+  )
+    return { status: 'missing-proof' } as const;
+  // A committed write moves the head, but cannot preserve a superseded
+  // baseline or revive withdrawn recovery evidence on a lost reply.
+  if (frame.baseline !== c.baseline) return { status: 'conflict' } as const;
+  if (
+    c.action === 'submit' &&
+    ((c.recovery === 'verified' && frame.customerVerified !== true) ||
+      !ids(frame.objectives) ||
+      !frame.objectives.length ||
+      c.complete.some((id) => !frame.objectives.includes(id)))
   )
     return { status: 'missing-proof' } as const;
   if (frame.prior === undefined) return { status: 'pending' } as const;
@@ -203,18 +215,10 @@ export function decideReport(
       return { status: 'conflict' } as const;
     return { status: 'committed', effect } as const;
   }
-  if (frame.head !== c.expected || frame.baseline !== c.baseline)
-    return { status: 'conflict' } as const;
+  if (frame.head !== c.expected) return { status: 'conflict' } as const;
   if (c.action === 'submit') {
     // A replacement requires a decision on the outstanding report first.
     if (frame.pending !== null) return { status: 'conflict' } as const;
-    if (
-      (c.recovery === 'verified' && frame.customerVerified !== true) ||
-      !ids(frame.objectives) ||
-      !frame.objectives.length ||
-      c.complete.some((id) => !frame.objectives.includes(id))
-    )
-      return { status: 'missing-proof' } as const;
     return { status: 'apply', state: 'pending', digest, command: c } as const;
   }
   const pending = frame.pending;

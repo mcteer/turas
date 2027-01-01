@@ -53,6 +53,7 @@ test('the parent refuses premature synthesis, duplicate work and late access los
   let authorized = true;
   const job = researchExercise(() => authorized);
   assert.equal(await job.execute('solution-builder'), false);
+  assert.equal(job.advice(), null);
   assert.deepEqual(
     await Promise.all([job.execute('product-capabilities'), job.execute('customer-recon')]),
     [true, true],
@@ -61,7 +62,9 @@ test('the parent refuses premature synthesis, duplicate work and late access los
   assert.ok(await job.execute('best-practices'));
   assert.ok(await job.execute('solution-builder'));
   assert.deepEqual(job.summaries(), ['pilot-only', 'eligible', 'current', 'exposed']);
+  assert.equal(job.advice()?.recommendation, 'test-enablement');
   authorized = false;
+  assert.equal(job.advice(), null);
   assert.deepEqual(job.summaries(), []);
   assert.equal(await researchExercise(() => authorized).execute('customer-recon'), false);
 });
