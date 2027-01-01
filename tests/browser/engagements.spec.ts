@@ -173,6 +173,11 @@ export async function engagements(page: Page) {
   await page.getByText('Customer verification pending', { exact: true }).waitFor();
   assert.equal(await page.getByText('Rehearse the rollback', { exact: true }).count(), 1);
   await page.getByRole('link', { name: 'Open Customer Profile' }).click();
+  await page.getByRole('link', { name: 'Supplier onboarding', exact: true }).click();
+  await page.getByText('Coverage commitments', { exact: true }).click();
+  await page.getByText('Verify the manual fallback', { exact: true }).waitFor();
+  assert.equal(await page.getByText('Confirm the next recovery drill', { exact: true }).count(), 0);
+  await page.getByRole('link', { name: 'Open Customer Profile' }).click();
   await page.getByRole('link', { name: 'Supplier onboarding', exact: true }).waitFor();
   await checkBrief();
   await page.getByRole('link', { name: 'Release readiness', exact: true }).click();

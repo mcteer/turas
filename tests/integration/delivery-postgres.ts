@@ -103,6 +103,7 @@ type Frame = ReviewedBasis &
     reportId: string | null;
     lead: string;
     history: EngagementDetail['history'] | null;
+    coverage: EngagementDetail['coverage'] | null;
     decision: string | null;
     internal: boolean;
     canLog: boolean;
@@ -739,6 +740,7 @@ export function deliveryReader(
           minutes: effort(log, start, today)?.lifetime ?? null,
           reportDay: day,
           history: frame.history ?? [],
+          ...(frame.coverage && audience === 'internal' ? { coverage: frame.coverage } : {}),
           ...(reporting ? { reporting: reportView(reporting) } : {}),
           reviewedEffort: reviewedEffort(frame),
           context: deliveryContext(frame),

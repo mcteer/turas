@@ -15,15 +15,15 @@ import {
 } from './data-policy.ts';
 
 type Guard<T> = (v: unknown) => v is T;
-function fields<S extends Record<string, Guard<unknown>>>(schema: S) {
+export function fields<S extends Record<string, Guard<unknown>>>(schema: S) {
   const keys = Object.keys(schema);
   return (v: unknown): v is { [K in keyof S]: S[K] extends Guard<infer T> ? T : never } =>
     shape(v, keys) && keys.every((k) => schema[k](v[k]));
 }
-function optional<T>(check: Guard<T>) {
+export function optional<T>(check: Guard<T>) {
   return (v: unknown): v is T | null => v === null || check(v);
 }
-function one<const T extends string>(...options: T[]) {
+export function one<const T extends string>(...options: T[]) {
   return (v: unknown): v is T => options.some((k) => k === v);
 }
 const text = (v: unknown): v is string =>

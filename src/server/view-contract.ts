@@ -1,6 +1,6 @@
-import { z } from 'zod';
 import { type DeliveryFact, type EntryReview, tabs, type ViewRequest } from '../view/contracts.ts';
 import { instant, shape, validateEnvelope, validId } from './data-policy.ts';
+import { fields, optional as nullable, one } from './data-records.ts';
 import { calendarDay, entryCommand } from './delivery-command.ts';
 import { reportCommand } from './delivery-review.ts';
 
@@ -198,75 +198,76 @@ export function parseDelivery(value: unknown): DeliveryFact[] | null {
   return facts;
 }
 
-// Validate the serialized projection, including nested records from PostgreSQL.
-// Extra properties are a release error even when the browser would ignore them.
-const id = z.string().refine(validId);
-const day = z.iso.date();
-const count = z.int().nonnegative();
-const text = z.string();
-const health = z.enum(['On Track', 'At Risk', 'Blocked']).nullable();
-const summary = z.strictObject({
+// Reject extra properties from PostgreSQL even if the browser would ignore them.
+function arrayOf<T>(check: (v: unknown) => v is T) {
+  return (v: unknown): v is T[] => Array.isArray(v) && v.every(check);
+}
+const text = (v: unknown): v is string =>
+  typeof v === 'string' && v.isWellFormed() && !v.includes('\0');
+const flag = (v: unknown): v is boolean => typeof v === 'boolean';
+const count = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const percent = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 100;
+const health = nullable(one('On Track', 'At Risk', 'Blocked'));
+const day = calendarDay;
+const id = validId;
+const summary = {
   profile: id,
   selection: id,
   customer: text,
   title: text,
-  team: z.enum(['FDE', 'Partner']),
+  team: one('FDE', 'Partner'),
   lead: text,
   health,
-  percent: z.number().min(0).max(100).nullable(),
-  day: day.nullable(),
+  percent: nullable(percent),
+  day: nullable(day),
   summary: text,
-  assigned: z.boolean(),
+  assigned: flag,
+};
+const reporting = fields({
+  baseline: id,
+  evidence: id,
+  action: one('submit', 'review'),
+  pending: nullable(
+    fields({
+      revision: id,
+      day,
+      summary: text,
+      blocker: text,
+      next: text,
+      health: text,
+      recovery: text,
+      complete: arrayOf(id),
+    }),
+  ),
 });
-const detail = summary.extend({
+const detail = fields({
+  ...summary,
   head: id,
   start: day,
-  target: day.nullable(),
+  target: nullable(day),
   today: day,
   goal: text,
   report: text,
-  reportDay: day.nullable(),
-  history: z.array(
-    z.strictObject({ revision: id, day, health, summary: text, current: z.boolean() }),
-  ),
-  reporting: z
-    .strictObject({
-      baseline: id,
-      evidence: id,
-      action: z.enum(['submit', 'review']),
-      pending: z
-        .strictObject({
-          revision: id,
-          day,
-          summary: text,
-          blocker: text,
-          next: text,
-          health: text,
-          recovery: text,
-          complete: z.array(id),
-        })
-        .nullable(),
-    })
-    .optional(),
-  context: z
-    .strictObject({
+  reportDay: nullable(day),
+  history: arrayOf(fields({ revision: id, day, health, summary: text, current: flag })),
+  context: nullable(
+    fields({
       outcome: text,
       source: text,
-      test: text.nullable(),
-      verified: z.boolean(),
-      forecast: text.nullable(),
-    })
-    .nullable(),
-  reviewedEffort: z.strictObject({ from: day, through: day, minutes: count }).nullable(),
-  minutes: count.nullable(),
-  commitment: count.nullable(),
-  blocker: text.nullable(),
-  recovery: text.nullable(),
-  objectives: z
-    .array(z.strictObject({ id, title: text, owner: text, due: day, complete: z.boolean() }))
-    .nullable(),
-  log: z.array(
-    z.strictObject({
+      test: nullable(text),
+      verified: flag,
+      forecast: nullable(text),
+    }),
+  ),
+  reviewedEffort: nullable(fields({ from: day, through: day, minutes: count })),
+  minutes: nullable(count),
+  commitment: nullable(count),
+  blocker: nullable(text),
+  recovery: nullable(text),
+  objectives: nullable(arrayOf(fields({ id, title: text, owner: text, due: day, complete: flag }))),
+  log: arrayOf(
+    fields({
       id,
       day,
       author: text,
@@ -277,74 +278,89 @@ const detail = summary.extend({
       result: text,
     }),
   ),
-  notes: z.array(z.strictObject({ id, day, author: text, text })).nullable(),
-  canNote: z.boolean(),
-  canLog: z.boolean(),
+  notes: nullable(arrayOf(fields({ id, day, author: text, text }))),
+  canNote: flag,
+  canLog: flag,
 });
-const status = z.literal('complete');
-const failed = z.strictObject({
-  status: z.enum(['invalid', 'unavailable', 'needs_detail', 'blocked', 'conflict', 'pending']),
+const coverage = fields({
+  kind: one('TAM', 'account contact'),
+  own: flag,
+  commitments: arrayOf(fields({ day, action: text })),
 });
-const list = z.strictObject({ status, engagements: z.array(summary) });
-const single = z.strictObject({ status, engagement: detail });
-const preview = z.strictObject({
-  status,
-  preview: z.strictObject({ token: id, summary: text, expires: count }),
+function selected(raw: unknown, selection: string) {
+  if (!raw || typeof raw !== 'object') return false;
+  const { reporting: review, coverage: contact, ...rest } = raw as Record<string, unknown>;
+  return (
+    (review === undefined || reporting(review)) &&
+    (contact === undefined ||
+      (coverage(contact) &&
+        contact.commitments.length >= 1 &&
+        contact.commitments.length <= 20 &&
+        contact.commitments.every(
+          (task) => task.action.trim().length > 0 && task.action.length <= 750,
+        ))) &&
+    detail(rest) &&
+    rest.selection === selection &&
+    (rest.canNote || rest.notes === null)
+  );
+}
+const status = one('complete');
+const failed = fields({
+  status: one('invalid', 'unavailable', 'needs_detail', 'blocked', 'conflict', 'pending'),
 });
-const cancelled = z.strictObject({ status, general: z.literal('Change cancelled.') });
+const list = fields({ status, engagements: arrayOf(fields(summary)) });
+const preview = fields({ status, preview: fields({ token: id, summary: text, expires: count }) });
 
 export function allowedViewResult(request: ViewRequest, result: unknown): boolean {
-  if (failed.safeParse(result).success) return true;
+  if (failed(result)) return true;
   switch (request.action) {
-    case 'profile': {
-      if (request.tab !== 'Engagements') return true;
-      const parsed = list.safeParse(result);
+    case 'profile':
       return (
-        parsed.success && parsed.data.engagements.every((row) => row.profile === request.selection)
+        request.tab !== 'Engagements' ||
+        (list(result) && result.engagements.every((row) => row.profile === request.selection))
       );
-    }
     case 'rememberList':
     case 'engagements': {
-      if (!shape(result, ['status', 'engagements', 'position']))
-        return list.safeParse(result).success;
+      if (!shape(result, ['status', 'engagements', 'position'])) return list(result);
       const { position, ...rest } = result;
       if (!shape(position, ['search', 'tab', 'team', 'key', 'direction', 'scroll', 'selection']))
         return false;
       const { selection, ...state } = position;
-      const parsed = list.safeParse(rest);
       return (
         !!parseRequest({ version: 1, action: 'rememberList', selection, state }) &&
-        parsed.success &&
-        parsed.data.engagements.some((row) => row.selection === selection)
+        list(rest) &&
+        rest.engagements.some((row) => row.selection === selection)
       );
     }
-    case 'engagement': {
-      const parsed = single.safeParse(result);
-      return parsed.success && parsed.data.engagement.selection === request.selection;
-    }
+    case 'engagement':
+      return (
+        shape(result, ['status', 'engagement']) &&
+        status(result.status) &&
+        selected(result.engagement, request.selection)
+      );
     case 'saveEntry':
     case 'coverage':
     case 'report':
-      if (request.review?.action === 'prepare') return preview.safeParse(result).success;
-      if (request.review?.action === 'cancel') return cancelled.safeParse(result).success;
-      if (request.action === 'saveEntry') {
-        const parsed = single.extend({ receipt: z.literal(request.entry.key) }).safeParse(result);
-        return parsed.success && parsed.data.engagement.selection === request.selection;
-      }
-      return z
-        .strictObject({
-          status,
-          general: z.literal(
-            request.action === 'coverage'
-              ? 'Coverage updated.'
-              : request.report.action === 'submit'
-                ? 'Report submitted for review.'
-                : request.report.decision === 'return'
-                  ? 'Report returned for correction.'
-                  : 'Report approved.',
-          ),
-        })
-        .safeParse(result).success;
+      if (request.review?.action === 'prepare') return preview(result);
+      if (request.action === 'saveEntry' && request.review?.action !== 'cancel')
+        return (
+          shape(result, ['status', 'engagement', 'receipt']) &&
+          status(result.status) &&
+          result.receipt === request.entry.key &&
+          selected(result.engagement, request.selection)
+        );
+      if (!shape(result, ['status', 'general']) || !status(result.status)) return false;
+      if (request.review?.action === 'cancel') return result.general === 'Change cancelled.';
+      if (request.action === 'coverage') return result.general === 'Coverage updated.';
+      return (
+        request.action === 'report' &&
+        result.general ===
+          (request.report.action === 'submit'
+            ? 'Report submitted for review.'
+            : request.report.decision === 'return'
+              ? 'Report returned for correction.'
+              : 'Report approved.')
+      );
     default:
       return true;
   }
