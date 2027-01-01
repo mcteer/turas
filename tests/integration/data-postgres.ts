@@ -4532,6 +4532,22 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
         }, admin);
         const workload = f.procurement;
         const acceptanceTest = 'Manual fallback, reconciliation and restoration';
+        // Exercise both follow-up routes. Engineering uses the named
+        // strategic owner above. This isolated approval team has a TAM.
+        const tam = randomUUID();
+        const relationship = randomUUID();
+        await operations.commit(writeRecord, relationship, {
+          type: 'relationship',
+          id: relationship,
+          revisionId: tam,
+          partyRef: 'Pat',
+          role: 'TAM',
+          teamId: null,
+          responsibility: 'Coordinate approval recovery and scheduled reviews',
+          validFrom: '2026-01-01T00:00:00Z',
+          validTo: null,
+          designationEvidenceId: null,
+        });
         const rehearse = async (proof: string) =>
           (
             await client.query(
@@ -4543,7 +4559,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
                 actor.actor,
                 proof,
                 admin.actor,
-                f.successor,
+                tam,
               ],
             )
           ).rows[0].ready;
