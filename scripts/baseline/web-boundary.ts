@@ -14,7 +14,7 @@ const homeGraph = {
     'cb50dd96b0badee0b35e40de56036ee6d40499e701ccfc77becbdeba7e132e2c',
   'src/view/manage-chat.tsx': '139aa28592ea9d898c0734dc3bbef9316e6fcd88fb910f5dcd5c9d88678a7920',
   'src/app/public-research/route.ts':
-    '18e9771da1c51575d5017eac0928e2e6ac7ccb5ace5969fbb5de127373397e42',
+    '8afdb3026fb2f56c2eb117b4f0d1b3bd1fc2501612541ccf8034855f96c3d99b',
   'src/app/public-research/search.ts':
     '39f7f3e484fce5090c879c60d5a7c145bcfc5f0450d47fbe9cc0280247e25ef8',
   'src/view/public-companies.ts':
@@ -26,13 +26,13 @@ const homeGraph = {
   'src/app/engagement-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/view/engagements.tsx': '4a685f1763d320d8f43d300f46f81493947d68e631d04e533c7524933c3dac7e',
-  'src/app/login/page.tsx': '205c90451c07c7f6aeccdd6de9c624cc73a11a7280086dd15ec40136b63eb27d',
-  'src/app/session/route.ts': 'fa7dc4ac01903bc384b944dbc1def48cb98ac2326a97e283dae029a433aa190d',
+  'src/app/login/page.tsx': 'e4011310d69e46156d0812f2e8703246ffa75c9a934ef1ffa25d70c7d9a6674d',
+  'src/app/session/route.ts': 'db8ba5d47276709545d13d62693eb4de05e19de3e1e9e506238e0de62b958783',
   'src/view/password.tsx': '7df6036d1bda7a44958b0b57a190164097abb312a0d6c0ba2a137554ee3a4503',
   'src/view/appearance.tsx': 'a5a7eddbda66d3ccb9cbc31e6ede50979733bb14225d46fb2414f5d7106b9c1d',
-  'src/access.ts': '5672077012e1e34a953673608efc8225a29942a9b4eb7d1533cc9618eaf2a4a3',
+  'src/access.ts': '298f573bbcf9ff605470d0c6c1c5ddaade69c305918954ebc61128fb3c521124',
   'src/proxy.ts': 'b681b0faef59b28bb208919506c423d49c7f3f9d17ae701e7d1a2dbdba72b24f',
-  'src/app/page.tsx': 'b6f0f3d68ba358a4e10e76410f2fa732ee9f4cc2c4a970483ad087d05a25fd96',
+  'src/app/page.tsx': 'da5cb5b2e0b97e0bf4018eb45e902159ceec2beb9d6cb075660bae2b0d807f79',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'a54e3b9783e866ab0af3225537a097765471bfde3f48296fdb0d4cb2f9cf3047',
   'src/view/contracts.ts': '6629052e5d7b389d61400a2e6228c8cbb657dd52e584fa41ed1ef923cc270c5a',

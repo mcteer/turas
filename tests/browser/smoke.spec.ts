@@ -43,6 +43,7 @@ export async function assertHomePage(
   origin = localOrigin,
   report?: (stage: string) => void,
   localCredentials: { name: string; password: string }[] = [],
+  assertion?: () => Promise<string>,
 ) {
   const inspectHosted = (body: Buffer) => {
     inspectAsset(body);
@@ -194,11 +195,6 @@ export async function assertHomePage(
     await page.getByRole('button', { name: 'Hide password' }).click();
     assert.equal(await page.locator('input[name=password]').getAttribute('type'), 'password');
     await assertNoUnexpectedContent(page);
-    if (!local) {
-      assert.equal(violations.size, 0);
-      await context.close();
-      return;
-    }
     const submit = (form: Record<string, string>, source = origin) =>
       context.request.post(origin + '/session', {
         form,
@@ -212,23 +208,35 @@ export async function assertHomePage(
       maxRedirects: 0,
     });
     assert.equal(unexpectedDestination.status(), 400);
-    const invalid = await submit({ username: 'unknown', password: 'incorrect' });
-    assert.equal(invalid.status(), 303);
-    assert.equal(new URL(invalid.headers().location, origin).href, origin + '/login?error=1');
-    assert.equal((await context.cookies()).length, 0);
-    assert.equal((await submit({ username: 'x', password: 'x'.repeat(4100) })).status(), 413);
-    assert.equal((await submit({ action: 'unexpected' })).status(), 400);
-    for (const { name, password } of localCredentials) {
-      const signed = await submit({ username: name, password });
+    if (!local) {
+      assert.ok(assertion);
+      assert.equal((await submit({ assertion: 'invalid' })).status(), 403);
+      const token = await assertion();
+      report?.('CI sign-in');
+      const signed = await submit({ assertion: token });
       assert.equal(signed.status(), 303);
       assert.equal(new URL(signed.headers().location, origin).href, origin + '/');
-      const [cookie] = await context.cookies();
-      assert.ok(cookie?.httpOnly && cookie.sameSite === 'Lax');
-      const reply: import('playwright').APIResponse = await context.request.get(origin + '/', {
-        maxRedirects: 0,
-      });
-      assert.equal(reply.status(), 200);
-      inspectHosted(await reply.body());
+      const ticket = (await context.cookies()).find((c) => c.name === '__Host-turas-session');
+      assert.ok(ticket?.secure && ticket.httpOnly && ticket.sameSite === 'Lax');
+    } else {
+      const invalid = await submit({ username: 'unknown', password: 'incorrect' });
+      assert.equal(invalid.status(), 303);
+      assert.equal(new URL(invalid.headers().location, origin).href, origin + '/login?error=1');
+      assert.equal((await context.cookies()).length, 0);
+      assert.equal((await submit({ username: 'x', password: 'x'.repeat(4100) })).status(), 413);
+      assert.equal((await submit({ action: 'unexpected' })).status(), 400);
+      for (const { name, password } of localCredentials) {
+        const signed = await submit({ username: name, password });
+        assert.equal(signed.status(), 303);
+        assert.equal(new URL(signed.headers().location, origin).href, origin + '/');
+        const [cookie] = await context.cookies();
+        assert.ok(cookie?.httpOnly && cookie.sameSite === 'Lax');
+        const reply: import('playwright').APIResponse = await context.request.get(origin + '/', {
+          maxRedirects: 0,
+        });
+        assert.equal(reply.status(), 200);
+        inspectHosted(await reply.body());
+      }
     }
     documentPath = '/';
     if (!violations.size) report?.('navigation');
@@ -326,6 +334,11 @@ export async function assertHomePage(
     assert.equal((await submit({ action: 'logout' })).status(), 303);
     assert.equal((await context.cookies()).length, 0);
     assert.equal((await context.request.get(origin + '/', { maxRedirects: 0 })).status(), 303);
+    if (!local) {
+      assert.equal(violations.size, 0);
+      await context.close();
+      return;
+    }
     // Exercise the per-instance cap without doing more password derivations.
     for (let n = 0; n < 26; n++)
       assert.equal((await submit({ username: '', password: '' })).status(), 303);

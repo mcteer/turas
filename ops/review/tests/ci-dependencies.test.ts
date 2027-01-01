@@ -290,25 +290,30 @@ test('native WebKit requires ordered checks and the automatic Preview', () => {
     $schema: './node_modules/turbo/schema.json',
     remoteCache: { enabled: false },
     tasks: {
-      deployment: {},
+      deployment: { passThroughEnv: ['!VERCEL_OIDC_TOKEN'] },
       'ci:deepsec': {
         cache: false,
         dependsOn: ['ci:checks'],
         tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'],
-        env: ['AI_GATEWAY_API_KEY'],
+        passThroughEnv: ['AI_GATEWAY_API_KEY', '!VERCEL_OIDC_TOKEN'],
       },
       'ci:prompt': {
         cache: false,
         dependsOn: ['ci:checks', 'ci:deepsec'],
+        passThroughEnv: ['!VERCEL_OIDC_TOKEN'],
         tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'],
       },
       'ci:webkit': {
         cache: false,
         dependsOn: ['ci:checks', 'ci:deepsec', 'ci:prompt', '//#deployment'],
-        tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:deployments'],
+        tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:deployments', 'ci:oidc:token'],
         passThroughEnv: ['VERCEL_DEPLOYMENT_URLS', 'VERCEL_DEPLOYMENT_TARGETS'],
       },
-      'ci:checks': { cache: false, tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'] },
+      'ci:checks': {
+        cache: false,
+        tags: ['ci', 'ci:os:ubuntu', 'ci:oidc:none'],
+        passThroughEnv: ['!VERCEL_OIDC_TOKEN'],
+      },
     },
   });
   assert.deepEqual(load('vercel.json'), {

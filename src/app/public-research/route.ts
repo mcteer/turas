@@ -74,7 +74,9 @@ async function handle(
 
   // The shared paid limit also covers discovery from saved conversations.
   // Nonbillable history reads and writes have a stable bucket per build account.
-  const account = history ? historyAccount(await sessionSubject(token, bundle, secret)) : null;
+  const account = history
+    ? historyAccount(await sessionSubject(token, bundle, secret), bundle)
+    : null;
   if (history && !account) return deny(401);
   const limit = await checkRateLimit('turas-public-research', {
     headers: { host },

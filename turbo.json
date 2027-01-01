@@ -4,24 +4,26 @@
   "tasks": {
     "ci:checks": {
       "cache": false,
-      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"]
+      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"],
+      "passThroughEnv": ["!VERCEL_OIDC_TOKEN"]
     },
     "ci:deepsec": {
       "cache": false,
       "dependsOn": ["ci:checks"],
       "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"],
-      "env": ["AI_GATEWAY_API_KEY"]
+      "passThroughEnv": ["AI_GATEWAY_API_KEY", "!VERCEL_OIDC_TOKEN"]
     },
     "ci:prompt": {
       "cache": false,
       "dependsOn": ["ci:checks", "ci:deepsec"],
-      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"]
+      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:none"],
+      "passThroughEnv": ["!VERCEL_OIDC_TOKEN"]
     },
-    "deployment": {},
+    "deployment": { "passThroughEnv": ["!VERCEL_OIDC_TOKEN"] },
     "ci:webkit": {
       "cache": false,
       "dependsOn": ["ci:checks", "ci:deepsec", "ci:prompt", "//#deployment"],
-      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:deployments"],
+      "tags": ["ci", "ci:os:ubuntu", "ci:oidc:deployments", "ci:oidc:token"],
       "passThroughEnv": ["VERCEL_DEPLOYMENT_URLS", "VERCEL_DEPLOYMENT_TARGETS"]
     }
   }

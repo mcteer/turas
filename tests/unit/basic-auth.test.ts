@@ -43,14 +43,31 @@ test('a session expires at eight hours and binds to the account bundle and signi
       password: String(index).repeat(64),
     })),
   );
-  assert.equal(historyAccount(subject, registry)?.user, 'turas_build_reviewer');
+  // One stale account must invalidate the entire binding, including the reviewer.
+  const entries = JSON.parse(registry);
+  const stale = JSON.stringify([
+    entries[0],
+    entries[1],
+    { ...entries[2], subject: 'a'.repeat(64) },
+  ]);
+  assert.equal(historyAccount(subject, bundle, stale), null);
+  assert.equal(historyAccount(subject, undefined, registry), null);
   assert.equal(
-    historyAccount(await sessionSubject(session, bundle, key, now + 28800), registry),
+    historyAccount(subject, bundle.split(',').reverse().join(','), registry)?.user,
+    'turas_build_reviewer',
+  );
+  assert.equal(
+    historyAccount(subject, bundle, JSON.stringify([entries[0], entries[1], entries[1]])),
     null,
   );
-  assert.equal(historyAccount(subject, registry.slice(1)), null);
+  assert.equal(historyAccount(subject, bundle, registry)?.user, 'turas_build_reviewer');
   assert.equal(
-    historyAccount(bundle.split(',')[2].split(':')[0], registry)?.user,
+    historyAccount(await sessionSubject(session, bundle, key, now + 28800), bundle, registry),
+    null,
+  );
+  assert.equal(historyAccount(subject, bundle, registry.slice(1)), null);
+  assert.equal(
+    historyAccount(bundle.split(',')[2].split(':')[0], bundle, registry)?.user,
     'turas_build_member2',
   );
   assert.ok(await validSession(session, bundle, key, now + 28799));
@@ -118,6 +135,72 @@ test('shared password limit requires an explicit allow and sends only the platfo
     process.env = { NODE_ENV: 'development' };
     assert.equal(await passwordLimit(incoming), 503);
     assert.equal(requests.length, 6);
+  } finally {
+    process.env = original;
+  }
+});
+
+test('Preview requires a signed CI assertion for this project, repository, task, ref and deployment', async (t) => {
+  const { previewClaims, previewSession, sessionSubject } = await import('../../src/access.ts');
+  const claims = {
+    owner_id: 'team_0749UEimtvZX3pzATqdf9gLx',
+    repository_id: 'github:1504831682',
+    ref: 'refs/heads/feature',
+    task: '//#ci:webkit',
+    invocation_id: 'invo1_example',
+  };
+  assert.ok(previewClaims(claims, 'feature'));
+  for (const key of Object.keys(claims)) {
+    assert.ok(!previewClaims({ ...claims, [key]: 'other' }, 'feature'));
+  }
+  assert.ok(!previewClaims(claims, 'main'));
+  assert.ok(!previewClaims({ ...claims, ref: 'refs/heads/main' }, 'main'));
+
+  const { SignJWT, generateKeyPair, exportJWK } = await import('jose');
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  const jwk = await exportJWK(publicKey);
+  const original = process.env;
+  const host = 'turas-a1b2c3d4e-turas-6e414af3.vercel.app';
+  const audience = 'https://' + host;
+  const issuer = 'https://oidc.vercel.com/~vercel-ci';
+  const sign = (aud: string, exp: string, iss = issuer) =>
+    new SignJWT({ ...claims, act: { sub: 'synthetic' } })
+      .setProtectedHeader({ alg: 'RS256' })
+      .setIssuedAt()
+      .setIssuer(iss)
+      .setSubject('ci')
+      .setAudience(aud)
+      .setExpirationTime(exp)
+      .sign(privateKey);
+  const token = await sign(audience, '5m');
+  t.mock.method(globalThis, 'fetch', async (url: string | URL) => {
+    assert.equal(String(url), 'https://oidc.vercel.com/.well-known/jwks');
+    return Response.json({ keys: [jwk] });
+  });
+  try {
+    process.env = {
+      ...original,
+      VERCEL: '1',
+      VERCEL_ENV: 'preview',
+      VERCEL_URL: host,
+      VERCEL_PROJECT_ID: 'prj_QA7qjF0H4M9rwVb4sPJlgsK7IQc0',
+      VERCEL_GIT_REPO_ID: '1504831682',
+      VERCEL_GIT_COMMIT_REF: 'feature',
+    };
+    assert.ok(await previewSession(token, host));
+    assert.equal(await sessionSubject(token, undefined, undefined), null);
+    assert.equal(await previewSession(token, 'www.turas.dev'), false);
+    for (const invalid of [
+      token + '.',
+      await sign(audience, '-1s'),
+      await sign('other', '5m'),
+      await sign(audience, '5m', 'other'),
+    ]) {
+      assert.equal(await previewSession(invalid, host), false);
+    }
+    process.env.VERCEL_ENV = 'production';
+    assert.equal(await previewSession(token, host), false);
+    assert.equal(await sessionSubject(token, undefined, undefined), null);
   } finally {
     process.env = original;
   }
