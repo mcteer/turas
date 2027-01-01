@@ -43,14 +43,31 @@ test('a session expires at eight hours and binds to the account bundle and signi
       password: String(index).repeat(64),
     })),
   );
-  assert.equal(historyAccount(subject, registry)?.user, 'turas_build_reviewer');
+  // One stale account must invalidate the entire binding, including the reviewer.
+  const entries = JSON.parse(registry);
+  const stale = JSON.stringify([
+    entries[0],
+    entries[1],
+    { ...entries[2], subject: 'a'.repeat(64) },
+  ]);
+  assert.equal(historyAccount(subject, bundle, stale), null);
+  assert.equal(historyAccount(subject, undefined, registry), null);
   assert.equal(
-    historyAccount(await sessionSubject(session, bundle, key, now + 28800), registry),
+    historyAccount(subject, bundle.split(',').reverse().join(','), registry)?.user,
+    'turas_build_reviewer',
+  );
+  assert.equal(
+    historyAccount(subject, bundle, JSON.stringify([entries[0], entries[1], entries[1]])),
     null,
   );
-  assert.equal(historyAccount(subject, registry.slice(1)), null);
+  assert.equal(historyAccount(subject, bundle, registry)?.user, 'turas_build_reviewer');
   assert.equal(
-    historyAccount(bundle.split(',')[2].split(':')[0], registry)?.user,
+    historyAccount(await sessionSubject(session, bundle, key, now + 28800), bundle, registry),
+    null,
+  );
+  assert.equal(historyAccount(subject, bundle, registry.slice(1)), null);
+  assert.equal(
+    historyAccount(bundle.split(',')[2].split(':')[0], bundle, registry)?.user,
     'turas_build_member2',
   );
   assert.ok(await validSession(session, bundle, key, now + 28799));

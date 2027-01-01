@@ -58,16 +58,8 @@ export function localAccounts() {
   }));
 }
 
-export async function allowed({ name, password }: Account, config: string | undefined) {
-  if (
-    !name ||
-    !password ||
-    name.includes(':') ||
-    Buffer.byteLength(name + ':' + password) > 1024 ||
-    !config ||
-    config.length > 512
-  )
-    return false;
+function accountEntries(config: string | undefined) {
+  if (!config || config.length > 512) return null;
   const records = config.split(',');
   if (
     records.length !== 3 ||
@@ -75,9 +67,17 @@ export async function allowed({ name, password }: Account, config: string | unde
       (row) => row.length === 162 && /^[a-f0-9]{64}:[a-f0-9]{32}:[a-f0-9]{64}$/.test(row),
     )
   )
-    return false;
+    return null;
   const entries = records.map((row) => row.split(':'));
-  if (new Set(entries.map(([name]) => name)).size !== 3) return false;
+  if (new Set(entries.map(([name]) => name)).size !== 3) return null;
+  return entries;
+}
+
+export async function allowed({ name, password }: Account, config: string | undefined) {
+  if (!name || !password || name.includes(':') || Buffer.byteLength(name + ':' + password) > 1024)
+    return false;
+  const entries = accountEntries(config);
+  if (!entries) return false;
   const user = id(name);
   const match = entries.find(([name]) => name === user);
   // Unknown accounts still perform a full derivation.
@@ -165,8 +165,15 @@ export async function validSession(...args: Parameters<typeof sessionSubject>) {
 }
 
 // Registry order is provisioned separately from sign-in order. No client-supplied role.
-export function historyAccount(subject: string | null, raw = process.env.TURAS_BUILD_HISTORY) {
+export function historyAccount(
+  subject: string | null,
+  bundle: string | undefined,
+  raw = process.env.TURAS_BUILD_HISTORY,
+) {
   if (!subject || !raw || raw.length > 1024) return null;
+  // Reject partial rotations before exposing any saved conversation or review action.
+  const current = accountEntries(bundle);
+  if (!current) return null;
   try {
     const entries = JSON.parse(raw);
     if (
@@ -176,6 +183,7 @@ export function historyAccount(subject: string | null, raw = process.env.TURAS_B
         (e) =>
           typeof e?.subject === 'string' &&
           configured(e.subject) &&
+          current.some(([id]) => id === e.subject) &&
           typeof e.password === 'string' &&
           configured(e.password),
       ) ||

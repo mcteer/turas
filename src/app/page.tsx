@@ -17,7 +17,7 @@ export default async function Home() {
   const subject = await sessionSubject(ticket, bundle, secret);
   if (!ticket || !subject) redirect('/login');
   const { TURAS_RESEARCH_PASSWORD, CONTEXT_API_KEY } = process.env;
-  const account = historyAccount(subject);
+  const account = historyAccount(subject, bundle);
   return (
     <Shell
       binding={account ? sessionBinding(ticket) : undefined}
