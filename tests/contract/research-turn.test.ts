@@ -50,6 +50,14 @@ test('shorter lead time does not imply labor savings or independent maturity', (
 
 test('the parent refuses premature synthesis, duplicate work and late access loss', async () => {
   const { researchExercise } = await import('../integration/research-turn.ts');
+  const { compareWorkflow } = await import('../../src/server/research-product.ts');
+  const { approvalWorkflow, trials } = await import('../integration/research-product.ts');
+  assert.equal(
+    compareWorkflow(approvalWorkflow.id, trials, () => true, approvalWorkflow.threshold),
+    null,
+  );
+  const missing = researchExercise((key) => key !== id(142));
+  assert.equal(await missing.execute('product-capabilities'), false);
   let authorized = true;
   const job = researchExercise(() => authorized);
   assert.equal(await job.execute('solution-builder'), false);
@@ -63,7 +71,7 @@ test('the parent refuses premature synthesis, duplicate work and late access los
   assert.ok(await job.execute('solution-builder'));
   assert.deepEqual(job.summaries(), ['pilot-only', 'eligible', 'current', 'exposed']);
   assert.equal(job.advice()?.recommendation, 'test-enablement');
-  for (const blocked of [id(24), id(112), id(44)]) {
+  for (const blocked of [id(24), id(112), id(44), id(141), id(142), id(143), id(144)]) {
     let live = true;
     const scoped = researchExercise((key?: string) => live || key !== blocked);
     for (const owner of [

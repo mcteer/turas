@@ -40,3 +40,29 @@ export const trials = workflow.candidates.map((option, i) => ({
   entitled: true,
   dependencies: true,
 }));
+
+// Separate synthetic observations for the Procurement approval exercise.
+// These are failure checks, never evidence of customer savings or adoption.
+export const approvalWorkflow = {
+  id: id(140),
+  task: 'Reconcile a purchase request after an interrupted approval',
+  adverse: 'A late duplicate arrives after the original approval was recorded',
+  recovery: 'Reconcile the original receipt without approving the request twice',
+  acceptance:
+    'Reject ten duplicates, require at most one manual check and reconcile in five minutes',
+  threshold: { attempts: 10, checks: 1, recoverySeconds: 300 },
+};
+export const approvalTrials = [
+  { option: 'existing', checks: 2, recoverySeconds: 260, tier: 'ga' },
+  { option: 'native', checks: 1, recoverySeconds: 195, tier: 'ga' },
+  { option: 'integration', checks: 2, recoverySeconds: 310, tier: 'ga' },
+  { option: 'competitor', checks: 1, recoverySeconds: 170, tier: 'beta' },
+].map((observation, index) => ({
+  ...observation,
+  workflow: approvalWorkflow.id,
+  revision: id(141 + index),
+  attempts: 10,
+  denied: 10,
+  entitled: true,
+  dependencies: true,
+}));
