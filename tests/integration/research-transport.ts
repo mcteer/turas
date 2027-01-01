@@ -1,3 +1,4 @@
+import { type Budget, reserveLookup, settle } from '../../src/server/run-budget.ts';
 import type { SearchApproval } from '../../src/server/research-policy.ts';
 import { publicQuestion, type ResearchAttempt } from '../../src/server/research-search.ts';
 import { searchClaim } from '../../src/server/research-store.ts';
@@ -9,12 +10,20 @@ export function rehearse(
   fact: unknown,
   results: readonly ResearchAttempt['status'][],
   gap?: SearchApproval,
+  parent?: { budget: Budget },
 ) {
   // Check the independently frozen publisher before any reservation.
   let active =
     publicQuestion(grant.intent, grant, grant.scope, 110, [fact]) ===
     `${oracle.pilot.publisher} Vercel`;
   const calls: { provider: ResearchAttempt['provider']; query: string }[] = [];
+  async function settleLookup(ordinal: number, cost: number | 'unknown') {
+    if (!parent) return true;
+    const next = settle(parent.budget, 'lookup-' + ordinal, 1, cost);
+    if (!next) return false;
+    parent.budget = next;
+    return true;
+  }
   const trial = searchClaim(
     grant,
     [fact],
@@ -25,10 +34,16 @@ export function rehearse(
       attempt: (_provider, ordinal) => ({
         operation: id(69 + ordinal),
         ceiling: 1,
-        reserve: async () => true,
+        reserve: async () => {
+          if (!parent) return true;
+          const next = reserveLookup(parent.budget, 'lookup-' + ordinal, 'search', 1, Date.now());
+          if (!next) return false;
+          parent.budget = next;
+          return true;
+        },
         dispatch: async () => true,
-        transient: async () => true,
-        settle: async () => true,
+        transient: (cost) => settleLookup(ordinal, cost),
+        settle: (cost) => settleLookup(ordinal, cost),
       }),
       transport: async (provider, query, operation) => {
         calls.push({ provider, query: JSON.parse(query.body).query });

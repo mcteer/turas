@@ -78,6 +78,19 @@ test('the parent refuses premature synthesis, duplicate work and late access los
     assert.equal(scoped.advice(), null);
     assert.deepEqual(scoped.summaries(), []);
   }
+  const { openBudget, reserveLookup } = await import('../../src/server/run-budget.ts');
+  for (const route of ['primary', 'backup'] as const) {
+    const parent = { budget: openBudget('research', Date.now()) };
+    for (let i = 0; i < 9; i++) {
+      const next = reserveLookup(parent.budget, 'earlier-' + i, 'search', 1, Date.now());
+      assert.ok(next);
+      parent.budget = next;
+    }
+    const limited = researchExercise(() => true, false, parent, route);
+    assert.equal(await limited.execute('customer-recon'), false);
+    assert.equal(parent.budget.research, 10);
+    assert.equal(limited.advice(), null);
+  }
   authorized = false;
   assert.equal(job.advice(), null);
   assert.deepEqual(job.summaries(), []);

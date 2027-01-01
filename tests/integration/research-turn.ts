@@ -1,3 +1,4 @@
+import { openBudget } from '../../src/server/run-budget.ts';
 import { deliveryAdvice } from '../../src/server/delivery-continuity.ts';
 import type { Order } from '../../src/server/run-children.ts';
 import { specialistResult } from '../../src/server/run-result.ts';
@@ -27,7 +28,12 @@ import { rehearse } from './research-transport.ts';
 
 /** Use real deterministic services behind isolated eve orders. Only a
  * verified status leaves the binding. All source material is synthetic. */
-export function researchExercise(current: (revision?: string) => boolean, interrupted = false) {
+export function researchExercise(
+  current: (revision?: string) => boolean,
+  interrupted = false,
+  parent = { budget: openBudget('research', Date.now()) },
+  route: 'primary' | 'backup' = 'primary',
+) {
   const now = Date.parse('2026-12-10T00:00:00Z');
   const checked = new Set<string>();
   const accepted = new Map<string, string>();
@@ -105,19 +111,24 @@ export function researchExercise(current: (revision?: string) => boolean, interr
           expires: 160,
         };
         const { group: _group, ...base } = claim;
-        const trial = rehearse(grant, fact, ['gap', 'sufficient'], {
-          ...grant,
-          primary: 'supported-gap',
-          intent: {
-            ...base,
-            action: 'evidence_gap',
-            impact: 'stage',
-            receipt: id(70),
-            missing: id(71),
+        const trial = rehearse(
+          grant,
+          fact,
+          ['gap', 'sufficient'],
+          {
+            ...grant,
+            primary: 'supported-gap',
+            intent: {
+              ...base,
+              action: 'evidence_gap',
+              impact: 'stage',
+              receipt: id(70),
+              missing: id(71),
+            },
           },
-        });
-        if ((await trial.request('primary')) !== 'verified' || trial.calls.length !== 2)
-          return false;
+          parent,
+        );
+        if ((await trial.request(route)) !== 'verified' || trial.calls.length !== 2) return false;
         const subject = { ...scope, expires: now + 100 };
         const result = reconcileAdoption(
           { scope: subject, claim },
