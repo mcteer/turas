@@ -6,6 +6,7 @@ import type { Meter } from '../../src/server/run-inference.ts';
 import { checkedResult } from '../../src/server/run-result.ts';
 import { generalAnswer, question, type RunMessage } from '../../src/server/run-session.ts';
 import { admitTurn, chargeTurn, turnStore } from '../../src/server/run-store.ts';
+import { usablePosture } from '../../src/server/view-contract.ts';
 import type { Access, directory } from '../../src/server/view-directory.ts';
 import type { ViewResult } from '../../src/view/contracts.ts';
 import { askSkill } from './run-channel.ts';
@@ -66,11 +67,7 @@ export function runtimeReader(
         const read = (send: Release) => posture(selection, send);
         let allowed = false;
         await read((answer) => {
-          allowed =
-            answer.status === 'complete' &&
-            (('profile' in answer && !!answer.profile) ||
-              ('delivery' in answer && answer.delivery.length > 0) ||
-              ('brief' in answer && !!answer.brief.revision && !!answer.brief.answer));
+          allowed = usablePosture(answer);
         });
         if (!allowed || signal.aborted) return;
         let verified: ViewResult | undefined;
@@ -98,14 +95,23 @@ export function runtimeReader(
         // Terminal CAS precedes delivery. Re-open the service lock after that
         // await, so even a revocation during settlement suppresses the response.
         await read((answer) => {
-          const current = () => !signal.aborted && isDeepStrictEqual(answer, verified);
+          const current = () =>
+            !signal.aborted && usablePosture(answer) && isDeepStrictEqual(answer, verified);
           if (!current()) return;
-          if ('profile' in answer && answer.profile) {
+          const reference =
+            'profile' in answer && answer.profile
+              ? {
+                  revision: answer.profile.revision,
+                  observed: answer.profile.decidedAt.slice(0, 10),
+                }
+              : 'brief' in answer
+                ? { revision: answer.brief.revision, observed: answer.brief.observed }
+                : null;
+          if (reference) {
             const today = new Date().toISOString().slice(0, 10);
             const source = {
               id: selection,
-              revision: answer.profile.revision,
-              observed: answer.profile.decidedAt.slice(0, 10),
+              ...reference,
               checked: today,
             };
             const result = checkedResult(

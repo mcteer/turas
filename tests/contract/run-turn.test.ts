@@ -208,6 +208,28 @@ test('the isolated posture tool uses the current session once, rechecks before r
       { status: 'recovery-closed', observedAt: '2026-02-02T12:00:00Z', proofNeeded: 'Rollback' },
     ],
   } as const;
+  const brief = { revision: turn, observed: '2026-02-02', answer: 'Customer verification pending' };
+  for (const payload of [
+    { brief: { ...brief, note: 'Private team note' } },
+    { brief: { ...brief, revision: 'unbound' } },
+    { brief: { ...brief, observed: '2026-02-29' } },
+    { brief: { ...brief, observed: '9999-12-31' } },
+    { brief: { ...brief, answer: ' ' } },
+    { brief, delivery: fact.delivery },
+    { delivery: [{ ...fact.delivery[0], note: 'Private team note' }] },
+  ]) {
+    const released = await withPosture(
+      chat,
+      new AbortController().signal,
+      async (send) => send({ status: 'complete', ...payload }),
+      async () => {
+        assert.equal(await boundPosture(chat), 'unavailable');
+        return true;
+      },
+      () => assert.fail('Unexpected disclosure'),
+    );
+    assert.equal(released, false);
+  }
   let current: typeof fact | { status: 'unavailable' } = fact;
   const read = async (release: (answer: typeof current) => void) => release(current);
   const answers: unknown[] = [];

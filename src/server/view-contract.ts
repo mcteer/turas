@@ -4,6 +4,7 @@ import {
   type EntryReview,
   tabs,
   type ViewRequest,
+  type ViewResult,
 } from '../view/contracts.ts';
 import { instant, shape, validateEnvelope, validId } from './data-policy.ts';
 import { fields, optional as nullable, one } from './data-records.ts';
@@ -352,6 +353,27 @@ function posture(value: unknown) {
         !!value.profile &&
         typeof value.profile === 'object' &&
         !Array.isArray(value.profile)))
+  );
+}
+
+/** Validate the complete projection before inference and again on release.
+ * An answer carrying an additional field may contain another audience's data. */
+export function usablePosture(value: ViewResult): boolean {
+  if (!validateEnvelope(value) || value.status !== 'complete') return false;
+  if ('brief' in value) {
+    const { brief } = value;
+    return (
+      shape(value, ['status', 'brief']) &&
+      shape(brief, ['revision', 'observed', 'answer']) &&
+      validId(brief.revision) &&
+      calendarDay(brief.observed) &&
+      brief.observed <= new Date().toISOString().slice(0, 10) &&
+      text(brief.answer) &&
+      !!brief.answer.trim()
+    );
+  }
+  return (
+    posture(value) && ('profile' in value || ('delivery' in value && value.delivery.length > 0))
   );
 }
 

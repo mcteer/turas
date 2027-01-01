@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import type { ViewResult } from '../view/contracts.ts';
 import { shape, validateEnvelope, validId } from './data-policy.ts';
+import { usablePosture } from './view-contract.ts';
 
 type Read = (release: (answer: ViewResult) => void) => Promise<void>;
 type Capability = (session: string) => Promise<'verified' | 'unavailable'>;
@@ -38,15 +39,7 @@ export async function withPosture(
     if (closed || used || caller !== session || signal.aborted) return 'unavailable';
     used = true;
     await read((answer) => {
-      if (
-        !closed &&
-        !signal.aborted &&
-        answer.status === 'complete' &&
-        (('profile' in answer && answer.profile) ||
-          ('delivery' in answer && answer.delivery.length > 0) ||
-          ('brief' in answer && !!answer.brief.revision && !!answer.brief.answer))
-      )
-        observed = structuredClone(answer);
+      if (!closed && !signal.aborted && usablePosture(answer)) observed = structuredClone(answer);
     });
     return observed && !closed && !signal.aborted ? 'verified' : 'unavailable';
   };
@@ -60,7 +53,13 @@ export async function withPosture(
   let open = true;
   try {
     await read((answer) => {
-      if (open && !released && !signal.aborted && isDeepStrictEqual(observed, answer)) {
+      if (
+        open &&
+        !released &&
+        !signal.aborted &&
+        usablePosture(answer) &&
+        isDeepStrictEqual(observed, answer)
+      ) {
         released = true;
         send(answer);
       }
