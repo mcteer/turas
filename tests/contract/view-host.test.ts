@@ -145,6 +145,40 @@ test('engagement responses reject hidden fields and mismatched actions before re
     summary: 'Unknown',
     assigned: true,
   } as const;
+  const { allowedViewResult } = await import('../../src/server/view-contract.ts');
+  const state = {
+    search: 'release',
+    tab: 'All',
+    team: 'FDE',
+    key: 0,
+    direction: 1,
+    scroll: 80,
+  } as const;
+  const remember = { version: 1, action: 'rememberList', selection, state } as const;
+  const position = { ...state, selection };
+  const other = { ...row, selection: '00000000-0000-4000-8000-000000000003' };
+  const list = { status: 'complete', engagements: [row, other] };
+  assert.ok(allowedViewResult(remember, { ...list, position }));
+  for (const response of [
+    list,
+    { ...list, position: { ...position, selection: other.selection } },
+    { ...list, position: { ...position, search: 'private' } },
+    { ...list, position: { ...position, scroll: 0 } },
+    { ...list, position, engagements: [row, row] },
+    { ...list, position, engagements: [other] },
+  ])
+    assert.ok(!allowedViewResult(remember, response));
+  assert.ok(allowedViewResult({ version: 1, action: 'engagements' }, list));
+  assert.ok(
+    !allowedViewResult({ version: 1, action: 'engagements' }, { ...list, engagements: [row, row] }),
+  );
+  const directory = { version: 1, action: 'directory' } as const;
+  const tile = { selection, group: selection, label: 'Team', customer: 'Example' };
+  const page = { status: 'complete', items: [tile] };
+  assert.ok(allowedViewResult(directory, page));
+  assert.ok(!allowedViewResult(directory, list));
+  assert.ok(!allowedViewResult(directory, { ...page, items: [{ ...tile, notes: 'private' }] }));
+  assert.ok(!allowedViewResult(directory, { ...page, cursor: 'invalid' }));
   const hidden = { ...row, notes: ['internal only'] };
   await withViewHost(
     async (request, send) => {

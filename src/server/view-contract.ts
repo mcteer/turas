@@ -1,4 +1,10 @@
-import { type DeliveryFact, type EntryReview, tabs, type ViewRequest } from '../view/contracts.ts';
+import {
+  type DeliveryFact,
+  type EngagementSummary,
+  type EntryReview,
+  tabs,
+  type ViewRequest,
+} from '../view/contracts.ts';
 import { instant, shape, validateEnvelope, validId } from './data-policy.ts';
 import { fields, optional as nullable, one } from './data-records.ts';
 import { calendarDay, entryCommand } from './delivery-command.ts';
@@ -323,28 +329,72 @@ const status = one('complete');
 const failed = fields({
   status: one('invalid', 'unavailable', 'needs_detail', 'blocked', 'conflict', 'pending'),
 });
-const list = fields({ status, engagements: arrayOf(fields(summary)) });
+const directory = arrayOf(fields({ selection: id, group: id, label: text, customer: text }));
+const listShape = fields({ status, engagements: arrayOf(fields(summary)) });
+function list(value: unknown): value is { status: 'complete'; engagements: EngagementSummary[] } {
+  return (
+    listShape(value) &&
+    new Set(value.engagements.map((row) => row.selection)).size === value.engagements.length
+  );
+}
 const preview = fields({ status, preview: fields({ token: id, summary: text, expires: count }) });
+
+// The scoped posture reader validates nested records before projecting them.
+function posture(value: unknown) {
+  if (shape(value, ['status', 'delivery']))
+    return (
+      (value.status === 'complete' || value.status === 'partial') && !!parseDelivery(value.delivery)
+    );
+  return (
+    shape(value, ['status', 'profile']) &&
+    ((value.status === 'partial' && value.profile === null) ||
+      (value.status === 'complete' &&
+        !!value.profile &&
+        typeof value.profile === 'object' &&
+        !Array.isArray(value.profile)))
+  );
+}
 
 export function allowedViewResult(request: ViewRequest, result: unknown): boolean {
   if (failed(result)) return true;
   switch (request.action) {
     case 'profile':
+      if (request.tab === 'Engagements')
+        return list(result) && result.engagements.every((row) => row.profile === request.selection);
+      return posture(result);
+    case 'directory':
       return (
-        request.tab !== 'Engagements' ||
-        (list(result) && result.engagements.every((row) => row.profile === request.selection))
+        (shape(result, ['status', 'items']) ||
+          (shape(result, ['status', 'items', 'cursor']) && id(result.cursor))) &&
+        result.status === 'complete' &&
+        directory(result.items) &&
+        new Set(result.items.map((item) => item.selection)).size === result.items.length
+      );
+    case 'turn':
+      return (
+        posture(result) ||
+        (shape(result, ['status', 'general']) && status(result.status) && text(result.general))
       );
     case 'rememberList':
     case 'engagements': {
-      if (!shape(result, ['status', 'engagements', 'position'])) return list(result);
+      if (!shape(result, ['status', 'engagements', 'position']))
+        return request.action === 'engagements' && list(result);
       const { position, ...rest } = result;
       if (!shape(position, ['search', 'tab', 'team', 'key', 'direction', 'scroll', 'selection']))
         return false;
       const { selection, ...state } = position;
+      if (
+        !parseRequest({ version: 1, action: 'rememberList', selection, state }) ||
+        !list(rest) ||
+        !rest.engagements.some((row) => row.selection === selection)
+      )
+        return false;
+      // Restoring a prior position and acknowledging this save are different
+      // operations. Only the exact submitted position can confirm a save.
       return (
-        !!parseRequest({ version: 1, action: 'rememberList', selection, state }) &&
-        list(rest) &&
-        rest.engagements.some((row) => row.selection === selection)
+        request.action === 'engagements' ||
+        (selection === request.selection &&
+          Object.entries(request.state).every(([key, value]) => state[key] === value))
       );
     }
     case 'engagement':
@@ -377,6 +427,6 @@ export function allowedViewResult(request: ViewRequest, result: unknown): boolea
               : 'Report approved.')
       );
     default:
-      return true;
+      return false;
   }
 }
