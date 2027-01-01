@@ -1680,6 +1680,8 @@ fieldset.bands {
   overflow-wrap: anywhere;
 }
 .ceProfile > header {
+  padding: 0;
+  color: var(--fg);
   margin: 0 24px 12px;
   flex-wrap: wrap;
 }
@@ -1700,7 +1702,8 @@ fieldset.bands {
 .ceProfileByline .ceBy {
   margin: 0;
 }
-.ceProfileByline a {
+.ceProfile article .ceProfileByline a {
+  color: var(--accent);
   font-size: 0.82rem;
 }
 .ceProfile > header small {
@@ -1729,6 +1732,7 @@ fieldset.bands {
   color: var(--muted);
 }
 
+.ceProfileByline .cePerson,
 #portfolio .cePerson {
   color: var(--fg);
   background: color-mix(in srgb, var(--ce-bar) 22%, var(--ce-card));
