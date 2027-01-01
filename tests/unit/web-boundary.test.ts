@@ -274,6 +274,8 @@ test('public company questions release only canonical public names and distingui
   assert.equal(requestFor('What are the risks?', 'How do I deploy Next.js?')?.product, 'Next.js');
   assert.equal(requestFor('What are the risks?'), undefined);
   for (const q of [
+    'How do I deploy Next.js?' + 'x'.repeat(4001),
+    'How do I deploy Next.js?\nPrivate project details',
     'How does Acme use Next.js?',
     'What is Acme using Vercel Sandbox for?',
     'How does our internal portal use Next.js?',

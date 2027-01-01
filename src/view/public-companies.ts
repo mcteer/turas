@@ -372,6 +372,9 @@ export function productQuestion(text: string) {
   return { company, product: product === 'Vercel' ? undefined : product };
 }
 export function requestFor(text: string, prior?: string) {
+  // The transient chat also calls this without going through the saved-turn schema.
+  if (typeof text !== 'string' || text.length > 4000) return;
+  if (typeof prior !== 'string' || prior.length > 4000) prior = undefined;
   const last = prior ? companyQuestion(prior) : null;
   const follow =
     /^(?:what about (?:their )?(?:stack|products|services)|(?:show|list)(?: me)? (?:their |the )?(?:sources|evidence)|are they still using (?:it|them))\??$/i.test(

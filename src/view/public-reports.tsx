@@ -57,19 +57,26 @@ export function useResearchLease(
   }, [revision, binding]);
 }
 export async function research(text: string, signal: AbortSignal, prior?: string): Promise<Answer> {
+  if (signal.aborted || document.hidden) return { answer: 'Please refresh the research.' };
   const request = requestFor(text, prior);
   if (!request)
     return {
       answer:
         'Which public company or Vercel product should I research? Try “What does Notion use?” or “How should I isolate agent code?”',
     };
+  // Enumerate the wire fields so new conversational state cannot be forwarded by a spread.
+  const selection = request.company
+    ? { company: request.company, target: request.target }
+    : { product: request.product, focus: request.focus, context: request.context };
   const response = await fetch(endpoint, {
+    credentials: 'same-origin',
+    mode: 'same-origin',
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     cache: 'no-store',
     signal,
     redirect: 'error',
-    body: JSON.stringify({ ...request, id: crypto.randomUUID() }),
+    body: JSON.stringify({ ...selection, id: crypto.randomUUID() }),
   });
   if (!response.ok)
     return {
@@ -81,7 +88,8 @@ export async function research(text: string, signal: AbortSignal, prior?: string
             : 'Public research is unavailable right now.',
     };
   const data: PublicResult = await response.json();
-  if (!data.revision || document.hidden) return { answer: 'Please refresh the research.' };
+  if (signal.aborted || !data.revision || document.hidden)
+    return { answer: 'Please refresh the research.' };
   return formatResearch(text, request, data);
 }
 function Citation({ source, doc = false }: { source: string; doc?: boolean }) {
