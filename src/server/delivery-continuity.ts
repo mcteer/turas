@@ -156,8 +156,19 @@ import { expansionDecision } from './run-binding.ts';
 export async function deliveryAdvice(
   focus: Parameters<typeof solutionCoverage>[0],
   trial: unknown,
-  sources: Parameters<typeof solutionCoverage>[1],
+  sources: Parameters<typeof solutionCoverage>[1] & {
+    accepted: { need: string; eligibility: string };
+  },
 ) {
+  const { need, eligibility } = sources.accepted;
+  if (
+    !validId(need) ||
+    !validId(eligibility) ||
+    need === eligibility ||
+    !sources.current(need) ||
+    !sources.current(eligibility)
+  )
+    return null;
   const fresh = new Set<string>();
   const coverage = await solutionCoverage(focus, {
     current: sources.current,
@@ -174,7 +185,13 @@ export async function deliveryAdvice(
     !validateEnvelope(trial) ||
     !trial ||
     typeof trial !== 'object' ||
+    !('need' in trial) ||
+    trial.need !== need ||
+    !('eligibility' in trial) ||
+    trial.eligibility !== eligibility ||
     !('risk' in trial) ||
+    trial.risk === need ||
+    trial.risk === eligibility ||
     !validId(trial.risk) ||
     !fresh.has(trial.risk)
   )

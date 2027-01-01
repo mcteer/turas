@@ -256,6 +256,33 @@ test('the isolated posture tool uses the current session once, rechecks before r
     );
     assert.equal(released, false);
   }
+  // The tool sees a single availability bit. Withdraw the source between
+  // inference and release, then retry with the same session and no grant.
+  const { traceSummary } = await import('../../src/server/run-result.ts');
+  const held = {
+    status: 'complete',
+    brief: { ...brief, answer: '<private>withheld</private>' },
+  } as const;
+  let admitted = true;
+  for (const expected of ['verified', 'unavailable']) {
+    assert.equal(
+      await withPosture(
+        chat,
+        new AbortController().signal,
+        async (send) => send(admitted ? held : { status: 'unavailable' }),
+        async () => {
+          assert.equal(await boundPosture(chat), expected);
+          admitted = false;
+          return true;
+        },
+        () => assert.fail('Revoked answer or citation escaped'),
+      ),
+      false,
+    );
+    assert.equal(await boundPosture(chat), 'unavailable');
+  }
+  for (const extra of [held, { citation: brief.revision }, { error: held.brief.answer }])
+    assert.deepEqual(traceSummary({ ...held, ...extra }), { version: 1, status: 'blocked' });
   let current: typeof fact | { status: 'unavailable' } = fact;
   const read = async (release: (answer: typeof current) => void) => release(current);
   const answers: unknown[] = [];

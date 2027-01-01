@@ -63,6 +63,21 @@ test('the parent refuses premature synthesis, duplicate work and late access los
   assert.ok(await job.execute('solution-builder'));
   assert.deepEqual(job.summaries(), ['pilot-only', 'eligible', 'current', 'exposed']);
   assert.equal(job.advice()?.recommendation, 'test-enablement');
+  for (const blocked of [id(24), id(112), id(44)]) {
+    let live = true;
+    const scoped = researchExercise((key?: string) => live || key !== blocked);
+    for (const owner of [
+      'customer-recon',
+      'product-capabilities',
+      'best-practices',
+      'solution-builder',
+    ])
+      assert.ok(await scoped.execute(owner));
+    assert.ok(scoped.advice());
+    live = false;
+    assert.equal(scoped.advice(), null);
+    assert.deepEqual(scoped.summaries(), []);
+  }
   authorized = false;
   assert.equal(job.advice(), null);
   assert.deepEqual(job.summaries(), []);

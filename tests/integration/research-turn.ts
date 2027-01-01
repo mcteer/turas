@@ -27,15 +27,17 @@ import { rehearse } from './research-transport.ts';
 
 /** Use real deterministic services behind isolated eve orders. Only a
  * verified status leaves the binding. All source material is synthetic. */
-export function researchExercise(current: () => boolean, interrupted = false) {
+export function researchExercise(current: (revision?: string) => boolean, interrupted = false) {
   const now = Date.parse('2026-12-10T00:00:00Z');
   const checked = new Set<string>();
+  const accepted = new Map<string, string>();
+  const live = () => current() && [...accepted.values()].every((revision) => current(revision));
   let verified: Awaited<ReturnType<typeof deliveryAdvice>> = null;
   // Only release the trial derived from the risk revision this turn recorded.
-  const advice = () => (current() && checked.has('solution-builder') ? verified : null);
+  const advice = () => (live() && checked.has('solution-builder') ? verified : null);
   const judgments = new Map<string, string>();
   const summaries = () =>
-    current()
+    live()
       ? ['customer-recon', 'product-capabilities', 'best-practices', 'solution-builder'].flatMap(
           (k) => judgments.get(k) ?? [],
         )
@@ -78,11 +80,13 @@ export function researchExercise(current: () => boolean, interrupted = false) {
       () => now,
     );
     if (!result || result.summary !== summary) return false;
+    if (!current(ref.revision)) return false;
+    accepted.set(owner, ref.revision);
     judgments.set(owner, summary);
     return true;
   }
   async function execute(owner: string) {
-    if (!current() || checked.has(owner)) return false;
+    if (!live() || checked.has(owner)) return false;
     switch (owner) {
       case 'customer-recon': {
         const grant = {
@@ -223,12 +227,16 @@ export function researchExercise(current: () => boolean, interrupted = false) {
           )
         )
           return false;
+        const need = accepted.get('customer-recon');
+        const eligibility = accepted.get('product-capabilities');
+        if (!need || !eligibility) return false;
         const receipts = new Set<string>();
         const focus = { turn: scope.turn, scope: scope.projection, version: entitlement.version };
         const result = await deliveryAdvice(
           focus,
-          { ...expansion, risk: id(44) },
+          { ...expansion, need, eligibility, risk: id(44) },
           {
+            accepted: { need, eligibility },
             current,
             previous: async () => [{ issue: id(43), version: focus.version }],
             discover: async (emit) => {
@@ -280,10 +288,14 @@ export async function trialExpansion(
     decision?.recommendation !== 'test-enablement' ||
     !current() ||
     prior !== (await read()) ||
-    !current()
+    job.advice() !== decision
   )
     return null;
-  return `Alder Procurement · Trial only. Compare enablement with no change. ${decision.receiver} receives ${decision.cases} cases over ${decision.windowDays} days. Target 1 day from 2 days. Reviewer time stays at 20 minutes. No labor savings or maturity gain verified. Stop on duplicate approval or missing reconciliation.`;
+  const [from, to] = expansion.days;
+  const [before, after] = expansion.minutes;
+  const effort =
+    before === after ? `stays at ${before} minutes` : `changes from ${before} to ${after} minutes`;
+  return `Alder Procurement · Trial only. Compare enablement with no change. ${decision.receiver} receives ${decision.cases} cases over ${decision.windowDays} days. Target ${to} ${to === 1 ? 'day' : 'days'} from ${from} ${from === 1 ? 'day' : 'days'}. Reviewer time ${effort}. No labor savings or maturity gain verified. Stop on ${decision.stop.toLowerCase()}.`;
 }
 
 import { releaseWorkloads } from '../../src/server/knowledge-delivery.ts';
