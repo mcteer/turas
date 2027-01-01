@@ -1,5 +1,12 @@
 import { NextResponse } from 'next/server';
-import { configuration, cookieName, lifetime, passwordLimit, startSession } from '../../access';
+import {
+  configuration,
+  cookieName,
+  lifetime,
+  passwordLimit,
+  previewSession,
+  startSession,
+} from '../../access';
 
 const noStore = { 'Cache-Control': 'private, no-store' };
 function finish(location: string, local: boolean, ticket?: string) {
@@ -12,7 +19,7 @@ function finish(location: string, local: boolean, ticket?: string) {
     secure: !local,
     sameSite: 'lax',
     path: '/',
-    maxAge: ticket ? lifetime : 0,
+    maxAge: ticket ? (process.env.VERCEL_ENV === 'preview' ? 300 : lifetime) : 0,
   });
   return response;
 }
@@ -51,6 +58,10 @@ export async function POST(request: Request) {
   }
   const form = new URLSearchParams(body.toString('utf8', 0, size));
   if (form.size === 1 && form.get('action') === 'logout') return finish('/login', local);
+  if (!local && form.size === 1 && form.has('assertion')) {
+    const assertion = form.get('assertion') ?? '';
+    return (await previewSession(assertion, host)) ? finish('/', false, assertion) : reject(403);
+  }
   if (form.size !== 2 || !form.has('username') || !form.has('password')) return reject(400);
   // Only accept password work on loopback or the Production project whose
   // shared rate limit is checked by ops/review/sign-in-firewall.py before release.

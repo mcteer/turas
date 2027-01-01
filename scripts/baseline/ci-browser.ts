@@ -39,6 +39,8 @@ export function mainDeploymentResult(urls: string, targets: string, projection: 
 }
 
 if (import.meta.main) {
+  const identity = process.env.VERCEL_OIDC_TOKEN;
+  delete process.env.VERCEL_OIDC_TOKEN;
   let stage = 'deployment';
   try {
     assert.equal(process.versions.node, '24.24.0');
@@ -153,9 +155,13 @@ if (import.meta.main) {
             stage = 'WebKit';
             // Match the installer before assertHomePage imports Playwright.
             process.env.PLAYWRIGHT_BROWSERS_PATH = '0';
-            await testPreview(origin, (detail) => {
-              stage = `WebKit ${detail}`;
-            });
+            await testPreview(
+              origin,
+              (detail) => {
+                stage = `WebKit ${detail}`;
+              },
+              identity,
+            );
           },
         }),
       );

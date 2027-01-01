@@ -36,7 +36,26 @@ export function productionOrigin(urls: string, targets: string): string {
 }
 
 /** Use only the root Preview from the native deployment dependency. */
-export async function testPreview(origin: string, report?: (stage: string) => void): Promise<void> {
+export async function testPreview(
+  origin: string,
+  report?: (stage: string) => void,
+  identity?: string,
+): Promise<void> {
   checkOrigin(origin);
-  await assertHomePage(inspectAsset, origin, report);
+  await assertHomePage(inspectAsset, origin, report, [], async () => {
+    report?.('CI identity');
+    if (!identity) throw Error('missing CI identity');
+    const response = await fetch('https://oidc.vercel.com/~token', {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'content-type': 'application/json' },
+      signal: AbortSignal.timeout(6000),
+      body: JSON.stringify({ token: identity, aud: origin }),
+    });
+    if (!response.ok) throw Error('CI exchange unavailable');
+    const { token } = await response.json();
+    if (typeof token !== 'string' || token === identity || token.length > 3600 || !token)
+      throw Error('invalid CI exchange');
+    return token;
+  });
 }

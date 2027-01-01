@@ -1,6 +1,6 @@
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { configuration, cookieName, validSession } from '../../access';
+import { configuration, cookieName, previewSession, validSession } from '../../access';
 import { Appearance } from '../../view/appearance';
 import { Password } from '../../view/password';
 import '../shell.css';
@@ -15,7 +15,11 @@ export default async function Login({
   const ticket = (await cookies()).get(cookieName)?.value;
   if (ticket) {
     const { bundle, secret } = await configuration();
-    if (await validSession(ticket, bundle, secret)) redirect('/');
+    if (
+      (await validSession(ticket, bundle, secret)) ||
+      (await previewSession(ticket, (await headers()).get('host') ?? undefined))
+    )
+      redirect('/');
   }
   const failed = (await searchParams).error === '1';
   return (
