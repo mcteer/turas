@@ -4367,29 +4367,31 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   );
   const reader = () =>
     customerCallers(run, actor, undefined, f, engagement).views(viewScopes(actor, f), 'internal');
-  await inspectEngagements(reader);
-  await exerciseReports(engagement[0], f.procurement.workloadId, actor, admin, (person, work) =>
-    serviceCall(run, (write) =>
-      write(
-        async (client) => {
-          const { workspace, actor, principal, access, policy, customerId } = person;
-          await setAccountContext(
-            client,
-            {
-              workspace,
-              actor,
-              principal,
-              access,
-              policy,
-              customers: [customerId],
-              allowedAudience: 'internal',
-              destination: 'profile',
-            },
-            'internal',
-          );
-          return work(client);
-        },
-        () => ensure(person.active && person.expires > Date.now()),
+  await stage(151, () => inspectEngagements(reader));
+  await stage(157, () =>
+    exerciseReports(engagement[0], f.procurement.workloadId, actor, admin, (person, work) =>
+      serviceCall(run, (write) =>
+        write(
+          async (client) => {
+            const { workspace, actor, principal, access, policy, customerId } = person;
+            await setAccountContext(
+              client,
+              {
+                workspace,
+                actor,
+                principal,
+                access,
+                policy,
+                customers: [customerId],
+                allowedAudience: 'internal',
+                destination: 'profile',
+              },
+              'internal',
+            );
+            return work(client);
+          },
+          () => ensure(person.active && person.expires > Date.now()),
+        ),
       ),
     ),
   );
