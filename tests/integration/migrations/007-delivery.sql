@@ -30,7 +30,7 @@ CREATE TABLE customer_data.engagement (
     starts date NOT NULL CHECK(isfinite(starts)), target date CHECK(isfinite(target) AND target>=starts),
     zone customer_data.passage NOT NULL, commercial customer_data.passage NOT NULL,
     delivery text NOT NULL CHECK(delivery IN ('planned','active','complete')),
-    head uuid NOT NULL DEFAULT gen_random_uuid(),
+    head uuid NOT NULL DEFAULT gen_random_uuid(), pending_report uuid,
     UNIQUE(workspace_id,customer_id,external_ref),
     FOREIGN KEY(workspace_id,customer_id) REFERENCES customer_data.customer(workspace_id,id)
 );
@@ -82,7 +82,7 @@ CREATE TABLE customer_data.engagement_baseline (
     accepted_at customer_data.instant, superseded_at customer_data.instant,
     CHECK(superseded_at IS NULL OR (accepted_at IS NOT NULL AND superseded_at>accepted_at)),
     evidence_id uuid NOT NULL, outcome customer_data.passage NOT NULL,
-    initial_value numeric NOT NULL, target_value numeric NOT NULL, unit customer_data.passage NOT NULL,
+    recovery_test customer_data.passage, initial_value numeric NOT NULL, target_value numeric NOT NULL, unit customer_data.passage NOT NULL,
     period_start date NOT NULL, period_end date NOT NULL CHECK(period_end>=period_start),
     committed_minutes integer CHECK(committed_minutes>=0),
     rule text CHECK(rule IN ('equal','weighted')), denominator bigint CHECK(denominator>0),
@@ -124,12 +124,20 @@ CREATE TABLE customer_data.engagement_report (
     baseline_id uuid NOT NULL, author_id uuid NOT NULL, reviewer_id uuid,
     report_day date NOT NULL, health text CHECK(health IN ('On Track','At Risk','Blocked')),
     state text NOT NULL CHECK(state IN ('pending','returned','approved')),
+    submission_id uuid, decision_day date, rationale customer_data.passage,
+    FOREIGN KEY(workspace_id,customer_id,engagement_id,submission_id) REFERENCES customer_data.engagement_report,
+    UNIQUE(workspace_id,customer_id,engagement_id,submission_id),
+    CHECK((submission_id IS NULL AND decision_day IS NULL AND rationale IS NULL) OR
+      (submission_id IS NOT NULL AND decision_day IS NOT NULL AND decision_day>=report_day AND rationale IS NOT NULL AND state<>'pending')),
     CHECK((state='pending')=(reviewer_id IS NULL)), CHECK(author_id<>reviewer_id),
     facts jsonb NOT NULL CHECK(jsonb_typeof(facts)='object'),
     FOREIGN KEY(workspace_id,customer_id,engagement_id,baseline_id) REFERENCES customer_data.engagement_baseline,
     FOREIGN KEY(workspace_id,author_id) REFERENCES customer_data.membership(workspace_id,id),
     FOREIGN KEY(workspace_id,reviewer_id) REFERENCES customer_data.membership(workspace_id,id)
 );
+
+ALTER TABLE customer_data.engagement ADD FOREIGN KEY (workspace_id,customer_id,id,pending_report)
+    REFERENCES customer_data.engagement_report DEFERRABLE INITIALLY DEFERRED;
 
 CREATE TABLE customer_data.engagement_entry (
     workspace_id uuid NOT NULL,
@@ -301,9 +309,11 @@ BEGIN
     INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,log_work,team_notes)
       VALUES(w,c,e,l,a,'Lead','2026-01-01',NOT secondary,NOT secondary);
-    INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,
+    INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
+      VALUES(w,c,e,l,r,'Reviewer','2026-01-01');
+    INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
       initial_value,target_value,unit,period_start,period_end,rule,denominator,committed_minutes)
-      VALUES(w,c,e,'2026-01-01',proof,'Recover stalled purchase approvals independently',60,15,'minutes','2026-01-01','2027-03-31','weighted',100,60)
+      VALUES(w,c,e,'2026-01-01',proof,'Recover stalled purchase approvals independently','Manual fallback, reconciliation and restoration',60,15,'minutes','2026-01-01','2027-03-31','weighted',100,60)
       RETURNING id INTO b;
     INSERT INTO engagement_objective(workspace_id,customer_id,engagement_id,workload_id,baseline_id,objective_id,title,owner_id,due_day,weight)
       VALUES(w,c,e,l,b,first_goal,'Document the approval process',a,'2026-01-15',20),
@@ -345,6 +355,30 @@ REVOKE ALL ON FUNCTION customer_data.retire_delivery FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.retire_delivery TO turas_cleanup,turas_verifier;
 
 -- Scope and lock before selecting any report, reading an intent or releasing a note.
+-- Resolve the exact agreed test through the current scope, operator and handoff.
+-- Called only after authorizing the baseline evidence for this workload.
+CREATE FUNCTION customer_data.verified_recovery(w uuid,c uuid,e uuid,l uuid,b uuid)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+ SELECT EXISTS (
+   SELECT FROM engagement_baseline base JOIN handoff_revision h ON
+     (h.workspace_id,h.customer_id,h.evidence_revision_id,h.acceptance_test)=
+     (base.workspace_id,base.customer_id,base.evidence_id,base.recovery_test)
+   JOIN handoff p ON (p.workspace_id,p.customer_id,p.head_revision_id)=(w,c,h.id)
+   JOIN capability_scope cs ON (cs.workspace_id,cs.customer_id,cs.head_revision_id)=(w,c,h.scope_revision_id)
+   JOIN scope_member sm ON (sm.workspace_id,sm.customer_id,sm.scope_revision_id,sm.workload_id)=(w,c,h.scope_revision_id,l)
+   JOIN relationship_revision r ON (r.workspace_id,r.customer_id,r.id,r.team_id)=(w,c,h.operator_id,sm.team_id)
+   JOIN relationship link ON (link.workspace_id,link.customer_id,link.head_revision_id)=(w,c,r.id)
+   WHERE (base.workspace_id,base.customer_id,base.engagement_id,base.id)=(w,c,e,b)
+    AND base.superseded_at IS NULL AND base.accepted_at<=h.exercised_at
+    AND h.exercise_kind='recovery' AND h.result='passed' AND h.fde_intervention IS FALSE
+    AND r.role='operator' AND r.valid_from<=h.exercised_at AND (r.valid_to IS NULL OR r.valid_to>h.exercised_at)
+    AND h.operator_id=h.performer_id AND h.operator_id=h.accepted_by
+    AND h.exercised_at<=h.accepted_at AND h.accepted_at<=clock_timestamp()
+    FOR SHARE OF p,cs,link
+ )
+$$;
+REVOKE ALL ON FUNCTION customer_data.verified_recovery FROM PUBLIC;
+
 CREATE FUNCTION customer_data.delivery_frame(c uuid,e uuid,l uuid,k uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
 DECLARE auth record; item engagement%ROWTYPE; b engagement_baseline%ROWTYPE;
@@ -388,11 +422,12 @@ BEGIN
     SELECT * INTO report FROM engagement_report WHERE (workspace_id,customer_id,engagement_id,baseline_id)=
       (auth.workspace,c,e,b.id) AND state='approved' AND report_day<=today
       ORDER BY report_day DESC,recorded_at DESC,id DESC LIMIT 1;
+    IF report.facts->>'mode'='verified' AND NOT verified_recovery(auth.workspace,c,e,l,b.id) THEN RETURN NULL; END IF;
     RETURN jsonb_build_object('head',item.head,'title',item.title,'team',item.kind,'start',item.starts,
       'target',item.target,'today',today,'goal',b.outcome,'rule',b.rule,'denominator',b.denominator,
       'reportId',report.id,'startPeriod',b.period_start,'endPeriod',b.period_end,
       'role',auth.role,'canLog',assignment.log_work AND auth.destination='profile','commitment',b.committed_minutes,'internal',internal,'day',report.report_day,'health',report.health,
-      'summary',report.facts->>'summary','blocker',report.facts->>'blocker','recovery',report.facts->>'recovery',
+      'summary',report.facts->>'summary','blocker',report.facts->>'blocker','recovery',concat_ws(' · ',report.facts->>'mode',report.facts->>'recovery'),
       'objectives',(SELECT jsonb_agg(jsonb_build_object('id',o.objective_id,'weight',o.weight,
         'title',o.title,'due',o.due_day,'complete',(report.facts->'complete') ? o.objective_id::text)
         ORDER BY o.due_day,o.id) FROM engagement_objective o WHERE
@@ -543,9 +578,9 @@ BEGIN
     INSERT INTO engagement(workspace_id,customer_id,external_ref,title,kind,starts,zone,commercial,delivery)
       VALUES(w,c,'handoff','Engineering recovery','FDE','2026-01-01','America/New_York','sold','complete') RETURNING id INTO e;
     INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
-    INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,
+    INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
       initial_value,target_value,unit,period_start,period_end,rule)
-      VALUES(w,c,e,'2026-01-01',proof,'Recover independently',1,0,'interventions','2026-01-01','2026-06-30','equal')
+      VALUES(w,c,e,'2026-01-01',proof,'Recover independently','Rollback',1,0,'interventions','2026-01-01','2026-06-30','equal')
       RETURNING id INTO b;
     INSERT INTO engagement_transfer(workspace_id,customer_id,engagement_id,workload_id,baseline_id,handoff_id,followup_owner,transferred_at)
       VALUES(w,c,e,l,b,h,a,started) RETURNING id INTO t;
@@ -559,3 +594,84 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION customer_data.rehearse_windows FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.rehearse_windows TO turas_fixture;
+
+-- Report and decision are separate immutable rows. The engagement head
+-- serializes replacement, entry writes and review across service sessions.
+CREATE FUNCTION customer_data.report_basis(c uuid,e uuid,l uuid,k uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+DECLARE auth record; frame jsonb; b engagement_baseline%ROWTYPE; duty text;
+BEGIN
+    frame:=delivery_frame(c,e,l,NULL);
+    IF frame IS NULL THEN RETURN NULL; END IF;
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND OR auth.destination<>'profile' OR auth.audience<>'internal'
+       OR auth.role NOT IN ('Admin','User') THEN RETURN NULL; END IF;
+    SELECT responsibility INTO duty FROM engagement_assignment
+      WHERE (workspace_id,customer_id,engagement_id,workload_id,member_id)=(auth.workspace,c,e,l,auth.actor)
+      AND valid_from<=clock_timestamp() AND (valid_to IS NULL OR valid_to>clock_timestamp())
+      ORDER BY valid_from DESC,id DESC LIMIT 1 FOR SHARE;
+    IF NOT FOUND OR duty NOT IN ('Lead','Reviewer') THEN RETURN NULL; END IF;
+    SELECT * INTO STRICT b FROM engagement_baseline WHERE (workspace_id,customer_id,engagement_id)=
+      (auth.workspace,c,e) AND accepted_at<=clock_timestamp() AND superseded_at IS NULL FOR SHARE;
+    RETURN jsonb_build_object('head',frame->'head','start',frame->'start','day',frame->'today',
+      'customerVerified',verified_recovery(auth.workspace,c,e,l,b.id),'criteria',frame->'objectives',
+      'published',frame->'reportId','baseline',b.id,'evidence',b.evidence_id,'role',auth.role,
+      'action',CASE WHEN duty='Reviewer' THEN 'review' ELSE 'submit' END,
+      'objectives',(SELECT jsonb_agg(o->'id' ORDER BY o->>'due',o->>'id') FROM jsonb_array_elements(frame->'objectives') o),
+      'pending',(SELECT jsonb_build_object('revision',r.id,'author',r.author_id,'health',r.health,
+        'facts',r.facts,'recovery',r.facts->'mode','day',r.report_day,'evidence',r.facts->'evidence')
+        FROM engagement_report r WHERE (r.workspace_id,r.customer_id,r.engagement_id,r.baseline_id,r.id)=
+          (auth.workspace,c,e,b.id,(SELECT pending_report FROM engagement WHERE
+           (workspace_id,customer_id,id)=(auth.workspace,c,e))) AND r.state='pending'),
+      'prior',(SELECT jsonb_build_object('key',intent_key,'digest',command_hash,'effect',effect_id)
+        FROM engagement_operation WHERE (workspace_id,customer_id,engagement_id,actor_id,intent_key)=
+         (auth.workspace,c,e,auth.actor,k) AND action IN ('submit','review') AND epoch=auth.access));
+END $$;
+REVOKE ALL ON FUNCTION customer_data.report_basis FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.report_basis TO turas_service;
+
+CREATE FUNCTION customer_data.record_report(c uuid,e uuid,l uuid,command jsonb,h customer_data.digest)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+DECLARE auth record; basis jsonb; k uuid:=(command->>'key')::uuid; effect uuid:=gen_random_uuid();
+    prior uuid:=(command->>'expected')::uuid; b uuid:=(command->>'baseline')::uuid; d date:=(command->>'day')::date;
+BEGIN
+    basis:=report_basis(c,e,l,k);
+    IF basis IS NULL OR command->>'action' IS DISTINCT FROM basis->>'action'
+       OR prior IS DISTINCT FROM (basis->>'head')::uuid OR b IS DISTINCT FROM (basis->>'baseline')::uuid
+       OR basis->'prior'<>'null'::jsonb OR d IS NULL OR d NOT BETWEEN (basis->>'start')::date AND (basis->>'day')::date
+       OR command->'evidence' IS DISTINCT FROM jsonb_build_array(basis->'evidence') THEN RETURN NULL; END IF;
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    IF command->>'action'='submit' THEN
+      IF jsonb_typeof(command->'complete') IS DISTINCT FROM 'array'
+        OR NOT (basis->'objectives' @> command->'complete')
+        OR command->>'recovery' NOT IN ('verified','open','workaround','exception') THEN RETURN NULL; END IF;
+      INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,id,baseline_id,author_id,report_day,health,state,facts)
+        VALUES(auth.workspace,c,e,effect,b,auth.actor,d,command->>'health','pending',
+          jsonb_build_object('complete',command->'complete','summary',command->'summary','blocker',command->'blocker',
+            'mode',command->'recovery','recovery',command->'next','evidence',command->'evidence'));
+    ELSE
+      IF command->>'revision' IS DISTINCT FROM basis->'pending'->>'revision' OR command->>'decision' IS NULL
+          OR command->>'decision' NOT IN ('approve','return') THEN RETURN NULL; END IF;
+      -- A fixture assertion or workaround is never customer verification.
+      INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,id,baseline_id,author_id,
+        reviewer_id,report_day,health,state,facts,submission_id,decision_day,rationale)
+      SELECT auth.workspace,c,e,effect,b,r.author_id,auth.actor,r.report_day,r.health,
+        CASE WHEN command->>'decision'='approve' THEN 'approved' ELSE 'returned' END,
+        r.facts,r.id,d,command->>'reason' FROM engagement_report r
+        WHERE (r.workspace_id,r.customer_id,r.engagement_id,r.baseline_id,r.id)=(auth.workspace,c,e,b,(command->>'revision')::uuid)
+          AND r.state='pending' AND r.author_id<>auth.actor AND r.report_day<=d
+          AND r.facts->'evidence'=command->'evidence'
+          AND (command->>'decision'='return' OR r.facts->>'mode' IN ('open','workaround','exception')
+            OR (r.facts->>'mode'='verified' AND basis->>'customerVerified'='true'));
+      IF NOT FOUND THEN RETURN NULL; END IF;
+    END IF;
+    INSERT INTO engagement_operation(workspace_id,customer_id,engagement_id,actor_id,intent_key,command_hash,
+        epoch,action,prior_head,next_head,effect_id)
+      VALUES(auth.workspace,c,e,auth.actor,k,h,auth.access,command->>'action',prior,effect,effect);
+    UPDATE engagement SET head=effect, pending_report=CASE WHEN command->>'action'='submit' THEN effect END WHERE (workspace_id,customer_id,id,head)=(auth.workspace,c,e,prior);
+    IF NOT FOUND THEN RAISE EXCEPTION 'report changed'; END IF;
+    RETURN effect;
+END $$;
+REVOKE ALL ON FUNCTION customer_data.record_report FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.record_report TO turas_service;

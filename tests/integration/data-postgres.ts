@@ -99,7 +99,7 @@ import {
 } from './data-proof.ts';
 import { consumeAdmission, controlledCallers, type DataRun, RehearsalFailure } from './data-run.ts';
 import { type CrashJob, interrupt } from './data-worker.ts';
-import { deliveryReader, inspectDelivery } from './delivery-postgres.ts';
+import { deliveryReader, exerciseReports, inspectDelivery } from './delivery-postgres.ts';
 import { installKnowledge, recordUpgrade } from './knowledge-postgres.ts';
 import { inspectRisk } from './knowledge-risk.ts';
 import { inspectIntake } from './knowledge-turn.ts';
@@ -191,7 +191,7 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
   AND ($1 = 'migrator' OR NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('customer_data')
     AND (has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') OR has_function_privilege(f.oid,'EXECUTE') <>
       (f.proname='current_run' OR ($1 IN ('verifier','cleanup') AND f.proname='retire_delivery') OR ($1='verifier' AND f.proname IN ('probe_keys','probe_proposal')) OR
-       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
+       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('report_basis','record_report','delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
   AND ($1 = 'migrator' OR NOT EXISTS (
     SELECT FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(priv)
     WHERE c.relnamespace = to_regnamespace('customer_data') AND c.relkind = 'r' AND (
@@ -4352,7 +4352,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     write(async (client) =>
       (
         await client.query(
-          'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,secondary) AS id FROM (VALUES(true),(false)) items(secondary)',
+          'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,secondary) AS id FROM (VALUES(true),(false)) items(secondary) ORDER BY secondary DESC',
           [
             actor.workspace,
             actor.customerId,
@@ -4368,6 +4368,31 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   const reader = () =>
     customerCallers(run, actor, undefined, f, engagement).views(viewScopes(actor, f), 'internal');
   await inspectEngagements(reader);
+  await exerciseReports(engagement[0], f.procurement.workloadId, actor, admin, (person, work) =>
+    serviceCall(run, (write) =>
+      write(
+        async (client) => {
+          const { workspace, actor, principal, access, policy, customerId } = person;
+          await setAccountContext(
+            client,
+            {
+              workspace,
+              actor,
+              principal,
+              access,
+              policy,
+              customers: [customerId],
+              allowedAudience: 'internal',
+              destination: 'profile',
+            },
+            'internal',
+          );
+          return work(client);
+        },
+        () => ensure(person.active && person.expires > Date.now()),
+      ),
+    ),
+  );
   const browser = reader();
   async function inspect(accepted: boolean) {
     // Each reader owns its selections and chats. Drain every check in the

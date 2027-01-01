@@ -381,3 +381,161 @@ export function deliveryReader(
     }, guard);
   };
 }
+
+/** Exercise review on an independent engagement. The published baseline is immutable. */
+export async function inspectReports(
+  transact: (
+    reviewer: boolean,
+    input: unknown,
+  ) => Promise<{ status: string; head?: string; effect?: string; published?: string }>,
+  basis: {
+    head: string;
+    baseline: string;
+    evidence: string;
+    published: string;
+    complete: string[];
+  },
+) {
+  const proposal = {
+    action: 'submit',
+    key: randomUUID(),
+    expected: basis.head,
+    baseline: basis.baseline,
+    day: '2026-02-03',
+    evidence: [basis.evidence],
+    complete: basis.complete,
+    summary: 'Approval drill pending',
+    health: 'Blocked',
+    recovery: 'workaround',
+    blocker: 'Orders still on hold',
+    next: 'Rin to verify',
+  };
+  const submitted = await transact(false, proposal);
+  ensure(
+    submitted.status === 'committed' &&
+      submitted.effect &&
+      submitted.head &&
+      submitted.published === basis.published,
+  );
+  const review = {
+    action: 'review',
+    key: randomUUID(),
+    expected: submitted.head,
+    revision: submitted.effect,
+    day: proposal.day,
+    evidence: proposal.evidence,
+    baseline: basis.baseline,
+    decision: 'approve',
+    reason: 'Workaround confirmed. Recovery remains open.',
+  };
+  ensure((await transact(false, review)).status === 'unavailable');
+  const [a, b] = await Promise.all([
+    transact(true, review),
+    transact(true, { ...review, key: randomUUID() }),
+  ]);
+  const winner = a.status === 'committed' ? a : b;
+  ensure(
+    winner.effect &&
+      winner.effect === winner.published &&
+      [a.status, b.status].sort().join(',') === 'committed,conflict',
+  );
+}
+
+import { decideReport, reportCommand, type Submission } from '../../src/server/delivery-review.ts';
+
+type ReportBasis = {
+  customerVerified: boolean;
+  head: string;
+  published: string;
+  day: string;
+  start: string;
+  evidence: string;
+  baseline: string;
+  role: 'Admin' | 'User';
+  action: 'submit' | 'review';
+  objectives: string[];
+  pending: Pick<
+    Submission,
+    'revision' | 'author' | 'health' | 'recovery' | 'day' | 'evidence'
+  > | null;
+  prior: { key: string; digest: string; effect: string } | null;
+};
+type ReportTransaction = <T>(person: Issuer, work: (client: Client) => Promise<T>) => Promise<T>;
+export async function exerciseReports(
+  engagement: string,
+  workload: string,
+  author: Issuer,
+  reviewer: Issuer,
+  transaction: ReportTransaction,
+) {
+  const load = async (client: Client, key: string) => {
+    const { rows } = await client.query<{ basis: ReportBasis | null }>(
+      'SELECT customer_data.report_basis($1,$2,$3,$4) AS basis',
+      [author.customerId, engagement, workload, key],
+    );
+    ensure(rows[0].basis);
+    return rows[0].basis;
+  };
+  const basis = await transaction(author, (client) => load(client, randomUUID()));
+  await inspectReports(
+    async (review, input) => {
+      const person = review ? reviewer : author;
+      const cmd = reportCommand(input);
+      ensure(cmd);
+      const transact = () =>
+        transaction(person, async (client) => {
+          const frame = await load(client, cmd.key);
+          const scope = {
+            workspace: person.workspace,
+            customer: person.customerId,
+            engagement,
+            workload,
+            epoch: person.access,
+          };
+          const decision = decideReport(
+            {
+              ...scope,
+              actor: person.actor,
+              active: person.active,
+              assigned: true,
+              from: 0,
+              until: person.expires,
+              role: frame.role,
+              actions: [frame.action],
+              audiences: ['delivery'],
+            },
+            cmd,
+            {
+              ...frame,
+              reviewer: person.actor,
+              customerVerified: frame.customerVerified,
+              evidence: [frame.evidence],
+              revision: frame.pending?.revision ?? frame.head,
+              pending: frame.pending && {
+                ...scope,
+                ...frame.pending,
+                baseline: frame.baseline,
+                head: frame.head,
+              },
+            },
+            Date.now(),
+          );
+          if (decision.status !== 'apply')
+            return { ...decision, head: frame.head, published: frame.published };
+          const { rows } = await client.query(
+            'SELECT customer_data.record_report($1,$2,$3,$4,$5) AS effect',
+            [person.customerId, engagement, workload, decision.command, decision.digest],
+          );
+          ensure(rows[0].effect);
+          return { status: 'written' as const };
+        });
+      const response = await transact();
+      if (response.status !== 'written') return response;
+      // Model a lost reply. Resolve against a fresh authenticated transaction.
+      const replay = await transact();
+      ensure(replay.status === 'committed');
+      return replay;
+    },
+    { ...basis, complete: basis.objectives.slice(0, 2) },
+  );
+}
