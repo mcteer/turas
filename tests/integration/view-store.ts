@@ -49,6 +49,7 @@ export function viewStore(
     if (
       delivery &&
       (request.action === 'engagements' ||
+        request.action === 'reviewTarget' ||
         request.action === 'engagement' ||
         request.action === 'coverage' ||
         request.action === 'report' ||

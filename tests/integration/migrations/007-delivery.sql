@@ -1459,12 +1459,12 @@ GRANT EXECUTE ON FUNCTION customer_data.record_outcome TO turas_service;
 -- current evidence separately so losing proof never deletes an obligation.
 CREATE FUNCTION customer_data.review_schedule(c uuid,e uuid,l uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE auth record; tz text; item record; reviewed text; windows jsonb:='[]';
+DECLARE auth record; tz text; subject text; item record; reviewed text; windows jsonb:='[]';
 BEGIN
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
     IF NOT FOUND OR auth.destination<>'profile' OR auth.audience<>'internal'
        OR auth.role NOT IN ('Admin','User') THEN RETURN NULL; END IF;
-    SELECT engagement.zone INTO tz FROM engagement JOIN engagement_assignment a
+    SELECT engagement.zone,engagement.title INTO tz,subject FROM engagement JOIN engagement_assignment a
       ON (a.workspace_id,a.customer_id,a.engagement_id)=(engagement.workspace_id,engagement.customer_id,engagement.id)
       WHERE (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id,a.member_id)=(auth.workspace,c,e,l,auth.actor)
       AND a.responsibility='Reviewer' AND a.valid_from<=clock_timestamp()
@@ -1489,7 +1489,7 @@ BEGIN
       windows:=windows||jsonb_build_array(jsonb_build_object('window',item.id,'days',item.days,'due',item.due,'replaced',item.replaced,
         'reviewed',reviewed IS NOT NULL,'outcome',reviewed));
     END LOOP;
-    RETURN jsonb_build_object('today',(clock_timestamp() AT TIME ZONE tz)::date,'windows',windows);
+    RETURN jsonb_build_object('title',subject,'today',(clock_timestamp() AT TIME ZONE tz)::date,'windows',windows);
 END $$;
 REVOKE ALL ON FUNCTION customer_data.review_schedule FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.review_schedule TO turas_service;

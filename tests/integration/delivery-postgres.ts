@@ -156,6 +156,7 @@ type Request =
         action:
           | 'engagements'
           | 'engagement'
+          | 'reviewTarget'
           | 'outcome'
           | 'coverage'
           | 'report'
@@ -173,6 +174,7 @@ export function deliveryReader(
   a: Issuer,
   audience: Access['audience'],
   writer: (destination: 'conversation' | 'profile') => Writer,
+  transferred: readonly { engagement: string; workload: string; scope: string }[] = [],
 ) {
   // The pending capability stays in the authenticated reader, never in the model.
   let coverage:
@@ -180,7 +182,14 @@ export function deliveryReader(
     | undefined;
   let pending: ReturnType<typeof prepareDeliveryReview> = null;
   let confirmed: { token: string; chat: string; key: string } | undefined;
-  const reviewOutcome = outcomeReader(a, workload);
+  const reviews = [
+    ...engagements.map((engagement) => ({ engagement, workload, scope })),
+    ...transferred,
+  ].map((item) => ({
+    ...item,
+    selection: randomUUID(),
+    review: outcomeReader(a, item.workload),
+  }));
   const choices = engagements.map((engagement) => ({ engagement, selection: randomUUID() }));
   // Only this server session retains list controls. Re-authorize before restoration.
   let position: Extract<ViewResult, { engagements: unknown }>['position'];
@@ -198,6 +207,48 @@ export function deliveryReader(
     });
     const guard = () =>
       ensure(!signal.aborted && a.active && a.policy === 1 && Date.now() < a.expires);
+    // A transfer can outlive its active-list entry. Restrict lookup to the
+    // session roster and recheck reviewer assignment in the SQL transaction.
+    if (request.action === 'reviewTarget' || request.action === 'outcome') {
+      if (audience !== 'internal' || reviews.length > 100) return;
+      const available = reviews.flatMap((item) => {
+        const subject = tiles.find((candidate) => {
+          const current = resolve(candidate.selection);
+          return current?.customerId === a.customerId && current.scope.id === item.scope;
+        });
+        return subject ? [{ ...item, customer: subject.customer }] : [];
+      });
+      const transaction = writer('profile');
+      if (request.action === 'outcome') {
+        const target = available.find((item) => item.selection === request.selection);
+        if (!target || !bindEntry) return;
+        return target.review(request, target.engagement, transaction, bindEntry, guard, send);
+      }
+      return transaction(async (client) => {
+        const matches: string[] = [];
+        for (const target of available) {
+          if (target.customer.toLowerCase() !== request.customer.toLowerCase()) continue;
+          const { rows } = await client.query<{
+            schedule: { title: string; today: string; windows: { due: string }[] } | null;
+          }>('SELECT customer_data.review_schedule($1,$2,$3) AS schedule', [
+            a.customerId,
+            target.engagement,
+            target.workload,
+          ]);
+          const schedule = rows[0].schedule;
+          if (
+            schedule &&
+            schedule.title.toLowerCase() === request.title.toLowerCase() &&
+            request.due <= schedule.today
+          ) {
+            for (const row of schedule.windows)
+              if (row.due === request.due) matches.push(target.selection);
+          }
+        }
+        guard();
+        if (matches.length === 1) send({ status: 'complete', reviewTarget: matches[0] });
+      }, guard);
+    }
     if (!tile || ('profile' in request && request.profile !== tile.selection)) return;
     const write = writer(request.action === 'explain' ? 'conversation' : 'profile');
     const choice =
@@ -223,10 +274,6 @@ export function deliveryReader(
       actor: a.actor,
       epoch: a.access,
     };
-    if (request.action === 'outcome') {
-      if (!bindEntry || audience !== 'internal') return;
-      return reviewOutcome(request, engagement, write, bindEntry, guard, send);
-    }
     if (request.action === 'coverage') {
       if (!bindEntry || audience !== 'internal') return;
       const { review, coverage: input } = request;
@@ -1425,6 +1472,7 @@ export async function exerciseOutcomes(
   reviewer: Issuer,
   owner: Issuer,
   transaction: ReportTransaction,
+  open: (engagement: string) => ReturnType<typeof import('./view-store.ts').viewStore>,
 ) {
   type Basis = OutcomeBasis;
   const key = randomUUID();
@@ -1638,23 +1686,31 @@ export async function exerciseOutcomes(
       ensure(rows[0].id === null && check?.head === original.effect && check.prior === null);
     }
   });
-  // Drive the same adapter used by Turi on a real review window. The chat
-  // ledger is isolated here, while the database grants and receipts are real.
-  const reader = outcomeReader(reviewer, workload);
-  const intent = randomUUID();
-  const chat = randomUUID();
-  let finished: string | undefined;
-  const bind: BindReview = async (_client, subject, operation, digest, mode) => {
-    if (subject !== chat || operation !== intent) return false;
-    if (mode === 'replay') return finished === digest;
-    if (finished) return false;
-    if (mode === 'confirm') finished = digest;
-    return true;
+  // The completed engagement is absent from the active list. Resolve the
+  // authorized calendar and use the real session-bound turn store for retry.
+  const read = open(engagement);
+  const run = async (change: ViewRequest): Promise<ViewResult> => {
+    const messages: ViewResult[] = [];
+    await read(change, (r) => messages.push(r), AbortSignal.timeout(9000));
+    ensure(messages.length === 1);
+    return messages[0];
   };
+  const inquiry = {
+    version: 1,
+    action: 'reviewTarget',
+    customer: 'Alder',
+    title: 'Engineering recovery',
+    due: frame.due,
+  } as const;
+  ensure((await run({ ...inquiry, customer: 'Elsewhere' })).status === 'unavailable');
+  const target = await run(inquiry);
+  ensure('reviewTarget' in target);
+  const chat = randomUUID(),
+    intent = randomUUID();
   const draft: OutcomeRequest = {
     version: 1,
     action: 'outcome',
-    selection: randomUUID(),
+    selection: target.reviewTarget,
     outcome: {
       key: intent,
       due: frame.due,
@@ -1662,18 +1718,6 @@ export async function exerciseOutcomes(
       followUp: { day: frame.today, action: 'Repeat and reconcile recovery without assistance' },
     },
     review: { action: 'prepare', chat },
-  };
-  const run = async (change: OutcomeRequest): Promise<ViewResult> => {
-    const messages: ViewResult[] = [];
-    await reader(
-      change,
-      engagement,
-      (work) => transaction(reviewer, work),
-      bind,
-      () => ensure(reviewer.active),
-      (result) => messages.push(result),
-    );
-    return messages[0] ?? { status: 'unavailable' };
   };
   const trial = await run(draft);
   ensure(
@@ -1685,7 +1729,7 @@ export async function exerciseOutcomes(
     ...draft,
     review: { chat, action: 'cancel', token: trial.preview.token },
   });
-  ensure('general' in cancel && cancel.general === 'Change cancelled.' && !finished);
+  ensure('general' in cancel && cancel.general === 'Change cancelled.');
   const second = await run(draft);
   ensure('preview' in second);
   const approval = {
@@ -1696,7 +1740,7 @@ export async function exerciseOutcomes(
     ...approval,
     outcome: { ...approval.outcome, followUp: { day: frame.today, action: 'Changed' } },
   });
-  ensure(changed.status === 'unavailable' && !finished);
+  ensure(changed.status === 'unavailable');
   for (const _ of [1, 2]) {
     const response = await run(approval);
     ensure('general' in response && response.general === 'Corrective action recorded.');

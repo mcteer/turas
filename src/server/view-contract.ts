@@ -18,6 +18,27 @@ export function parseRequest(raw: unknown): ViewRequest | null {
   if (value.version !== 1) return null;
   const common = ['version', 'action'];
   switch (value.action) {
+    case 'reviewTarget': {
+      if (!shape(value, [...common, 'customer', 'title', 'due'])) return null;
+      const { customer, title, due } = value;
+      if (
+        !text(customer) ||
+        !customer.trim() ||
+        customer.length > 180 ||
+        !text(title) ||
+        !title.trim() ||
+        title.length > 180 ||
+        !calendarDay(due)
+      )
+        return null;
+      return {
+        version: 1,
+        action: 'reviewTarget',
+        customer: customer.trim(),
+        title: title.trim(),
+        due,
+      };
+    }
     case 'engagements':
       if (shape(value, common)) return { version: 1, action: 'engagements' };
       break;
@@ -451,6 +472,12 @@ export function usablePosture(value: ViewResult | null): boolean {
 export function allowedViewResult(request: ViewRequest, result: unknown): boolean {
   if (failed(result)) return true;
   switch (request.action) {
+    case 'reviewTarget':
+      return (
+        shape(result, ['status', 'reviewTarget']) &&
+        status(result.status) &&
+        id(result.reviewTarget)
+      );
     case 'profile':
       if (request.tab === 'Engagements')
         return list(result) && result.engagements.every((row) => row.profile === request.selection);
