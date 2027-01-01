@@ -69,29 +69,35 @@ export async function profiles(
       }),
     );
     for (const check of checks) if (check.status === 'rejected') throw check.reason;
+    // Once both tabs have independently reloaded the approved milestone,
+    // the profile return journey and fresh Home chat have separate selections.
+    const journeys = await Promise.allSettled([
+      checkReturn(),
+      homeConversation(second).then(() => engagements(second, step)),
+    ]);
+    for (const journey of journeys) if (journey.status === 'rejected') throw journey.reason;
   } finally {
     await second.close();
   }
-  step('switch');
-  await page
-    .getByRole('combobox', { name: 'Workload', exact: true })
-    .selectOption({ label: 'Alder Engineering' });
-  await page.getByText(/recovery-closed/).waitFor();
-  assert.doesNotMatch(await page.locator('body').innerText(), /S2.monitor/);
-  step('chat');
-  await converse(page, true, step);
-  step('return');
-  await page.getByRole('link', { name: 'Customer Profiles', exact: true }).click();
-  await tile.waitFor();
-  assert.equal(new URL(page.url()).search, '');
-  await page
-    .getByRole('link', { name: /Alder Engineering/ })
-    .and(page.locator(':focus'))
-    .waitFor();
-  await page.goto('http://127.0.0.1:3000/customer-profile-details?selection=unknown');
-  await page.getByText('Customer Profiles unavailable.').waitFor();
-  assert.doesNotMatch(await page.locator('body').innerText(), /Alder/);
-  step('home');
-  await homeConversation(page);
-  await engagements(page, step);
+  async function checkReturn() {
+    step('switch');
+    await page
+      .getByRole('combobox', { name: 'Workload', exact: true })
+      .selectOption({ label: 'Alder Engineering' });
+    await page.getByText(/recovery-closed/).waitFor();
+    assert.doesNotMatch(await page.locator('body').innerText(), /S2.monitor/);
+    step('chat');
+    await converse(page, true, step);
+    step('return');
+    await page.getByRole('link', { name: 'Customer Profiles', exact: true }).click();
+    await tile.waitFor();
+    assert.equal(new URL(page.url()).search, '');
+    await page
+      .getByRole('link', { name: /Alder Engineering/ })
+      .and(page.locator(':focus'))
+      .waitFor();
+    await page.goto('http://127.0.0.1:3000/customer-profile-details?selection=unknown');
+    await page.getByText('Customer Profiles unavailable.').waitFor();
+    assert.doesNotMatch(await page.locator('body').innerText(), /Alder/);
+  }
 }
