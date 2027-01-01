@@ -34,27 +34,29 @@ export async function profiles(
   await page.getByText('No customers match these filters.').waitFor();
   await page.getByRole('button', { name: 'Clear Filters' }).click();
   const tile = page.getByRole('link', { name: /Alder Procurement/ });
-  await tile.click();
-  assert.doesNotMatch(page.url(), /Alder|Procurement/i);
-  await page.locator('.overview .journey button').first().waitFor();
-  assert.equal(await page.locator('.overview .journey button').count(), 7);
-  const brief = page.getByRole('button', { name: 'Account Brief', exact: true });
-  await brief.click();
-  const dialog = page.getByRole('dialog', { name: /Account Brief/ });
-  await dialog.waitFor();
-  assert.match(await dialog.innerText(), /Alder Procurement/);
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'hidden' });
-  assert.ok(await brief.evaluate((el) => el.matches(':focus')));
-  await page.getByRole('button', { name: 'View assessment' }).click();
-  await page
-    .locator('nav button[aria-current="page"]:focus')
-    .filter({ hasText: 'Maturity' })
-    .waitFor();
-  // Read the same assessment in both tabs before any delivery writes.
-  // Capture the URL before the first reader starts switching tabs.
-  const assessment = page.url();
+  // Read the same assessment concurrently. Both readers must finish before
+  // any delivery write, and the UI must resolve to the same selection.
+  const assessment = new URL(await tile.evaluate((link) => (link as HTMLAnchorElement).href));
+  assessment.searchParams.set('tab', 'Maturity');
   async function checkTabs() {
+    await tile.click();
+    assert.doesNotMatch(page.url(), /Alder|Procurement/i);
+    await page.locator('.overview .journey button').first().waitFor();
+    assert.equal(await page.locator('.overview .journey button').count(), 7);
+    const brief = page.getByRole('button', { name: 'Account Brief', exact: true });
+    await brief.click();
+    const dialog = page.getByRole('dialog', { name: /Account Brief/ });
+    await dialog.waitFor();
+    assert.match(await dialog.innerText(), /Alder Procurement/);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.ok(await brief.evaluate((el) => el.matches(':focus')));
+    await page.getByRole('button', { name: 'View assessment' }).click();
+    await page
+      .locator('nav button[aria-current="page"]:focus')
+      .filter({ hasText: 'Maturity' })
+      .waitFor();
+    assert.equal(page.url(), assessment.href);
     step('tabs');
     for (const name of [
       'Products',
@@ -84,7 +86,7 @@ export async function profiles(
   try {
     async function checkSecond() {
       step('second');
-      await second.goto(assessment);
+      await second.goto(assessment.href);
       await milestones(second, false);
       step('chat');
       await converse(second, false, step);
