@@ -202,10 +202,16 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
       (f.proname='current_run' OR ($1 IN ('verifier','cleanup') AND f.proname='retire_delivery') OR ($1='verifier' AND f.proname IN ('probe_keys','probe_proposal')) OR
        ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('review_schedule','window_basis','record_outcome','coverage_basis','change_coverage','report_basis','record_report','delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
   AND ($1 = 'migrator' OR NOT EXISTS (
-    SELECT FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(priv)
-    WHERE c.relnamespace = to_regnamespace('customer_data') AND c.relkind = 'r' AND (
+    -- Compute table access once per relation and privilege in this observation.
+    -- Recheck every live column and grant option against the same snapshot.
+    WITH rights AS MATERIALIZED (
+      SELECT t.oid,t.relname,t.relowner,p.priv,has_table_privilege(t.oid,p.priv) AS granted
+      FROM pg_class t CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(priv)
+      WHERE t.relnamespace = to_regnamespace('customer_data') AND t.relkind = 'r'
+    )
+    SELECT FROM rights c WHERE (
       c.relowner = r.oid OR has_table_privilege(c.oid,priv || ' WITH GRANT OPTION')
-      OR has_table_privilege(c.oid,priv) <> (
+      OR c.granted <> (
         (priv = 'SELECT' AND $1 IN ('verifier','cleanup','fixture') AND c.relname IN ('history','probe')) OR
         (c.relname IN ('probe','workspace','principal','membership','customer') AND
           (($1 = 'fixture' AND priv = 'INSERT') OR ($1 = 'cleanup' AND priv = 'DELETE'))) OR
@@ -213,7 +219,7 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
           ((priv = 'SELECT' AND $1 IN ('fixture','cleanup','verifier')) OR (priv = 'DELETE' AND $1 = 'cleanup'))))
       OR CASE WHEN priv IN ('SELECT','INSERT','UPDATE','REFERENCES') THEN
         EXISTS (SELECT FROM pg_attribute col WHERE col.attrelid=c.oid AND col.attnum>0 AND NOT col.attisdropped
-          AND has_column_privilege(c.oid,col.attnum,priv) <> (has_table_privilege(c.oid,priv) OR
+          AND has_column_privilege(c.oid,col.attnum,priv) <> (c.granted OR
           ($1='service' AND priv='SELECT' AND c.relname='customer' AND col.attname IN ('workspace_id','id','display_name','delivery_marker'))))
         OR has_any_column_privilege(c.oid,priv || ' WITH GRANT OPTION') ELSE false END
     ))) AS "leastPrivilege" FROM pg_roles r WHERE rolname = current_user`;
@@ -4598,7 +4604,6 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   );
   const reader = () =>
     customerCallers(run, actor, undefined, f, engagement).views(viewScopes(actor, f), 'internal');
-  await stage(151, () => inspectEngagements(reader));
   const accountTransaction: Parameters<typeof exerciseReports>[4] = (person, work) =>
     serviceCall(run, (write) =>
       write(
@@ -4673,15 +4678,21 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       verifiedAt: observed,
     }),
   );
-  await exerciseOutcomes(
-    oldest,
-    f.engineering.workloadId,
-    reviewProof.accepted.revision,
-    f.rollback.accepted.revision,
-    admin,
-    actor,
-    accountTransaction,
-  );
+  // The engagement reader edits a procurement note. The dated outcome
+  // belongs to the engineering transfer and uses a separate connection.
+  const checks = await Promise.allSettled([
+    stage(151, () => inspectEngagements(reader)),
+    exerciseOutcomes(
+      oldest,
+      f.engineering.workloadId,
+      reviewProof.accepted.revision,
+      f.rollback.accepted.revision,
+      admin,
+      actor,
+      accountTransaction,
+    ),
+  ]);
+  for (const result of checks) if (result.status === 'rejected') throw result.reason;
   // An independent engineering rollback can establish recovery. It cannot
   // be reused to close the purchasing workflow above.
   const recoveryEngagement = await fixtureCall(run, (write) =>
