@@ -488,6 +488,8 @@ type ReportBasis = {
   prior: { key: string; digest: string; effect: string } | null;
 };
 type ReportTransaction = <T>(person: Issuer, work: (client: Client) => Promise<T>) => Promise<T>;
+
+import { prepareDeliveryReview } from '../../src/server/delivery-command.ts';
 export async function exerciseReports(
   engagement: string,
   workload: string,
@@ -511,7 +513,9 @@ export async function exerciseReports(
       const person = review ? reviewer : author;
       const cmd = reportCommand(input);
       if (!cmd) throw new RehearsalFailure(160);
-      const transact = () =>
+      const chat = randomUUID();
+      type Review = NonNullable<ReturnType<typeof prepareDeliveryReview>>;
+      const transact = (approval?: { review: Review; reply: unknown }) =>
         transaction(person, async (client) => {
           const frame = await load(client, cmd.key);
           const scope = {
@@ -521,18 +525,19 @@ export async function exerciseReports(
             workload,
             epoch: person.access,
           };
+          const grant = {
+            ...scope,
+            actor: person.actor,
+            active: person.active,
+            assigned: true,
+            from: 0,
+            until: person.expires,
+            role: frame.role,
+            actions: [frame.action],
+            audiences: ['delivery'],
+          } as const;
           const decision = decideReport(
-            {
-              ...scope,
-              actor: person.actor,
-              active: person.active,
-              assigned: true,
-              from: 0,
-              until: person.expires,
-              role: frame.role,
-              actions: [frame.action],
-              audiences: ['delivery'],
-            },
+            grant,
             cmd,
             {
               ...frame,
@@ -551,6 +556,22 @@ export async function exerciseReports(
           );
           if (decision.status !== 'apply')
             return { ...decision, head: frame.head, published: frame.published };
+          const binding = {
+            ...scope,
+            actor: person.actor,
+            chat,
+            action: cmd.action,
+            audience: 'delivery' as const,
+          };
+          if (!approval) {
+            const review = prepareDeliveryReview(grant, binding, decision, Date.now());
+            ensure(review);
+            return { status: 'confirm' as const, review };
+          }
+          ensure(
+            approval.review.consume(grant, binding, approval.reply, decision, Date.now()) ===
+              'confirmed',
+          );
           const { rows } = await client.query(
             'SELECT customer_data.record_report($1,$2,$3,$4,$5) AS effect',
             [person.customerId, engagement, workload, decision.command, decision.digest],
@@ -558,7 +579,16 @@ export async function exerciseReports(
           if (!rows[0].effect) throw new RehearsalFailure(159);
           return { status: 'written' as const };
         });
-      const response = await transact();
+      const prepared = await transact();
+      if (prepared.status !== 'confirm') return prepared;
+      // The synthetic reviewer explicitly confirms the displayed proposal.
+      // No automatic approval in the reader or the write transaction.
+      const { review: pending } = prepared;
+      ensure(pending.preview.engagement === engagement && pending.preview.command.key === cmd.key);
+      const response = await transact({
+        review: pending,
+        reply: { action: 'confirm', token: pending.preview.token },
+      });
       if (response.status !== 'written') return response;
       // Model a lost reply. Resolve against a fresh authenticated transaction.
       const replay = await reportStage(155, transact);

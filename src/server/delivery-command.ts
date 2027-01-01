@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { shape, validateEnvelope, validId } from './data-policy.ts';
 import { authorizeDelivery, type DeliveryGrant, type DeliveryRequest } from './delivery-policy.ts';
 
@@ -113,4 +114,83 @@ export function decideEntry(
   }
   if (head !== c.expected) return { status: 'conflict' } as const;
   return { status: 'apply', digest } as const;
+}
+
+type ReviewBinding = DeliveryRequest & { chat: string };
+type ReadyChange = {
+  status: 'apply';
+  digest: string;
+  command: Readonly<{ key: string; expected: string; action: string }>;
+};
+
+/** Keep consume in the authenticated session. Only the presentation and an opaque token
+ * leave the service. Recompute the decision under the write lock before consuming it.
+ * A lost acknowledgement must use receipt reconciliation, never repeat approval. */
+export function prepareDeliveryReview(
+  grant: DeliveryGrant | null,
+  binding: ReviewBinding,
+  decision: ReadyChange,
+  now: number,
+) {
+  const { command, digest } = decision;
+  if (
+    !grant ||
+    !authorizeDelivery(grant, binding, now) ||
+    !validId(binding.chat) ||
+    binding.action === 'read' ||
+    !validateEnvelope(command) ||
+    !validId(command.key) ||
+    !validId(command.expected) ||
+    binding.action !== command.action ||
+    !/^[a-f0-9]{64}$/.test(digest)
+  )
+    return null;
+  const issued = structuredClone(binding);
+  const exact = structuredClone(command);
+  const token = randomUUID();
+  const expires = Math.min(grant.until, now + 300000);
+  let pending = true;
+  return {
+    preview: {
+      token,
+      expires,
+      customer: issued.customer,
+      engagement: issued.engagement,
+      workload: issued.workload,
+      audience: issued.audience,
+      command: structuredClone(exact),
+    },
+    consume(
+      current: DeliveryGrant | null,
+      scope: ReviewBinding,
+      reply: unknown,
+      locked: ReadyChange,
+      at: number,
+    ) {
+      if (
+        !pending ||
+        !isDeepStrictEqual(issued, scope) ||
+        !validateEnvelope(reply) ||
+        !shape(reply, ['action', 'token']) ||
+        reply.token !== token
+      )
+        return 'unavailable';
+      if (reply.action === 'cancel') {
+        pending = false;
+        return 'cancelled';
+      }
+      if (
+        reply.action !== 'confirm' ||
+        at < now ||
+        at >= expires ||
+        !authorizeDelivery(current, issued, at) ||
+        locked.status !== 'apply' ||
+        locked.digest !== digest ||
+        !isDeepStrictEqual(locked.command, exact)
+      )
+        return 'unavailable';
+      pending = false;
+      return 'confirmed';
+    },
+  };
 }

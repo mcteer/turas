@@ -175,3 +175,55 @@ test('coverage confirmation binds the exact contact, lead, account, commitments 
   assert.equal(confirmCoverage(lead, after, prepared, prepared.token, 4).status, 'committed');
   assert.equal(confirmCoverage(null, after, prepared, prepared.token, 4).status, 'unavailable');
 });
+
+test('explicit review binds the displayed change to the original chat, current grant and locked decision', async () => {
+  const { prepareDeliveryReview } = await import('../../src/server/delivery-command.ts');
+  const command = parse(raw);
+  assert.ok(command);
+  const resolved = decideEntry(grant, request, 3, command, raw.expected, null);
+  assert.equal(resolved.status, 'apply');
+  if (resolved.status !== 'apply') return;
+  const decision = { ...resolved, command };
+  const binding = { ...request, chat: id(8) };
+  const prepare = () => prepareDeliveryReview(grant, binding, decision, 3);
+  const review = prepare();
+  assert.ok(review);
+  const confirm = { action: 'confirm', token: review.preview.token };
+  assert.equal(review.preview.audience, 'delivery');
+  assert.deepEqual(review.preview.command, command);
+  for (const changed of [
+    { actor: id(10) },
+    { epoch: 8 },
+    { chat: id(9) },
+    { engagement: id(11) },
+  ]) {
+    assert.equal(
+      review.consume(grant, { ...binding, ...changed }, confirm, decision, 4),
+      'unavailable',
+    );
+  }
+  assert.equal(
+    review.consume(grant, binding, { ...confirm, text: 'Yes' }, decision, 4),
+    'unavailable',
+  );
+  assert.equal(
+    review.consume(grant, binding, confirm, { ...decision, digest: 'f'.repeat(64) }, 4),
+    'unavailable',
+  );
+  assert.equal(review.consume(grant, binding, confirm, decision, 20), 'unavailable');
+  const separate = prepare();
+  assert.ok(separate);
+  const click = { action: 'confirm', token: separate.preview.token };
+  assert.equal(separate.consume(grant, binding, click, decision, 5), 'confirmed');
+  assert.equal(separate.consume(grant, binding, click, decision, 6), 'unavailable');
+  const cancel = prepare();
+  assert.ok(cancel);
+  assert.equal(
+    cancel.consume(grant, binding, { action: 'cancel', token: cancel.preview.token }, decision, 4),
+    'cancelled',
+  );
+  assert.equal(
+    cancel.consume(grant, binding, { action: 'confirm', token: cancel.preview.token }, decision, 5),
+    'unavailable',
+  );
+});
