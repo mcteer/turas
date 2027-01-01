@@ -148,6 +148,11 @@ REVIEW = {
 # Exit codes alone cannot establish a cause (some overlap Docker and signal exits).
 # Never use these diagnostic labels as authority to retry or as proof of cleanup.
 REVIEW_STAGES = {
+    150: 'delivery-fixtures', 151: 'delivery-session', 152: 'report-basis', 153: 'report-submit',
+    154: 'report-decision', 155: 'report-replay', 156: 'report-self-review', 157: 'report-race',
+    158: 'report-read', 159: 'report-write', 160: 'report-shape', 161: 'report-denied',
+    162: 'delivery-query-name', 163: 'delivery-constraint', 164: 'delivery-permission',
+    165: 'delivery-value', 166: 'delivery-routine', 167: 'delivery-query-ambiguity',
     120: 'setup', 121: 'intake', 122: 'races', 123: 'denial', 124: 'audit',
     125: 'command-crash', 126: 'recipient-crash', 127: 'replay', 128: 'posture',
     129: 'loss-before', 130: 'loss-between', 131: 'dispute', 132: 'reproposal',

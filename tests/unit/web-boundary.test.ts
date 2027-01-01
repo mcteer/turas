@@ -157,6 +157,8 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     'app/session',
     'view',
     'app/customer-profiles',
+    'app/current-engagements',
+    'app/engagement-details',
     'app/customer-profile-details',
   ])
     mkdirSync(join(root, 'src', name), { recursive: true });
@@ -178,6 +180,9 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     'src/app/customer-profiles/page.tsx',
     'src/app/customer-profile-details/page.tsx',
     'src/view/profile.tsx',
+    'src/view/engagements.tsx',
+    'src/app/current-engagements/page.tsx',
+    'src/app/engagement-details/page.tsx',
     'src/view/milestones.tsx',
     'src/view/conversation.tsx',
   ]) {
@@ -191,6 +196,8 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     'src/view/route.ts',
     'src/app/unapproved.css',
     'src/app/customer-profiles/route.ts',
+    'src/app/current-engagements/route.ts',
+    'src/app/engagement-details/route.ts',
   ]) {
     const path = join(root, name);
     writeFileSync(path, '');

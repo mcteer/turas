@@ -88,6 +88,19 @@ const stages = [
     group: ['agent/skills/product-expansion/SKILL.md'],
     suites: ['tests/contract/research-turn.test.ts'],
   },
+  {
+    group: [
+      'agent/skills/execution-explanation/SKILL.md',
+      'agent/skills/engagement-health-and-risk/SKILL.md',
+      'agent/skills/tam-support-guidance/SKILL.md',
+    ],
+    suites: [
+      'tests/contract/delivery-review.test.ts',
+      'tests/contract/delivery-policy.test.ts',
+      'tests/contract/delivery-handoff.test.ts',
+      'tests/contract/delivery-list.test.ts',
+    ],
+  },
 ];
 const stagedPaths = new Set([...requiredPaths, ...stages.flatMap((stage) => stage.group)]);
 

@@ -180,6 +180,7 @@ def prepare(package, approved, expires, app, browser):
     import subprocess
     bundle = subprocess.check_output(['tar', '--no-xattrs', '-cf', '-', 'node_modules/playwright-core',
                                       'tests/browser/view-run.ts', 'tests/browser/profiles.spec.ts',
+                                      'tests/browser/engagements.spec.ts',
                                       'tests/browser/milestones.spec.ts','tests/browser/conversation.spec.ts',
                                       'tests/browser/run-progress.spec.ts', 'tests/browser/context.spec.ts','tests/browser/knowledge-turn.spec.ts',
                                       'tests/browser/research.spec.ts'], cwd=package, timeout=30)

@@ -316,3 +316,1175 @@ fieldset.bands {
 .tiles section {
   min-height: 135px;
 }
+
+/* Current Engagements reference sizes, status colors and responsive layout. */
+#portfolio {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  color: var(--fg);
+  --ink: var(--fg);
+  --c-border: var(--edge);
+}
+#portfolio {
+  --ce-card: #fff;
+  --ce-stroke: #dedfe3;
+  --ce-bar: #2274eb;
+  --ce-ok: #09845b;
+  --ce-risk: #c27207;
+  --ce-stop: #d13a35;
+  --ce-shade: #f8f9fa;
+  --ce-ink: #43464d;
+  container-type: inline-size;
+}
+[data-theme="dark"] #portfolio {
+  --ce-card: #16171a;
+  --ce-stroke: #303239;
+  --ce-bar: #5693ff;
+  --ce-ok: #42d69f;
+  --ce-risk: #ffbc4b;
+  --ce-stop: #ff7377;
+  --ce-shade: #1c1d21;
+  --ce-ink: #d5d7de;
+}
+.ceWrap {
+  width: min(1180px, 100% - clamp(48px, 7.6vw, 132px));
+  margin: clamp(28px, 4.6vh, 60px) auto 48px;
+  font-size: 0.875rem;
+}
+.ceHeading,
+.ceTools,
+.ceFilters,
+.ceSearch,
+.cePick,
+#ceTabs,
+#ceTabs button,
+.ceAsOf,
+.ceCustomer,
+.ceFlag,
+.ceBy,
+.ceProgress,
+.ceTable th button,
+.ceBack,
+.ceTitle,
+.ceTitleLine,
+.ceBetween,
+.ceBand strong,
+.ceBox h2,
+.ceButton,
+.ceFoot,
+.ceWork li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.ceHeading,
+.ceBetween,
+.ceTools {
+  justify-content: space-between;
+}
+.ceHeading h1 {
+  font-size: clamp(1.7rem, 2.12vw, 2rem);
+  font-weight: 600;
+  letter-spacing: -0.047em;
+}
+.ceAsOf {
+  font-size: 0.832rem;
+  color: var(--muted);
+  gap: 7px;
+}
+.ceAsOf .ci,
+.ceFilters .ci,
+.ceBack .ci,
+.ceButton .ci {
+  width: 16px;
+  height: 16px;
+}
+.ceTools {
+  margin: 26px 0 16px;
+  flex-wrap: wrap;
+  gap: 15px;
+}
+#ceTabs {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+#ceTabs button {
+  padding: 8px 11px;
+  line-height: 20px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 0.86rem;
+  gap: 7px;
+  white-space: nowrap;
+  font-weight: 500;
+}
+#ceTabs button:hover,
+.ceButton:hover {
+  background: var(--c-soft);
+  color: var(--ink);
+}
+#ceTabs button[aria-pressed="true"] {
+  background: var(--chat-hover);
+  color: var(--ink);
+  font-weight: 600;
+}
+#ceTabs button span {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: 450;
+}
+#portfolio .ceGood {
+  --signal: var(--ce-ok);
+}
+#portfolio .ceCaution {
+  --signal: var(--ce-risk);
+}
+#portfolio .ceBlocked {
+  --signal: var(--ce-stop);
+}
+#ceTabs i,
+.ceFlag i {
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+  background: var(--signal);
+  flex: none;
+}
+.ceSearch,
+.cePick,
+.ceButton {
+  height: 36px;
+  border-radius: 8px;
+  background: var(--ce-card, var(--panel));
+  border: 1px solid var(--c-border);
+  font-size: 0.844rem;
+}
+.ceFilters {
+  gap: 10px;
+}
+.ceSearch {
+  padding-inline: 11px;
+  width: clamp(190px, 22cqw, 260px);
+  color: var(--muted);
+  gap: 8px;
+}
+.ceSearch input {
+  background: transparent;
+  font: inherit;
+  color: var(--ink);
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  outline: none;
+  flex: 1;
+}
+.ceSearch input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.ceSearch:focus-within,
+.cePick:focus-within {
+  border-color: var(--ce-bar);
+  box-shadow: 0 0 0 3px #3686ec1c;
+}
+.cePick {
+  position: relative;
+}
+.cePick select {
+  height: 100%;
+  appearance: none;
+  outline: none;
+  padding: 0 30px 0 34px;
+  border-radius: inherit;
+  font-size: 0.84375rem;
+}
+.cePick option {
+  background: var(--ce-card);
+}
+.cePick .ci {
+  position: absolute;
+  pointer-events: none;
+  color: var(--muted);
+  left: 11px;
+}
+.cePick .ci:last-child {
+  left: auto;
+  right: 9px;
+  width: 14px;
+}
+#ceResult {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.cePanel {
+  background: var(--ce-card);
+  border: 1px solid var(--ce-stroke);
+  border-radius: 14px;
+  min-width: 0;
+  box-shadow: 0 1px 3px #00000005;
+}
+#ceBody {
+  overflow: hidden;
+}
+.ceTable {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  table-layout: fixed;
+}
+.ceTable th,
+.ceTable td {
+  padding: 16px 10px;
+  vertical-align: middle;
+}
+.ceTable th {
+  padding-block: 0;
+  background: var(--ce-shade);
+  font-size: 0.8125rem;
+  letter-spacing: -0.006em;
+  font-weight: 500;
+  color: var(--muted);
+}
+.ceTable th button {
+  min-height: 43px;
+  gap: 5px;
+  font-weight: 500;
+  text-align: left;
+}
+.ceTable th button:hover,
+.ceTable th[aria-sort] button {
+  color: var(--ink);
+}
+.ceTable th .ci {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.ceTable th:nth-child(1) {
+  width: 27%;
+}
+.ceTable th:nth-child(2) {
+  width: clamp(108px, 12cqw, 142px);
+}
+.ceTable th:nth-child(3) {
+  width: 17%;
+}
+.ceTable th:nth-child(5) {
+  width: 38px;
+}
+.ceTable td:nth-child(3) {
+  padding-right: clamp(18px, 2.2cqw, 31px);
+}
+.ceTable :is(td, th):first-child {
+  padding-left: clamp(16px, 2.1cqw, 26px);
+}
+.ceTable td:last-child {
+  color: var(--muted);
+  padding-left: 2px;
+}
+.ceTable td {
+  border-top: 1px solid var(--line);
+}
+.ceTable tbody tr {
+  cursor: pointer;
+}
+.ceTable tbody tr:hover,
+.ceTable tbody tr:focus-within {
+  background: var(--ce-shade);
+}
+.ceTable tbody tr:hover :is(.ceCustomer strong, td:last-child),
+.ceCustomer:focus-visible strong {
+  color: var(--blue);
+}
+.ceLogo {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+}
+.ceLogo svg,
+.ceLogo .logo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+.ceCustomer {
+  color: var(--ink);
+  gap: 13px;
+  line-height: 1.34;
+}
+.ceCustomer:hover {
+  text-decoration: none;
+}
+.ceCustomer strong {
+  font-size: 0.952rem;
+  letter-spacing: -0.022em;
+  font-weight: 600;
+}
+.ceCustomer small,
+.ceWork small,
+.ceBox small {
+  display: block;
+  font-size: 0.799rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.ceCustomer small,
+.ceWork small {
+  margin-top: 4px;
+}
+.ceFlag {
+  border-radius: 999px;
+  gap: 6px;
+  justify-content: center;
+  color: var(--signal);
+  font-size: 0.778rem;
+  font-weight: 500;
+  white-space: nowrap;
+  width: 88px;
+  line-height: 24px;
+  background: color-mix(in srgb, var(--signal) 12%, transparent);
+}
+.ceFlag i {
+  height: 6px;
+  width: 6px;
+}
+[data-theme="light"] .ceFlag.ceCaution {
+  color: #915000;
+}
+[data-theme="light"] .ceFlag.ceGood {
+  color: #076744;
+}
+[data-theme="light"] .ceFlag.ceBlocked {
+  color: #a52323;
+}
+[data-theme="dark"] .ceFlag.ceBlocked {
+  color: #ff989d;
+}
+.ceProgress {
+  width: 100%;
+  gap: 10px;
+  font-size: 0.834rem;
+  font-weight: 500;
+}
+.ceProgress > span {
+  text-align: right;
+  min-width: 32px;
+}
+.ceTrack {
+  background: var(--line);
+  border-radius: 10px;
+  height: 6px;
+  flex: 1;
+  overflow: hidden;
+}
+.ceTrack span {
+  height: 100%;
+  background: var(--ce-bar);
+  border-radius: inherit;
+  display: block;
+}
+.ceSummary {
+  line-height: 1.48;
+  font-size: 0.864rem;
+  color: var(--ce-ink);
+  text-wrap: pretty;
+}
+.ceBy {
+  color: var(--muted);
+  font-size: 0.778rem;
+  gap: 7px;
+  margin-top: 7px;
+  line-height: 1.42;
+}
+.ceBy > span:not(.cePerson) {
+  opacity: 0.8;
+}
+.cePerson {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  font-size: 0.555rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.ceEmpty {
+  text-align: center;
+  padding: 75px 18px;
+}
+.ceEmpty button {
+  color: var(--blue);
+  margin-top: 9px;
+}
+.ceBack {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 0.847rem;
+  gap: 7px;
+  margin-bottom: 21px;
+}
+.ceBack:hover {
+  color: var(--ink);
+  text-decoration: none;
+}
+.ceTitle {
+  gap: 17px;
+}
+.ceTitleLine {
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.ceTitle p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 1rem;
+  letter-spacing: -0.02em;
+}
+.ceTitle .ceLogo {
+  width: 48px;
+  height: 48px;
+}
+.ceBand {
+  display: grid;
+  grid-template-columns: 1.24fr 1.15fr 0.86fr 0.85fr 0.85fr;
+  margin: 25px 0 20px;
+  padding: 21px 0;
+}
+.ceBand > div {
+  padding: 0 clamp(14px, 2.15cqw, 28px);
+  min-width: 0;
+}
+.ceBand > div + div {
+  border-left: 1px solid var(--line);
+}
+.ceBand > div > span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.813rem;
+  margin-bottom: 7px;
+}
+.ceBand strong,
+.ceBand .ceProgress {
+  font-size: 0.9rem;
+  font-weight: 550;
+  min-height: 24px;
+  letter-spacing: -0.019em;
+}
+.ceBand .cePerson {
+  width: 24px;
+  height: 24px;
+  font-size: 0.65rem;
+}
+.ceBand .ceTrack {
+  height: 7px;
+}
+.ceDetailGrid {
+  display: grid;
+  align-items: start;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1.54fr) minmax(305px, 1fr);
+}
+.ceStack {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.ceBox {
+  padding: clamp(19px, 2.2cqw, 27px);
+}
+.ceBox h2 {
+  font-size: 1.095rem;
+  gap: 9px;
+  letter-spacing: -0.03em;
+  line-height: 1.38;
+}
+.ceBox h2 .ci {
+  color: var(--muted);
+  width: 18px;
+  height: 18px;
+}
+.ceBox p {
+  font-size: 0.904rem;
+  line-height: 1.58;
+  color: var(--ce-ink);
+  margin-top: 9px;
+  text-wrap: pretty;
+}
+.ceBox .ceLead {
+  margin-top: 17px;
+  font-size: 0.976rem;
+  color: var(--ink);
+  letter-spacing: -0.018em;
+  line-height: 1.53;
+}
+.ceRisk,
+.ceGoal {
+  margin-top: 17px;
+}
+.ceRisk {
+  padding: 13px 15px;
+  background: color-mix(in srgb, var(--signal) 8%, var(--ce-card));
+  border-radius: 9px;
+}
+#portfolio .ceRisk.ceGood {
+  --signal: var(--ce-bar);
+}
+.ceRisk p,
+.ceGoal p {
+  margin-top: 3px;
+  font-size: 0.863rem;
+}
+.ceWork {
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ceWork li {
+  border-top: 1px solid var(--line);
+  gap: 12px;
+  padding: 14px 0;
+}
+.ceObjectivesHead {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.ceObjectivesHead small {
+  white-space: nowrap;
+}
+.ceObjective {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 50%;
+}
+.ceOpen {
+  border: 1.5px dashed var(--muted);
+}
+.ceDone {
+  color: var(--ce-ok);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  border: 1.5px solid currentColor;
+}
+.ceDone .ci {
+  width: 12px;
+  height: 12px;
+  stroke-width: 3;
+}
+.ceWork time {
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 0.807rem;
+  color: var(--muted);
+}
+.ceWork strong {
+  font-weight: 500;
+}
+.ceGoal {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+  margin-top: 0;
+}
+.ceButton {
+  padding: 0 11px;
+  white-space: nowrap;
+  font-weight: 500;
+  height: 32px;
+  gap: 6px;
+  font-size: 0.8125rem;
+}
+.ceComment {
+  display: flex;
+  gap: 11px;
+  margin-top: 20px;
+  align-items: flex-start;
+}
+.ceComment + .ceComment {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+}
+.ceComment > div {
+  flex: 1;
+  min-width: 0;
+}
+.ceComment .cePerson {
+  height: 31px;
+  width: 31px;
+  font-size: 0.72rem;
+  margin-top: 2px;
+}
+.ceSelf {
+  background: var(--c-mark);
+  color: var(--c-inverse);
+}
+.ceComment strong {
+  font-size: 0.89rem;
+  letter-spacing: -0.02em;
+}
+.ceComment p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.866rem;
+  margin-top: 8px;
+}
+#ceNotice:not(:empty) {
+  font-size: 0.813rem;
+  color: var(--muted);
+  padding-top: 17px;
+}
+#ceNoteForm > label {
+  display: block;
+  margin-top: 18px;
+  font-size: 0.88rem;
+  font-weight: 550;
+}
+.ceNoteText {
+  font: inherit;
+  font-size: 0.92rem;
+  width: 100%;
+  border: 1px solid var(--c-border);
+  border-radius: 10px;
+  padding: 12px;
+  resize: vertical;
+  background: var(--paper);
+  color: var(--ink);
+  margin: 8px 0 2px;
+}
+.ceNoteText:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+#ceNoteForm .ceHint {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.ceFoot {
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+.ceFoot .ceButton {
+  height: 37px;
+  font-size: 0.88rem;
+}
+.ceButton.ceSave {
+  background: var(--c-mark);
+  color: var(--c-inverse);
+  border-color: transparent;
+}
+.ceButton.ceSave:hover {
+  opacity: 0.9;
+}
+@media (max-height: 850px) {
+  .ceWrap {
+    margin-top: 22px;
+  }
+  .ceTools {
+    margin: 20px 0 15px;
+  }
+  .ceTable td {
+    padding-block: 13px;
+  }
+  .ceBand {
+    margin: 17px 0 15px;
+    padding-block: 15px;
+  }
+  .ceBack {
+    margin-bottom: 12px;
+  }
+  .ceDetailGrid,
+  .ceStack {
+    gap: 16px;
+  }
+  .ceBox {
+    padding: 18px 20px;
+  }
+  .ceBox .ceLead {
+    margin-top: 12px;
+  }
+  .ceRisk {
+    padding: 10px 13px;
+    margin-top: 13px;
+  }
+  .ceWork {
+    margin-top: 11px;
+  }
+  .ceWork li {
+    padding: 11px 0;
+  }
+}
+@container (max-width: 1000px) {
+  .ceWrap {
+    width: calc(100% - 46px);
+  }
+  .ceTable th:nth-child(1) {
+    width: 26%;
+  }
+  .ceCustomer {
+    gap: 10px;
+  }
+  .ceCustomer small {
+    font-size: 0.76rem;
+  }
+  .ceLogo {
+    width: 27px;
+    height: 27px;
+  }
+  .ceTable th:nth-child(3) {
+    width: 16%;
+  }
+  .ceTable th:nth-child(5) {
+    width: 29px;
+  }
+  .ceTable td:nth-child(3) {
+    padding-right: 12px;
+  }
+  .ceProgress {
+    gap: 6px;
+  }
+  .ceBand > div {
+    padding: 0 14px;
+  }
+}
+@container (max-width: 860px) {
+  .ceTools {
+    gap: 12px;
+  }
+  .ceFilters {
+    gap: 8px;
+  }
+  .ceSearch {
+    width: 172px;
+  }
+  #ceTabs {
+    gap: 0;
+  }
+  #ceTabs button {
+    padding-inline: 8px;
+    font-size: 0.816rem;
+  }
+  .ceTable td,
+  .ceTable th {
+    padding-inline: 7px;
+  }
+  .ceTable th:nth-child(2) {
+    width: 100px;
+  }
+  .ceDetailGrid {
+    grid-template-columns: 1fr;
+  }
+  .ceBand {
+    grid-template-columns: 1.18fr 1.18fr 0.8fr 0.9fr 0.9fr;
+  }
+  .ceBand strong {
+    font-size: 0.825rem;
+    gap: 5px;
+  }
+  .ceBand > div {
+    padding: 0 11px;
+  }
+}
+@container (max-width: 760px) {
+  .ceWrap {
+    width: calc(100% - 32px);
+    margin-top: 23px;
+  }
+  .ceAsOf {
+    font-size: 0.76rem;
+  }
+  .ceTools {
+    margin: 18px 0 14px;
+    gap: 14px;
+  }
+  .ceFilters {
+    width: 100%;
+    order: -1;
+  }
+  .ceSearch {
+    flex: 1;
+    width: auto;
+  }
+  #ceTabs {
+    gap: 3px;
+    width: 100%;
+  }
+  #ceTabs button {
+    font-size: 0.83rem;
+    gap: 6px;
+  }
+  .ceTable,
+  .ceTable tbody,
+  .ceTable tr,
+  .ceTable td {
+    display: block;
+    width: 100%;
+  }
+  .ceTable thead {
+    display: none;
+  }
+  .ceTable tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 13px 10px;
+    padding: 19px 17px;
+  }
+  .ceTable tr + tr {
+    border-top: 1px solid var(--line);
+  }
+  .ceTable tbody tr td:nth-child(n) {
+    padding: 0;
+    border: none;
+    width: auto;
+  }
+  .ceTable td:nth-child(3),
+  .ceTable td:nth-child(4) {
+    grid-column: 1 / -1;
+  }
+  .ceTable td:nth-child(5) {
+    display: none;
+  }
+  .ceCustomer {
+    gap: 12px;
+  }
+  .ceCustomer small {
+    font-size: 0.8rem;
+  }
+  .ceLogo {
+    width: 31px;
+    height: 31px;
+  }
+  .ceTable .ceFlag {
+    margin-top: 2px;
+  }
+  .ceProgress {
+    gap: 12px;
+  }
+  .ceSummary {
+    font-size: 0.885rem;
+  }
+  .ceBy {
+    margin-top: 9px;
+  }
+  .ceBand {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 17px 0;
+    padding: 17px 0;
+  }
+  .ceBand > div:nth-child(odd) {
+    border-left: 1px solid var(--line);
+  }
+  .ceBand > div:nth-child(even),
+  .ceBand > div:first-child {
+    border: 0;
+  }
+  .ceBand > div:first-child {
+    grid-column: 1 / -1;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 13px;
+  }
+  .ceBand > div {
+    padding: 0 17px;
+  }
+  .ceBand > div > span {
+    margin-bottom: 3px;
+  }
+  .ceTitle p {
+    font-size: 0.9rem;
+  }
+  .ceTitle .ceLogo {
+    height: 38px;
+    width: 38px;
+  }
+  .ceStack,
+  .ceDetailGrid {
+    gap: 14px;
+  }
+  .ceBack {
+    margin-bottom: 19px;
+  }
+}
+@container (max-width: 500px) {
+  .ceHeading h1 {
+    font-size: 1.47rem;
+  }
+  .ceAsOf {
+    display: none;
+  }
+  #ceTabs {
+    gap: 0;
+    justify-content: space-between;
+  }
+  #ceTabs button {
+    font-size: 0.775rem;
+    padding: 6px;
+    gap: 5px;
+  }
+  #ceTabs button span {
+    font-size: 0.75rem;
+  }
+  .ceSearch {
+    min-width: 0;
+    padding-inline: 9px;
+    font-size: 0.807rem;
+  }
+  .cePick select {
+    padding-inline: 30px 27px;
+    font-size: 0.807rem;
+  }
+  .ceBy {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .ceBox {
+    padding: 16px;
+  }
+  .ceBox h2 {
+    font-size: 1rem;
+  }
+  .ceButton {
+    padding-inline: 9px;
+  }
+}
+@container (max-width: 370px) {
+  #ceTabs i {
+    display: none;
+  }
+  #ceTabs button {
+    font-size: 0.75rem;
+    gap: 3px;
+    padding-inline: 5px;
+  }
+  .ceTitleLine {
+    gap: 8px;
+  }
+  .ceTitle {
+    gap: 11px;
+  }
+  .ceTable tbody tr {
+    padding: 15px 12px;
+  }
+  .ceTable .ceFlag {
+    width: 76px;
+    font-size: 0.75rem;
+  }
+  .ceLogo {
+    width: 25px;
+    height: 25px;
+  }
+  .ceCustomer {
+    gap: 8px;
+  }
+  .ceCustomer small {
+    font-size: 0.76rem;
+  }
+  .ceCustomer strong {
+    font-size: 0.89rem;
+  }
+  .ceButton {
+    gap: 3px;
+    padding-inline: 7px;
+  }
+  .ceBox h2 .ci {
+    display: none;
+  }
+  .ceBand > div {
+    padding-inline: 12px;
+  }
+}
+#portfolio progress {
+  height: 7px;
+  min-width: 0;
+  width: 100%;
+  accent-color: var(--ce-bar);
+}
+#portfolio dialog {
+  color: inherit;
+  background: var(--ce-card);
+  border: 1px solid var(--ce-stroke);
+  border-radius: 16px;
+  width: min(520px, 94vw);
+  padding: 24px;
+  max-height: 90dvh;
+  margin: auto;
+}
+#portfolio dialog::backdrop {
+  background: #0007;
+}
+#portfolio fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+#portfolio dialog label {
+  display: grid;
+  gap: 6px;
+  margin-block: 14px;
+}
+#portfolio dialog input,
+#portfolio dialog textarea {
+  font: inherit;
+  background: var(--ce-shade);
+  color: inherit;
+  padding: 9px;
+  border-radius: 8px;
+  border: 1px solid var(--ce-stroke);
+}
+#portfolio textarea {
+  resize: vertical;
+  min-height: 68px;
+}
+#portfolio article,
+#portfolio details {
+  margin-block: 14px;
+  overflow-wrap: anywhere;
+}
+#portfolio summary {
+  cursor: pointer;
+}
+#portfolio [role="alert"] {
+  color: var(--ce-stop);
+}
+
+/* Keep the shell's appearance toggle and chat composer styles out of the editor. */
+#portfolio {
+  --line: var(--ce-stroke);
+  --chat-hover: var(--ce-shade);
+  --c-soft: var(--ce-shade);
+  --c-mark: var(--fg);
+  --c-inverse: var(--ce-card);
+  --blue: var(--ce-bar);
+}
+#portfolio h1 {
+  margin: 0;
+  justify-content: flex-start;
+}
+#portfolio dialog form {
+  background: none;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+#portfolio dialog fieldset {
+  display: block;
+  min-width: 0;
+}
+#portfolio dialog label {
+  width: auto;
+  height: auto;
+  justify-content: stretch;
+  min-width: 0;
+}
+#portfolio dialog input,
+#portfolio dialog textarea {
+  position: static;
+  opacity: 1;
+  width: 100%;
+  height: auto;
+  min-width: 0;
+}
+#portfolio dialog :focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+#portfolio .ceWhen {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 12px;
+}
+#portfolio .ceHistory {
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+}
+#portfolio .ceHistory summary small,
+#portfolio .ceWork small {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+}
+#portfolio .ceWork small {
+  white-space: normal;
+}
+@container (max-width: 480px) {
+  #portfolio .ceWhen {
+    grid-template-columns: 1fr 1fr;
+  }
+  #portfolio .ceWhen label:first-child {
+    grid-column: span 2;
+  }
+}
+
+#portfolio .ceBack,
+#portfolio .ceTitle h1 a {
+  text-decoration: none;
+  color: inherit;
+}
+#portfolio .ceTitle h1 {
+  font-size: clamp(1.42rem, 3cqw, 2rem);
+  margin: 0;
+  line-height: 1.24;
+  letter-spacing: -0.045em;
+}
+#portfolio .ceTitle h1 a:hover {
+  text-decoration: underline;
+}
+#portfolio .ceTitle p,
+#portfolio .ceBox p {
+  margin-bottom: 0;
+}
+#portfolio .ceBox h2 {
+  margin: 0;
+}
+#portfolio dialog {
+  overflow: hidden;
+  padding: clamp(14px, 4vw, 24px);
+}
+#portfolio dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(90dvh - 52px);
+}
+#portfolio dialog fieldset {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding-inline: 5px;
+}
+#portfolio .ceActions {
+  flex-shrink: 0;
+}
+#portfolio dialog p:empty {
+  display: none;
+}
+@media (max-width: 600px) {
+  header .ceCrumb {
+    display: block;
+    font-size: 0.81rem;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+@container (max-width: 500px) {
+  #ceTabs {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    justify-content: start;
+  }
+  #ceTabs button:last-child {
+    grid-column: span 2;
+    justify-self: start;
+  }
+  #portfolio .ceTitleLine {
+    gap: 8px;
+  }
+}

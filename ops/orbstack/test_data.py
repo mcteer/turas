@@ -948,6 +948,12 @@ class DataSupervisor(unittest.TestCase):
         self.assertEqual(json.loads(diagnostic.read_bytes()), {'stage': 'recipient-crash'})
         self.assertFalse(list(self.root.glob('*/a-exercise.json')))
 
+    def test_delivery_diagnostic_never_accepts_an_incomplete_exercise(self):
+        self.check_failed_exercise(155)
+        diagnostic, = self.root.glob('*/a-exercise.diagnostic.json')
+        self.assertEqual(json.loads(diagnostic.read_bytes()), {'stage': 'report-replay'})
+        self.assertFalse(list(self.root.glob('*/a-exercise.json')))
+
     def test_unknown_review_exit_is_not_a_stage(self):
         self.check_failed_exercise(142)
         self.assertFalse(list(self.root.glob('*/a-exercise.diagnostic.json')))

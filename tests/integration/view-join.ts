@@ -12,8 +12,9 @@ import type { viewStore } from './view-store.ts';
 // Check the raw target before URL normalization. Only page URLs need queries.
 export function fixtureTarget(path: string) {
   return (
-    /^\/(?:customer-profiles|customer-profile-details)?(?:\?[^#]*)?$/.test(path) ||
-    /^\/_next\/static\/chunks\/[a-zA-Z0-9_-]+\.(?:js|css)$/.test(path)
+    /^\/(?:current-engagements|engagement-details|customer-profiles|customer-profile-details)?(?:\?[^#]*)?$/.test(
+      path,
+    ) || /^\/_next\/static\/chunks\/[a-zA-Z0-9_-]+\.(?:js|css)$/.test(path)
   );
 }
 

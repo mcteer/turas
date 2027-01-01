@@ -6,26 +6,31 @@ import ts from 'typescript';
 // A new client entry or change to its dependencies requires review of the
 // complete web graph. Keep the inert BASE02 graph for rollback qualification.
 const homeGraph = {
+  'src/app/current-engagements/page.tsx':
+    '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
+  'src/app/engagement-details/page.tsx':
+    '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
+  'src/view/engagements.tsx': 'a1f72b47a6be2837edf2816843b631ea3b9d589f835459b9ee91448154e5c63d',
   'src/app/login/page.tsx': '205c90451c07c7f6aeccdd6de9c624cc73a11a7280086dd15ec40136b63eb27d',
   'src/app/session/route.ts': 'fa7dc4ac01903bc384b944dbc1def48cb98ac2326a97e283dae029a433aa190d',
   'src/view/password.tsx': '7df6036d1bda7a44958b0b57a190164097abb312a0d6c0ba2a137554ee3a4503',
   'src/view/appearance.tsx': 'a5a7eddbda66d3ccb9cbc31e6ede50979733bb14225d46fb2414f5d7106b9c1d',
   'src/access.ts': '070fb5f9eabeb3fa7846481674a4c5067ada9b80396df7c2067a686cddcc26cf',
-  'src/proxy.ts': '31f3d436c888236c7f0f1afec3e23ff00665654e09891d6af1ea5dbd1c21833c',
+  'src/proxy.ts': 'b681b0faef59b28bb208919506c423d49c7f3f9d17ae701e7d1a2dbdba72b24f',
   'src/app/page.tsx': '2852be56608db965ac25b723d05aac4f0eb4928a6fd8950e52567ba4066a425c',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'b1ec65d5b2095134b2185f66f26db0651bd4bb52d9010e57271fd626d8bbf901',
-  'src/view/contracts.ts': '06596d3bd0233c644b26b5c667978bf2d723576eba0f5aedfcb879e17b84427d',
-  'src/view/shell.tsx': '75d1fd2d45f826b623ddaf8bb91fe8e20d1512f803f4463f28d20e21854dbd2a',
+  'src/view/contracts.ts': 'c50b5d233570ead0afdd6aaefbeaad7e448a18c147fe7395393433fc205471a7',
+  'src/view/shell.tsx': '02da26cba47a35f427c717e2971a9faf7dadcde7505c83188d4809c181222739',
   'src/view/sidebar.tsx': '095e68555b977d3801e185d8170340f8951e103c637eb8baf7a1d228a915a78a',
-  'src/app/profile.css': 'a19893700b0cd50bfd4533dd3d2e969339e8979cdac5c3dbc8256f6d949871c2',
+  'src/app/profile.css': 'bf576769b7ae03b761cc03782d9d0f7c9c496e0af54ce37eef896a8d44f15eaa',
   'src/app/customer-profiles/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/profile.tsx': 'e3e63478b63df1b779a144adb52074bb19f54020fe680ba8be4163dfea79c8a7',
+  'src/view/profile.tsx': '5224d69ffe0ec0b552306bf3ddd0eec7c3a22111adfa0784a756a79b5373843b',
   'src/view/milestones.tsx': '0a63a1488cca62c872d91abbacf865b488f18e2e0934161217725917b34f5660',
-  'src/view/conversation.tsx': 'bcdc6225af67479dadd6accd0f3d4b98651eb54058986ccc7325a971072c8416',
+  'src/view/conversation.tsx': '2bebe96e99a025630e2874edec5b7e47b369fa5b030f007f61c10ee67620354b',
 };
 
 function verifyHome(root: string, fail: () => never) {
@@ -34,6 +39,8 @@ function verifyHome(root: string, fail: () => never) {
     'src/view',
     'src/app/login',
     'src/app/session',
+    'src/app/current-engagements',
+    'src/app/engagement-details',
     'src/app/customer-profiles',
     'src/app/customer-profile-details',
   ]) {

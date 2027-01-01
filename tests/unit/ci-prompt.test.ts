@@ -195,6 +195,14 @@ test('only isolated Turi candidates with behavior suites can be staged', () => {
     [practices, 'tests/unit/research-practice.test.ts'],
     [builder, 'tests/contract/research-solution.test.ts'],
     [['agent/skills/product-expansion/SKILL.md'], 'tests/contract/research-turn.test.ts'],
+    [
+      [
+        'agent/skills/execution-explanation/SKILL.md',
+        'agent/skills/engagement-health-and-risk/SKILL.md',
+        'agent/skills/tam-support-guidance/SKILL.md',
+      ],
+      'tests/contract/delivery-review.test.ts',
+    ],
   ] as const;
   const research = [
     'tests/contract/research.test.ts',
@@ -202,7 +210,15 @@ test('only isolated Turi candidates with behavior suites can be staged', () => {
     'tests/unit/research-recon.test.ts',
     'tests/unit/research-product.test.ts',
   ];
-  let staged = [...complete, ...research.map((path): [string, string] => [path, digest(32)])];
+  const delivery = [
+    'tests/contract/delivery-policy.test.ts',
+    'tests/contract/delivery-handoff.test.ts',
+    'tests/contract/delivery-list.test.ts',
+  ];
+  let staged = [
+    ...complete,
+    ...[...delivery, ...research].map((path): [string, string] => [path, digest(32)]),
+  ];
   for (const [group, suite] of groups) {
     const next = [
       ...staged,
@@ -226,6 +242,13 @@ test('only isolated Turi candidates with behavior suites can be staged', () => {
     if (group.length > 1) assert.throws(() => stage(group.slice(1), staged));
     staged = next;
   }
+  for (const suite of delivery)
+    assert.throws(() =>
+      stage(
+        [...groups[3][0]],
+        staged.filter(([path]) => path !== suite),
+      ),
+    );
   assert.throws(() =>
     stage(
       builder,

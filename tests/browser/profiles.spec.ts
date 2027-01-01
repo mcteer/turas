@@ -15,7 +15,8 @@ export async function profiles(
     await page.locator('header span').first().textContent(),
     'Delivery / Customer Profiles',
   );
-  assert.equal(await page.locator('.sideGroup button svg[aria-hidden=true]').count(), 2);
+  assert.equal(await page.locator('.sideGroup button svg[aria-hidden=true]').count(), 3);
+  await page.getByRole('button', { name: 'Current Engagements', exact: true }).waitFor();
   assert.equal(await page.locator('#chatAccount svg[aria-hidden=true]').count(), 1);
   assert.equal(
     await page

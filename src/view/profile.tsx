@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import {
+  type EngagementSummary,
   healthBand,
   type Profile,
   type Tile,
@@ -12,7 +13,13 @@ import { Milestones, stages } from './milestones';
 import { Icon } from './sidebar';
 
 type Tab = (typeof tabs)[number];
-type Screen = { items: Tile[]; selected?: Tile; result?: ViewResult; tab: Tab };
+type Screen = {
+  engagements?: EngagementSummary[];
+  items: Tile[];
+  selected?: Tile;
+  result?: ViewResult;
+  tab: Tab;
+};
 const directory = '/customer-profiles';
 const period = { from: '2026-01-01T00:00:00Z', to: '2026-04-01T00:00:00Z' };
 function link(item: Tile, tab: Tab) {
@@ -52,6 +59,14 @@ async function read(
     signal,
   );
   if (!('profile' in result || 'delivery' in result)) return null;
+  if (tab === 'Engagements') {
+    const current = await adapter({ version: 1, action: 'engagements' }, signal);
+    const engagements =
+      'engagements' in current && current.status === 'complete'
+        ? current.engagements.filter((row) => row.profile === selected.selection)
+        : undefined;
+    return { items, selected, tab, result, engagements };
+  }
   return { items, selected, tab, result };
 }
 
@@ -374,6 +389,31 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
               </button>
             ))}
           </nav>
+          {tab === 'Engagements' && (
+            <section>
+              <h2>Current Engagements</h2>
+              {screen.engagements?.length ? (
+                screen.engagements.map((row) => (
+                  <p key={row.selection}>
+                    <a
+                      href={
+                        '/engagement-details?' + new URLSearchParams({ selection: row.selection })
+                      }
+                    >
+                      {row.title}
+                    </a>{' '}
+                    · {row.health ?? 'Unknown'}
+                  </p>
+                ))
+              ) : (
+                <p>
+                  {screen.engagements
+                    ? 'No current engagements.'
+                    : 'Current engagements unavailable.'}
+                </p>
+              )}
+            </section>
+          )}
           {'delivery' in result ? (
             <section>
               <h2>Recovery</h2>
