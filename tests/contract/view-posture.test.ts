@@ -61,7 +61,7 @@ test('revocation, workspace collisions and changed scope invalidate both page an
 });
 
 import { subjectOf } from '../../src/server/view-directory.ts';
-import { projectProfile } from '../../src/server/view-profile.ts';
+import { directoryStage, projectProfile } from '../../src/server/view-profile.ts';
 
 const period = { from: '2026-01-01T00:00:00Z', to: '2026-04-01T00:00:00Z' };
 const fact = {
@@ -96,6 +96,74 @@ test('delivery projection binds the exact subject and period and never forwards 
 });
 
 test('missing assessment withholds maturity and claims even if other data is present', () => {
+  const workload = randomUUID();
+  const assessment = {
+    scopeId: alder.scope.id,
+    scopeRevisionId: alder.scope.revisionId,
+    track: alder.track,
+    historical: false,
+    needsReview: false,
+    coverage: 'complete',
+    period,
+    approvedRevision: randomUUID(),
+    decidedAt: period.to,
+    verifiedStage: 2,
+    dimensions: Object.fromEntries(
+      Array.from('ABCDEFG', (key) => [key, { score: 1, basis: 'measured' }]),
+    ),
+    members: [{ workloadRevisionId: workload }],
+    findings: [],
+  };
+  const sample = {
+    subject: subjectOf(alder),
+    profile: {
+      data: {
+        lifecycle: 'active',
+        footprint: 'mixed',
+        entry_motion: 'gateway-first',
+        effective_from: period.from,
+      },
+    },
+    assessment,
+    measures: [],
+    handoffs: [],
+    operators: [],
+    observations: [],
+    products: [workload, randomUUID()].map((workload_revision_id, index) => ({
+      id: randomUUID(),
+      data: {
+        workload_revision_id,
+        observed_from: period.from,
+        reported_name: index ? 'restricted' : 'Framework',
+        kind: 'observed-use',
+        feature: 'Preview',
+        environment: 'production',
+      },
+    })),
+  };
+  const read = (item: typeof sample) =>
+    projectProfile(
+      { status: 'complete', items: [item], coverage: { total: 1, complete: 1 } },
+      alder,
+      'internal',
+      period,
+    );
+  const batch = { status: 'complete', items: [sample], coverage: { total: 1, complete: 1 } };
+  assert.equal(directoryStage(batch, alder, period), 2);
+  assert.equal(directoryStage(batch, birch, period), undefined);
+  assert.equal(directoryStage(batch, { ...alder, deliveryOnly: true }, period), undefined);
+  assert.equal(directoryStage({ ...batch, status: 'partial' }, alder, period), undefined);
+  const projected = read(sample);
+  assert.ok('profile' in projected && projected.profile);
+  assert.equal(projected.profile.account?.entryMotion, 'gateway-first');
+  assert.equal(projected.profile.products.length, 1);
+  assert.equal(projected.profile.products[0].feature, 'Preview');
+  assert.equal(projected.profile.products[0].adoption, undefined);
+  assert.ok(!JSON.stringify(projected).includes('restricted'));
+  assert.equal(
+    read({ ...sample, assessment: { ...assessment, needsReview: true } }).status,
+    'partial',
+  );
   const result = {
     status: 'partial',
     items: [{ subject: subjectOf(alder), assessment: null, measures: [{ definition: 'hidden' }] }],

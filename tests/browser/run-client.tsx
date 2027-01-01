@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RunMessage } from '../../src/server/run-session';
 import type { ViewAdapter, ViewRequest } from '../../src/view/contracts';
 import type { Progress, Reply } from '../integration/run-progress';
@@ -157,8 +157,16 @@ export function useProgress() {
       /* Status polling reconciles lost acknowledgements. */
     }
   }
+  // Only this isolated adapter supports assessment reads. Server scope still controls each tile.
+  const directoryReader = useMemo(
+    () =>
+      Object.assign((...args: Parameters<ViewAdapter>) => read(...args), {
+        assessedDirectory: true as const,
+      }),
+    [read],
+  );
   return {
-    read,
+    read: directoryReader,
     controls: pending && (
       <aside aria-label="Turn progress">
         <output>

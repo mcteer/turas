@@ -13,6 +13,8 @@ const profile = {
 };
 test('typed reads accept a bounded cursor and authorized selection shape', () => {
   assert.ok(parseRequest({ version: 1, action: 'directory' }));
+  assert.ok(parseRequest({ version: 1, action: 'directory', assessed: true, cursor: id }));
+  assert.equal(parseRequest({ version: 1, action: 'directory', assessed: 'admin' }), null);
   assert.ok(parseRequest({ version: 1, action: 'directory', cursor: id }));
   assert.deepEqual(parseRequest(profile), profile);
   const inquiry = { version: 1, action: 'engagement', selection: id };
