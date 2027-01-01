@@ -698,8 +698,10 @@ export function deliveryReader(
         return;
       }
       if (list) {
-        if (request.action === 'rememberList' && rows.some((r) => r.selection === selection))
+        if (request.action === 'rememberList') {
+          if (!rows.some((r) => r.selection === selection)) return send({ status: 'unavailable' });
           position = { ...request.state, selection };
+        }
         if (!rows.some((r) => r.selection === position?.selection)) position = undefined;
         return send({ status: 'complete', engagements: rows, ...(position ? { position } : {}) });
       }
