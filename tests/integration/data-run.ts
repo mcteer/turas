@@ -214,7 +214,21 @@ async function main() {
     const measured = await executeData(run);
     run.check();
     // Timings vary; keep the bounded numeric measurements separate from the exact verdict.
-    const { plans, ...result } = { plans: undefined as number[][] | undefined, ...measured };
+    const { plans, portfolio, ...result } = {
+      plans: undefined as number[][] | undefined,
+      portfolio: undefined as number[][] | undefined,
+      ...measured,
+    };
+    if (run.operation === 'exercise') {
+      ensure(portfolio?.length === 2);
+      const report = JSON.stringify({ nonce: run.nonce, grant, micros: portfolio });
+      ensure(Buffer.byteLength(report) <= 512);
+      fs.writeFileSync(`/private/journal/${run.nonce}-portfolio`, report, {
+        flag: 'wx',
+        mode: 0o400,
+        flush: true,
+      });
+    } else ensure(portfolio === undefined);
     if (run.operation === 'verify') {
       ensure(plans?.length === 8);
       const report = JSON.stringify({ nonce: run.nonce, grant, plans });

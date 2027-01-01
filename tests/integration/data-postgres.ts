@@ -973,7 +973,7 @@ async function exercise(run: DataRun) {
   const access = await exerciseAccounts(run);
   await verifyRevoked();
   const delivery = await exerciseDelivery(run);
-  const { records, fixture, admin } = await exerciseRecords(run);
+  const { records, fixture, admin, portfolio } = await exerciseRecords(run);
   const assessment = await exerciseAssessments(run, fixture, admin);
   await stage(84, () => settleRecords(run));
   // No positive marker for a stale linked path, even when local portfolio proof remains live.
@@ -1003,7 +1003,7 @@ async function exercise(run: DataRun) {
     ),
   );
   const review = await stage(120, () => exerciseReview(run, fixture, admin));
-  return { access, delivery, records, assessment, review };
+  return { access, delivery, records, assessment, review, portfolio };
 }
 
 /** Reopen after every transition. The separate verifier observes the committed state, including absence. */
@@ -2035,8 +2035,8 @@ async function portfolioScale(run: DataRun, auth: Issuer, accounts: PortfolioSco
   ensure(accounts.length === 2);
   const t = tenants[0];
   const request = { version: 1, action: 'engagements' } as const;
-  const samples: number[] = [];
   async function measure({ customerId, pair, proof }: PortfolioScope) {
+    const samples: number[] = [];
     const reader = { ...auth, customerId };
     const ids = await fixtureCall(run, (write) =>
       write(async (client) =>
@@ -2075,7 +2075,7 @@ async function portfolioScale(run: DataRun, auth: Issuer, accounts: PortfolioSco
       const replies: ViewResult[] = [];
       const start = performance.now();
       await view(request, (result) => replies.push(result), AbortSignal.timeout(8000));
-      samples.push(performance.now() - start);
+      samples.push(Math.floor((performance.now() - start) * 1000));
       const [result] = replies;
       ensure(
         replies.length === 1 &&
@@ -2096,43 +2096,60 @@ async function portfolioScale(run: DataRun, auth: Issuer, accounts: PortfolioSco
     }
     const clean = await read(ids.slice(0, 50));
     ensure(isDeepStrictEqual(clean, await read([ids[50], ...ids.slice(0, 50), ids[51]])));
+    ensure(samples.length === 2 && samples.every((t) => t > 0 && t < 8000000));
+    return samples;
   }
   // The two customer fixtures own separate connections and rows. Drain both
   // before the supervisor proceeds, including if either measurement failed.
   ensure(accounts[0].customerId !== accounts[1].customerId);
   const runs = await Promise.allSettled(accounts.map(measure));
-  for (const result of runs) if (result.status === 'rejected') throw result.reason;
-  ensure(samples.length === 4 && samples.every((t) => t < 8000));
+  return runs.map((result) => {
+    if (result.status === 'rejected') throw result.reason;
+    return result.value;
+  });
 }
 async function exerciseRecords(run: DataRun) {
   const accounts: PortfolioScope[] = [];
   const t = tenants[0];
   const auth = { ...issuer(run), customerId: t.alder, access: 3 };
-  for (const [tenant, customerId, footprint] of [
-    [tenants[1], tenants[1].alder, 'web'],
-    [tenants[1], tenants[1].birch, 'greenfield'],
-    [t, t.birch, 'agent-gateway'],
-  ] as const) {
-    await connect(run, 'fixture', (client) =>
-      seedRecords(
+  // Keep each workspace's writes ordered. The two workspaces have
+  // separate issuers and connections, and neither reads the other.
+  const [other, primary] = await Promise.allSettled([
+    connect(run, 'fixture', async (client) => {
+      const tenant = tenants[1];
+      for (const [customerId, footprint] of [
+        [tenant.alder, 'web'],
+        [tenant.birch, 'greenfield'],
+      ] as const)
+        await seedRecords(
+          recordWriter(client, run),
+          { ...auth, ...tenant.admin, customerId, access: 1 },
+          footprint,
+          false,
+        );
+    }),
+    connect(run, 'fixture', async (client) => {
+      const customerId = t.birch;
+      await seedRecords(
         recordWriter(client, run),
-        { ...auth, ...tenant.admin, customerId, access: tenant === t ? auth.access : 1 },
-        footprint,
+        { ...auth, customerId },
+        'agent-gateway',
         false,
-        tenant === t ? (pair, proof) => accounts.push({ customerId, pair, proof }) : undefined,
-      ),
-    );
-  }
-  const fixture = await connect(run, 'fixture', (client) =>
-    seedRecords(recordWriter(client, run), auth, 'mixed', true),
-  );
+        (pair, proof) => accounts.push({ customerId, pair, proof }),
+      );
+      return seedRecords(recordWriter(client, run), auth, 'mixed', true);
+    }),
+  ]);
+  if (other.status === 'rejected') throw other.reason;
+  if (primary.status === 'rejected') throw primary.reason;
+  const fixture = primary.value;
   ensure(fixture);
   accounts.push({
     customerId: t.alder,
     pair: fixture.procurement,
     proof: fixture.logged.accepted.revision,
   });
-  await stage(152, () => portfolioScale(run, auth, accounts));
+  const portfolio = await stage(152, () => portfolioScale(run, auth, accounts));
   const observed = await connect(run, 'service', (first) =>
     connect(run, 'service', async (second) => {
       ensure(fixture.rollback.decision.contentDigest);
@@ -2212,6 +2229,7 @@ async function exerciseRecords(run: DataRun) {
     }),
   );
   return {
+    portfolio,
     records: observed satisfies RecordsObservation,
     fixture,
     admin: { ...auth, access: auth.access + 2 },
@@ -4532,6 +4550,22 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
         }, admin);
         const workload = f.procurement;
         const acceptanceTest = 'Manual fallback, reconciliation and restoration';
+        // Exercise both follow-up routes. Engineering uses the named
+        // strategic owner above. This isolated approval team has a TAM.
+        const tam = randomUUID();
+        const relationship = randomUUID();
+        await operations.commit(writeRecord, relationship, {
+          type: 'relationship',
+          id: relationship,
+          revisionId: tam,
+          partyRef: 'Pat',
+          role: 'TAM',
+          teamId: null,
+          responsibility: 'Coordinate approval recovery and scheduled reviews',
+          validFrom: '2026-01-01T00:00:00Z',
+          validTo: null,
+          designationEvidenceId: null,
+        });
         const rehearse = async (proof: string) =>
           (
             await client.query(
@@ -4543,7 +4577,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
                 actor.actor,
                 proof,
                 admin.actor,
-                f.successor,
+                tam,
               ],
             )
           ).rows[0].ready;

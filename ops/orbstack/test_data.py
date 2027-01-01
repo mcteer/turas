@@ -810,6 +810,19 @@ class DataSupervisor(unittest.TestCase):
         self.check_failed_verify()
         self.assertFalse(list(self.root.glob('*/*.plans.json')))
 
+    def test_portfolio_requires_bound_fixed_size_timing_pairs(self):
+        nonce = str(uuid.uuid4())
+        good = dict(nonce=nonce, grant=SOURCE, micros=[[1, 7999999], [2, 3]])
+        validate = lambda report: self.data.portfolio_report(json.dumps(report), nonce, SOURCE)
+        self.assertEqual(validate(good), good)
+        for change in (dict(nonce=str(uuid.uuid4())), dict(grant='0' * 64), dict(detail='private'),
+                       dict(micros=[]), dict(micros=[[1, 2], [3]]), dict(micros=[[1, 2]] * 3)):
+            with self.assertRaises(ValueError):
+                validate(dict(good, **change))
+        for value in (False, 1.0, -1, 0, 8000000, 'private'):
+            with self.assertRaises(ValueError):
+                validate(dict(good, micros=[[1, value], [2, 3]]))
+
     def test_plan_measurements_are_exact_bounded_integer_tuples(self):
         nonce = str(uuid.uuid4())
         row = [16, 4999999, 2**53 - 1, 0, 1, 0]

@@ -5,7 +5,7 @@ from pathlib import Path
 import uuid
 
 import data
-from approve import checked_file, git, private_record, sha, verify_archive
+from approve import checked_file, git, private_record, private_record_bytes, sha, verify_archive
 
 
 CASES = ['foundation', 'DATA01', 'DATA02', 'DATA03', 'DATA04', 'DATA05']
@@ -95,6 +95,9 @@ def reconcile(out, proof):
                 jobs = ('command', 'consumer', 'review', 'review-posture', 'review-draft',
                         'run-start', 'run-resume')
                 check(read(name + '.jobs') == dict(nonce=nonce, jobs=dict.fromkeys(jobs, sha(raw.encode()))))
+                if 'delivery_sql' in proof:
+                    timings = private_record_bytes(out / (name + '.portfolio.json'), 512)
+                    data.portfolio_report(timings.decode('utf-8'), nonce, sha(raw.encode()))
             nonces.add(nonce)
             records.append(observation)
     knowledge_inventory(out)

@@ -417,6 +417,20 @@ def runtime_report(raw, grant, proof):
                            directTableWrite='denied'))
 
 
+def portfolio_report(raw, nonce, digest):
+    # Two synthetic accounts, each measured without and with restricted
+    # rows. No identifiers, payloads, plans or free-form metadata.
+    report = observation_json(raw, 512)
+    require(type(report) is dict and set(report) == {'nonce', 'grant', 'micros'}
+            and report['nonce'] == nonce and report['grant'] == digest, 'unbound portfolio')
+    rows = report['micros']
+    require(type(rows) is list and len(rows) == 2 and all(
+        type(row) is list and len(row) == 2 and all(
+            type(n) is int and 0 < n < 8000000 for n in row) for row in rows),
+        'invalid portfolio timings')
+    return report
+
+
 def plan_report(raw, nonce, digest):
     # Measurements vary by run; never export a plan, query text or arbitrary keys.
     report = observation_json(raw, 1024)
@@ -599,6 +613,13 @@ class Instance:
             self.live()
             require(now() < grant['expires'], 'stage expired')
             record(self.out / (name + '.jobs.json'), dict(nonce=nonce, jobs=jobs))
+            if 'delivery_sql' in self.proof:
+                samples = docker('exec', '-u', '1001:1001', self.cid, 'sh', '-c', PLANS,
+                                 'portfolio', nonce + '-portfolio')
+                timings = portfolio_report(samples, nonce, sha(raw))
+                self.live()
+                require(now() < grant['expires'], 'stage expired')
+                record(self.out / (name + '.portfolio.json'), timings)
         elif operation == 'verify':
             require(now() < grant['expires'], 'stage expired')
             raw_plans = docker('exec', '-u', '1001:1001', self.cid, 'sh', '-c', PLANS, 'plans', nonce + '-plans')

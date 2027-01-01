@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { hash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { digest, sameFingerprint } from './evidence.ts';
@@ -11,16 +11,21 @@ const required = [
   'tsconfig.json',
 ];
 const roots = ['src', 'tests', 'scripts', 'agent'];
+// Memoize only the spelling rules. Every tree walk still reads and validates
+// each path, entry type, link count and file contents.
+const validParts = new Set<string>();
 function sourcePart(name: string) {
-  return (
+  if (validParts.has(name)) return true;
+  const valid =
     /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name) &&
     !name.endsWith('.') &&
     !/\.(pem|key|p12|pfx)$/i.test(name) &&
     !/^(credentials?|secrets?|tokens?|id_rsa|id_ed25519)(\.|$)/i.test(name) &&
     !/^(design-references|private|specs|docs|dist|build|coverage|node_modules|test-results|playwright-report|input\.sha256)$/i.test(
       name,
-    )
-  );
+    );
+  if (valid && name.length <= 255 && validParts.size < 1024) validParts.add(name);
+  return valid;
 }
 
 // The full-source review and the staged package must project the same files.
@@ -120,7 +125,7 @@ export function sourceEntries(root: string, installed = false, capture?: Map<str
     if (!stat.isFile() || stat.nlink !== 1 || !buildInput(relative))
       throw Error('unexpected input');
     const bytes = readFileSync(path);
-    entries.push([relative, createHash('sha256').update(bytes).digest('hex')]);
+    entries.push([relative, hash('sha256', bytes, 'hex')]);
     capture?.set(relative, bytes);
   }
   walk('');

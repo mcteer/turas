@@ -114,7 +114,7 @@ def exact_input(repo, revision, package):
     return sha(json.dumps(sorted(entries), separators=(',', ':')).encode())
 
 
-def private_record(path, limit=4096):
+def private_record_bytes(path, limit):
     if path.is_symlink() or path.resolve() != path.absolute():
         raise ValueError('linked private record')
     parent = path.parent.stat()
@@ -125,7 +125,14 @@ def private_record(path, limit=4096):
         if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or
                 stat.S_IMODE(st.st_mode) != 0o400 or st.st_nlink != 1 or st.st_size > limit):
             raise ValueError('invalid private record')
-        return json.load(f)
+        raw = f.read(limit + 1)
+        if len(raw) != st.st_size:
+            raise ValueError('changed private record')
+        return raw
+
+
+def private_record(path, limit=4096):
+    return json.loads(private_record_bytes(path, limit))
 
 
 def verify_archive(repo, revision, package, tools, actual):
