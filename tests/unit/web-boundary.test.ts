@@ -458,7 +458,7 @@ test('research requests reject extra fields, mixed identities and stalled upload
     { question: ' ' },
   ])
     assert.ok(!command.safeParse({ ...ask, ...attack }).success);
-  const { formatResearch, requestFor, publicAddress } = await import(
+  const { formatResearch, requestFor, publicAddress, citationAddress } = await import(
     '../../src/view/public-companies.ts'
   );
   for (const unsafe of [
@@ -476,6 +476,9 @@ test('research requests reject extra fields, mixed identities and stalled upload
   ])
     assert.equal(publicAddress(unsafe), null);
   assert.equal(publicAddress('https://example.com/public')?.hostname, 'example.com');
+  assert.equal(citationAddress('https://example.com/public'), null);
+  assert.equal(citationAddress('https://vercel.com/public')?.hostname, 'vercel.com');
+  assert.equal(publicAddress('https://nextjs.org.external.com/path'), null);
   const change = {
     control: 'egress',
     edition: 2,

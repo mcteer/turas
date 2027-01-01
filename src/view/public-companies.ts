@@ -496,6 +496,45 @@ export function formatResearch(
   };
 }
 
+// This list controls outbound navigation only. Discovery can retain other
+// public publishers as non-interactive references for independent review.
+const publishers = new Set([
+  'vercel.com',
+  'nextjs.org',
+  'ai-sdk.dev',
+  'notion.so',
+  'notion.com',
+  'stripe.com',
+  'ramp.com',
+  'sonos.com',
+  'chatbase.co',
+  'github.com',
+  'infoq.com',
+  'techcrunch.com',
+  'thenewstack.io',
+  'klaviyo.com',
+  'youtube.com',
+  'pcisecuritystandards.org',
+]);
+export function citationAddress(source: string) {
+  const url = publicAddress(source);
+  if (!url || !publishers.has(url.hostname.replace(/^www\./, ''))) return null;
+  if (url.hostname.endsWith('youtube.com') && !url.search) return null;
+  return url;
+}
+const reserved = new Set([
+  'localhost',
+  'local',
+  'internal',
+  'example',
+  'invalid',
+  'test',
+  'arpa',
+  'onion',
+  'lan',
+  'home',
+  'corp',
+]);
 // Apply the same restrictions at ingestion and before creating links in saved replies.
 export function publicAddress(url: string) {
   if (typeof url !== 'string' || url.length > 512) return null;
@@ -514,12 +553,23 @@ export function publicAddress(url: string) {
   if (
     url !== canonical ||
     address.protocol !== 'https:' ||
-    !/^\/[a-z0-9./_-]*$/i.test(address.pathname) ||
-    !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/.test(publisher) ||
-    /(?:^|\.)(?:localhost|local|internal|example|invalid|test|arpa|onion|lan)$|(?:^|\.)xn--|(?:^|\.)(?:vercel\.com|youtube\.com|notion\.com|github\.com)\./.test(
-      publisher,
-    )
+    !/^\/[a-z0-9./_-]*$/i.test(address.pathname)
   )
     return null;
+  const labels = publisher.split('.');
+  const suffix = labels.at(-1);
+  if (
+    !suffix ||
+    publisher.length > 253 ||
+    labels.length < 2 ||
+    reserved.has(suffix) ||
+    !/^[a-z]{2,24}$/.test(suffix)
+  )
+    return null;
+  for (const [index, label] of labels.entries()) {
+    if (label.startsWith('xn--') || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+      return null;
+    if (index < labels.length - 2 && publishers.has(label + '.' + labels[index + 1])) return null;
+  }
   return address;
 }

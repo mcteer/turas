@@ -18,8 +18,8 @@ const homeGraph = {
   'src/app/public-research/search.ts':
     '5f308a4236b34d2a679c9586ad98c57a1176bf118cb15d478f025f856b6ebd45',
   'src/view/public-companies.ts':
-    '070b4ef1cabe250b5cc1568b01346a7f52a0991eb58fa7852989113c64571012',
-  'src/view/public-reports.tsx': 'ee29da1dec640a1bd42bade0b0926c35871a8cb414ff0480d7de958fe94bebb0',
+    '37c73d5f656ed14ecebee0bc8f583984907e621703e3e5914558e586c0e6792f',
+  'src/view/public-reports.tsx': '6efbce2504558136f34c87551ea134add2640e63a40b10022fd741b30ad3d29f',
 
   'src/app/current-engagements/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',

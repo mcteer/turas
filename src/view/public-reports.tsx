@@ -4,11 +4,11 @@ import { Milestones } from './milestones';
 import { Directory, HealthPanel, ProductPanel, ProfileHeader } from './profile';
 import {
   type Answer,
+  citationAddress,
   companyName,
   formatResearch,
   type PublicReport,
   type PublicResult,
-  publicAddress,
   requestFor,
 } from './public-companies';
 import { Icon } from './sidebar';
@@ -93,8 +93,8 @@ export async function research(text: string, signal: AbortSignal, prior?: string
   return formatResearch(text, request, data);
 }
 function Citation({ source, doc = false }: { source: string; doc?: boolean }) {
-  const url = publicAddress(source);
-  if (!url || url.protocol !== 'https:') return null;
+  const url = citationAddress(source);
+  if (!url || url.protocol !== 'https:') return <div className="source">{source}</div>;
   return (
     <a className="source" href={url.href} target="_blank" rel="noopener noreferrer">
       {url.hostname}

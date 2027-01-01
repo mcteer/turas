@@ -472,8 +472,16 @@ export async function signedInResearch(
           products: ['Next.js'],
           published: null,
           observed: '2026-12-01',
-          source: 'https://example.com/public',
+          source: 'https://vercel.com/public',
           finding: 'Synthetic reviewed example',
+        },
+        {
+          organization: 'Notion',
+          products: ['Next.js'],
+          published: null,
+          observed: '2026-12-01',
+          source: 'https://example.com/public',
+          finding: 'Synthetic external publisher',
         },
       ];
       if (req.method() === 'POST') {
@@ -508,7 +516,11 @@ export async function signedInResearch(
     const brief = page.getByRole('button', { name: 'Account Brief' });
     await brief.click();
     assert.equal(
-      await page.locator('dialog[open] .source').getAttribute('href'),
+      await page.locator('dialog[open] a.source').getAttribute('href'),
+      'https://vercel.com/public',
+    );
+    assert.equal(
+      await page.locator('dialog[open] div.source').innerText(),
       'https://example.com/public',
     );
     await page.keyboard.press('Escape');
