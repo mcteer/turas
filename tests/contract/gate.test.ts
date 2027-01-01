@@ -408,6 +408,17 @@ test('Dependabot control bytes never enter the clean or installed application pa
   ])
     writeFileSync(join(root, name), '{}');
   const original = inputs(root);
+  // The capture belongs to the caller. Mutating it must never change
+  // which digest is returned for newly observed bytes of the same size.
+  const capture = new Map<string, Buffer>();
+  const first = sourceEntries(root, true, capture);
+  capture.get('package.json')?.write('[]');
+  writeFileSync(join(root, 'package.json'), '[]');
+  const changed = sourceEntries(root, true, capture);
+  assert.notDeepEqual(changed, first);
+  assert.deepEqual(changed, sourceEntries(root));
+  writeFileSync(join(root, 'package.json'), '{}');
+  assert.deepEqual(sourceEntries(root, true, capture), first);
   const github = join(root, '.github');
   mkdirSync(github);
   const control = join(github, 'dependabot.yml');
