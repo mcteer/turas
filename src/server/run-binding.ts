@@ -143,6 +143,8 @@ export function expansionDecision(raw: unknown, permitted: (revision: string) =>
     stop: raw.stop,
     cases: raw.cases,
     windowDays: raw.windowDays,
+    days: [Number(raw.days[0]), Number(raw.days[1])] as const,
+    minutes: [Number(raw.minutes[0]), Number(raw.minutes[1])] as const,
     laborSaved: Math.max(0, raw.minutes[0] - raw.minutes[1]),
     verified: false,
   };

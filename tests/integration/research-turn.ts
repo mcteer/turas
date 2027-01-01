@@ -302,11 +302,12 @@ export async function trialExpansion(
     job.advice() !== decision
   )
     return null;
-  const [from, to] = expansion.days;
-  const [before, after] = expansion.minutes;
+  const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
+  const [from, to] = decision.days;
+  const [before, after] = decision.minutes;
   const effort =
     before === after ? `stays at ${before} minutes` : `changes from ${before} to ${after} minutes`;
-  return `Alder Procurement · Trial only. Compare enablement with no change. ${decision.receiver} receives ${decision.cases} cases over ${decision.windowDays} days. Target ${to} ${to === 1 ? 'day' : 'days'} from ${from} ${from === 1 ? 'day' : 'days'}. Reviewer time ${effort}. No labor savings or maturity gain verified. Stop on ${decision.stop.toLowerCase()}.`;
+  return `Alder Procurement · Trial only. Compare enablement with no change. ${decision.receiver} receives ${decision.cases} cases over ${decision.windowDays} days. Target ${days(to)} from ${days(from)}. Reviewer time ${effort}. No labor savings or maturity gain verified. Stop on ${decision.stop.toLowerCase()}.`;
 }
 
 import { releaseWorkloads } from '../../src/server/knowledge-delivery.ts';
