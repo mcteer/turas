@@ -360,7 +360,7 @@ function Detail({
             <div className="ceTitleLine">
               <h1>
                 <a
-                  aria-label="Open Customer Profile"
+                  aria-label={`${item.customer} — Open Customer Profile`}
                   href={
                     '/customer-profile-details?' +
                     new URLSearchParams({ selection: item.profile, tab: 'Engagements' })
