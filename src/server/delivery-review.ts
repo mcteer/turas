@@ -34,9 +34,19 @@ export function reviewReport(
   now: number,
 ) {
   if (
+    !validId(state.reviewer) ||
     !authorizeDelivery(
       grant,
-      { ...report, actor: state.reviewer, action: 'review', audience: 'delivery' },
+      {
+        workspace: report.workspace,
+        customer: report.customer,
+        engagement: report.engagement,
+        workload: report.workload,
+        epoch: report.epoch,
+        actor: state.reviewer,
+        action: 'review',
+        audience: 'delivery',
+      },
       now,
     ) ||
     !validId(report.author) ||
@@ -167,6 +177,7 @@ export function decideReport(
   if (
     !grant ||
     !c ||
+    (c.action === 'review' && grant.actor !== frame.reviewer) ||
     !authorizeDelivery(grant, { ...grant, action: c.action, audience: 'delivery' }, now)
   )
     return { status: 'unavailable' } as const;

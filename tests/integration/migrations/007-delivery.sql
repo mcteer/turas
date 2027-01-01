@@ -1056,7 +1056,7 @@ BEGIN
       AND w.owner_id<>auth.actor AND coverage_live(auth.workspace,c,e.id,l,w.owner_id)
       AND w.due_event IS NOT NULL AND NOT w.superseded AND w.due_at<=clock_timestamp()
       AND b.review_targets IS NOT NULL AND b.superseded_at IS NULL
-      AND verified_recovery(auth.workspace,c,e.id,l,b.id)
+      AND verified_recovery(auth.workspace,c,e.id,l,b.id,exact_handoff=>t.handoff_id)
       AND er.observed_at>=w.due_at AND er.verified_at BETWEEN er.observed_at AND clock_timestamp()
       AND er.claim_kind IN ('confirmed-fact','observation') AND er.id<>b.evidence_id
       AND (er.expires_at IS NULL OR er.expires_at>clock_timestamp())
