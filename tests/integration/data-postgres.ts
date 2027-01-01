@@ -4509,6 +4509,27 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   await stage(157, () =>
     exerciseReports(engagement[0], f.procurement.workloadId, admin, actor, accountTransaction),
   );
+  // An independent engineering rollback can establish recovery. It cannot
+  // be reused to close the purchasing workflow above.
+  const recovery = await fixtureCall(run, (write) =>
+    write(async (client) => {
+      const { rows } = await client.query(
+        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,drill=>true) AS id',
+        [
+          actor.workspace,
+          actor.customerId,
+          f.engineering.workloadId,
+          actor.actor,
+          admin.actor,
+          f.rollback.accepted.revision,
+        ],
+      );
+      return String(rows[0].id);
+    }),
+  );
+  await stage(154, () =>
+    exerciseReports(recovery, f.engineering.workloadId, actor, admin, accountTransaction, true),
+  );
   const verifyFormer = await stage(151, () =>
     coverageReplay(
       customerCallers(run, fx.contributor, undefined, f, engagement).views(

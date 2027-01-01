@@ -406,14 +406,14 @@ CREATE POLICY owned ON customer_data.engagement_operation FOR ALL TO turas_migra
 
 -- Build a reviewed synthetic starting position using existing customer identities.
 -- This fixture has no callers in the hosted application.
-CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean,former uuid DEFAULT NULL,original_contact uuid DEFAULT NULL,next_contact uuid DEFAULT NULL)
+CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean,former uuid DEFAULT NULL,original_contact uuid DEFAULT NULL,next_contact uuid DEFAULT NULL,drill boolean DEFAULT false)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE e uuid; b uuid; first_goal uuid:=gen_random_uuid(); second_goal uuid:=gen_random_uuid();
 BEGIN
     IF current_database() NOT IN ('turas_a','turas_b') OR a=r THEN RAISE EXCEPTION 'fixture denied'; END IF;
     INSERT INTO engagement(workspace_id,customer_id,external_ref,title,kind,starts,target,zone,commercial,delivery)
-      VALUES(w,c,CASE WHEN secondary THEN 'supplier' ELSE 'release' END,
-      CASE WHEN secondary THEN 'Supplier onboarding' ELSE 'Release readiness' END,
+      VALUES(w,c,CASE WHEN drill THEN 'rollback' WHEN secondary THEN 'supplier' ELSE 'release' END,
+      CASE WHEN drill THEN 'Restore service' WHEN secondary THEN 'Supplier onboarding' ELSE 'Release readiness' END,
       CASE WHEN secondary THEN 'Partner' ELSE 'FDE' END,'2026-01-01','2027-03-31','UTC','sold','active') RETURNING id INTO e;
     INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,log_work,team_notes,account_lead)
@@ -427,6 +427,16 @@ BEGIN
     END IF;
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
       VALUES(w,c,e,l,r,CASE WHEN secondary THEN 'Lead' ELSE 'Reviewer' END,'2026-01-01');
+    IF drill THEN
+      INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
+        initial_value,target_value,unit,period_start,period_end,rule)
+        VALUES(w,c,e,'2026-01-01',proof,'Recover independently','Rollback',1,0,'interventions','2026-01-01','2026-06-30','equal')
+        RETURNING id INTO b;
+      INSERT INTO engagement_objective(workspace_id,customer_id,engagement_id,workload_id,baseline_id,objective_id,title,owner_id,due_day)
+        VALUES(w,c,e,l,b,first_goal,'Restore service',a,'2026-02-02'),
+              (w,c,e,l,b,second_goal,'Confirm customer operation',a,'2026-02-03');
+      RETURN e;
+    END IF;
     INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
       initial_value,target_value,unit,period_start,period_end,rule,denominator,committed_minutes,forecast_minutes,forecast_day)
       VALUES(w,c,e,'2026-01-01',proof,'Recover stalled purchase approvals independently','Manual fallback, reconciliation and restoration',60,15,'minutes','2026-01-01','2027-03-31','weighted',100,CASE WHEN secondary THEN 60 ELSE 480 END,
@@ -484,10 +494,12 @@ GRANT EXECUTE ON FUNCTION customer_data.retire_delivery TO turas_cleanup,turas_v
 -- Scope and lock before selecting any report, reading an intent or releasing a note.
 -- Resolve the exact agreed test through the current scope, operator and handoff.
 -- Called only after authorizing the baseline evidence for this workload.
-CREATE FUNCTION customer_data.verified_recovery(w uuid,c uuid,e uuid,l uuid,b uuid)
+CREATE FUNCTION customer_data.verified_recovery(w uuid,c uuid,e uuid,l uuid,b uuid,as_of date DEFAULT NULL)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
  SELECT EXISTS (
-   SELECT FROM engagement_baseline base JOIN handoff_revision h ON
+   SELECT FROM engagement_baseline base JOIN engagement delivery ON
+     (delivery.workspace_id,delivery.customer_id,delivery.id)=(w,c,e)
+   JOIN handoff_revision h ON
      (h.workspace_id,h.customer_id,h.evidence_revision_id,h.acceptance_test)=
      (base.workspace_id,base.customer_id,base.evidence_id,base.recovery_test)
    JOIN evidence_revision er ON (er.workspace_id,er.customer_id,er.id,er.scope_revision_id)=
@@ -509,6 +521,7 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
     AND r.role='operator' AND r.valid_from<=h.exercised_at AND (r.valid_to IS NULL OR r.valid_to>clock_timestamp())
     AND h.operator_id=h.performer_id AND h.operator_id=h.accepted_by
     AND h.exercised_at<=h.accepted_at AND h.accepted_at<=clock_timestamp()
+    AND (as_of IS NULL OR (h.accepted_at AT TIME ZONE delivery.zone)::date<=as_of)
     FOR SHARE OF p,cs,link,ev
  )
 $$;
@@ -584,7 +597,7 @@ BEGIN
     SELECT * INTO report FROM engagement_report WHERE (workspace_id,customer_id,engagement_id,baseline_id)=
       (auth.workspace,c,e,b.id) AND state='approved' AND report_day<=today
       ORDER BY report_day DESC,recorded_at DESC,id DESC LIMIT 1;
-    IF report.facts->>'mode'='verified' AND NOT verified_recovery(auth.workspace,c,e,l,b.id) THEN
+    IF report.facts->>'mode'='verified' AND NOT verified_recovery(auth.workspace,c,e,l,b.id,report.report_day) THEN
       -- Do not silently restore an older report when a later decision loses support.
       report:=NULL;
     END IF;
@@ -610,7 +623,7 @@ BEGIN
           SELECT r.id,r.report_day,r.health,r.facts,r.recorded_at FROM engagement_report r
           WHERE (r.workspace_id,r.customer_id,r.engagement_id,r.baseline_id)=(auth.workspace,c,e,b.id)
             AND r.state='approved' AND r.report_day<=today AND
-              (r.facts->>'mode' IS DISTINCT FROM 'verified' OR verified_recovery(auth.workspace,c,e,l,b.id))
+              (r.facts->>'mode' IS DISTINCT FROM 'verified' OR verified_recovery(auth.workspace,c,e,l,b.id,r.report_day))
           ORDER BY r.report_day DESC,r.recorded_at DESC,r.id DESC LIMIT 20
         ) recent) END,
       'reportId',report.id,'startPeriod',b.period_start,'endPeriod',b.period_end,
@@ -895,7 +908,7 @@ BEGIN
         OR NOT ((basis->'objectives') @> (command->'complete'))
         OR jsonb_array_length(command->'complete')<>(SELECT count(DISTINCT value) FROM jsonb_array_elements(command->'complete'))
         OR command->>'recovery' IS NULL
-        OR (command->>'recovery'='verified' AND basis->>'customerVerified' IS DISTINCT FROM 'true')
+        OR (command->>'recovery'='verified' AND NOT verified_recovery(auth.workspace,c,e,l,b,d))
         OR command->>'recovery' NOT IN ('verified','open','workaround','exception') THEN RETURN NULL; END IF;
       INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,id,baseline_id,author_id,report_day,health,state,facts)
         VALUES(auth.workspace,c,e,effect,b,auth.actor,d,command->>'health','pending',
@@ -914,7 +927,7 @@ BEGIN
           AND r.state='pending' AND r.author_id<>auth.actor AND r.report_day<=d
           AND r.facts->'evidence'=command->'evidence'
           AND (command->>'decision'='return' OR r.facts->>'mode' IN ('open','workaround','exception')
-            OR (r.facts->>'mode'='verified' AND basis->>'customerVerified'='true'));
+            OR (r.facts->>'mode'='verified' AND verified_recovery(auth.workspace,c,e,l,b,r.report_day)));
       IF NOT FOUND THEN RETURN NULL; END IF;
     END IF;
     INSERT INTO engagement_operation(workspace_id,customer_id,engagement_id,actor_id,intent_key,command_hash,

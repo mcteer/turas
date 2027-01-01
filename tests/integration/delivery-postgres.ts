@@ -795,6 +795,7 @@ export async function inspectReports(
     evidence: string;
     published: string | null;
     complete: string[];
+    customerVerified: boolean;
   },
 ) {
   const proposal = {
@@ -805,11 +806,11 @@ export async function inspectReports(
     day: '2026-02-03',
     evidence: [basis.evidence],
     complete: basis.complete,
-    summary: 'Approval drill pending',
-    health: 'Blocked',
-    recovery: 'workaround',
-    blocker: 'Orders still on hold',
-    next: 'Rin to verify',
+    summary: basis.customerVerified ? 'Operator demonstrated rollback' : 'Approval drill pending',
+    health: basis.customerVerified ? 'On Track' : 'Blocked',
+    recovery: basis.customerVerified ? 'verified' : 'workaround',
+    blocker: basis.customerVerified ? 'No open blocker' : 'Orders still on hold',
+    next: basis.customerVerified ? 'Review ongoing operation' : 'Rin to verify',
   };
   const submitted = await reportStage(153, () => transact(false, proposal));
   ensure(
@@ -827,7 +828,9 @@ export async function inspectReports(
     evidence: proposal.evidence,
     baseline: basis.baseline,
     decision: 'approve',
-    reason: 'Workaround confirmed. Recovery remains open.',
+    reason: basis.customerVerified
+      ? 'Independent rollback matches the agreed test.'
+      : 'Workaround confirmed. Recovery remains open.',
   };
   if ((await reportStage(156, () => transact(false, review))).status !== 'unavailable')
     throw new RehearsalFailure(156);
@@ -840,6 +843,7 @@ export async function inspectReports(
       winner.effect === winner.published &&
       [a.status, b.status].sort().join(',') === 'committed,conflict',
   );
+  if (basis.customerVerified) return;
   // A second revision stays pending for the separately authenticated browser reviewer.
   const second = await transact(false, {
     ...proposal,
@@ -959,6 +963,7 @@ export async function exerciseReports(
   author: Issuer,
   reviewer: Issuer,
   transaction: ReportTransaction,
+  verified = false,
 ) {
   const load = async (client: Client, key: string) => {
     const { rows } = await client.query<{ basis: ReportBasis | null }>(
@@ -973,7 +978,11 @@ export async function exerciseReports(
   );
   // Exercise the database boundary even when a caller skips the typed service.
   await transaction(author, async (client) => {
-    ensure(!basis.customerVerified && basis.action === 'submit' && basis.objectives.length >= 2);
+    ensure(
+      basis.customerVerified === verified &&
+        basis.action === 'submit' &&
+        basis.objectives.length >= 2,
+    );
     const valid = {
       action: 'submit',
       expected: basis.head,
@@ -988,7 +997,7 @@ export async function exerciseReports(
       next: 'Schedule exercise',
     };
     for (const change of [
-      { recovery: 'verified' },
+      { recovery: 'verified', day: verified ? '2026-01-30' : basis.day },
       { complete: [basis.objectives[0], basis.objectives[0]] },
       { evidence: [randomUUID()] },
     ]) {
@@ -1060,6 +1069,21 @@ export async function exerciseReports(
     },
     { ...basis, complete: basis.objectives.slice(0, 2) },
   );
+  if (verified)
+    await transaction(reviewer, async (client) => {
+      const { rows } = await client.query(
+        'SELECT customer_data.delivery_frame($1,$2,$3,NULL) AS frame',
+        [reviewer.customerId, engagement, workload],
+      );
+      const frame = rows[0].frame;
+      ensure(
+        frame?.verified === true &&
+          frame.health === 'On Track' &&
+          frame.history.length === 1 &&
+          frame.objectives.length === 2 &&
+          frame.objectives.every((o: { complete: boolean }) => o.complete),
+      );
+    });
 }
 
 import { confirmCoverage, prepareCoverage } from '../../src/server/delivery-continuity.ts';
