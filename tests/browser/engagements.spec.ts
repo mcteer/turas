@@ -189,11 +189,13 @@ export async function engagements(page: Page, step: (id: string) => void) {
   await page.getByText(note, { exact: true }).waitFor();
   assert.equal(await page.locator('[data-probe]').count(), 0);
   assert.equal(await page.getByText('Rehearse the rollback', { exact: true }).count(), 1);
-  await page.getByText('Rehearse the rollback', { exact: true }).click();
-  await page
+  const latest = page.locator('details[open]').filter({
+    has: page.getByText('Rehearse the rollback', { exact: true }),
+  });
+  await latest
     .getByText('Solution · Manual workaround. Upstream fix unverified.', { exact: true })
     .waitFor();
-  await page.getByText('Result · ' + correction, { exact: true }).waitFor();
+  await latest.getByText('Result · ' + correction, { exact: true }).waitFor();
   step('del-profile');
   await page.getByRole('link', { name: 'Open Customer Profile' }).click();
   await page.getByRole('link', { name: 'Supplier onboarding', exact: true }).click();
