@@ -181,6 +181,7 @@ test('pending reports are inert and reviewed against a locked, complete objectiv
     reason: 'Rechecked',
   };
   const frame = { ...locked, pending: report };
+  assert.equal(decideReport(submitter, input, frame, 2).status, 'conflict');
   assert.equal(decideReport(grant, review, frame, 2).status, 'apply');
   // An unrelated entry invalidates confirmation but leaves the pending revision available.
   const refreshed = { ...frame, head: id(25), pending: { ...report, head: id(25) } };

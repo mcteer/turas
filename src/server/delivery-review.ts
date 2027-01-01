@@ -195,6 +195,8 @@ export function decideReport(
   if (frame.head !== c.expected || frame.baseline !== c.baseline)
     return { status: 'conflict' } as const;
   if (c.action === 'submit') {
+    // A replacement requires a decision on the outstanding report first.
+    if (frame.pending !== null) return { status: 'conflict' } as const;
     if (
       (c.recovery === 'verified' && frame.customerVerified !== true) ||
       !ids(frame.objectives) ||

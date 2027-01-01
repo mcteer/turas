@@ -1004,6 +1004,11 @@ export async function exerciseReports(
     };
     for (const change of [
       { recovery: 'verified', day: verified ? '2026-01-30' : basis.day },
+      { health: null },
+      { summary: { internal: 'Restricted' } },
+      { blocker: '   ' },
+      { next: 'x'.repeat(751) },
+      { author: author.actor },
       { complete: [basis.objectives[0], basis.objectives[0]] },
       { evidence: [randomUUID()] },
     ]) {
