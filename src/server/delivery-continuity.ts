@@ -228,15 +228,27 @@ export function recoveryGuidance(
 
 /** Approved attribution is historical. Coverage changes cannot turn a planned
  * review into a decision, renew a designation, or imply that a sponsor agreed. */
-export function reviewedDecision(frame: {
+type DecisionSource = {
   day: string | null;
   today: string;
   decision: string | null;
   decisionDay: string | null;
   champion: string | null;
-}) {
+};
+
+export function reviewedDecision(
+  frame: DecisionSource & {
+    previous?: Omit<DecisionSource, 'today'> | null;
+  },
+): string {
   const { day, today, decision, decisionDay, champion } = frame;
   if (!calendarDay(day) || !calendarDay(today) || day > today) return '';
+  const prior = frame.previous;
+  if (!champion && !decision && prior && calendarDay(prior.day) && prior.day < day) {
+    // A replacement report cannot silently renew a historical decision.
+    const history = reviewedDecision({ ...prior, today, previous: null });
+    return `Prior report · ${prior.decision ?? ''} ${history} Current attribution unconfirmed.`;
+  }
   const attribution = champion?.trim()
     ? `Champion · ${champion.trim()} as reported on ${day}.`
     : 'Champion unconfirmed.';

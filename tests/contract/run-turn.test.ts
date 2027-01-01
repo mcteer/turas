@@ -700,6 +700,21 @@ test('delivery questions use distinct tool receipts and cannot masquerade as mat
     reviewedDecision({ ...reviewed, champion: 'Operations lead' }),
     /Operations lead.*2026-12-21/,
   );
+  const previous = {
+    ...reviewed,
+    day: '2026-02-02',
+    decisionDay: '2026-02-05',
+    champion: 'Procurement lead',
+  };
+  const replacement = { ...reviewed, decision: null, decisionDay: null };
+  const carried = reviewedDecision({ ...replacement, previous });
+  assert.match(carried, /Procurement lead as reported on 2026-02-02/);
+  assert.match(carried, /Sponsor reviews resumption/);
+  assert.doesNotMatch(carried, /Procurement lead as reported on 2026-12-21/);
+  assert.equal(
+    reviewedDecision({ ...replacement, previous: { ...previous, day: '2026-12-22' } }),
+    reviewedDecision(replacement),
+  );
   const incident = recoveryGuidance('tam-support-guidance', null, false);
   assert.match(incident, /Support leads the Vercel response/);
   assert.match(incident, /operator restores the workload/);

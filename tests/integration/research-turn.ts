@@ -24,7 +24,7 @@ import { practiceReview } from '../../src/server/research-practice.ts';
 import { assembleCapabilityReport, compareWorkflow } from '../../src/server/research-product.ts';
 import { reconcileAdoption } from '../../src/server/research-recon.ts';
 import { claim, scope } from './research-oracle.ts';
-import { entitlement, history, trials, workflow } from './research-product.ts';
+import { approvalTrials, approvalWorkflow, entitlement, history } from './research-product.ts';
 import { rehearse } from './research-transport.ts';
 
 type ExpansionSession = {
@@ -106,6 +106,8 @@ export function researchExercise(
         current(measured.effort) &&
         current(measured.assessment))) &&
     current() &&
+    (!checked.has('product-capabilities') ||
+      approvalTrials.every(({ revision }) => current(revision))) &&
     [...accepted.values()].every((revision) => current(revision));
   let verified: Awaited<ReturnType<typeof deliveryAdvice>> = null;
   // Only release the trial derived from the risk revision this turn recorded.
@@ -234,12 +236,14 @@ export function researchExercise(
           current,
         );
         if (!report?.eligible || report.sections.length !== 6) return false;
-        const matrix = compareWorkflow(workflow.id, trials, current, {
-          attempts: 10,
-          checks: 1,
-          recoverySeconds: 300,
-        });
+        const matrix = compareWorkflow(
+          approvalWorkflow.id,
+          approvalTrials,
+          current,
+          approvalWorkflow.threshold,
+        );
         if (
+          !approvalTrials.every(({ revision }) => current(revision)) ||
           matrix?.find((x) => x.option === 'native')?.result !== 'passes' ||
           matrix.find((x) => x.option === 'competitor')?.result !== 'trial'
         )

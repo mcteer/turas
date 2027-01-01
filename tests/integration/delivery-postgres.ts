@@ -107,6 +107,9 @@ type Frame = ReviewedBasis &
     decision: string | null;
     decisionDay: string | null;
     champion: string | null;
+    previous: Parameters<typeof reviewedDecision>[0]['previous'];
+    returnedDay: string | null;
+    priorActions: { day: string; action: string }[] | null;
     internal: boolean;
     canLog: boolean;
     commitment: number | null;
@@ -130,7 +133,17 @@ type Frame = ReviewedBasis &
   };
 function reviewedRecovery(frame: Frame) {
   if (!frame.day || !frame.recovery) return null;
-  return [frame.recovery, reviewedDecision(frame)].filter(Boolean).join(' · ');
+  return [
+    frame.recovery,
+    reviewedDecision(frame),
+    frame.returnedDay &&
+      `Report returned for correction on ${frame.returnedDay}. Approval still pending.`,
+    ...(frame.priorActions ?? []).map(
+      ({ day, action }) => `Prior coverage · ${day} · ${action}. Completion unconfirmed.`,
+    ),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 function reviewedEffort(frame: Frame) {
   const { startPeriod: from, endPeriod, day } = frame;
@@ -663,13 +676,22 @@ export function deliveryReader(
       const projected: (ListCandidate & { row: EngagementSummary; source: Frame })[] = [];
       // Keep the per-engagement authorization and locks, with one round trip
       // for the server-owned list. Retain denied slots so selections cannot shift.
+      // List summaries do not consume private handoff history. Detail and
+      // conversational reads still resolve it under the same authorization.
+      const details = !list || request.action === 'explain';
       const selected = list ? choices : [choice];
       guard();
       const { rows: frames } = await client.query<{ id: string; frame: Frame | null }>(
-        `SELECT subject.id, customer_data.delivery_frame($1,subject.id,$3,$4) AS frame
+        `SELECT subject.id, customer_data.delivery_frame($1,subject.id,$3,$4,$5) AS frame
          FROM unnest($2::uuid[]) WITH ORDINALITY AS subject(id,ordinal)
          ORDER BY subject.ordinal`,
-        [a.customerId, selected.map((item) => item.engagement), workload, raw?.key ?? null],
+        [
+          a.customerId,
+          selected.map((item) => item.engagement),
+          workload,
+          raw?.key ?? null,
+          details,
+        ],
       );
       guard();
       ensure(frames.length === selected.length);
@@ -677,6 +699,14 @@ export function deliveryReader(
         ensure(frames[index].id === item.engagement);
         const source = frames[index].frame;
         if (!source) continue;
+        if (!details)
+          ensure(
+            source.coverage === null &&
+              source.history === null &&
+              source.previous === null &&
+              source.returnedDay === null &&
+              source.priorActions === null,
+          );
         const { summary } = describe(source, item.selection, tile);
         projected.push({
           request: {
@@ -1404,6 +1434,12 @@ export async function exerciseCoverage(
         frame.blocker === 'Orders still on hold' &&
         frame.recovery.includes('Rin to verify') &&
         frame.decision === null &&
+        reviewedRecovery(frame)?.includes('Procurement lead as reported on 2026-02-02') &&
+        reviewedRecovery(frame)?.includes(
+          'Prior coverage · 2026-02-04 · Check the approval backlog',
+        ) &&
+        reviewedRecovery(frame)?.includes('returned for correction on 2026-12-21') &&
+        !reviewedRecovery(frame)?.includes('Record who owns fallback') &&
         !frame.verified &&
         frame.summary === 'Approval drill pending' &&
         !frame.internal,
