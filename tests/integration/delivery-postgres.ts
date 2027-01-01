@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import type { Client } from 'pg';
 import { assertDeliveryMigration } from '../../scripts/baseline/storage-manifest.ts';
 import { type DataRun, RehearsalFailure } from './data-run.ts';
@@ -170,6 +171,7 @@ type Request =
           | 'engagements'
           | 'engagement'
           | 'reviewTarget'
+          | 'transfer'
           | 'outcome'
           | 'coverage'
           | 'report'
@@ -188,7 +190,9 @@ export function deliveryReader(
   audience: Access['audience'],
   writer: (destination: 'conversation' | 'profile') => Writer,
   transferred: readonly { engagement: string; workload: string; scope: string }[] = [],
+  proof?: TransferProof,
 ) {
+  const transfer = transferReader(a, workload, proof);
   // The pending capability stays in the authenticated reader, never in the model.
   let coverage:
     | { chat: string; selection: string; prepared: NonNullable<ReturnType<typeof prepareCoverage>> }
@@ -214,9 +218,21 @@ export function deliveryReader(
     signal: AbortSignal,
     bindEntry?: ReturnType<typeof import('./run-view.ts').runtimeReader>['bindEntry'],
   ) => {
+    if (
+      proof &&
+      (audience !== 'internal' ||
+        choices.length !== 1 ||
+        choices[0].engagement !== proof.engagement ||
+        !['engagements', 'engagement', 'transfer'].includes(request.action))
+    )
+      return;
     const tile = tiles.find((t) => {
       const s = resolve(t.selection);
-      return s?.customerId === a.customerId && s.scope.id === scope && !s.deliveryOnly;
+      return (
+        s?.customerId === a.customerId &&
+        s.scope.id === scope &&
+        (proof ? s.scope.revisionId === proof.scope : !s.deliveryOnly)
+      );
     });
     const guard = () =>
       ensure(!signal.aborted && a.active && a.policy === 1 && Date.now() < a.expires);
@@ -262,6 +278,37 @@ export function deliveryReader(
         if (matches.length === 1) send({ status: 'complete', reviewTarget: matches[0] });
       }, guard);
     }
+    // Completed engineering work has a distinct delivery-only tile.
+    // Never use its old active-list selection to authorize a review.
+    if (request.action === 'profileEngagements' && !tile && audience === 'internal') {
+      const current =
+        tiles.length === 1 && tiles[0].selection === request.profile
+          ? resolve(request.profile)
+          : null;
+      if (!current?.deliveryOnly || current.customerId !== a.customerId || transferred.length > 100)
+        return;
+      return writer('profile')(async (client) => {
+        const followUps = [];
+        for (const target of transferred) {
+          if (target.scope !== current.scope.id) continue;
+          guard();
+          const group = await reviewCalendar(
+            client,
+            a.customerId,
+            target.engagement,
+            target.workload,
+          );
+          if (!group?.reviews.length) continue;
+          followUps.push({ profile: request.profile, ...group });
+        }
+        guard();
+        if (
+          followUps.length &&
+          new Set(followUps.map((group) => group.title.toLowerCase())).size === followUps.length
+        )
+          send({ status: 'complete', engagements: [], followUps });
+      }, guard);
+    }
     if (!tile || ('profile' in request && request.profile !== tile.selection)) return;
     const write = writer(request.action === 'explain' ? 'conversation' : 'profile');
     const choice =
@@ -287,6 +334,10 @@ export function deliveryReader(
       actor: a.actor,
       epoch: a.access,
     };
+    if (request.action === 'transfer') {
+      if (!bindEntry || audience !== 'internal') return;
+      return transfer(request, engagement, write, bindEntry, guard, send);
+    }
     if (request.action === 'coverage') {
       if (!bindEntry || audience !== 'internal') return;
       const { review, coverage: input } = request;
@@ -1466,7 +1517,7 @@ import {
   windowState,
 } from '../../src/server/delivery-windows.ts';
 
-async function reviewDatesFor(
+async function reviewCalendar(
   client: Client,
   customer: string,
   engagement: string,
@@ -1474,6 +1525,7 @@ async function reviewDatesFor(
 ) {
   const { rows } = await client.query<{
     schedule: {
+      title: string;
       today: string;
       windows: (Parameters<typeof eligibleOutcomes>[0][number] & { days: 30 | 90 })[];
     } | null;
@@ -1495,7 +1547,10 @@ async function reviewDatesFor(
         outcome: state === 'reviewed' ? item.outcome : null,
       });
   }
-  return result;
+  return { title: schedule.title, reviews: result };
+}
+async function reviewDatesFor(...args: Parameters<typeof reviewCalendar>) {
+  return (await reviewCalendar(...args))?.reviews ?? null;
 }
 
 /** Use a reviewed post-transfer observation. An earlier handoff or a due
@@ -1801,6 +1856,25 @@ export async function exerciseOutcomes(
   ensure(
     matches?.length === 1 && matches[0].state === 'reviewed' && matches[0].outcome === 'corrective',
   );
+  const directory = await run({ version: 1, action: 'directory' });
+  ensure('items' in directory);
+  const engineering = directory.items.filter((item) => item.label === 'Alder Engineering');
+  ensure(engineering.length === 1);
+  const profile = await run({
+    version: 1,
+    action: 'profile',
+    selection: engineering[0].selection,
+    tab: 'Engagements',
+    period: { from: '2026-01-01T00:00:00Z', to: '2026-04-01T00:00:00Z' },
+  });
+  ensure(
+    'engagements' in profile &&
+      profile.engagements.length === 0 &&
+      profile.followUps?.length === 1 &&
+      profile.followUps[0].title === inquiry.title &&
+      profile.followUps[0].profile === engineering[0].selection &&
+      isDeepStrictEqual(profile.followUps[0].reviews, reopened),
+  );
   const link = reviewedOutcome(authority(scope), scope, Date.now());
   ensure(
     link?.decision === corrected.effect &&
@@ -2026,5 +2100,273 @@ function outcomeReader(person: Issuer, workload: string) {
         general: followUp ? 'Corrective action recorded.' : 'Independent operation recorded.',
       });
     }, guard);
+  };
+}
+
+import { advanceHandoff } from '../../src/server/delivery-handoff.ts';
+
+// Issued only by the synthetic fixture after the independently observed
+// recovery. These references are never accepted from a browser request.
+type TransferProof = {
+  recorder: string;
+  receiver: string;
+  reviewer: string;
+  engagement: string;
+  evidence: string;
+  operator: string;
+  scope: string;
+  team: string;
+  runbook: string;
+  support: string;
+  drill: NonNullable<Parameters<typeof advanceHandoff>[5]['drill']>;
+};
+type TransferBasis = {
+  head: string;
+  title: string;
+  zone: string;
+  day: string;
+  role: 'Admin' | 'User';
+  actor: string;
+  epoch: number;
+  baseline: string;
+  test: string;
+  handoff: string;
+  operator: string;
+  receiver: string;
+  reviewer: string;
+  proof: string;
+  scope: string;
+  team: string;
+  lead: string;
+  operatorIdentity: string;
+  leadIdentity: string;
+  mode: Parameters<typeof advanceHandoff>[1]['deliveryMode'];
+  locator: string;
+  exercised: string;
+  accepted: string;
+  validFrom: string;
+  validTo: string | null;
+  owner: string;
+  contact: string;
+  transfer: string | null;
+  prior: { digest: string; effect: string; expected: string } | null;
+};
+function transferReader(person: Issuer, workload: string, proof?: TransferProof) {
+  let pending: ReturnType<typeof prepareDeliveryReview> = null;
+  let committed:
+    | { chat: string; token: string; key: string; expected: string; digest: string }
+    | undefined;
+  return async (
+    request: Extract<ViewRequest, { action: 'transfer' }>,
+    engagement: string,
+    write: Writer,
+    bind: BindReview,
+    guard: () => void,
+    send: (result: ViewResult) => void,
+  ) => {
+    if (!proof || proof.engagement !== engagement) return;
+    const {
+      review,
+      transfer: { key, expected },
+    } = request;
+    const customer = person.customerId;
+    async function read(client: Client) {
+      const { rows } = await client.query<{ basis: TransferBasis | null }>(
+        'SELECT customer_data.transfer_basis($1,$2,$3,$4) AS basis',
+        [customer, engagement, workload, key],
+      );
+      const row = rows[0].basis;
+      guard();
+      return row &&
+        row.actor === person.actor &&
+        row.epoch === person.access &&
+        row.actor === proof?.recorder &&
+        row.receiver === proof.receiver &&
+        row.reviewer === proof.reviewer &&
+        row.scope === proof.scope &&
+        row.team === proof.team &&
+        row.operator === proof.operator &&
+        row.proof === proof.evidence
+        ? row
+        : null;
+    }
+    const result = await write(async (client) => {
+      const row = await read(client);
+      if (!row) return null;
+      if (row.transfer || row.prior) {
+        if (
+          review.action !== 'confirm' ||
+          !committed ||
+          committed.token !== review.token ||
+          committed.key !== key ||
+          committed.chat !== review.chat ||
+          committed.expected !== expected ||
+          row.prior?.expected !== expected ||
+          row.prior.digest !== committed.digest ||
+          row.transfer !== row.prior.effect ||
+          !(await bind(client, review.chat, key, committed.digest, 'replay'))
+        )
+          return null;
+        return 'replay';
+      }
+      const now = Date.now();
+      const scope = {
+        workspace: person.workspace,
+        customer,
+        engagement,
+        workload,
+        epoch: row.epoch,
+      };
+      const binding = {
+        ...scope,
+        actor: person.actor,
+        chat: review.chat,
+        action: 'transfer',
+        audience: 'delivery',
+      } as const;
+      const grant = {
+        ...binding,
+        role: row.role,
+        active: person.active,
+        assigned: true,
+        from: 0,
+        until: person.expires,
+        actions: ['transfer'],
+        audiences: ['delivery'],
+      } as const;
+      const instant = (s: string) => new Date(s).toISOString();
+      const exercise = {
+        type: 'handoff',
+        scopeRevisionId: row.scope,
+        deliveryMode: row.mode,
+        deliveryLeadId: row.lead,
+        operatorId: row.operator,
+        acceptanceTest: row.test,
+        deliveryState: 'complete',
+        acceptedAt: instant(row.accepted),
+        acceptedBy: row.operator,
+        exerciseKind: 'recovery',
+        performerId: row.operator,
+        exercisedAt: instant(row.exercised),
+        result: 'passed',
+        fdeIntervention: false,
+        riskNotes: null,
+        nextReviewAt: null,
+        proof: { evidenceRevisionId: row.proof, locator: row.locator },
+      };
+      const common = {
+        deliveryMode: row.mode,
+        deliveryLead: row.lead,
+        team: row.team,
+        scope: row.scope,
+        track: 'engineering' as const,
+        baseline: row.baseline,
+      };
+      const decision = advanceHandoff(
+        grant,
+        {
+          ...scope,
+          ...common,
+          head: row.head,
+          stage: 'accepted',
+          operator: row.operator,
+          recorder: row.actor,
+          receiver: row.receiver,
+          reviewer: row.reviewer,
+          transferLead: row.actor,
+          acceptedBy: row.receiver,
+          acceptanceTest: row.test,
+          zone: row.zone,
+          proof: row.proof,
+          demonstrator: row.actor,
+          verifier: row.reviewer,
+        },
+        'transfer',
+        expected,
+        exercise,
+        {
+          ...common,
+          operator: {
+            revisionId: row.operator,
+            teamId: row.team,
+            role: 'operator',
+            validFrom: instant(row.validFrom),
+            validTo: row.validTo ? instant(row.validTo) : null,
+          },
+          leadIdentity: row.leadIdentity,
+          operatorIdentity: row.operatorIdentity,
+          test: row.test,
+          acceptedBaseline: row.baseline,
+          runbook: proof.runbook,
+          support: proof.support,
+          accessVerified: true,
+          controlsVerified: true,
+          evidence: row.proof,
+          drill: proof.drill,
+          risksReviewed: true,
+          operatorAcknowledged: true,
+          owner: row.owner,
+          exceptions: [],
+          asOf: new Date(now).toISOString(),
+        },
+        now,
+        key,
+      );
+      if (decision.status !== 'apply') return null;
+      const command = {
+        ...decision.command,
+        handoff: row.handoff,
+        contact: row.contact,
+        day: row.day,
+      };
+      const digest = sha(JSON.stringify(command));
+      const change = { status: 'apply' as const, command, digest };
+      if (review.action === 'prepare') {
+        const capability = prepareDeliveryReview(grant, binding, change, now);
+        if (!capability || !(await bind(client, review.chat, key, digest, 'prepare'))) return null;
+        const summary = [
+          row.title + ' · Delivery audience · Transfer responsibility to ' + row.operator,
+          'Accepted handoff ' + row.handoff + ' · Baseline ' + row.baseline,
+          row.test + ' · Exercised ' + exercise.exercisedAt + ' · Accepted ' + exercise.acceptedAt,
+          'Evidence ' + row.proof + ' · Verified by ' + row.reviewer + ' · No open exceptions',
+          'Runbook ' + proof.runbook + ' · Support ' + proof.support,
+          'Follow-up contact ' + row.contact + ' · Reviews ' + decision.dates.join(' and '),
+        ].join('\n');
+        return { capability, summary };
+      }
+      const reply = pending?.consume(
+        grant,
+        binding,
+        { action: review.action, token: review.token },
+        change,
+        now,
+      );
+      if (reply === 'cancelled') return 'cancelled';
+      if (reply !== 'confirmed' || !(await bind(client, review.chat, key, digest, 'confirm')))
+        return null;
+      const { rows } = await client.query(
+        'SELECT customer_data.record_transfer($1,$2,$3,$4,$5,$6) AS effect',
+        [customer, engagement, workload, key, row, digest],
+      );
+      const confirmed = await read(client);
+      if (
+        !rows[0].effect ||
+        confirmed?.transfer !== rows[0].effect ||
+        confirmed?.prior?.digest !== digest
+      )
+        throw Error('unconfirmed transfer');
+      return { digest };
+    }, guard);
+    guard();
+    if (!result) return send({ status: 'unavailable' });
+    if (result === 'cancelled') return send({ status: 'complete', general: 'Change cancelled.' });
+    if (typeof result === 'object' && result.capability) {
+      pending = result.capability;
+      const { token, expires } = pending.preview;
+      return send({ status: 'complete', preview: { token, expires, summary: result.summary } });
+    }
+    if (typeof result === 'object' && result.digest && review.action === 'confirm')
+      committed = { chat: review.chat, key, expected, token: review.token, digest: result.digest };
+    send({ status: 'complete', general: 'Transfer recorded.' });
   };
 }

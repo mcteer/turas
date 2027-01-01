@@ -174,3 +174,57 @@ test('delivery projection rejects extras, invalid facts and oversized pages', ()
   ])
     assert.equal(parseDelivery(bad), null);
 });
+
+test('completed review calendars are profile-only and never increase the active count', async () => {
+  const { allowedViewResult } = await import('../../src/server/view-contract.ts');
+  const scope = parseRequest({ ...profile, tab: 'Engagements' });
+  assert.ok(scope);
+  const review = { days: 30, due: '2026-03-04', state: 'reviewed', outcome: 'corrective' };
+  const calendar = { profile: id, title: 'Engineering recovery', reviews: [review] };
+  const response = { status: 'complete', engagements: [], followUps: [calendar] };
+  assert.ok(allowedViewResult(scope, response));
+  assert.equal(allowedViewResult({ version: 1, action: 'engagements' }, response), false);
+  for (const patch of [
+    { profile: 'bb998877-1111-4222-8333-111111111112' },
+    { reviews: [] },
+    { reviews: [review, review] },
+    { reviews: [{ ...review, state: 'overdue' }] },
+    { reviews: [{ ...review, outcome: null }] },
+    { reviews: [{ ...review, actor: id }] },
+    { title: '' },
+    { reason: 'private' },
+  ])
+    assert.equal(
+      allowedViewResult(scope, { ...response, followUps: [{ ...calendar, ...patch }] }),
+      false,
+    );
+  assert.equal(allowedViewResult(scope, { ...response, followUps: [calendar, calendar] }), false);
+});
+
+test('transfer confirmation accepts only a selection, current head, intent and bound chat', async () => {
+  const { allowedViewResult } = await import('../../src/server/view-contract.ts');
+  const transfer = { key: id, expected: id };
+  const action = {
+    version: 1,
+    action: 'transfer',
+    selection: id,
+    transfer,
+    review: { chat: id, action: 'prepare' },
+  };
+  const parsed = parseRequest(action);
+  assert.ok(parsed);
+  assert.deepEqual(parsed, action);
+  const completed = { status: 'complete', general: 'Transfer recorded.' };
+  assert.equal(allowedViewResult(parsed, completed), false);
+  for (const patch of [
+    { review: undefined },
+    { review: { chat: id, action: 'confirm' } },
+    { transfer: { ...transfer, owner: id } },
+    { transfer: { ...transfer, expected: 'stale' } },
+  ])
+    assert.equal(parseRequest({ ...action, ...patch }), null);
+  const confirmed = parseRequest({ ...action, review: { chat: id, action: 'confirm', token: id } });
+  assert.ok(confirmed);
+  assert.equal(allowedViewResult(confirmed, completed), true);
+  assert.equal(allowedViewResult(confirmed, { ...completed, general: 'Coverage updated.' }), false);
+});

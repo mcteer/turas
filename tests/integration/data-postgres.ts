@@ -200,7 +200,7 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
   AND ($1 = 'migrator' OR NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('customer_data')
     AND (has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') OR has_function_privilege(f.oid,'EXECUTE') <>
       (f.proname='current_run' OR ($1 IN ('verifier','cleanup') AND f.proname='retire_delivery') OR ($1='verifier' AND f.proname IN ('probe_keys','probe_proposal')) OR
-       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('review_schedule','window_basis','record_outcome','coverage_basis','change_coverage','report_basis','record_report','delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
+       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('transfer_basis','record_transfer','review_schedule','window_basis','record_outcome','coverage_basis','change_coverage','report_basis','record_report','delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
   AND ($1 = 'migrator' OR NOT EXISTS (
     -- Compute table access once per relation and privilege in this observation.
     -- Recheck every live column and grant option against the same snapshot.
@@ -2024,7 +2024,7 @@ async function importRace(run: DataRun, auth: Issuer, f: Fixture, reader: Client
 }
 
 import { allowedViewResult } from '../../src/server/view-contract.ts';
-import type { ViewResult } from '../../src/view/contracts.ts';
+import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
 
 type PortfolioScope = {
   customerId: string;
@@ -3071,6 +3071,7 @@ export function customerCallers(
   fixture?: { engineering?: PortfolioScope['pair']; procurement: PortfolioScope['pair'] },
   engagement?: readonly string[],
   transferred?: Parameters<typeof deliveryReader>[6],
+  transferProof?: Parameters<typeof deliveryReader>[7],
 ) {
   const handle = Object.freeze({});
   const executed = new WeakSet<object>();
@@ -3244,6 +3245,7 @@ export function customerCallers(
     ...controlledCallers(profile, store('conversation'), handle),
     views(scopes: Access['subjects'], audience: Access['audience']) {
       const { workspace, principal, actor, policy, access, expires } = a;
+      const deliveryScope = transferProof ? fixture?.engineering : fixture?.procurement;
       return viewStore(
         handle,
         { workspace, principal, actor, policy, access, expires, audience, subjects: scopes },
@@ -3257,11 +3259,11 @@ export function customerCallers(
           });
         },
         sessionFor(run),
-        engagement && fixture
+        engagement && deliveryScope
           ? deliveryReader(
               engagement,
-              fixture.procurement.workloadId,
-              fixture.procurement.scopeId,
+              deliveryScope.workloadId,
+              deliveryScope.scopeId,
               a,
               audience,
               (destination) => (work, guard) =>
@@ -3285,6 +3287,7 @@ export function customerCallers(
                   }, guard),
                 ),
               transferred,
+              transferProof,
             )
           : undefined,
       );
@@ -4924,7 +4927,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   const recoveryEngagement = await fixtureCall(run, (write) =>
     write(async (client) => {
       const { rows } = await client.query(
-        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,drill=>true,receiver=>$7) AS id',
+        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,drill=>true,receiver=>$7,original_contact=>$8) AS id',
         [
           actor.workspace,
           actor.customerId,
@@ -4933,6 +4936,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
           admin.actor,
           f.rollback.accepted.revision,
           tenants[0].reviewer.actor,
+          f.owner,
         ],
       );
       return String(rows[0].id);
@@ -5005,6 +5009,113 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       }),
     );
   }
+  // Bind the independently exercised engineering handoff to its own
+  // authorized delivery session. All evidence here is synthetic.
+  await stage(154, async () => {
+    const pair = f.engineering;
+    const exercise = receivingDrill('engineering', pair, pair.operator);
+    ensure(exercise && exercise.duplicates === 0 && exercise.performerId === pair.operator);
+    const evidence = f.rollback.accepted.revision;
+    const proof = {
+      engagement: recoveryEngagement,
+      recorder: actor.actor,
+      receiver: receiver.actor,
+      reviewer: admin.actor,
+      operator: exercise.performerId,
+      evidence,
+      scope: pair.scopeRevisionId,
+      team: pair.teamId,
+      runbook: randomUUID(),
+      support: randomUUID(),
+      drill: {
+        source: evidence,
+        repeatedChange: exercise.changes === 2,
+        interruption: exercise.recovered === 1,
+        denial: exercise.denied === 1,
+        restored: exercise.recovered === 1,
+        assistance: 0,
+        rollback: exercise.recovered === 1,
+      },
+    };
+    const reader = customerCallers(
+      run,
+      actor,
+      undefined,
+      f,
+      [recoveryEngagement],
+      undefined,
+      proof,
+    ).views(viewScopes(actor, f), 'internal');
+    async function send(request: ViewRequest, code: number) {
+      const results: ViewResult[] = [];
+      await stage(code, () => reader(request, (r) => results.push(r), AbortSignal.timeout(9000)));
+      if (results.length !== 1 || !allowedViewResult(request, results[0]))
+        throw new RehearsalFailure(160);
+      if (results[0].status !== (code === 161 ? 'unavailable' : 'complete'))
+        throw new RehearsalFailure(code);
+      return results[0];
+    }
+    const list = await send({ version: 1, action: 'engagements' }, 151);
+    ensure('engagements' in list && list.engagements.length === 1);
+    const selection = list.engagements[0].selection;
+    const detail = await send({ version: 1, action: 'engagement', selection }, 158);
+    ensure('engagement' in detail && detail.engagement.title === 'Restore service');
+    const chat = randomUUID(),
+      key = randomUUID();
+    const draft = {
+      version: 1,
+      action: 'transfer',
+      selection,
+      transfer: { key, expected: detail.engagement.head },
+      review: { action: 'prepare', chat },
+    } as const;
+    const first = await send(draft, 152);
+    ensure(
+      'preview' in first &&
+        first.preview.summary.includes(evidence) &&
+        first.preview.summary.includes(pair.operator),
+    );
+    const cancel = await send(
+      {
+        ...draft,
+        review: { chat, action: 'cancel', token: first.preview.token },
+      },
+      153,
+    );
+    ensure('general' in cancel && cancel.general === 'Change cancelled.');
+    const second = await send(draft, 152);
+    ensure('preview' in second);
+    const confirm = {
+      ...draft,
+      review: { chat, action: 'confirm', token: second.preview.token },
+    } as const;
+    ensure(
+      (await send({ ...confirm, transfer: { key, expected: randomUUID() } }, 161)).status ===
+        'unavailable',
+    );
+    for (const code of [159, 155]) {
+      const result = await send(confirm, code);
+      ensure('general' in result && result.general === 'Transfer recorded.');
+    }
+    const observed = await accountTransaction(
+      admin,
+      async (client) =>
+        (
+          await client.query('SELECT customer_data.review_schedule($1,$2,$3) AS schedule', [
+            admin.customerId,
+            recoveryEngagement,
+            pair.workloadId,
+          ])
+        ).rows[0].schedule,
+    );
+    ensure(
+      observed?.windows.length === 2 &&
+        observed.windows.every(
+          (item: { due: string; reviewed: boolean }) =>
+            second.preview.summary.includes(item.due) && !item.reviewed,
+        ),
+    );
+  });
   const verifyFormer = await stage(151, () =>
     coverageReplay(
       customerCallers(run, fx.contributor, undefined, f, engagement).views(

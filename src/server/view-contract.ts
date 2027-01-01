@@ -82,6 +82,7 @@ export function parseRequest(raw: unknown): ViewRequest | null {
       if (shape(value, [...common, 'selection']) && validId(value.selection))
         return { version: 1, action: 'engagement', selection: value.selection };
       break;
+    case 'transfer':
     case 'outcome':
     case 'coverage':
     case 'report':
@@ -106,6 +107,23 @@ export function parseRequest(raw: unknown): ViewRequest | null {
           review = { action: r.action, chat: r.chat, token: r.token };
         else return null;
       } else if (!shape(value, fields)) return null;
+      if (value.action === 'transfer') {
+        const input = value.transfer;
+        if (
+          !review ||
+          !shape(input, ['key', 'expected']) ||
+          !validId(input.key) ||
+          !validId(input.expected)
+        )
+          return null;
+        return {
+          version: 1,
+          action: 'transfer',
+          selection: value.selection,
+          review,
+          transfer: { key: input.key, expected: input.expected },
+        };
+      }
       if (value.action === 'outcome') {
         const input = value.outcome;
         if (!review || !shape(input, ['key', 'due', 'evidence', 'followUp'])) return null;
@@ -349,18 +367,45 @@ const schedule = arrayOf(
     outcome: nullable(one('independent', 'corrective', 'unknown')),
   }),
 );
+function validSchedule(value: unknown) {
+  return (
+    schedule(value) &&
+    value.length <= 100 &&
+    new Set(value.map((r) => r.days + '-' + r.due)).size === value.length &&
+    value.every((r) => (r.state === 'reviewed') === (r.outcome !== null))
+  );
+}
+function profileList(value: unknown, selection: string) {
+  const matches = (raw: unknown) =>
+    list(raw) && raw.engagements.every((row) => row.profile === selection);
+  if (!shape(value, ['status', 'engagements', 'followUps'])) return matches(value);
+  const { followUps, ...active } = value;
+  return (
+    matches(active) &&
+    Array.isArray(followUps) &&
+    followUps.length > 0 &&
+    followUps.length <= 100 &&
+    followUps.every(
+      (group) =>
+        shape(group, ['profile', 'title', 'reviews']) &&
+        group.profile === selection &&
+        text(group.title) &&
+        !!group.title.trim() &&
+        group.title.length <= 180 &&
+        Array.isArray(group.reviews) &&
+        group.reviews.length > 0 &&
+        validSchedule(group.reviews),
+    ) &&
+    new Set(followUps.map((group) => group.title.toLowerCase())).size === followUps.length
+  );
+}
 function selected(raw: unknown, selection: string) {
   if (!raw || typeof raw !== 'object') return false;
   const { reporting: review, coverage: contact, reviews, ...rest } = raw as Record<string, unknown>;
   return (
     (review === undefined || reporting(review)) &&
     (reviews === undefined ||
-      (reporting(review) &&
-        review.action === 'review' &&
-        schedule(reviews) &&
-        new Set(reviews.map((r) => r.days + '-' + r.due)).size === reviews.length &&
-        reviews.length <= 100 &&
-        reviews.every((r) => (r.state === 'reviewed') === (r.outcome !== null)))) &&
+      (reporting(review) && review.action === 'review' && validSchedule(reviews))) &&
     (contact === undefined ||
       (coverage(contact) &&
         contact.commitments.length >= 1 &&
@@ -479,8 +524,7 @@ export function allowedViewResult(request: ViewRequest, result: unknown): boolea
         id(result.reviewTarget)
       );
     case 'profile':
-      if (request.tab === 'Engagements')
-        return list(result) && result.engagements.every((row) => row.profile === request.selection);
+      if (request.tab === 'Engagements') return profileList(result, request.selection);
       return posture(result);
     case 'directory':
       return (
@@ -524,6 +568,7 @@ export function allowedViewResult(request: ViewRequest, result: unknown): boolea
         selected(result.engagement, request.selection)
       );
     case 'saveEntry':
+    case 'transfer':
     case 'outcome':
     case 'coverage':
     case 'report':
@@ -537,6 +582,7 @@ export function allowedViewResult(request: ViewRequest, result: unknown): boolea
         );
       if (!shape(result, ['status', 'general']) || !status(result.status)) return false;
       if (request.review?.action === 'cancel') return result.general === 'Change cancelled.';
+      if (request.action === 'transfer') return result.general === 'Transfer recorded.';
       if (request.action === 'outcome')
         return (
           result.general ===
