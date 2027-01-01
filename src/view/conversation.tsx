@@ -8,6 +8,7 @@ import type {
   ViewAdapter,
   ViewResult,
 } from './contracts';
+import { type Answer, research } from './public-reports';
 
 function describe(result: ViewResult) {
   if ('brief' in result) return result.brief.answer;
@@ -205,8 +206,8 @@ async function draftEntry(adapter: ViewAdapter, text: string, chat: string, sign
   };
 }
 
-export function useConversation(adapter?: ViewAdapter) {
-  const [messages, show] = useState<{ id: number; question: string; answer: string }[]>([]);
+export function useConversation(adapter?: ViewAdapter, publicResearch = false) {
+  const [messages, show] = useState<(Answer & { id: number; question: string })[]>([]);
   // The list holds only session-local routing data. A reopened brief must be read again.
   const [threads, list] = useState<{ id: string; title: string; archived: boolean }[]>([]);
   const [selected, select] = useState<string>();
@@ -295,6 +296,27 @@ export function useConversation(adapter?: ViewAdapter) {
     const general =
       'A rollback restores a previous working version after a change causes a problem.';
     if (!adapter) {
+      if (publicResearch && !/^what is (a )?rollback\??$/i.test(question)) {
+        const controller = new AbortController();
+        pending.current = controller;
+        waiting(true);
+        try {
+          const result = await research(
+            question,
+            AbortSignal.any([controller.signal, AbortSignal.timeout(65000)]),
+          ).catch(() => ({
+            answer: 'Research could not finish. Check your connection and try again.',
+          }));
+          if (pending.current === controller)
+            show((items) => [...items.slice(-19), { id, question, ...result }]);
+        } finally {
+          if (pending.current === controller) {
+            pending.current = null;
+            waiting(false);
+          }
+        }
+        return;
+      }
       const answer = /^what is (a )?rollback\??$/i.test(question)
         ? general
         : 'General technical help is available here. Try asking “What is a rollback?”';

@@ -9,5 +9,6 @@ export default async function Home() {
   const ticket = (await cookies()).get(cookieName)?.value;
   const { bundle, secret } = await configuration();
   if (!(await validSession(ticket, bundle, secret))) redirect('/login');
-  return <Shell />;
+  const { TURAS_RESEARCH_PASSWORD, CONTEXT_API_KEY } = process.env;
+  return <Shell publicResearch={Boolean(TURAS_RESEARCH_PASSWORD && CONTEXT_API_KEY)} />;
 }

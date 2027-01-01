@@ -1,0 +1,170 @@
+import { checkRateLimit } from '@vercel/firewall';
+import type { NextRequest } from 'next/server';
+import pg from 'pg';
+import { configuration, cookieName, validSession } from '../../access';
+import { topicNamed } from '../../view/public-companies';
+import { anonymous, retrieve } from './retrieve';
+import { boundedJson, discover, requestSchema } from './search';
+
+export const maxDuration = 75;
+const host = 'www.turas.dev';
+const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
+const deny = (status: number) => new Response(null, { status, headers });
+
+async function handle(request: NextRequest) {
+  const post = request.method === 'POST';
+  if (!post && request.method !== 'GET') return deny(405);
+  if (
+    request.nextUrl.pathname !== '/public-research' ||
+    request.nextUrl.search ||
+    request.headers.get('host') !== host ||
+    request.headers.get('x-turas-research') !== '1' ||
+    (post && request.headers.get('origin') !== `https://${host}`)
+  )
+    return deny(403);
+  const { bundle, secret } = await configuration();
+  const token = request.cookies.get(cookieName)?.value;
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60000)]);
+  const allowed = async () => !signal.aborted && (await validSession(token, bundle, secret));
+  if (!(await allowed())) return deny(401);
+  const {
+    TURAS_RESEARCH_PASSWORD: password,
+    PGHOST_UNPOOLED: dbHost,
+    PGDATABASE: database,
+    CONTEXT_API_KEY: api,
+  } = process.env;
+  if (
+    process.env.VERCEL_ENV !== 'production' ||
+    process.env.VERCEL_PROJECT_ID !== 'prj_QA7qjF0H4M9rwVb4sPJlgsK7IQc0' ||
+    process.env.VERCEL !== '1' ||
+    !dbHost ||
+    !/^ep-[a-z0-9-]+(?:\.[a-z0-9-]+)+\.neon\.tech$/.test(dbHost) ||
+    !database ||
+    !password ||
+    !/^[a-f0-9]{64}$/.test(password) ||
+    !api
+  )
+    return deny(503);
+
+  const limit = await checkRateLimit('turas-public-research', {
+    headers: { host },
+    rateLimitKey: post ? 'search' : 'profiles',
+    timeout: 2000,
+  });
+  if (limit.error !== undefined || typeof limit.rateLimited !== 'boolean') return deny(503);
+  if (limit.rateLimited) return deny(429);
+  if (post && request.headers.get('content-type') !== 'application/json') return deny(415);
+  const parsed = post
+    ? requestSchema.safeParse(
+        await boundedJson(
+          request.body,
+          256,
+          AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+        ).catch(() => null),
+      )
+    : null;
+  if (post && !parsed?.success) return deny(400);
+  const body = parsed?.data;
+  const company = body && 'company' in body ? body.company : null;
+  const topic = body && 'product' in body ? topicNamed(body.product) : undefined;
+  const focus = body && 'focus' in body ? body.focus : 'general';
+  if (post && !company && !topic) return deny(400);
+  if (!(await allowed())) return deny(401);
+  const client = new pg.Client({
+    host: dbHost,
+    port: 5432,
+    database,
+    user: 'turas_public_reader',
+    password,
+    ssl: { rejectUnauthorized: true },
+    connectionTimeoutMillis: 5000,
+    statement_timeout: 4000,
+    query_timeout: 5000,
+  });
+  let disconnected = false;
+  client.on('error', () => {
+    disconnected = true;
+  });
+  try {
+    await client.connect();
+    let matched = new Set<string>();
+    let complete = false;
+    const subject = company ?? topic;
+    if (subject && body) {
+      const requestId = body.id;
+      if (!(await allowed())) return deny(401);
+      const start = await client.query(
+        'INSERT INTO public_research.lookups(request,organization) VALUES ($1,$2) ON CONFLICT DO NOTHING',
+        [requestId, company ?? 'Technical'],
+      );
+      if (start.rowCount !== 1) return deny(409);
+      try {
+        matched = await discover(subject, signal, {
+          allowed: async () => !disconnected && (await allowed()),
+          search: async (query) => {
+            const res = await fetch('https://api.context.dev/v1/search', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${api}`, 'Content-Type': 'application/json' },
+              cache: 'no-store',
+              redirect: 'error',
+              signal: AbortSignal.any([signal, AbortSignal.timeout(14000)]),
+              body: JSON.stringify({
+                query: topic
+                  ? `${focus === 'pci' ? 'PCI DSS validation' : focus === 'banking' ? 'banking agent isolation' : ''} ${query}`.trim()
+                  : query,
+                index: { id: 'web', highlights: { maxCharacters: 400 } },
+                limit: 10,
+              }),
+            });
+            if (!res.ok) {
+              await res.body?.cancel();
+              throw Error('search unavailable');
+            }
+            return boundedJson(res.body, 131072);
+          },
+          record: async (step, receipt, credits, leads) => {
+            await client.query(
+              'INSERT INTO public_research.receipts(request,step,receipt,credits) VALUES ($1,$2,$3,$4)',
+              [requestId, step, receipt, credits],
+            );
+            if (topic) return;
+            for (const lead of leads) {
+              if (!(await allowed())) throw Error('expired');
+              await client.query(
+                'INSERT INTO public_research.evidence(organization,source,published,products) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING',
+                [lead.organization, lead.source, lead.published, lead.products],
+              );
+            }
+          },
+        });
+        complete = true;
+      } catch {
+        // No retry on unknown charges. A partial lookup may still show dated, saved evidence.
+        console.warn('Public discovery incomplete');
+        complete = false;
+      }
+    }
+    if (!(await allowed())) return deny(401);
+    const query = topic?.query ?? `${company} reported Vercel product deployments`;
+    const result = topic
+      ? await anonymous(
+          client,
+          topic.product,
+          focus,
+          complete ? `${focus} ${query} ${[...matched].join(' ')}` : null,
+          signal,
+          allowed,
+        )
+      : await retrieve(client, company, null, complete ? query : null, signal, allowed);
+    if (!(await allowed())) return deny(401);
+    return Response.json({ ...result, complete, matched: topic ? [] : [...matched] }, { headers });
+  } finally {
+    await client.end();
+  }
+}
+export async function GET(request: NextRequest) {
+  return handle(request).catch(() => deny(503));
+}
+export async function POST(request: NextRequest) {
+  return handle(request).catch(() => deny(503));
+}

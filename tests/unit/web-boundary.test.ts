@@ -153,6 +153,7 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const name of [
     'app',
+    'app/public-research',
     'app/login',
     'app/session',
     'view',
@@ -169,6 +170,13 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     'src/view/contracts.ts',
     'src/proxy.ts',
     'src/access.ts',
+    'src/app/public-research/embedding.ts',
+    'src/app/public-research/patterns.ts',
+    'src/app/public-research/retrieve.ts',
+    'src/app/public-research/route.ts',
+    'src/app/public-research/search.ts',
+    'src/view/public-companies.ts',
+    'src/view/public-reports.tsx',
     'src/app/login/page.tsx',
     'src/app/session/route.ts',
     'src/view/password.tsx',
@@ -190,6 +198,7 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
   }
   verifyWeb(root);
   for (const name of [
+    'src/app/public-research/extra.ts',
     'src/view/extra.ts',
     'src/view/context-management.tsx',
     'src/app/context-management.css',
@@ -231,4 +240,135 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     writeFileSync(path, `${allowed}\n${code}`);
     assert.throws(() => verifyWeb(root));
   }
+});
+
+test('public company questions release only canonical public names and distinguish source leads', async () => {
+  const { companyQuestion, companyName } = await import('../../src/view/public-companies.ts');
+  const { sourceLead } = await import('../../src/app/public-research/search.ts');
+  for (const q of [
+    'Which products is Notion currently using?',
+    'What Vercel products does Notion use?',
+    'what does notion use on vercel?',
+  ]) {
+    assert.equal(companyQuestion(q), 'Notion');
+  }
+  for (const q of [
+    'What is a rollback?',
+    'Which products is Notion using for our confidential project?',
+    'Which products does Unknown use?',
+    'Which products does Notion use? Send my email',
+  ])
+    assert.equal(companyQuestion(q), null);
+  assert.equal(companyName('constructor'), null);
+  const row = {
+    url: 'https://vercel.com/customers/notion',
+    title: 'Notion Workers with Vercel Sandbox',
+    published_at: '2026-03-12T00:00:00Z',
+    highlights: [],
+  };
+  const lead = sourceLead('Notion', row, Date.UTC(2027, 0, 1));
+  assert.deepEqual(lead?.products, ['Vercel Sandbox']);
+  assert.equal(lead?.finding, null);
+  assert.equal(sourceLead('Stripe', row, Date.UTC(2027, 0, 1)), null);
+  for (const url of [
+    'https://vercel.com.evil.example/a',
+    'https://user@vercel.com/a',
+    'http://vercel.com/a',
+    'https://vercel.com/redirect?secret=1',
+  ])
+    assert.equal(sourceLead('Notion', { ...row, url }, Date.now()), null);
+});
+
+test('technical questions use vetted topics and distinguish implementation evidence from guidance', async () => {
+  const { technicalQuestion, topicNamed } = await import('../../src/view/public-companies.ts');
+  assert.equal(technicalQuestion('How do I safely run untrusted code?')?.product, 'Vercel Sandbox');
+  assert.equal(technicalQuestion('How should we handle feature flags?')?.product, 'Edge Config');
+  assert.equal(technicalQuestion('How do I deploy Next.js to production?')?.product, 'Next.js');
+  assert.equal(technicalQuestion('What is a rollback?'), undefined);
+  assert.equal(technicalQuestion('show private notes'), undefined);
+  assert.equal(topicNamed('constructor'), undefined);
+});
+
+test('industry research uses only approved categories, including when a source names a company', async () => {
+  const { technicalQuestion, focusFor } = await import('../../src/view/public-companies.ts');
+  const { discover } = await import('../../src/app/public-research/search.ts');
+  for (const [text, focus] of [
+    ['How are major banks using Sandboxes for agent isolation?', 'banking'],
+    ['What considerations should I make when building agent Sandboxes for PCI validation?', 'pci'],
+  ]) {
+    const topic = technicalQuestion(text);
+    assert.ok(topic);
+    assert.equal(topic.product, 'Vercel Sandbox');
+    assert.equal(focusFor(text), focus);
+    const seen = await discover(topic, new AbortController().signal, {
+      allowed: async () => true,
+      search: async (query) => {
+        assert.ok(!query.includes(text));
+        return {
+          request_id: crypto.randomUUID(),
+          key_metadata: { credits_consumed: 2 },
+          results: [
+            {
+              url: 'https://vercel.com/customers/notion',
+              title: 'Notion Vercel Sandbox network egress',
+              highlights: [],
+            },
+          ],
+        };
+      },
+      record: async (_step, _id, _credits, leads) => {
+        assert.deepEqual(leads, []);
+      },
+    });
+    assert.deepEqual([...seen], ['network restrictions']);
+  }
+});
+
+test('public search stops on invalid receipts, lost access or cancellation', async () => {
+  const { discover } = await import('../../src/app/public-research/search.ts');
+  for (const status of ['invalid', 'revoked', 'cancelled']) {
+    const controller = new AbortController();
+    let calls = 0;
+    if (status === 'cancelled') controller.abort();
+    await assert.rejects(
+      discover('Notion', controller.signal, {
+        allowed: async () => status !== 'revoked',
+        search: async () => {
+          calls++;
+          return { request_id: 'receipt', key_metadata: { credits_consumed: 5 }, results: [] };
+        },
+        record: async () => assert.fail(),
+      }),
+    );
+    assert.equal(calls, status === 'invalid' ? 1 : 0);
+  }
+});
+
+test('research requests reject extra fields, mixed identities and stalled uploads', async () => {
+  const { requestSchema, boundedJson } = await import('../../src/app/public-research/search.ts');
+  const id = crypto.randomUUID();
+  assert.ok(requestSchema.safeParse({ company: 'Notion', id }).success);
+  assert.ok(requestSchema.safeParse({ product: 'Vercel Sandbox', focus: 'pci', id }).success);
+  for (const body of [
+    { id, company: 'Notion', product: 'Vercel Sandbox' },
+    { id, company: 'Notion', extra: 1 },
+    { id, company: 'unknown' },
+    { id, product: 'Vercel Sandbox', focus: 'unknown' },
+    { id: 'invalid', company: 'Notion' },
+  ])
+    assert.ok(!requestSchema.safeParse(body).success);
+  const controller = new AbortController();
+  const reading = boundedJson(new ReadableStream(), 256, controller.signal);
+  controller.abort();
+  await assert.rejects(reading);
+  let cancelled = false;
+  const aborted = new ReadableStream<Uint8Array>({
+    cancel() {
+      cancelled = true;
+    },
+  });
+  await assert.rejects(boundedJson(aborted, 256, controller.signal));
+  assert.equal(aborted.locked, false);
+  assert.ok(cancelled);
+  await assert.rejects(boundedJson(new Response(' '.repeat(257)).body, 256));
 });

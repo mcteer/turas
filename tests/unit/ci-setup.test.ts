@@ -212,3 +212,19 @@ for (const missing of [
     assert.throws(() => inventoryForCi(root));
   });
 }
+
+test('only the four reviewed public research SQL files are operator inputs', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'public-research-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  checkout(root, []);
+  const before = inventoryForCi(root);
+  mkdirSync(join(root, 'ops/public-research'));
+  for (const name of ['schema', 'observations', 'vectors', 'patterns']) {
+    writeFileSync(join(root, 'ops/public-research', name + '.sql'), name);
+  }
+  const withSql = inventoryForCi(root);
+  assert.notEqual(withSql.controls, before.controls);
+  assert.equal(withSql.input, before.input);
+  writeFileSync(join(root, 'ops/public-research/other.sql'), 'unapproved');
+  assert.throws(() => inventoryForCi(root));
+});

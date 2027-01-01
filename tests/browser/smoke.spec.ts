@@ -79,6 +79,16 @@ export async function assertHomePage(
     const local = origin === localOrigin;
     assert.equal(localCredentials.length, local ? 3 : 0);
     report?.('anonymous sign-in');
+    for (const method of ['GET', 'POST']) {
+      const research = await context.request.fetch(origin + '/public-research', {
+        method,
+        headers: { 'x-turas-research': '1', origin },
+        maxRedirects: 0,
+      });
+      assert.ok([401, 403].includes(research.status()));
+      assert.equal((await research.body()).length, 0);
+      assert.match(research.headers()['cache-control'], /no-store/);
+    }
     for (const path of [
       '/',
       '/customer-profiles',

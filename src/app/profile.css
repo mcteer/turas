@@ -1859,3 +1859,43 @@ fieldset.bands {
 #portfolio .ceButton:focus-visible {
   scroll-margin-block: 96px;
 }
+.tools a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  color: var(--fg);
+}
+.tools a:hover,
+.tools a[aria-current] {
+  background: var(--edge);
+}
+.publicGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 14px;
+}
+.report {
+  display: block;
+  padding: 16px;
+  margin: 10px 0;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  color: var(--fg);
+  text-decoration: none;
+  line-height: 1.55;
+}
+a.report:hover {
+  border-color: var(--accent);
+}
+.report small {
+  color: var(--muted);
+}
+.source {
+  display: block;
+  width: fit-content;
+  color: var(--fg);
+  font-size: 0.875rem;
+  margin: 8px 0;
+  text-underline-offset: 3px;
+}

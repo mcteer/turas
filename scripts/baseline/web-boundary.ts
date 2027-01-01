@@ -6,6 +6,20 @@ import ts from 'typescript';
 // A new client entry or change to its dependencies requires review of the
 // complete web graph. Keep the inert BASE02 graph for rollback qualification.
 const homeGraph = {
+  'src/app/public-research/embedding.ts':
+    '78a9da68ebfa5a0463f78f0f3b61000eb032b96f4db18374549416ab901d87e4',
+  'src/app/public-research/patterns.ts':
+    'a13dbaa65292dcdabeb6e04e189fdcc6762dee986f601cf5e1af8f4e36640d59',
+  'src/app/public-research/retrieve.ts':
+    '5afdc1fd7c8aa820348f34385f6f326bb3d87f3faeca89d22719683e19832abd',
+  'src/app/public-research/route.ts':
+    '9681a75a40738507d315342511b8f5fae3f2463aec16d384ed0f1626a0a8e180',
+  'src/app/public-research/search.ts':
+    '5859099109fc302fbfce258aba198a838066f20d1f066d4b65f1e9929ad60be9',
+  'src/view/public-companies.ts':
+    '8e2f5237466fa66c9c7fd0649343bb9305294393cfec29297cf16ee65553985f',
+  'src/view/public-reports.tsx': 'ff541bc3c15f69c970faf8c8370672d6dcffca3212430b2952ef248711724347',
+
   'src/app/current-engagements/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/engagement-details/page.tsx':
@@ -17,26 +31,27 @@ const homeGraph = {
   'src/view/appearance.tsx': 'a5a7eddbda66d3ccb9cbc31e6ede50979733bb14225d46fb2414f5d7106b9c1d',
   'src/access.ts': '070fb5f9eabeb3fa7846481674a4c5067ada9b80396df7c2067a686cddcc26cf',
   'src/proxy.ts': 'b681b0faef59b28bb208919506c423d49c7f3f9d17ae701e7d1a2dbdba72b24f',
-  'src/app/page.tsx': '2852be56608db965ac25b723d05aac4f0eb4928a6fd8950e52567ba4066a425c',
+  'src/app/page.tsx': 'd27f7c19fed9b402f9ab47cc15e8bfc4e21278fd65520e4659e699d0ea8e20c5',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'a54e3b9783e866ab0af3225537a097765471bfde3f48296fdb0d4cb2f9cf3047',
   'src/view/contracts.ts': 'daf77158aa87e3bdfe7673eecfbeab39a113bede943e991c0d0ba407750d2ea2',
-  'src/view/shell.tsx': 'b28a53460942cad1cc3dd5d3061929231d99e67a28d1c63fcf7e929b8cd23442',
+  'src/view/shell.tsx': 'e7bcc2402223d9b7457acbd7b895931d46b704ba7151ae57635d8bdc914e47c3',
   'src/view/sidebar.tsx': '9b71a770485701d90570f776453d188eb0b9c874888727a8bbdc6435ca59ef95',
-  'src/app/profile.css': 'e0cdc488a969f65c05e7f18d713283a8b61f27606f9bfa677ced9be4f2096b61',
+  'src/app/profile.css': '45e86911ab9352fc7aa0a323ab6440390995d34db37d3722739bbea40626d75e',
   'src/app/customer-profiles/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/view/profile.tsx': 'c73b5d83d6c166e2df1de4fe2e427a615caf5ee1d54891c993ad3eda81f30677',
   'src/view/milestones.tsx': '0a63a1488cca62c872d91abbacf865b488f18e2e0934161217725917b34f5660',
-  'src/view/conversation.tsx': 'a89cbe06cc22eb3e7def3e1539a8f7c8be51c0624239c93fd07f26c7310be462',
+  'src/view/conversation.tsx': 'deef1ae32f0f2d817b05c926bd14294ac43f790f746843071295054a8c3b4c69',
 };
 
 function verifyHome(root: string, fail: () => never) {
   for (const directory of [
     'src/app',
     'src/view',
+    'src/app/public-research',
     'src/app/login',
     'src/app/session',
     'src/app/current-engagements',
