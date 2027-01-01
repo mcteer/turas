@@ -1431,6 +1431,39 @@ export async function exerciseOutcomes(
   const replay = await commit(key, request);
   ensure(replay.status === 'committed' && replay.effect === original.effect);
   ensure((await commit(randomUUID(), request)).status === 'conflict');
+  // A malformed correction must neither retire the active decision nor
+  // create a receipt, even with access to the underlying SQL routine.
+  await transaction(reviewer, async (client) => {
+    for (const change of [
+      { action: '  ' },
+      { action: { internal: true } },
+      { extra: true },
+      { day: 'infinity' },
+    ]) {
+      const decision = {
+        outcome: 'corrective',
+        observed: request.observed,
+        corrective: { ...request.corrective, ...change },
+      };
+      const k = randomUUID();
+      const { rows } = await client.query(
+        'SELECT customer_data.record_outcome($1,$2,$3,$4,$5,$6,$7,$8,$9) AS id',
+        [
+          customer,
+          workload,
+          window,
+          k,
+          original.effect,
+          proof,
+          request.baseline,
+          decision,
+          '0'.repeat(64),
+        ],
+      );
+      const check = await load(client, proof, k);
+      ensure(rows[0].id === null && check?.head === original.effect && check.prior === null);
+    }
+  });
   const corrected = await commit(randomUUID(), {
     ...request,
     expected: original.effect,
