@@ -1299,7 +1299,7 @@ BEGIN
     IF NOT FOUND OR auth.active IS NOT TRUE OR auth.customer IS DISTINCT FROM c
        OR auth.purpose IS DISTINCT FROM 'delivery' OR auth.destination<>'profile' OR auth.audience<>'internal'
        OR auth.role NOT IN ('Admin','User') THEN RETURN NULL; END IF;
-    SELECT w.engagement_id AS engagement, w.owner_id AS owner, w.due_event AS receipt,
+    SELECT w.engagement_id AS engagement, e.title AS title, w.owner_id AS owner, w.due_event AS receipt,
       (w.due_at AT TIME ZONE e.zone)::date AS due, (clock_timestamp() AT TIME ZONE e.zone)::date AS today,
       (t.replaced_at AT TIME ZONE e.zone)::date AS replaced, b.id AS baseline, b.review_targets AS targets,
       er.id AS proof, er.excerpt AS observation INTO row_data
@@ -1486,7 +1486,7 @@ BEGIN
       IF jsonb_array_length(windows)>=100 THEN RETURN NULL; END IF;
       reviewed:=CASE WHEN item.evidence_id IS NOT NULL THEN
         window_basis(c,l,item.id,NULL,item.evidence_id)->'current'->>'outcome' END;
-      windows:=windows||jsonb_build_array(jsonb_build_object('days',item.days,'due',item.due,'replaced',item.replaced,
+      windows:=windows||jsonb_build_array(jsonb_build_object('window',item.id,'days',item.days,'due',item.due,'replaced',item.replaced,
         'reviewed',reviewed IS NOT NULL,'outcome',reviewed));
     END LOOP;
     RETURN jsonb_build_object('today',(clock_timestamp() AT TIME ZONE tz)::date,'windows',windows);
