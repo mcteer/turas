@@ -133,6 +133,7 @@ if (import.meta.main) {
                   'mobile',
                   'back',
                   'account',
+                  'history',
                 ].includes(phase)
               )
                 stage += ' ' + phase;

@@ -11,6 +11,7 @@ import { cookieName, lifetime, provision, startSession } from '../../src/access.
 import {
   assertHomePage,
   smokePort as port,
+  savedJourney,
   signedInResearch,
 } from '../../tests/browser/smoke.spec.ts';
 import { type Exit, report } from './command.ts';
@@ -52,7 +53,12 @@ async function idle(signal: AbortSignal) {
   }
 }
 
-async function checkServer(shutdown: AbortSignal, stage: (name: string) => void, research = false) {
+async function checkServer(
+  shutdown: AbortSignal,
+  stage: (name: string) => void,
+  research = false,
+  saved = false,
+) {
   const started = performance.now();
   const deadline = AbortSignal.any([shutdown, AbortSignal.timeout(60_000)]);
   const accounts = ['first', 'second', 'third'].map((name) => ({ name, password: randomUUID() }));
@@ -65,6 +71,16 @@ async function checkServer(shutdown: AbortSignal, stage: (name: string) => void,
       env: {
         ...process.env,
         ...(research ? { CONTEXT_API_KEY: 'synthetic', TURAS_RESEARCH_PASSWORD: 'synthetic' } : {}),
+        ...(saved
+          ? {
+              TURAS_BUILD_HISTORY: JSON.stringify(
+                config.split(',').map((r) => ({
+                  subject: r.split(':')[0],
+                  password: randomBytes(32).toString('hex'),
+                })),
+              ),
+            }
+          : {}),
         TURAS_BUILD_ACCESS: config,
         TURAS_SESSION_KEY: secret,
       },
@@ -123,7 +139,8 @@ async function checkServer(shutdown: AbortSignal, stage: (name: string) => void,
       )
         throw Error('expired engagement session');
     }
-    if (research) await signedInResearch(accounts[0], stage);
+    if (saved) await savedJourney(accounts[1]);
+    else if (research) await signedInResearch(accounts[0], stage);
     else await assertHomePage(inspectAsset, undefined, stage, accounts);
     if (server.exitCode !== null || server.signalCode !== null) throw Error('server exited');
   } finally {
@@ -178,6 +195,10 @@ async function smoke() {
     remedy = 'maintainer: signed-in public research journey';
     stage('research startup');
     await checkServer(controller.signal, stage, true);
+    controller.signal.throwIfAborted();
+    stage('history');
+    remedy = 'maintainer: saved history journey';
+    await checkServer(controller.signal, stage, true, true);
     controller.signal.throwIfAborted();
     code = 0;
   } catch {
