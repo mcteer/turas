@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createAgent, loadAgent } from 'eve/experimental/agent';
 import { remotePosture, withPosture } from '../../src/server/run-binding.ts';
 import { type Meter, withInference } from '../../src/server/run-inference.ts';
+import { deliverySkill } from '../../src/server/run-session.ts';
 import type { ViewResult } from '../../src/view/contracts.ts';
 import { requireCondition as ensure } from '../integration/run.ts';
 
@@ -10,8 +11,16 @@ import { requireCondition as ensure } from '../integration/run.ts';
 // installation. The narrower DATA process never imports this adapter.
 export function registeredSkills() {
   ensure(JSON.parse(readFileSync('node_modules/eve/package.json', 'utf8')).version === '1.30.0');
-  return readdirSync('agent/skills').map((name) => {
-    ensure(['customer-posture', 'customer-maturity-journey', 'product-expansion'].includes(name));
+  const names = readdirSync('agent/skills');
+  const group = ['execution-explanation', 'engagement-health-and-risk', 'tam-support-guidance'];
+  if (group.some((name) => names.includes(name)))
+    ensure(names.includes('product-expansion') && group.every((name) => names.includes(name)));
+  return names.map((name) => {
+    ensure(
+      ['customer-posture', 'customer-maturity-journey', 'product-expansion', ...group].includes(
+        name,
+      ),
+    );
     const source = readFileSync(`agent/skills/${name}/SKILL.md`, 'utf8');
     const match =
       /^---\n\ndescription: [^\n]+\nmetadata: \{ owner: ([A-Za-z]+) \}\n---\n([\s\S]+)$/.exec(
@@ -60,6 +69,7 @@ async function runProcedure(
   bind: (session: string, execute: () => Promise<boolean>) => Promise<boolean>,
 ) {
   const registered = registeredSkills();
+  const required = deliverySkill(text);
   const sessionId = randomUUID();
   const deliveryId = randomUUID();
   const config = await loadAgent('./agent');
@@ -86,7 +96,11 @@ async function runProcedure(
           const { capability, callId } = event.data;
           ensure(!calls.size && reads === 0);
           if (capability.kind === 'skill')
-            ensure(['customer-posture', 'customer-maturity-journey'].includes(capability.name));
+            ensure(
+              required
+                ? capability.name === required
+                : ['customer-posture', 'customer-maturity-journey'].includes(capability.name),
+            );
           else
             ensure(
               capability.kind === 'tool' && capability.name === 'posture' && skills.length > 0,

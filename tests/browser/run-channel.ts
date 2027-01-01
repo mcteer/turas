@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { type AddressInfo, createServer, type Socket } from 'node:net';
-import { questions } from '../../src/server/run-session.ts';
+import { deliverySkill, deliverySkills, questions } from '../../src/server/run-session.ts';
 import { requireCondition as ensure } from '../integration/run.ts';
 import { byte } from '../integration/run-channel.ts';
 import { remoteTurn } from './run-eve.ts';
@@ -28,6 +28,17 @@ async function serve(socket: Socket) {
       },
     );
     ensure((result.general && kind === 'general') || (result.verified && kind === 'customer'));
+    const required = deliverySkill(text);
+    if (required) {
+      ensure(result.skills.length === 1 && result.skills[0] === required);
+      socket.end(Buffer.of(8 + deliverySkills.indexOf(required)));
+      return;
+    }
+    ensure(
+      result.skills.every(
+        (name) => name === 'customer-posture' || name === 'customer-maturity-journey',
+      ),
+    );
     const code = result.skills.reduce((n, name) => n | (name === 'customer-posture' ? 1 : 2), 0);
     socket.end(Buffer.of(code));
   } catch {

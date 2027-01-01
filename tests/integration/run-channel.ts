@@ -1,6 +1,6 @@
 import { connect, type Socket } from 'node:net';
 import type { Meter } from '../../src/server/run-inference.ts';
-import { questions } from '../../src/server/run-session.ts';
+import { deliverySkill, deliverySkills, questions } from '../../src/server/run-session.ts';
 import { requireCondition as ensure } from './run.ts';
 
 // One byte per request, tool response or result. No text, credentials, IDs or
@@ -29,7 +29,7 @@ export async function askSkill(
       pending = false,
       readOnce = false;
     let response = await byte(socket);
-    while (response >= 4) {
+    while (response >= 4 && response <= 7) {
       signal.throwIfAborted();
       if (response === 4) {
         ensure(
@@ -59,9 +59,11 @@ export async function askSkill(
       !pending && (readOnce ? response > 0 : response === 0 && questions[index][1] === 'general'),
     );
     signal.throwIfAborted();
-    const skills = ['customer-posture', 'customer-maturity-journey'].filter(
-      (_, i) => response & (1 << i),
-    );
+    const required = deliverySkill(text);
+    ensure(required ? response === 8 + deliverySkills.indexOf(required) : response < 4);
+    const skills = required
+      ? [required]
+      : ['customer-posture', 'customer-maturity-journey'].filter((_, i) => response & (1 << i));
     ensure(attempts === (skills.length ? skills.length + 2 : 1));
     return { attempts, skills, verified: response !== 0, general: response === 0 };
   } finally {

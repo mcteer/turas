@@ -135,3 +135,88 @@ export async function inspectDenied(read: ReturnType<typeof viewStore>) {
   );
   ensure('general' in replies[3] && !JSON.stringify(replies).includes('Alder'));
 }
+
+/** Verify two selections under the same customer without using a fixture ID
+ * from the database. Repeat the read with an entirely new session. */
+export async function inspectEngagements(fresh: () => ReturnType<typeof viewStore>) {
+  function session() {
+    const read = fresh();
+    return async (request: ViewRequest) => {
+      const replies: ViewResult[] = [];
+      await read(request, (r) => replies.push(r), AbortSignal.timeout(10000));
+      ensure(replies.length === 1);
+      return replies[0];
+    };
+  }
+  const first = session();
+  const list = await first({ version: 1, action: 'engagements' });
+  ensure('engagements' in list && list.engagements.length === 2);
+  const primary = list.engagements.find((r) => r.title === 'Release readiness');
+  const secondary = list.engagements.find((r) => r.title === 'Supplier onboarding');
+  ensure(
+    primary &&
+      secondary &&
+      primary.selection !== secondary.selection &&
+      primary.profile === secondary.profile,
+  );
+  const detail = await first({ version: 1, action: 'engagement', selection: primary.selection });
+  ensure('engagement' in detail);
+  const { percent, objectives, health, minutes, commitment, head, day } = detail.engagement;
+  ensure(
+    percent === 45 &&
+      objectives?.length === 5 &&
+      objectives.filter((row) => row.complete).length === 2 &&
+      health === 'Blocked' &&
+      minutes === 60 &&
+      commitment === 60 &&
+      day === '2026-02-02',
+  );
+  const other = await first({ version: 1, action: 'engagement', selection: secondary.selection });
+  ensure('engagement' in other && other.engagement.notes === null && !other.engagement.canLog);
+  const request = {
+    version: 1,
+    action: 'saveEntry',
+    selection: primary.selection,
+    entry: {
+      key: randomUUID(),
+      expected: head,
+      action: 'note',
+      text: '<b>Private verification</b>',
+    },
+  } as const;
+  const denied = await first({
+    ...request,
+    selection: secondary.selection,
+    entry: { ...request.entry, expected: other.engagement.head },
+  });
+  ensure(denied.status === 'unavailable');
+  const saved = await first(request);
+  ensure(
+    'engagement' in saved && saved.receipt === request.entry.key && saved.engagement.head !== head,
+  );
+  ensure(isDeepStrictEqual(await first(request), saved));
+  ensure(
+    (await first({ ...request, entry: { ...request.entry, text: 'changed' } })).status ===
+      'conflict',
+  );
+  ensure(
+    (await first({ ...request, entry: { ...request.entry, key: randomUUID() } })).status ===
+      'conflict',
+  );
+  const next = session();
+  ensure(
+    (await next({ version: 1, action: 'engagement', selection: primary.selection })).status ===
+      'unavailable',
+  );
+  const refreshed = await next({ version: 1, action: 'engagements' });
+  ensure('engagements' in refreshed);
+  const selected = refreshed.engagements.find((r) => r.title === primary.title);
+  ensure(selected && selected.summary === primary.summary);
+  const current = await next({ version: 1, action: 'engagement', selection: selected.selection });
+  ensure(
+    'engagement' in current &&
+      current.engagement.notes?.length === 1 &&
+      current.engagement.notes[0].text === request.entry.text &&
+      current.engagement.minutes === minutes,
+  );
+}

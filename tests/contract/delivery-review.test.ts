@@ -77,3 +77,120 @@ test('stale head, pending revision and replan conflict even for authorized revie
     );
   }
 });
+
+test('report inputs are proposals only and decisions bind the exact current evidence', async () => {
+  const { reportCommand } = await import('../../src/server/delivery-review.ts');
+  const base = {
+    key: id(20),
+    expected: report.head,
+    baseline: report.baseline,
+    day: report.day,
+    evidence: report.evidence,
+  };
+  const proposed = {
+    ...base,
+    action: 'submit',
+    complete: [id(12), id(13)],
+    summary: '  Workaround tested ',
+    health: 'Blocked',
+    recovery: 'workaround',
+    blocker: 'Orders delayed',
+    next: 'Rin to verify',
+  };
+  const decision = {
+    ...base,
+    action: 'review',
+    revision: report.revision,
+    decision: 'approve',
+    reason: 'Proof checked',
+  };
+  assert.deepEqual(reportCommand(proposed), { ...proposed, summary: 'Workaround tested' });
+  assert.deepEqual(reportCommand(decision), decision);
+  for (const bad of [
+    { ...proposed, author: id(6) },
+    { ...proposed, customerVerified: true },
+    { ...proposed, summary: ' ' },
+    { ...proposed, complete: [id(12), id(12)] },
+    { ...proposed, evidence: [] },
+    { ...decision, reason: ' ' },
+    { ...decision, revision: null },
+    { ...decision, day: '2026-02-29' },
+    { ...decision, decision: 'publish' },
+  ])
+    assert.equal(reportCommand(bad), null);
+});
+
+test('pending reports are inert and reviewed against a locked, complete objective set', async () => {
+  const { decideReport } = await import('../../src/server/delivery-review.ts');
+  const input = {
+    action: 'submit',
+    key: id(22),
+    expected: report.head,
+    baseline: report.baseline,
+    day: report.day,
+    evidence: report.evidence,
+    complete: [id(12)],
+    summary: 'Blocked',
+    health: 'Blocked',
+    recovery: 'open',
+    blocker: 'Orders delayed',
+    next: 'Review',
+  };
+  const locked = {
+    ...snapshot,
+    objectives: [id(12)],
+    start: '2026-01-01',
+    prior: null,
+    pending: null,
+  };
+  const submitter = { ...grant, actor: report.author, actions: ['submit'] as const };
+  const proposal = decideReport(submitter, input, locked, 2);
+  assert.equal(proposal.status, 'apply');
+  if (proposal.status !== 'apply') return;
+  assert.equal(proposal.state, 'pending');
+  assert.equal(
+    decideReport(submitter, { ...input, complete: [id(13)] }, locked, 2).status,
+    'missing-proof',
+  );
+  const verified = { ...input, recovery: 'verified' };
+  assert.equal(decideReport(submitter, verified, locked, 2).status, 'missing-proof');
+  assert.equal(
+    decideReport(submitter, verified, { ...locked, customerVerified: true }, 2).status,
+    'apply',
+  );
+  const recorded = {
+    ...locked,
+    head: id(23),
+    prior: { key: input.key, digest: proposal.digest, effect: report.revision },
+  };
+  assert.equal(decideReport(submitter, input, recorded, 2).status, 'committed');
+  assert.equal(
+    decideReport(submitter, { ...input, next: 'Changed' }, recorded, 2).status,
+    'conflict',
+  );
+  assert.equal(decideReport(null, input, recorded, 2).status, 'unavailable');
+  const review = {
+    action: 'review',
+    key: id(24),
+    expected: report.head,
+    baseline: report.baseline,
+    day: report.day,
+    evidence: report.evidence,
+    revision: report.revision,
+    decision: 'approve',
+    reason: 'Rechecked',
+  };
+  const frame = { ...locked, pending: report };
+  assert.equal(decideReport(grant, review, frame, 2).status, 'apply');
+  // An unrelated entry invalidates confirmation but leaves the pending revision available.
+  const refreshed = { ...frame, head: id(25), pending: { ...report, head: id(25) } };
+  assert.equal(decideReport(grant, review, refreshed, 2).status, 'conflict');
+  assert.equal(
+    decideReport(grant, { ...review, expected: refreshed.head }, refreshed, 2).status,
+    'apply',
+  );
+  assert.equal(decideReport(grant, { ...review, revision: id(26) }, frame, 2).status, 'conflict');
+  assert.equal(decideReport(grant, review, { ...frame, head: id(25) }, 2).status, 'conflict');
+  assert.equal(decideReport(grant, review, { ...frame, evidence: [] }, 2).status, 'missing-proof');
+  assert.equal(decideReport(grant, { ...review, decision: 'return' }, frame, 2).status, 'apply');
+});

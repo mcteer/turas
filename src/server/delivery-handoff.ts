@@ -80,3 +80,126 @@ export function handoffGap(exercise: unknown, f: Readiness) {
   if (!validId(f.owner)) return 'follow-up owner';
   return null;
 }
+
+import { randomUUID } from 'node:crypto';
+import { authorizeDelivery, type DeliveryGrant, type DeliveryRequest } from './delivery-policy.ts';
+import { reviewDates } from './delivery-windows.ts';
+
+type HandoffState = Omit<DeliveryRequest, 'actor' | 'action' | 'audience'> & {
+  head: string;
+  stage: 'proposed' | 'demonstrated' | 'accepted' | 'transferred';
+  operator: string;
+  // Relationship revisions identify the operator. These membership IDs
+  // independently bind who may acknowledge and transfer the workload.
+  recorder: string;
+  receiver: string;
+  reviewer: string;
+  transferLead: string;
+  acceptedBy: string | null;
+  scope: string;
+  team: string;
+  acceptanceTest: string;
+  baseline: string;
+  zone: string;
+  proof: string | null;
+  demonstrator: string | null;
+  verifier: string | null;
+};
+type Transition = 'demonstrate' | 'verify' | 'accept' | 'transfer';
+
+/** Compute the next record under the repository lock. The caller must persist
+ * its new head, receipt and both due dates in the same transaction. */
+export function advanceHandoff(
+  grant: DeliveryGrant | null,
+  current: HandoffState,
+  action: Transition,
+  expected: string,
+  exercise: unknown,
+  facts: Readiness,
+  now: number,
+) {
+  if (
+    !grant?.assigned ||
+    !instant(facts.asOf) ||
+    Date.parse(facts.asOf) > now ||
+    !validId(current.recorder) ||
+    !authorizeDelivery(grant, { ...current, actor: grant.actor, action, audience: 'delivery' }, now)
+  )
+    return { status: 'unavailable' } as const;
+  if (
+    !validId(expected) ||
+    current.head !== expected ||
+    !validId(current.receiver) ||
+    !validId(current.reviewer) ||
+    !validId(current.transferLead) ||
+    facts.scope !== current.scope ||
+    facts.team !== current.team ||
+    facts.test !== current.acceptanceTest ||
+    (action === 'transfer' && current.acceptedBy !== current.receiver) ||
+    facts.baseline !== current.baseline ||
+    current.operator !== facts.operator.revisionId
+  )
+    return { status: 'conflict' } as const;
+  const next =
+    current.stage === 'proposed'
+      ? 'demonstrate'
+      : current.stage === 'demonstrated'
+        ? current.verifier
+          ? 'accept'
+          : 'verify'
+        : current.stage === 'accepted'
+          ? 'transfer'
+          : null;
+  if (action !== next) return { status: 'conflict' } as const;
+  if (
+    (action === 'demonstrate'
+      ? current.recorder !== grant.actor
+      : current.demonstrator !== current.recorder) ||
+    (action === 'verify' && grant.actor !== current.reviewer) ||
+    ((action === 'accept' || action === 'transfer') &&
+      (current.verifier !== current.reviewer ||
+        current.receiver.toLowerCase() === current.demonstrator?.toLowerCase())) ||
+    (action === 'accept' && grant.actor !== current.receiver) ||
+    (action === 'transfer' && grant.actor !== current.transferLead)
+  )
+    return { status: 'unavailable' } as const;
+  const gap = handoffGap(exercise, { ...facts, asOf: new Date(now).toISOString() });
+  if (gap && !(gap === 'follow-up owner' && action !== 'transfer'))
+    return { status: 'gap', gap } as const;
+  if (
+    action !== 'demonstrate' &&
+    (!validId(current.demonstrator) || current.proof !== facts.evidence)
+  )
+    return { status: 'conflict' } as const;
+  if (action === 'verify' && current.demonstrator?.toLowerCase() === grant.actor.toLowerCase())
+    return { status: 'unavailable' } as const;
+  if (
+    (action === 'accept' || action === 'transfer') &&
+    (!validId(current.verifier) ||
+      current.verifier.toLowerCase() === current.demonstrator?.toLowerCase())
+  )
+    return { status: 'conflict' } as const;
+  const state: HandoffState = { ...current, head: randomUUID() };
+  switch (action) {
+    case 'demonstrate':
+      state.proof = facts.evidence;
+      state.demonstrator = grant.actor;
+      state.stage = 'demonstrated';
+      break;
+    case 'verify':
+      state.verifier = grant.actor;
+      break;
+    case 'accept':
+      state.acceptedBy = grant.actor;
+      state.stage = 'accepted';
+      break;
+    case 'transfer':
+      state.stage = 'transferred';
+      break;
+  }
+  return {
+    status: 'recorded',
+    state,
+    dates: action === 'transfer' ? reviewDates(new Date(now).toISOString(), state.zone) : [],
+  } as const;
+}

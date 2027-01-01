@@ -37,3 +37,61 @@ export function windowState(
   if (reviewed) return 'reviewed';
   return today === due ? 'due' : 'overdue';
 }
+
+type Targets = Readonly<{ usage: number; quality: number; minutes: number; costCents: number }>;
+type Observations = Targets &
+  Readonly<{ independent: boolean; fallback: boolean; assistance: number }>;
+
+/** Compare a verified reporting period with its own accepted targets.
+ * Usage and quality are minima. Time and cost are ceilings in the same units. */
+export function evaluateOutcome(targets: Targets | null, actual: Observations | null) {
+  function measured(row: Targets) {
+    return (
+      [row.usage, row.quality, row.minutes, row.costCents].every(
+        (v) => Number.isSafeInteger(v) && v >= 0,
+      ) && row.quality <= 100
+    );
+  }
+  if (
+    !targets ||
+    !actual ||
+    !measured(targets) ||
+    !measured(actual) ||
+    !Number.isSafeInteger(actual.assistance) ||
+    actual.assistance < 0 ||
+    typeof actual.independent !== 'boolean' ||
+    typeof actual.fallback !== 'boolean'
+  )
+    return 'unknown';
+  return actual.usage > 0 &&
+    actual.usage >= targets.usage &&
+    actual.quality >= targets.quality &&
+    actual.minutes <= targets.minutes &&
+    actual.costCents <= targets.costCents &&
+    actual.independent &&
+    !actual.fallback &&
+    actual.assistance === 0
+    ? 'independent'
+    : 'corrective';
+}
+
+/** The repository supplies one current, permitted row per distinct review window. */
+export function eligibleOutcomes(
+  rows: readonly {
+    due: string;
+    replaced: string | null;
+    reviewed: boolean;
+    outcome: ReturnType<typeof evaluateOutcome> | null;
+  }[],
+  today: string,
+) {
+  const counts = { eligible: 0, independent: 0, overdue: 0 };
+  for (const row of rows) {
+    const state = windowState(row.due, today, row.replaced, row.reviewed);
+    if (state === 'scheduled' || state === 'superseded') continue;
+    counts.eligible++;
+    if (state === 'overdue') counts.overdue++;
+    if (state === 'reviewed' && row.outcome === 'independent') counts.independent++;
+  }
+  return counts;
+}

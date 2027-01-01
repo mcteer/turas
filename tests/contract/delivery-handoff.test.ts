@@ -79,3 +79,126 @@ test('exceptions cannot excuse failed recovery or silently outlive authority', (
     );
   }
 });
+
+test('transfer needs a separately verified demonstration, exact head and a current contact', async () => {
+  const { advanceHandoff } = await import('../../src/server/delivery-handoff.ts');
+  const binding = {
+    workspace: id(11),
+    customer: id(12),
+    workload: id(13),
+    engagement: id(14),
+    epoch: 1,
+  };
+  const actor = id(15);
+  const grant = {
+    ...binding,
+    actor,
+    role: 'User',
+    active: true,
+    assigned: true,
+    from: 1,
+    until: Date.parse(facts.asOf) + 10000,
+    actions: ['demonstrate', 'verify', 'accept', 'transfer'],
+    audiences: ['delivery'],
+  } as const;
+  const initial = {
+    ...binding,
+    head: id(20),
+    stage: 'proposed',
+    operator: operator.revisionId,
+    scope: facts.scope,
+    team: facts.team,
+    acceptanceTest: facts.test,
+    recorder: actor,
+    receiver: id(17),
+    reviewer: id(16),
+    transferLead: actor,
+    acceptedBy: null,
+    baseline: facts.baseline,
+    zone: 'Europe/Madrid',
+    proof: null,
+    demonstrator: null,
+    verifier: null,
+  } as const;
+  const transition = (
+    state: Parameters<typeof advanceHandoff>[1],
+    action: 'demonstrate' | 'verify' | 'accept' | 'transfer',
+    who = actor,
+    expected = state.head,
+  ) =>
+    advanceHandoff(
+      { ...grant, actor: who },
+      state,
+      action,
+      expected,
+      exercise,
+      facts,
+      Date.parse(facts.asOf),
+    );
+  assert.equal(transition(initial, 'transfer').status, 'conflict');
+  assert.equal(transition(initial, 'demonstrate', id(18)).status, 'unavailable');
+  assert.equal(
+    advanceHandoff(grant, initial, 'demonstrate', initial.head, exercise, facts, grant.until)
+      .status,
+    'unavailable',
+  );
+  const shown = transition(initial, 'demonstrate');
+  assert.ok(shown.status === 'recorded');
+  assert.equal(transition(shown.state, 'verify', actor).status, 'unavailable');
+  assert.equal(transition(shown.state, 'verify', id(22)).status, 'unavailable');
+  const verified = transition(shown.state, 'verify', id(16));
+  assert.ok(verified.status === 'recorded');
+  assert.equal(transition(verified.state, 'accept', id(17), initial.head).status, 'conflict');
+  assert.equal(transition(verified.state, 'accept', actor).status, 'unavailable');
+  assert.equal(transition(verified.state, 'accept', id(16)).status, 'unavailable');
+  assert.equal(
+    transition({ ...verified.state, scope: id(42) }, 'accept', id(17)).status,
+    'conflict',
+  );
+  assert.equal(
+    transition({ ...verified.state, receiver: actor }, 'accept', actor).status,
+    'unavailable',
+  );
+  const accepted = transition(verified.state, 'accept', id(17));
+  assert.ok(accepted.status === 'recorded');
+  assert.equal(transition(accepted.state, 'transfer', id(17)).status, 'unavailable');
+  assert.equal(transition({ ...accepted.state, acceptedBy: null }, 'transfer').status, 'conflict');
+  assert.equal(
+    transition({ ...accepted.state, receiver: actor, acceptedBy: actor }, 'transfer').status,
+    'unavailable',
+  );
+  const done = transition(accepted.state, 'transfer');
+  assert.ok(done.status === 'recorded');
+  assert.deepEqual(done.dates, ['2027-01-01', '2027-03-02']);
+  assert.equal(transition(done.state, 'transfer').status, 'conflict');
+  assert.equal(
+    advanceHandoff(
+      grant,
+      accepted.state,
+      'transfer',
+      accepted.state.head,
+      exercise,
+      {
+        ...facts,
+        owner: null,
+      },
+      Date.parse(facts.asOf),
+    ).status,
+    'gap',
+  );
+  assert.equal(
+    advanceHandoff(
+      grant,
+      accepted.state,
+      'transfer',
+      accepted.state.head,
+      exercise,
+      {
+        ...facts,
+        evidence: null,
+      },
+      Date.parse(facts.asOf),
+    ).status,
+    'gap',
+  );
+});

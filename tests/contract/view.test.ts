@@ -15,6 +15,34 @@ test('typed reads accept a bounded cursor and authorized selection shape', () =>
   assert.ok(parseRequest({ version: 1, action: 'directory' }));
   assert.ok(parseRequest({ version: 1, action: 'directory', cursor: id }));
   assert.deepEqual(parseRequest(profile), profile);
+  const inquiry = { version: 1, action: 'engagement', selection: id };
+  const remember = {
+    ...inquiry,
+    action: 'rememberList',
+    state: { search: 'release', team: 'All', tab: 'Blocked', key: 1, direction: -1, scroll: 150 },
+  };
+  assert.deepEqual(parseRequest(remember), remember);
+  for (const bad of [
+    { actor: id },
+    { key: 4 },
+    { direction: 0 },
+    { tab: 'all' },
+    { scroll: -1 },
+    { team: 'admin' },
+    { search: 'x'.repeat(181) },
+  ])
+    assert.equal(parseRequest({ ...remember, state: { ...remember.state, ...bad } }), null);
+  const save = {
+    ...inquiry,
+    action: 'saveEntry',
+    entry: { action: 'note', key: id, expected: id, text: 'Status requested' },
+  };
+  for (const request of [inquiry, save, { version: 1, action: 'engagements' }]) {
+    assert.deepEqual(parseRequest(request), request);
+    assert.equal(parseRequest({ ...request, actor: id }), null);
+  }
+  assert.equal(parseRequest({ ...save, entry: { ...save.entry, author: id } }), null);
+  assert.equal(parseRequest({ ...save, entry: { ...save.entry, text: ' ' } }), null);
   assert.deepEqual(parseRequest(turn), { ...turn, text: turn.text.trim() });
 });
 test('client fields cannot expand authority or select a write', () => {

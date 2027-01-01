@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Client } from 'pg';
 import { assertDeliveryMigration } from '../../scripts/baseline/storage-manifest.ts';
-import type { DataRun } from './data-run.ts';
+import { type DataRun, RehearsalFailure } from './data-run.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 
 /** The rollback target must still support the 006 reader after reverting delivery. */
@@ -41,6 +41,8 @@ export async function inspectDelivery(client: Client, run: DataRun) {
   const rows = await client.query(
     `SELECT relname FROM pg_class WHERE relnamespace='customer_data'::regnamespace
  AND relname=ANY($1) AND relkind='r' AND relrowsecurity AND relforcerowsecurity AND relowner='turas_migrator'::regrole
+ AND EXISTS (SELECT FROM pg_policy p WHERE p.polrelid=pg_class.oid AND p.polname='owned'
+             AND p.polqual IS NOT NULL AND p.polwithcheck IS NOT NULL)
  AND NOT has_table_privilege('turas_service',oid,'SELECT,INSERT,UPDATE,DELETE')`,
     [tables],
   );
@@ -49,7 +51,7 @@ export async function inspectDelivery(client: Client, run: DataRun) {
     `INSERT INTO customer_data.engagement(workspace_id,customer_id,id,external_ref,title,kind,starts,zone,commercial,delivery)
  VALUES($1,$2,$3,'ref','Example','FDE',CURRENT_DATE,'UTC','sold','active')`,
     [randomUUID(), randomUUID(), randomUUID()],
-    '23503',
+    '42501',
   );
   if (run.operation === 'rollback') await client.query('ROLLBACK TO SAVEPOINT before_delivery');
   ensure(
@@ -62,4 +64,538 @@ export async function inspectDelivery(client: Client, run: DataRun) {
   await client.query('SELECT request_key FROM knowledge.research_attempt LIMIT 0');
   run.check();
   return sha(bytes);
+}
+
+import type { Issuer, Writer } from '../../src/server/data-command.ts';
+import { decideEntry, entryCommand } from '../../src/server/delivery-command.ts';
+import { engagementList, type ListCandidate } from '../../src/server/delivery-list.ts';
+import { completion, effort } from '../../src/server/delivery-progress.ts';
+import type { Access, Scope } from '../../src/server/view-directory.ts';
+import type {
+  EngagementDetail,
+  EngagementSummary,
+  Tile,
+  ViewRequest,
+  ViewResult,
+} from '../../src/view/contracts.ts';
+
+type Frame = Pick<
+  EngagementDetail,
+  | 'title'
+  | 'head'
+  | 'team'
+  | 'start'
+  | 'target'
+  | 'today'
+  | 'goal'
+  | 'day'
+  | 'health'
+  | 'blocker'
+  | 'recovery'
+> & {
+  role: 'Admin' | 'User' | 'Partner';
+  reportId: string | null;
+  startPeriod: string;
+  endPeriod: string;
+  internal: boolean;
+  canLog: boolean;
+  commitment: number | null;
+  summary: string | null;
+  rule: 'equal' | 'weighted' | null;
+  denominator: number;
+  objectives:
+    | { id: string; title: string; due: string; weight: number | null; complete: boolean }[]
+    | null;
+  entries: (EngagementDetail['log'][number] & { kind: 'activity' | 'note'; own: boolean })[] | null;
+  prior: { key: string; digest: string; effect: string } | null;
+};
+type Request =
+  | {
+      action: 'explain';
+      profile: string;
+      skill: NonNullable<
+        ReturnType<typeof import('../../src/server/run-session.ts').deliverySkill>
+      >;
+    }
+  | Extract<ViewRequest, { action: 'engagements' | 'engagement' | 'saveEntry' | 'rememberList' }>;
+
+/** One session-local opaque selection for the isolated single-workload fixture.
+ * Re-read after commit, including replay. Never acknowledge a tentative insert. */
+export function deliveryReader(
+  engagements: readonly string[],
+  workload: string,
+  scope: string,
+  a: Issuer,
+  audience: Access['audience'],
+  writer: (destination: 'conversation' | 'profile') => Writer,
+) {
+  const choices = engagements.map((engagement) => ({ engagement, selection: randomUUID() }));
+  // Only this server session retains list controls. Re-authorize before restoration.
+  let position: Extract<ViewResult, { engagements: unknown }>['position'];
+  return async (
+    request: Request,
+    tiles: readonly Tile[],
+    resolve: (id: string) => Scope | null,
+    send: (r: ViewResult) => void,
+    signal: AbortSignal,
+  ) => {
+    const tile = tiles.find((t) => {
+      const s = resolve(t.selection);
+      return s?.customerId === a.customerId && s.scope.id === scope && !s.deliveryOnly;
+    });
+    const guard = () =>
+      ensure(!signal.aborted && a.active && a.policy === 1 && Date.now() < a.expires);
+    if (!tile || (request.action === 'explain' && request.profile !== tile.selection)) return;
+    const write = writer(request.action === 'explain' ? 'conversation' : 'profile');
+    const choice =
+      'selection' in request
+        ? choices.find((item) => item.selection === request.selection)
+        : choices[0];
+    if (!choice) return;
+    const { engagement, selection } = choice;
+    const raw = request.action === 'saveEntry' ? request.entry : null;
+    const load = async (client: Client, id = engagement) => {
+      guard();
+      const result = await client.query<{ frame: Frame | null }>(
+        'SELECT customer_data.delivery_frame($1,$2,$3,$4) AS frame',
+        [a.customerId, id, workload, raw?.key ?? null],
+      );
+      return result.rows[0].frame;
+    };
+    const binding = {
+      workspace: a.workspace,
+      customer: a.customerId,
+      engagement,
+      workload,
+      actor: a.actor,
+      epoch: a.access,
+    };
+    const grant = (frame: Frame) => {
+      const team = frame.internal && audience === 'internal';
+      return {
+        ...binding,
+        role: frame.role,
+        active: a.active,
+        assigned: true,
+        from: 0,
+        until: a.expires,
+        actions: [
+          'read',
+          ...(frame.canLog ? ['activity' as const] : []),
+          ...(team ? ['note' as const] : []),
+        ] as const,
+        audiences: team ? (['delivery', 'team'] as const) : (['delivery'] as const),
+      };
+    };
+    const decide = (frame: Frame) => {
+      const cmd = entryCommand(raw, frame.start, frame.today);
+      if (!cmd) return null;
+      const decision = decideEntry(
+        grant(frame),
+        { ...binding, action: cmd.action, audience: cmd.action === 'note' ? 'team' : 'delivery' },
+        Date.now(),
+        cmd,
+        frame.head,
+        frame.prior,
+      );
+      return { cmd, decision };
+    };
+    if (raw) {
+      const outcome = await write(async (client) => {
+        const frame = await load(client);
+        if (!frame) return 'unavailable';
+        const choice = decide(frame);
+        if (!choice) return 'invalid';
+        const { cmd, decision } = choice;
+        if (decision.status !== 'apply') return decision.status;
+        const values =
+          cmd.action === 'activity'
+            ? [cmd.day, cmd.work, cmd.duration, cmd.diagnosis, cmd.solution, cmd.result]
+            : [frame.today, cmd.text, null, null, null, null];
+        const appended = await client.query(
+          'SELECT customer_data.append_delivery($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) AS ok',
+          [
+            a.customerId,
+            engagement,
+            workload,
+            cmd.key,
+            cmd.expected,
+            decision.digest,
+            cmd.action,
+            ...values,
+          ],
+        );
+        return appended.rows[0].ok ? 'committed' : 'conflict';
+      }, guard);
+      if (outcome !== 'committed') return send({ status: outcome });
+    }
+    function describe(frame: Frame, token: string, subject: Tile) {
+      const { team, title, day, health } = frame;
+      const rule =
+        frame.rule === 'weighted'
+          ? { kind: frame.rule, denominator: frame.denominator }
+          : frame.rule === 'equal'
+            ? { kind: frame.rule }
+            : null;
+      const percent = completion(frame.objectives, rule)?.percent ?? null;
+      const latest = frame.entries?.find(
+        (row) => row.kind === 'activity' && (!day || row.day >= day),
+      );
+      const report = frame.summary ?? 'No approved report.';
+      const summary: EngagementSummary = {
+        selection: token,
+        profile: subject.selection,
+        customer: subject.customer,
+        title,
+        team,
+        lead: 'Delivery lead',
+        health,
+        percent,
+        day: latest?.day ?? day,
+        summary: latest?.work ?? report,
+        assigned: true,
+      };
+      return { summary, report, percent };
+    }
+    await write(async (client) => {
+      const list =
+        request.action === 'engagements' ||
+        request.action === 'rememberList' ||
+        request.action === 'explain';
+      const projected: (ListCandidate & { row: EngagementSummary; source: Frame })[] = [];
+      for (const item of list ? choices : [choice]) {
+        const source = await load(client, item.engagement);
+        if (!source) continue;
+        const { summary } = describe(source, item.selection, tile);
+        projected.push({
+          request: {
+            ...binding,
+            engagement: item.engagement,
+            action: 'read' as const,
+            audience: 'delivery' as const,
+          },
+          grant: { ...grant(source), engagement: item.engagement },
+          row: summary,
+          source,
+        });
+      }
+      const visible = engagementList(
+        projected,
+        { search: '', team: 'All', tab: 'All', sort: 'date', direction: -1 },
+        Date.now(),
+      );
+      const summaries = new Map(projected.map(({ row }) => [row.selection, row]));
+      const rows = visible.rows.map((r) => {
+        const item = summaries.get(r.selection);
+        ensure(item);
+        return item;
+      });
+      guard();
+      if (request.action === 'explain') {
+        // Questions are synthetic, exact and page-independent. No team notes,
+        // operational plaintext or raw evidence enters model context.
+        const match = projected.filter(
+          (p) => summaries.has(p.row.selection) && p.row.title === 'Release readiness',
+        );
+        if (match.length !== 1) return;
+        const { row, source } = match[0];
+        if (!source.reportId || !source.day || !source.summary) return;
+        const answer = [
+          row.customer + ' · ' + row.title + ' · ' + (row.health ?? 'Health unknown'),
+          source.startPeriod + ' – ' + source.endPeriod,
+          'Reviewed ' + source.day + ' · ' + source.summary,
+          row.percent === null ? 'Completion unavailable' : row.percent + '% complete',
+          source.blocker,
+          source.recovery,
+          source.goal,
+          'Decision authority and next review date are unconfirmed.',
+          request.skill === 'tam-support-guidance'
+            ? 'Support leads the Vercel response. The operator restores the workload. The TAM coordinates communication and review. No escalation was sent.'
+            : null,
+        ]
+          .filter(Boolean)
+          .join('\n');
+        return send({
+          status: 'complete',
+          brief: { revision: source.reportId, observed: source.day, answer },
+        });
+      }
+      if (list) {
+        if (request.action === 'rememberList' && rows.some((r) => r.selection === selection))
+          position = { ...request.state, selection };
+        if (!rows.some((r) => r.selection === position?.selection)) position = undefined;
+        return send({ status: 'complete', engagements: rows, ...(position ? { position } : {}) });
+      }
+      const frame = projected[0]?.source;
+      if (!frame || !rows.length || (raw && decide(frame)?.decision.status !== 'committed')) return;
+      const { head, start, target, today, goal, day, blocker, recovery } = frame;
+      const { summary, report } = describe(frame, selection, tile);
+      const log: EngagementDetail['log'] = [];
+      const notes: NonNullable<EngagementDetail['notes']> = [];
+      const canNote = frame.internal && audience === 'internal';
+      for (const row of frame.entries ?? []) {
+        const author = row.own ? 'You' : 'Team member';
+        if (row.kind === 'note') {
+          if (canNote) notes.push({ id: row.id, day: row.day, author, text: row.work });
+        } else
+          log.push({
+            id: row.id,
+            day: row.day,
+            author,
+            minutes: row.minutes,
+            work: row.work,
+            diagnosis: row.diagnosis ?? '',
+            solution: row.solution ?? '',
+            result: row.result ?? '',
+          });
+      }
+      const objectives =
+        frame.objectives?.map(({ id, title, due, complete }) => ({
+          id,
+          title,
+          due,
+          complete,
+          owner: 'Delivery lead',
+        })) ?? null;
+      send({
+        status: 'complete',
+        engagement: {
+          ...summary,
+          head,
+          start,
+          target,
+          today,
+          goal,
+          report,
+          commitment: frame.commitment,
+          minutes: effort(log, start, today)?.lifetime ?? null,
+          reportDay: day,
+          blocker,
+          recovery,
+          objectives,
+          log,
+          notes: canNote ? notes : null,
+          canNote,
+          canLog: frame.canLog,
+        },
+        ...(raw ? { receipt: raw.key } : {}),
+      });
+    }, guard);
+  };
+}
+
+// Map only known categories to the private supervisor. Never forward SQL or row values.
+async function reportStage<T>(code: number, run: () => Promise<T>) {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof RehearsalFailure) throw error;
+    const state = (error as { code?: string })?.code;
+    const label =
+      typeof state !== 'string'
+        ? code
+        : state === '42702'
+          ? 167
+          : state.startsWith('23')
+            ? 163
+            : state === '42501'
+              ? 164
+              : state.startsWith('22')
+                ? 165
+                : state.startsWith('42')
+                  ? 162
+                  : state.startsWith('P0')
+                    ? 166
+                    : code;
+    throw new RehearsalFailure(label);
+  }
+}
+
+/** Exercise review on an independent engagement. The published baseline is immutable. */
+export async function inspectReports(
+  transact: (
+    reviewer: boolean,
+    input: unknown,
+  ) => Promise<{ status: string; head?: string; effect?: string; published?: string }>,
+  basis: {
+    head: string;
+    baseline: string;
+    evidence: string;
+    published: string;
+    complete: string[];
+  },
+) {
+  const proposal = {
+    action: 'submit',
+    key: randomUUID(),
+    expected: basis.head,
+    baseline: basis.baseline,
+    day: '2026-02-03',
+    evidence: [basis.evidence],
+    complete: basis.complete,
+    summary: 'Approval drill pending',
+    health: 'Blocked',
+    recovery: 'workaround',
+    blocker: 'Orders still on hold',
+    next: 'Rin to verify',
+  };
+  const submitted = await reportStage(153, () => transact(false, proposal));
+  ensure(
+    submitted.status === 'committed' &&
+      submitted.effect &&
+      submitted.head &&
+      submitted.published === basis.published,
+  );
+  const review = {
+    action: 'review',
+    key: randomUUID(),
+    expected: submitted.head,
+    revision: submitted.effect,
+    day: proposal.day,
+    evidence: proposal.evidence,
+    baseline: basis.baseline,
+    decision: 'approve',
+    reason: 'Workaround confirmed. Recovery remains open.',
+  };
+  if ((await reportStage(156, () => transact(false, review))).status !== 'unavailable')
+    throw new RehearsalFailure(156);
+  const [a, b] = await reportStage(154, () =>
+    Promise.all([transact(true, review), transact(true, { ...review, key: randomUUID() })]),
+  );
+  const winner = a.status === 'committed' ? a : b;
+  ensure(
+    winner.effect &&
+      winner.effect === winner.published &&
+      [a.status, b.status].sort().join(',') === 'committed,conflict',
+  );
+}
+
+import { decideReport, reportCommand, type Submission } from '../../src/server/delivery-review.ts';
+
+type ReportBasis = {
+  customerVerified: boolean;
+  head: string;
+  published: string;
+  day: string;
+  start: string;
+  evidence: string;
+  baseline: string;
+  role: 'Admin' | 'User';
+  action: 'submit' | 'review';
+  objectives: string[];
+  pending: Pick<
+    Submission,
+    'revision' | 'author' | 'health' | 'recovery' | 'day' | 'evidence'
+  > | null;
+  prior: { key: string; digest: string; effect: string } | null;
+};
+type ReportTransaction = <T>(person: Issuer, work: (client: Client) => Promise<T>) => Promise<T>;
+export async function exerciseReports(
+  engagement: string,
+  workload: string,
+  author: Issuer,
+  reviewer: Issuer,
+  transaction: ReportTransaction,
+) {
+  const load = async (client: Client, key: string) => {
+    const { rows } = await client.query<{ basis: ReportBasis | null }>(
+      'SELECT customer_data.report_basis($1,$2,$3,$4) AS basis',
+      [author.customerId, engagement, workload, key],
+    );
+    if (!rows[0].basis) throw new RehearsalFailure(161);
+    return rows[0].basis;
+  };
+  const basis = await reportStage(152, () =>
+    transaction(author, (client) => load(client, randomUUID())),
+  );
+  // Exercise the database boundary even when a caller skips the typed service.
+  await transaction(author, async (client) => {
+    ensure(!basis.customerVerified && basis.action === 'submit' && basis.objectives.length >= 2);
+    const valid = {
+      action: 'submit',
+      expected: basis.head,
+      baseline: basis.baseline,
+      day: basis.day,
+      evidence: [basis.evidence],
+      health: 'Blocked',
+      complete: basis.objectives.slice(0, 2),
+      summary: 'Drill pending',
+      blocker: 'Recovery unproven',
+      recovery: 'open',
+      next: 'Schedule exercise',
+    };
+    for (const change of [
+      { recovery: 'verified' },
+      { complete: [basis.objectives[0], basis.objectives[0]] },
+      { evidence: [randomUUID()] },
+    ]) {
+      const command = { ...valid, ...change, key: randomUUID() };
+      const { rows } = await client.query(
+        'SELECT customer_data.record_report($1,$2,$3,$4,$5) AS effect',
+        [author.customerId, engagement, workload, command, '0'.repeat(64)],
+      );
+      ensure(rows[0].effect === null);
+    }
+  });
+  await inspectReports(
+    async (review, input) => {
+      const person = review ? reviewer : author;
+      const cmd = reportCommand(input);
+      if (!cmd) throw new RehearsalFailure(160);
+      const transact = () =>
+        transaction(person, async (client) => {
+          const frame = await load(client, cmd.key);
+          const scope = {
+            workspace: person.workspace,
+            customer: person.customerId,
+            engagement,
+            workload,
+            epoch: person.access,
+          };
+          const decision = decideReport(
+            {
+              ...scope,
+              actor: person.actor,
+              active: person.active,
+              assigned: true,
+              from: 0,
+              until: person.expires,
+              role: frame.role,
+              actions: [frame.action],
+              audiences: ['delivery'],
+            },
+            cmd,
+            {
+              ...frame,
+              reviewer: person.actor,
+              customerVerified: frame.customerVerified,
+              evidence: [frame.evidence],
+              revision: frame.pending?.revision ?? frame.head,
+              pending: frame.pending && {
+                ...scope,
+                ...frame.pending,
+                baseline: frame.baseline,
+                head: frame.head,
+              },
+            },
+            Date.now(),
+          );
+          if (decision.status !== 'apply')
+            return { ...decision, head: frame.head, published: frame.published };
+          const { rows } = await client.query(
+            'SELECT customer_data.record_report($1,$2,$3,$4,$5) AS effect',
+            [person.customerId, engagement, workload, decision.command, decision.digest],
+          );
+          if (!rows[0].effect) throw new RehearsalFailure(159);
+          return { status: 'written' as const };
+        });
+      const response = await transact();
+      if (response.status !== 'written') return response;
+      // Model a lost reply. Resolve against a fresh authenticated transaction.
+      const replay = await reportStage(155, transact);
+      if (replay.status !== 'committed') throw new RehearsalFailure(155);
+      return replay;
+    },
+    { ...basis, complete: basis.objectives.slice(0, 2) },
+  );
 }

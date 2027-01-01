@@ -1,5 +1,6 @@
 import { type DeliveryFact, tabs, type ViewRequest } from '../view/contracts.ts';
 import { instant, shape, validateEnvelope, validId } from './data-policy.ts';
+import { entryCommand } from './delivery-command.ts';
 
 // Parse decoded JSON before resolving any session or protected data.
 export function parseRequest(raw: unknown): ViewRequest | null {
@@ -8,6 +9,63 @@ export function parseRequest(raw: unknown): ViewRequest | null {
   if (value.version !== 1) return null;
   const common = ['version', 'action'];
   switch (value.action) {
+    case 'engagements':
+      if (shape(value, common)) return { version: 1, action: 'engagements' };
+      break;
+    case 'rememberList': {
+      if (
+        !shape(value, [...common, 'selection', 'state']) ||
+        !validId(value.selection) ||
+        !shape(value.state, ['search', 'tab', 'team', 'key', 'direction', 'scroll'])
+      )
+        return null;
+      const { search, team, tab, key, direction, scroll } = value.state;
+      const status = (['All', 'On Track', 'At Risk', 'Blocked', 'My Engagements'] as const).find(
+        (v) => v === tab,
+      );
+      if (
+        !status ||
+        (team !== 'All' && team !== 'Partner' && team !== 'FDE') ||
+        typeof search !== 'string' ||
+        search.length > 180 ||
+        !search.isWellFormed() ||
+        search.includes('\0') ||
+        typeof key !== 'number' ||
+        !Number.isInteger(key) ||
+        key < 0 ||
+        key > 3 ||
+        (direction !== 1 && direction !== -1) ||
+        typeof scroll !== 'number' ||
+        !Number.isInteger(scroll) ||
+        scroll < 0 ||
+        scroll > 1000000
+      )
+        return null;
+      return {
+        version: 1,
+        action: 'rememberList',
+        selection: value.selection,
+        state: { search, team, tab: status, key, direction, scroll },
+      };
+    }
+    case 'engagement':
+      if (shape(value, [...common, 'selection']) && validId(value.selection))
+        return { version: 1, action: 'engagement', selection: value.selection };
+      break;
+    case 'saveEntry': {
+      if (!shape(value, [...common, 'selection', 'entry']) || !validId(value.selection))
+        return null;
+      // Wire validation only. The locked writer applies the current engagement calendar.
+      const entry = entryCommand(value.entry, '0001-01-01', '9999-12-31');
+      if (!entry) return null;
+      const base = { version: 1, action: 'saveEntry', selection: value.selection } as const;
+      if (entry.action === 'note') return { ...base, entry };
+      const { duration, ...rest } = entry;
+      return {
+        ...base,
+        entry: { ...rest, hours: Math.floor(duration / 60), minutes: duration % 60 },
+      };
+    }
     case 'directory':
       if (!Object.hasOwn(value, 'cursor') && shape(value, common))
         return { version: 1, action: 'directory' };

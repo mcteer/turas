@@ -43,7 +43,8 @@ export async function withPosture(
         !signal.aborted &&
         answer.status === 'complete' &&
         (('profile' in answer && answer.profile) ||
-          ('delivery' in answer && answer.delivery.length > 0))
+          ('delivery' in answer && answer.delivery.length > 0) ||
+          ('brief' in answer && !!answer.brief.revision && !!answer.brief.answer))
       )
         observed = structuredClone(answer);
     });
