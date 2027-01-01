@@ -161,16 +161,45 @@ export async function engagements(page: Page) {
   );
   await page.getByLabel('Minutes').fill('20');
   await page.getByLabel('Work performed').fill('Rehearse the rollback');
+  // Lose only the acknowledgement after the real service commits. The
+  // retry must reconcile the identical intent, including its original key.
+  let sent: unknown;
+  let committed = false;
+  await page.route(
+    '**/view',
+    async (route) => {
+      const body = route.request().postDataJSON();
+      const response = await route.fetch();
+      sent = body;
+      committed =
+        response.ok() &&
+        body.action === 'saveEntry' &&
+        (await response.json()).receipt === body.entry.key;
+      await route.abort();
+    },
+    { times: 1 },
+  );
   await page.getByRole('button', { name: 'Save Activity' }).click();
+  await page.getByText(/Save unconfirmed/).waitFor();
+  assert.ok(committed);
+  assert.ok(await page.getByLabel('Work performed').isDisabled());
+  assert.equal(await page.getByText('Activity saved.', { exact: true }).count(), 0);
+  const [retry] = await Promise.all([
+    page.waitForRequest('**/view'),
+    page.getByRole('button', { name: 'Check save' }).press('Enter'),
+  ]);
+  assert.deepEqual(retry.postDataJSON(), sent);
   await page.getByText('Activity saved.', { exact: true }).waitFor();
   await page.getByText(/500 min lifetime/).waitFor();
   await page.getByText(/480 min logged .*480 min committed/).waitFor();
   await page.getByRole('button', { name: 'Add Note' }).click();
-  await page.getByLabel('Note', { exact: true }).fill('Customer verification pending');
+  const note = 'Customer verification pending <strong data-probe>private</strong>';
+  await page.getByLabel('Note', { exact: true }).fill(note);
   await page.getByRole('button', { name: 'Save Note' }).click();
   await page.getByText('Note saved.', { exact: true }).waitFor();
   await page.reload();
-  await page.getByText('Customer verification pending', { exact: true }).waitFor();
+  await page.getByText(note, { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-probe]').count(), 0);
   assert.equal(await page.getByText('Rehearse the rollback', { exact: true }).count(), 1);
   await page.getByRole('link', { name: 'Open Customer Profile' }).click();
   await page.getByRole('link', { name: 'Supplier onboarding', exact: true }).click();
@@ -183,7 +212,8 @@ export async function engagements(page: Page) {
   await page.getByRole('link', { name: 'Supplier onboarding', exact: true }).waitFor();
   await checkBrief();
   await page.getByRole('link', { name: 'Release readiness', exact: true }).click();
-  await page.getByText('Customer verification pending', { exact: true }).waitFor();
+  await page.getByText(note, { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-probe]').count(), 0);
   await page.getByRole('link', { name: 'Current Engagements', exact: true }).click();
   await first.waitFor();
   assert.equal(await search.inputValue(), 'release');
@@ -206,4 +236,26 @@ export async function engagements(page: Page) {
   } finally {
     await page.setViewportSize(viewport);
   }
+
+  // Simulate the access-loss response after opening a fresh draft.
+  // The SQL fixture independently exercises actual assignment revocation.
+  await first.click();
+  await page.getByRole('button', { name: 'Add Note' }).click();
+  await page.getByLabel('Note', { exact: true }).fill('Do not persist');
+  let denied = false;
+  await page.route(
+    '**/view',
+    async (route) => {
+      denied = route.request().postDataJSON().action === 'saveEntry';
+      await route.fulfill({ json: { status: 'unavailable' } });
+    },
+    { times: 1 },
+  );
+  await page.getByRole('button', { name: 'Save Note' }).click();
+  await page.getByText('Current Engagements unavailable.', { exact: true }).waitFor();
+  assert.ok(denied);
+  assert.doesNotMatch(
+    await page.locator('body').innerText(),
+    /Customer verification pending|Do not persist|Note saved|Rehearse the rollback/,
+  );
 }
