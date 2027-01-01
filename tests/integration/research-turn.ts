@@ -1,4 +1,4 @@
-import { expansionDecision } from '../../src/server/run-binding.ts';
+import { deliveryAdvice } from '../../src/server/delivery-continuity.ts';
 import type { Order } from '../../src/server/run-children.ts';
 import { specialistResult } from '../../src/server/run-result.ts';
 import { researchOwners } from '../../src/server/run-session.ts';
@@ -21,7 +21,6 @@ export const expansion = {
 import { practiceReview } from '../../src/server/research-practice.ts';
 import { assembleCapabilityReport, compareWorkflow } from '../../src/server/research-product.ts';
 import { reconcileAdoption } from '../../src/server/research-recon.ts';
-import { solutionCoverage } from '../../src/server/research-solution.ts';
 import { claim, scope } from './research-oracle.ts';
 import { entitlement, history, trials, workflow } from './research-product.ts';
 import { rehearse } from './research-transport.ts';
@@ -31,6 +30,9 @@ import { rehearse } from './research-transport.ts';
 export function researchExercise(current: () => boolean, interrupted = false) {
   const now = Date.parse('2026-12-10T00:00:00Z');
   const checked = new Set<string>();
+  let verified: Awaited<ReturnType<typeof deliveryAdvice>> = null;
+  // Only release the trial derived from the risk revision this turn recorded.
+  const advice = () => (current() && checked.has('solution-builder') ? verified : null);
   const judgments = new Map<string, string>();
   const summaries = () =>
     current()
@@ -223,20 +225,25 @@ export function researchExercise(current: () => boolean, interrupted = false) {
           return false;
         const receipts = new Set<string>();
         const focus = { turn: scope.turn, scope: scope.projection, version: entitlement.version };
-        const result = await solutionCoverage(focus, {
-          current,
-          previous: async () => [{ issue: id(43), version: focus.version }],
-          discover: async (emit) => {
-            await emit({ ...focus, issue: id(43), revision: id(44), status: 'affected' });
-            return !interrupted;
+        const result = await deliveryAdvice(
+          focus,
+          { ...expansion, risk: id(44) },
+          {
+            current,
+            previous: async () => [{ issue: id(43), version: focus.version }],
+            discover: async (emit) => {
+              await emit({ ...focus, issue: id(43), revision: id(44), status: 'affected' });
+              return !interrupted;
+            },
+            record: async (item) => {
+              receipts.add(item.issue);
+              return current();
+            },
           },
-          record: async (item) => {
-            receipts.add(item.issue);
-            return current();
-          },
-        });
-        if (!result?.complete || !receipts.has(id(43)) || result.issues.length !== 1) return false;
+        );
+        if (!result || !receipts.has(id(43)) || result.issues.length !== 1) return false;
         if (!accept(owner, 'exposed', 'issues', id(43), id(44), '2026-12-10')) return false;
+        verified = result;
         break;
       }
       default:
@@ -246,7 +253,7 @@ export function researchExercise(current: () => boolean, interrupted = false) {
     checked.add(owner);
     return true;
   }
-  return { execute, checked, summaries };
+  return { execute, checked, summaries, advice };
 }
 
 /** In the isolated browser, require both an authorized original and fresh
@@ -268,7 +275,7 @@ export async function trialExpansion(
   };
   const [prior, fresh] = await Promise.all([read(), evaluate()]);
   if (!prior || !fresh || job.checked.size !== 4 || !current()) return null;
-  const decision = expansionDecision(expansion, current);
+  const decision = job.advice();
   if (
     decision?.recommendation !== 'test-enablement' ||
     !current() ||
