@@ -225,9 +225,11 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
         OR CASE
           WHEN c.granted IS TRUE THEN false
           WHEN $1='service' AND priv='SELECT' AND c.relname='customer' THEN
-            EXISTS (SELECT FROM pg_attribute col WHERE col.attrelid=c.oid AND col.attnum>0 AND NOT col.attisdropped
-              AND has_column_privilege(c.oid,col.attnum,priv) IS DISTINCT FROM
-                (col.attname IN ('workspace_id','id','display_name','delivery_marker')))
+            -- Compare the whole readable set, including absence of a required column.
+            (SELECT array_agg(col.attname::text ORDER BY col.attname::text COLLATE "C")
+             FROM pg_attribute col WHERE col.attrelid=c.oid AND col.attnum>0 AND NOT col.attisdropped
+               AND has_column_privilege(c.oid,col.attnum,priv))
+            IS DISTINCT FROM ARRAY['delivery_marker','display_name','id','workspace_id']::text[]
           ELSE has_any_column_privilege(c.oid,priv) IS NOT FALSE
         END
       ELSE false END
