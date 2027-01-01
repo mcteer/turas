@@ -508,14 +508,12 @@ export function publicAddress(url: string) {
     publisher === 'www.youtube.com' &&
     address.pathname === '/watch' &&
     /^\?v=[a-zA-Z0-9_-]{11}$/.test(address.search);
+  // Compare to a URL built from permitted parts only. The parsed port,
+  // query and fragment can be empty even when delimiters were supplied.
+  const canonical = 'https://' + publisher + address.pathname + (video ? address.search : '');
   if (
+    url !== canonical ||
     address.protocol !== 'https:' ||
-    address.href !== url ||
-    address.username ||
-    address.password ||
-    address.port ||
-    address.hash ||
-    (address.search && !video) ||
     !/^\/[a-z0-9./_-]*$/i.test(address.pathname) ||
     !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/.test(publisher) ||
     /(?:^|\.)(?:localhost|local|internal|example|invalid|test|arpa|onion|lan)$|(?:^|\.)xn--|(?:^|\.)(?:vercel\.com|youtube\.com|notion\.com|github\.com)\./.test(

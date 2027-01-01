@@ -468,6 +468,11 @@ test('research requests reject extra fields, mixed identities and stalled upload
     'https://vercel.com.fake.com/',
     'https://localhost/',
     'https://example.com/?private=1',
+    'https://example.com:8443/public',
+    'https://example.com:443/public',
+    'https://example.com/public?',
+    'https://example.com/public#',
+    'https://www.youtube.com/watch?v=abcdefghijk#',
   ])
     assert.equal(publicAddress(unsafe), null);
   assert.equal(publicAddress('https://example.com/public')?.hostname, 'example.com');
