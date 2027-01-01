@@ -216,7 +216,7 @@ export async function assertHomePage(
       const signed = await submit({ assertion: token });
       assert.equal(signed.status(), 303);
       assert.equal(new URL(signed.headers().location, origin).href, origin + '/');
-      const ticket = (await context.cookies()).find((c) => c.name === 'turas-session');
+      const ticket = (await context.cookies()).find((c) => c.name === '__Host-turas-session');
       assert.ok(ticket?.secure && ticket.httpOnly && ticket.sameSite === 'Lax');
     } else {
       const invalid = await submit({ username: 'unknown', password: 'incorrect' });
