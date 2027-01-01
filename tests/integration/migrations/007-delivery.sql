@@ -479,7 +479,7 @@ GRANT EXECUTE ON FUNCTION customer_data.retire_delivery TO turas_cleanup,turas_v
 -- Scope and lock before selecting any report, reading an intent or releasing a note.
 -- Resolve the exact agreed test through the current scope, operator and handoff.
 -- Called only after authorizing the baseline evidence for this workload.
-CREATE FUNCTION customer_data.verified_recovery(w uuid,c uuid,e uuid,l uuid,b uuid)
+CREATE FUNCTION customer_data.verified_recovery(w uuid,c uuid,e uuid,l uuid,b uuid,exact_handoff uuid DEFAULT NULL)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
  SELECT EXISTS (
    SELECT FROM engagement_baseline base JOIN handoff_revision h ON
@@ -495,6 +495,7 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
    JOIN relationship link ON (link.workspace_id,link.customer_id,link.head_revision_id)=(w,c,r.id)
    WHERE (base.workspace_id,base.customer_id,base.engagement_id,base.id)=(w,c,e,b)
     AND base.superseded_at IS NULL AND base.accepted_at<=h.exercised_at
+    AND (exact_handoff IS NULL OR h.id=exact_handoff)
     AND base.run_id=current_run() AND h.delivery_state='complete'
     AND (er.expires_at IS NULL OR er.expires_at>clock_timestamp())
     AND NOT EXISTS (SELECT FROM evidence_tombstone x WHERE (x.workspace_id,x.customer_id,x.revision_id)=(w,c,er.id))
@@ -675,7 +676,7 @@ BEGIN
         AND h.accepted_at<=NEW.transferred_at AND h.delivery_state='complete'
         AND b.accepted_at<=NEW.transferred_at AND b.superseded_at IS NULL
         AND m.state='active' FOR SHARE OF p,b,m;
-    IF NOT FOUND OR NOT verified_recovery(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.baseline_id)
+    IF NOT FOUND OR NOT verified_recovery(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.baseline_id,exact_handoff=>NEW.handoff_id)
       OR NOT coverage_live(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.followup_owner)
       THEN RAISE EXCEPTION 'handoff unavailable'; END IF;
     INSERT INTO engagement_window(workspace_id,customer_id,engagement_id,workload_id,transfer_id,days,due_at,owner_id)
@@ -775,6 +776,9 @@ BEGIN
       VALUES(w,c,e,'2026-01-01',proof,'Recover independently','Rollback',1,0,'interventions','2026-01-01','2026-06-30','equal',
         jsonb_build_object('usage',3,'quality',98,'minutes',60,'costCents',1000))
       RETURNING id INTO b;
+    IF verified_recovery(w,c,e,l,b,exact_handoff=>gen_random_uuid()) THEN
+        RAISE EXCEPTION 'unrelated handoff accepted';
+    END IF;
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
       VALUES(w,c,e,l,reviewer,'Reviewer','2026-01-01');
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,contact_id)
