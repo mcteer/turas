@@ -268,78 +268,127 @@ CREATE TABLE customer_data.engagement_operation (
 );
 
 -- The protected probe table permits only one exercise. A session setting
--- alone cannot select a different run. PostgreSQL applies USING to writes
--- as well when the ALL policy has no separate WITH CHECK expression.
+-- alone cannot select a different run. Only protected routines owned by
+-- the migrator may operate for the listed login roles. Verification and
+-- cleanup cannot insert or replace a row, even through a definer routine.
 ALTER TABLE customer_data.engagement ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement FOR ALL TO turas_migrator
-    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+    USING (session_user IN ('turas_fixture','turas_service','turas_consumer','turas_verifier','turas_cleanup')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run())
+    WITH CHECK (session_user IN ('turas_fixture','turas_service')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
 ALTER TABLE customer_data.engagement_workload ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement_workload FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement_workload FOR ALL TO turas_migrator
-    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+    USING (session_user IN ('turas_fixture','turas_service','turas_consumer','turas_verifier','turas_cleanup')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run())
+    WITH CHECK (session_user IN ('turas_fixture')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
 ALTER TABLE customer_data.engagement_assignment ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement_assignment FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement_assignment FOR ALL TO turas_migrator
-    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+    USING (session_user IN ('turas_fixture','turas_service','turas_consumer','turas_verifier','turas_cleanup')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run())
+    WITH CHECK (session_user IN ('turas_fixture','turas_service')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
 ALTER TABLE customer_data.engagement_baseline ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement_baseline FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement_baseline FOR ALL TO turas_migrator
-    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+    USING (session_user IN ('turas_fixture','turas_service','turas_consumer','turas_verifier','turas_cleanup')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run())
+    WITH CHECK (session_user IN ('turas_fixture')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
 ALTER TABLE customer_data.engagement_objective ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement_objective FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement_objective FOR ALL TO turas_migrator
-    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+    USING (session_user IN ('turas_fixture','turas_service','turas_consumer','turas_verifier','turas_cleanup')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run())
+    WITH CHECK (session_user IN ('turas_fixture')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
 ALTER TABLE customer_data.engagement_report ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement_report FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement_report FOR ALL TO turas_migrator
-    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+    USING (session_user IN ('turas_fixture','turas_service','turas_consumer','turas_verifier','turas_cleanup')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run())
+    WITH CHECK (session_user IN ('turas_fixture','turas_service')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
 ALTER TABLE customer_data.engagement_entry ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement_entry FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement_entry FOR ALL TO turas_migrator
-    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+    USING (session_user IN ('turas_fixture','turas_service','turas_consumer','turas_verifier','turas_cleanup')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run())
+    WITH CHECK (session_user IN ('turas_fixture','turas_service')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
 ALTER TABLE customer_data.engagement_effort ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement_effort FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement_effort FOR ALL TO turas_migrator
-    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+    USING (session_user IN ('turas_fixture','turas_service','turas_consumer','turas_verifier','turas_cleanup')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run())
+    WITH CHECK (session_user IN ('turas_fixture','turas_service')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
 ALTER TABLE customer_data.engagement_transfer ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement_transfer FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement_transfer FOR ALL TO turas_migrator
-    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+    USING (session_user IN ('turas_fixture','turas_service','turas_consumer','turas_verifier','turas_cleanup')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run())
+    WITH CHECK (session_user IN ('turas_fixture')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
 ALTER TABLE customer_data.engagement_window ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement_window FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement_window FOR ALL TO turas_migrator
-    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+    USING (session_user IN ('turas_fixture','turas_service','turas_consumer','turas_verifier','turas_cleanup')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run())
+    WITH CHECK (session_user IN ('turas_fixture','turas_service','turas_consumer')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
 ALTER TABLE customer_data.engagement_decision ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement_decision FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement_decision FOR ALL TO turas_migrator
-    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+    USING (session_user IN ('turas_fixture','turas_service','turas_consumer','turas_verifier','turas_cleanup')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run())
+    WITH CHECK (session_user IN ('turas_fixture','turas_service')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
 ALTER TABLE customer_data.engagement_operation ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_data.engagement_operation FORCE ROW LEVEL SECURITY;
 CREATE POLICY owned ON customer_data.engagement_operation FOR ALL TO turas_migrator
-    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+    USING (session_user IN ('turas_fixture','turas_service','turas_consumer','turas_verifier','turas_cleanup')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run())
+    WITH CHECK (session_user IN ('turas_fixture','turas_service')
+           AND run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
            AND run_id=customer_data.current_run());
 
 -- Build a reviewed synthetic starting position using existing customer identities.
@@ -410,6 +459,9 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
    SELECT FROM engagement_baseline base JOIN handoff_revision h ON
      (h.workspace_id,h.customer_id,h.evidence_revision_id,h.acceptance_test)=
      (base.workspace_id,base.customer_id,base.evidence_id,base.recovery_test)
+   JOIN evidence_revision er ON (er.workspace_id,er.customer_id,er.id,er.scope_revision_id)=
+     (w,c,base.evidence_id,h.scope_revision_id)
+   JOIN evidence ev ON (ev.workspace_id,ev.customer_id,ev.head_revision_id)=(w,c,er.id)
    JOIN handoff p ON (p.workspace_id,p.customer_id,p.head_revision_id)=(w,c,h.id)
    JOIN capability_scope cs ON (cs.workspace_id,cs.customer_id,cs.head_revision_id)=(w,c,h.scope_revision_id)
    JOIN scope_member sm ON (sm.workspace_id,sm.customer_id,sm.scope_revision_id,sm.workload_id)=(w,c,h.scope_revision_id,l)
@@ -417,11 +469,16 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
    JOIN relationship link ON (link.workspace_id,link.customer_id,link.head_revision_id)=(w,c,r.id)
    WHERE (base.workspace_id,base.customer_id,base.engagement_id,base.id)=(w,c,e,b)
     AND base.superseded_at IS NULL AND base.accepted_at<=h.exercised_at
+    AND base.run_id=current_run() AND h.delivery_state='complete'
+    AND (er.expires_at IS NULL OR er.expires_at>clock_timestamp())
+    AND NOT EXISTS (SELECT FROM evidence_tombstone x WHERE (x.workspace_id,x.customer_id,x.revision_id)=(w,c,er.id))
+    AND (SELECT s.state FROM evidence_state s WHERE (s.workspace_id,s.customer_id,s.revision_id)=(w,c,er.id)
+         ORDER BY s.generation DESC LIMIT 1)='admitted'
     AND h.exercise_kind='recovery' AND h.result='passed' AND h.fde_intervention IS FALSE
-    AND r.role='operator' AND r.valid_from<=h.exercised_at AND (r.valid_to IS NULL OR r.valid_to>h.exercised_at)
+    AND r.role='operator' AND r.valid_from<=h.exercised_at AND (r.valid_to IS NULL OR r.valid_to>clock_timestamp())
     AND h.operator_id=h.performer_id AND h.operator_id=h.accepted_by
     AND h.exercised_at<=h.accepted_at AND h.accepted_at<=clock_timestamp()
-    FOR SHARE OF p,cs,link
+    FOR SHARE OF p,cs,link,ev
  )
 $$;
 REVOKE ALL ON FUNCTION customer_data.verified_recovery FROM PUBLIC;
@@ -683,7 +740,8 @@ DECLARE auth record; basis jsonb; k uuid:=(command->>'key')::uuid; effect uuid:=
     prior uuid:=(command->>'expected')::uuid; b uuid:=(command->>'baseline')::uuid; d date:=(command->>'day')::date;
 BEGIN
     basis:=report_basis(c,e,l,k);
-    IF basis IS NULL OR command->>'action' IS DISTINCT FROM basis->>'action'
+    IF basis IS NULL OR k IS NULL OR h IS NULL OR jsonb_typeof(command) IS DISTINCT FROM 'object'
+       OR basis->>'evidence' IS NULL OR command->>'action' IS DISTINCT FROM basis->>'action'
        OR prior IS DISTINCT FROM (basis->>'head')::uuid OR b IS DISTINCT FROM (basis->>'baseline')::uuid
        OR basis->'prior'<>'null'::jsonb OR d IS NULL OR d NOT BETWEEN (basis->>'start')::date AND (basis->>'day')::date
        OR command->'evidence' IS DISTINCT FROM jsonb_build_array(basis->'evidence') THEN RETURN NULL; END IF;
@@ -691,7 +749,11 @@ BEGIN
     IF NOT FOUND THEN RETURN NULL; END IF;
     IF command->>'action'='submit' THEN
       IF jsonb_typeof(command->'complete') IS DISTINCT FROM 'array'
+        OR basis->'objectives' IS NULL OR basis->'objectives'='null'::jsonb
         OR NOT ((basis->'objectives') @> (command->'complete'))
+        OR jsonb_array_length(command->'complete')<>(SELECT count(DISTINCT value) FROM jsonb_array_elements(command->'complete'))
+        OR command->>'recovery' IS NULL
+        OR (command->>'recovery'='verified' AND basis->>'customerVerified' IS DISTINCT FROM 'true')
         OR command->>'recovery' NOT IN ('verified','open','workaround','exception') THEN RETURN NULL; END IF;
       INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,id,baseline_id,author_id,report_day,health,state,facts)
         VALUES(auth.workspace,c,e,effect,b,auth.actor,d,command->>'health','pending',

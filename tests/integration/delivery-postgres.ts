@@ -41,6 +41,8 @@ export async function inspectDelivery(client: Client, run: DataRun) {
   const rows = await client.query(
     `SELECT relname FROM pg_class WHERE relnamespace='customer_data'::regnamespace
  AND relname=ANY($1) AND relkind='r' AND relrowsecurity AND relforcerowsecurity AND relowner='turas_migrator'::regrole
+ AND EXISTS (SELECT FROM pg_policy p WHERE p.polrelid=pg_class.oid AND p.polname='owned'
+             AND p.polqual IS NOT NULL AND p.polwithcheck IS NOT NULL)
  AND NOT has_table_privilege('turas_service',oid,'SELECT,INSERT,UPDATE,DELETE')`,
     [tables],
   );
@@ -513,6 +515,35 @@ export async function exerciseReports(
   const basis = await reportStage(152, () =>
     transaction(author, (client) => load(client, randomUUID())),
   );
+  // Exercise the database boundary even when a caller skips the typed service.
+  await transaction(author, async (client) => {
+    ensure(!basis.customerVerified && basis.action === 'submit' && basis.objectives.length >= 2);
+    const valid = {
+      action: 'submit',
+      expected: basis.head,
+      baseline: basis.baseline,
+      day: basis.day,
+      evidence: [basis.evidence],
+      health: 'Blocked',
+      complete: basis.objectives.slice(0, 2),
+      summary: 'Drill pending',
+      blocker: 'Recovery unproven',
+      recovery: 'open',
+      next: 'Schedule exercise',
+    };
+    for (const change of [
+      { recovery: 'verified' },
+      { complete: [basis.objectives[0], basis.objectives[0]] },
+      { evidence: [randomUUID()] },
+    ]) {
+      const command = { ...valid, ...change, key: randomUUID() };
+      const { rows } = await client.query(
+        'SELECT customer_data.record_report($1,$2,$3,$4,$5) AS effect',
+        [author.customerId, engagement, workload, command, '0'.repeat(64)],
+      );
+      ensure(rows[0].effect === null);
+    }
+  });
   await inspectReports(
     async (review, input) => {
       const person = review ? reviewer : author;

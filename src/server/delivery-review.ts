@@ -196,6 +196,7 @@ export function decideReport(
     return { status: 'conflict' } as const;
   if (c.action === 'submit') {
     if (
+      (c.recovery === 'verified' && frame.customerVerified !== true) ||
       !ids(frame.objectives) ||
       !frame.objectives.length ||
       c.complete.some((id) => !frame.objectives.includes(id))
