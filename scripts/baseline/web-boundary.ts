@@ -9,14 +9,17 @@ const homeGraph = {
   'src/app/public-research/embedding.ts':
     '78a9da68ebfa5a0463f78f0f3b61000eb032b96f4db18374549416ab901d87e4',
   'src/app/public-research/retrieve.ts':
-    '2604a544e878109101484e56c3983d3c9f9d52b6f4c7f718b87251278a88d724',
+    '315a6b22fe584eccfcedbbf900b8b41091276700e33fa3e3894df7601f0fc83e',
+  'src/app/public-research/history.ts':
+    '34902d97e368275d53a8b96d99494de7f1eab46f05df39bedae241f6af215e4e',
+  'src/view/manage-chat.tsx': 'b772f66f3c122ea66bd39319422bca1db89c2c80346825bc7c73e21e940d69c9',
   'src/app/public-research/route.ts':
-    'bb9d5e8feed69133016aa960f488c2436d433405d67b78e46907a1adc2744e9f',
+    '99d0051ba01130a8a59137596ef9329a39363c3a013264c54b140d4a363a6298',
   'src/app/public-research/search.ts':
     'eb345f56e826f0f0be0e8f24fcbd5ac542a390a0de37b8bb6d53d8da7e2ef87d',
   'src/view/public-companies.ts':
-    '9dcb12f4a1dcc750266d48a8ba1ec2e9a14538150145582fd45ca2a31772f8a5',
-  'src/view/public-reports.tsx': '86273bc1a9c4cc4ce45447cef66cd49e0426f93d843f7d347f783d400d4fb152',
+    'b6baa28bd85611df75b8dd38d1a159a11fb57b21e0017136b2c367afd86f2b74',
+  'src/view/public-reports.tsx': '65d5f440e4d21e08cf7224e8fa6255f73e33fabd62fee2f9de4df90ac09cc515',
 
   'src/app/current-engagements/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
@@ -27,22 +30,22 @@ const homeGraph = {
   'src/app/session/route.ts': 'fa7dc4ac01903bc384b944dbc1def48cb98ac2326a97e283dae029a433aa190d',
   'src/view/password.tsx': '7df6036d1bda7a44958b0b57a190164097abb312a0d6c0ba2a137554ee3a4503',
   'src/view/appearance.tsx': 'a5a7eddbda66d3ccb9cbc31e6ede50979733bb14225d46fb2414f5d7106b9c1d',
-  'src/access.ts': '070fb5f9eabeb3fa7846481674a4c5067ada9b80396df7c2067a686cddcc26cf',
+  'src/access.ts': '5672077012e1e34a953673608efc8225a29942a9b4eb7d1533cc9618eaf2a4a3',
   'src/proxy.ts': 'b681b0faef59b28bb208919506c423d49c7f3f9d17ae701e7d1a2dbdba72b24f',
-  'src/app/page.tsx': 'd27f7c19fed9b402f9ab47cc15e8bfc4e21278fd65520e4659e699d0ea8e20c5',
+  'src/app/page.tsx': 'b6f0f3d68ba358a4e10e76410f2fa732ee9f4cc2c4a970483ad087d05a25fd96',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'a54e3b9783e866ab0af3225537a097765471bfde3f48296fdb0d4cb2f9cf3047',
   'src/view/contracts.ts': '08d9770173e00e0650cfab94c8482c51758173b98c6310d6d0289dc5748c199d',
-  'src/view/shell.tsx': '57115197cab23319fc0cea4bc23c0f389239efbbcbf4a0537dbdd1e41ddb5e98',
-  'src/view/sidebar.tsx': '9b71a770485701d90570f776453d188eb0b9c874888727a8bbdc6435ca59ef95',
-  'src/app/profile.css': '6376d4b32eda3562fd087f686e8fb969be08871f01466b181c5f8c4372be31df',
+  'src/view/shell.tsx': 'f5fd6e12f522b249a67ffbd62e5c6666d19e825d9e62c0232ea22361b6dca416',
+  'src/view/sidebar.tsx': 'e3720e65a97ff657328148b2b4bb16c0b77178e9a7f0f9871718641113d09ef4',
+  'src/app/profile.css': 'a618f71347d123e3f11972d00e8f8a26a6fc218182f3d210bd7aacac4177c416',
   'src/app/customer-profiles/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/view/profile.tsx': '5315d8b3140e45f84932e38db8a29bb3b3c1ab279c8ab9b52a2fdc63e5965f86',
   'src/view/milestones.tsx': 'bd42ba055a90e124837534ebfbb5ad529c05f76518f71432eb7228598fe1417c',
-  'src/view/conversation.tsx': 'e5746807ebfc3e0bdae6e1ed5fcd309f120f6d265163a1ac958454341d93406e',
+  'src/view/conversation.tsx': 'a132d340ce762d5174d6c2f150bbaffffe898e4ba3d4452822de68a7c0fff323',
 };
 
 function verifyHome(root: string, fail: () => never) {

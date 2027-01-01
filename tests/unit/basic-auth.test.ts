@@ -27,12 +27,32 @@ test('malformed or oversized credentials never grant access', async () => {
     assert.ok(!(await allowed({ name, password: pairs[0].password }, config)));
 });
 test('a session expires at eight hours and binds to the account bundle and signing key', async () => {
-  const { startSession, validSession } = await import('../../src/access.ts');
+  const { startSession, validSession, sessionSubject, historyAccount } = await import(
+    '../../src/access.ts'
+  );
   const bundle = await provision(pairs);
   const key = '1'.repeat(64);
   const now = 1_800_000_000;
   const session = await startSession(pairs[0], bundle, key, now);
   assert.ok(session);
+  const subject = await sessionSubject(session, bundle, key, now);
+  assert.equal(subject, bundle.split(':')[0]);
+  const registry = JSON.stringify(
+    bundle.split(',').map((entry, index) => ({
+      subject: entry.split(':')[0],
+      password: String(index).repeat(64),
+    })),
+  );
+  assert.equal(historyAccount(subject, registry)?.user, 'turas_build_reviewer');
+  assert.equal(
+    historyAccount(await sessionSubject(session, bundle, key, now + 28800), registry),
+    null,
+  );
+  assert.equal(historyAccount(subject, registry.slice(1)), null);
+  assert.equal(
+    historyAccount(bundle.split(',')[2].split(':')[0], registry)?.user,
+    'turas_build_member2',
+  );
   assert.ok(await validSession(session, bundle, key, now + 28799));
   assert.ok(!(await validSession(session, bundle, key, now + 28800)));
   assert.ok(!(await validSession(session, bundle, '2'.repeat(64), now)));

@@ -172,6 +172,8 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     'src/access.ts',
     'src/app/public-research/embedding.ts',
     'src/app/public-research/retrieve.ts',
+    'src/app/public-research/history.ts',
+    'src/view/manage-chat.tsx',
     'src/app/public-research/route.ts',
     'src/app/public-research/search.ts',
     'src/view/public-companies.ts',
@@ -425,6 +427,43 @@ test('public search stops on invalid receipts, lost access or cancellation', asy
 });
 
 test('research requests reject extra fields, mixed identities and stalled uploads', async () => {
+  const { command } = await import('../../src/app/public-research/history.ts');
+  const ask = {
+    action: 'ask',
+    id: crypto.randomUUID(),
+    turn: crypto.randomUUID(),
+    question: 'What is a rollback?',
+    create: true,
+  };
+  assert.ok(command.safeParse(ask).success);
+  for (const attack of [
+    { action: 'append' },
+    { reply: { answer: 'invented' } },
+    { role: 'reviewer' },
+    { revision: '1' },
+    { question: ' ' },
+  ])
+    assert.ok(!command.safeParse({ ...ask, ...attack }).success);
+  const { formatResearch, requestFor } = await import('../../src/view/public-companies.ts');
+  const subject = requestFor('What does Notion use?');
+  assert.ok(subject);
+  const reports = Array.from({ length: 7 }, (_, i) => ({
+    source: 'https://example.com/' + i,
+    products: ['Next.js'],
+    organization: 'Notion' as const,
+    finding: null,
+    observed: '2026-01-01',
+    published: null,
+  }));
+  const saved = formatResearch('What does Notion use?', subject, {
+    revision: '1',
+    indexed: true,
+    complete: true,
+    matched: reports.map((r) => r.source),
+    reports,
+  });
+  assert.equal(saved.matched?.length, 6);
+  assert.ok(!saved.matched?.includes(reports[6].source));
   const { requestSchema, boundedJson } = await import('../../src/app/public-research/search.ts');
   const id = crypto.randomUUID();
   assert.ok(requestSchema.safeParse({ company: 'Notion', id }).success);

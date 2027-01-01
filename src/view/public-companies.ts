@@ -345,3 +345,96 @@ export function requestFor(text: string, prior?: string) {
   if (topic)
     return { product: topic.product, focus: focusFor(subject), context: contextFor(subject) };
 }
+export type Answer = {
+  answer: string;
+  replacement?: string;
+  revision?: string;
+  reports?: PublicReport[];
+  docs?: string[];
+  matched?: string[];
+};
+export function formatResearch(
+  text: string,
+  request: NonNullable<ReturnType<typeof requestFor>>,
+  data: PublicResult,
+): Answer {
+  const company = request.company;
+  const topic = topicNamed(request.product);
+  const focus = request.focus ?? 'general';
+  const context = request.context;
+  const note = !data.complete
+    ? 'Live search was incomplete. Showing previously reviewed information.\n\n'
+    : !data.indexed
+      ? 'Semantic ranking is unavailable. Showing saved evidence.\n\n'
+      : '';
+  if (topic) {
+    const bank =
+      focus === 'banking' || /\b(banks?|banking|financial institutions?)\b/i.test(text)
+        ? 'There is insufficient reviewed evidence to describe adoption by major banks. These are general design considerations.\n\n'
+        : '';
+    const pci = focus === 'pci';
+    const docs = [topic.docs];
+    if (topic.product === 'Vercel Sandbox')
+      docs.push('https://vercel.com/docs/sandbox/concepts/credentials');
+    if (pci)
+      docs.push(
+        'https://www.pcisecuritystandards.org/faqs/1333/',
+        'https://www.pcisecuritystandards.org/faqs/1135/',
+      );
+    if (!data.patterns?.length && !data.related)
+      return {
+        answer:
+          note +
+          bank +
+          'No reviewed guidance is available for this topic. See the documentation below.',
+        docs,
+      };
+    const guidance = data.patterns?.length ? data.patterns : ['No direct match is available.'];
+    const transfer = transferFor(topic.product, focus, context);
+    const other = topicNamed(transfer?.product);
+    const analogy =
+      transfer && other && data.related
+        ? `\n\nRelated approach to test · ${other.product}\n${transfer.constraint} ${data.related} ${transfer.check}`
+        : '';
+    if (analogy && other) docs.push(other.docs);
+    const history = data.decisions?.map(
+      (d) =>
+        `${d.control} · Revision ${d.edition} · ${d.prior_design} → ${d.next_design} met the improvement target for ${d.outcome}.`,
+    );
+    const evolution = history?.length ? '\n\nWhy this changed\n' + history.join('\n') : '';
+    return {
+      revision: data.revision,
+      answer:
+        note +
+        bank +
+        topic.product +
+        '\n\n' +
+        guidance.join('\n\n') +
+        evolution +
+        analogy +
+        (pci ? '\n\nConfirm scope and validation requirements with your assessor.' : ''),
+      docs,
+    };
+  }
+  const target = request.target;
+  const reports = data.reports
+    .filter((row) => row.organization === company && (!target || row.products.includes(target)))
+    .slice(0, 6);
+  const confirmed = reports.filter((r) => r.finding);
+  const products = [...new Set(confirmed.flatMap((r) => r.products))].filter(
+    (name) => !target || name === target,
+  );
+  return {
+    answer:
+      note +
+      (products.length
+        ? company +
+          ' has publicly reported use of ' +
+          products.join(', ') +
+          '. Current use is unconfirmed.'
+        : `I found no reviewed public evidence of ${target ?? 'product'} use by ${company}.`),
+    revision: data.revision,
+    reports,
+    matched: data.matched.filter((url) => reports.some((r) => r.source === url)),
+  };
+}

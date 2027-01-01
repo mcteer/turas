@@ -213,13 +213,13 @@ for (const missing of [
   });
 }
 
-test('only the four reviewed public research SQL files are operator inputs', (t) => {
+test('only the five reviewed public research SQL files are operator inputs', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'public-research-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   checkout(root, []);
   const before = inventoryForCi(root);
   mkdirSync(join(root, 'ops/public-research'));
-  for (const name of ['schema', 'lifecycle', 'vectors', 'patterns']) {
+  for (const name of ['schema', 'lifecycle', 'vectors', 'patterns', 'history']) {
     writeFileSync(join(root, 'ops/public-research', name + '.sql'), name);
   }
   const withSql = inventoryForCi(root);

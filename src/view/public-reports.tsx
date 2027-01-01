@@ -3,22 +3,17 @@ import { type Tile, tabs } from './contracts';
 import { Milestones } from './milestones';
 import { Directory, HealthPanel, ProductPanel, ProfileHeader } from './profile';
 import {
+  type Answer,
   companyName,
+  formatResearch,
   type PublicReport,
   type PublicResult,
   requestFor,
-  topicNamed,
-  transferFor,
 } from './public-companies';
 import { Icon } from './sidebar';
 
-export type Answer = {
-  answer: string;
-  revision?: string;
-  reports?: PublicReport[];
-  docs?: string[];
-  matched?: string[];
-};
+export type { Answer } from './public-companies';
+
 const endpoint = '/public-research';
 const headers = { 'x-turas-research': '1' };
 // Revalidate open results without repeating a paid search. Hidden tabs drop
@@ -31,7 +26,10 @@ export function useResearchLease(revision: string | undefined, clear: () => void
     const check = async () => {
       try {
         const response = await fetch(endpoint, {
-          headers: { 'x-turas-research': 'revision' },
+          headers: {
+            'x-turas-research': 'revision',
+            'x-turas-binding': document.querySelector('main')?.dataset.binding ?? '',
+          },
           cache: 'no-store',
           redirect: 'error',
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
@@ -60,10 +58,6 @@ export async function research(text: string, signal: AbortSignal, prior?: string
       answer:
         'Which public company or Vercel product should I research? Try “What does Notion use?” or “How should I isolate agent code?”',
     };
-  const company = request.company;
-  const topic = topicNamed(request.product);
-  const focus = request.focus ?? 'general';
-  const context = request.context;
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
@@ -83,83 +77,8 @@ export async function research(text: string, signal: AbortSignal, prior?: string
     };
   const data: PublicResult = await response.json();
   if (!data.revision || document.hidden) return { answer: 'Please refresh the research.' };
-  const note = !data.complete
-    ? 'Live search was incomplete. Showing previously reviewed information.\n\n'
-    : !data.indexed
-      ? 'Semantic ranking is unavailable. Showing saved evidence.\n\n'
-      : '';
-  if (topic) {
-    const bank =
-      focus === 'banking' || /\b(banks?|banking|financial institutions?)\b/i.test(text)
-        ? 'There is insufficient reviewed evidence to describe adoption by major banks. These are general design considerations.\n\n'
-        : '';
-    const pci = focus === 'pci';
-    const docs = [topic.docs];
-    if (topic.product === 'Vercel Sandbox')
-      docs.push('https://vercel.com/docs/sandbox/concepts/credentials');
-    if (pci)
-      docs.push(
-        'https://www.pcisecuritystandards.org/faqs/1333/',
-        'https://www.pcisecuritystandards.org/faqs/1135/',
-      );
-    if (!data.patterns?.length && !data.related)
-      return {
-        answer:
-          note +
-          bank +
-          'No reviewed guidance is available for this topic. See the documentation below.',
-        docs,
-      };
-    const guidance = data.patterns?.length ? data.patterns : ['No direct match is available.'];
-    const transfer = transferFor(topic.product, focus, context);
-    const other = topicNamed(transfer?.product);
-    const analogy =
-      transfer && other && data.related
-        ? `\n\nRelated approach to test · ${other.product}\n${transfer.constraint} ${data.related} ${transfer.check}`
-        : '';
-    if (analogy && other) docs.push(other.docs);
-    const history = data.decisions?.map(
-      (d) =>
-        `${d.control} · Revision ${d.edition} · ${d.prior_design} → ${d.next_design} met the improvement target for ${d.outcome}.`,
-    );
-    const evolution = history?.length ? '\n\nWhy this changed\n' + history.join('\n') : '';
-    return {
-      revision: data.revision,
-      answer:
-        note +
-        bank +
-        topic.product +
-        '\n\n' +
-        guidance.join('\n\n') +
-        evolution +
-        analogy +
-        (pci ? '\n\nConfirm scope and validation requirements with your assessor.' : ''),
-      docs,
-    };
-  }
-  const target = request.target;
-  const reports = data.reports
-    .filter((row) => row.organization === company && (!target || row.products.includes(target)))
-    .slice(0, 6);
-  const confirmed = reports.filter((r) => r.finding);
-  const products = [...new Set(confirmed.flatMap((r) => r.products))].filter(
-    (name) => !target || name === target,
-  );
-  return {
-    answer:
-      note +
-      (products.length
-        ? company +
-          ' has publicly reported use of ' +
-          products.join(', ') +
-          '. Current use is unconfirmed.'
-        : `I found no reviewed public evidence of ${target ?? 'product'} use by ${company}.`),
-    revision: data.revision,
-    reports,
-    matched: data.matched,
-  };
+  return formatResearch(text, request, data);
 }
-
 export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answer>) {
   return (
     <>

@@ -1,8 +1,16 @@
 import { checkRateLimit } from '@vercel/firewall';
 import type { NextRequest } from 'next/server';
 import pg from 'pg';
-import { configuration, cookieName, validSession } from '../../access';
-import { topicNamed } from '../../view/public-companies';
+import {
+  configuration,
+  cookieName,
+  historyAccount,
+  sessionBinding,
+  sessionSubject,
+  validSession,
+} from '../../access';
+import { type requestFor, topicNamed } from '../../view/public-companies';
+import { savedChat } from './history';
 import { anonymous, retrieve } from './retrieve';
 import { boundedJson, discover, requestSchema, verifyPci, videoRequest } from './search';
 
@@ -11,7 +19,12 @@ const host = 'www.turas.dev';
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
 const deny = (status: number) => new Response(null, { status, headers });
 
-async function handle(request: NextRequest) {
+async function handle(
+  request: NextRequest,
+  selection?: NonNullable<ReturnType<typeof requestFor>> & { id: string },
+): Promise<Response> {
+  const history =
+    request.method === 'POST' && request.headers.get('x-turas-research') === 'history';
   const post = request.method === 'POST';
   const revisionOnly =
     request.method === 'GET' && request.headers.get('x-turas-research') === 'revision';
@@ -20,7 +33,7 @@ async function handle(request: NextRequest) {
     request.nextUrl.pathname !== '/public-research' ||
     request.nextUrl.search ||
     request.headers.get('host') !== host ||
-    (!revisionOnly && request.headers.get('x-turas-research') !== '1') ||
+    (!history && !revisionOnly && request.headers.get('x-turas-research') !== '1') ||
     (post && request.headers.get('origin') !== `https://${host}`)
   )
     return deny(403);
@@ -29,6 +42,8 @@ async function handle(request: NextRequest) {
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60000)]);
   const allowed = async () => !signal.aborted && (await validSession(token, bundle, secret));
   if (!(await allowed())) return deny(401);
+  const binding = request.headers.get('x-turas-binding');
+  if ((history || binding) && (!token || binding !== sessionBinding(token))) return deny(401);
   const {
     TURAS_RESEARCH_PASSWORD: password,
     PGHOST_UNPOOLED: dbHost,
@@ -53,21 +68,46 @@ async function handle(request: NextRequest) {
   // select a fresh key. Only the search bucket permits paid work.
   const limit = await checkRateLimit('turas-public-research', {
     headers: { host },
-    rateLimitKey: post ? 'search' : revisionOnly ? 'revision' : 'profiles',
+    rateLimitKey:
+      history && !selection ? 'history' : post ? 'search' : revisionOnly ? 'revision' : 'profiles',
     timeout: 2000,
   });
   if (limit.error !== undefined || typeof limit.rateLimited !== 'boolean') return deny(503);
   if (limit.rateLimited) return deny(429);
   if (post && request.headers.get('content-type') !== 'application/json') return deny(415);
-  const parsed = post
-    ? requestSchema.safeParse(
-        await boundedJson(
-          request.body,
-          256,
-          AbortSignal.any([signal, AbortSignal.timeout(3000)]),
-        ).catch(() => null),
-      )
-    : null;
+  if (history && !selection) {
+    const account = historyAccount(await sessionSubject(token, bundle, secret));
+    if (!account) return deny(401);
+    const output = await savedChat(
+      request.body,
+      signal,
+      account,
+      dbHost,
+      database,
+      allowed,
+      (input) => handle(request, input),
+    ).catch((error: unknown) => {
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+      return code === '42501'
+        ? 403
+        : code === '40001' || code === '23505' || code === 'P0002'
+          ? 409
+          : 503;
+    });
+    if (!(await allowed())) return deny(401);
+    return typeof output === 'number' ? deny(output) : Response.json(output, { headers });
+  }
+  const parsed = selection
+    ? requestSchema.safeParse(JSON.parse(JSON.stringify(selection)))
+    : post
+      ? requestSchema.safeParse(
+          await boundedJson(
+            request.body,
+            256,
+            AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+          ).catch(() => null),
+        )
+      : null;
   if (post && !parsed?.success) return deny(400);
   const body = parsed?.data;
   const target = body && 'target' in body ? body.target : undefined;

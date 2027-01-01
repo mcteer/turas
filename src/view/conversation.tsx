@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type {
   CoverageInput,
   EntryInput,
@@ -206,17 +206,122 @@ async function draftEntry(adapter: ViewAdapter, text: string, chat: string, sign
   };
 }
 
-export function useConversation(adapter?: ViewAdapter, publicResearch = false) {
-  const [messages, show] = useState<(Answer & { id: number; question: string })[]>([]);
-  useResearchLease(messages.find((m) => m.revision)?.revision, () =>
-    show((items) => items.filter((item) => !item.revision)),
-  );
-  // The list holds only session-local routing data. A reopened brief must be read again.
+type StoredMessage = Answer & { id: number; question: string };
+type StoredChat = {
+  threads: { id: string; title: string; archived: boolean }[];
+  messages?: StoredMessage[];
+  revision: string;
+  queue?: {
+    id: string | null;
+    organization: string;
+    source: string;
+    product: string | null;
+    finding: string | null;
+    published: string | null;
+    review_by: string;
+  }[];
+};
+
+export async function historyRequest(command: object, signal: AbortSignal): Promise<StoredChat> {
+  const response = await fetch('/public-research', {
+    method: 'POST',
+    headers: {
+      'x-turas-research': 'history',
+      'x-turas-binding': document.querySelector('main')?.dataset.binding ?? '',
+      'Content-Type': 'application/json',
+    },
+    cache: 'no-store',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(72000)]),
+    redirect: 'error',
+    body: JSON.stringify(command),
+  });
+  if (!response.ok)
+    throw Error(
+      response.status === 401
+        ? 'Sign in again.'
+        : response.status === 409
+          ? 'The information changed. Reopen this conversation.'
+          : response.status === 429
+            ? 'Please try again in a minute.'
+            : 'History unavailable. Refresh to check what was saved.',
+    );
+  return response.json();
+}
+export function useConversation(adapter?: ViewAdapter, publicResearch = false, saved = false) {
+  const [messages, show] = useState<StoredMessage[]>([]);
+  const [notice, notify] = useState('');
   const [threads, list] = useState<{ id: string; title: string; archived: boolean }[]>([]);
   const [selected, select] = useState<string>();
   const [busy, waiting] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const [review, offer] = useState<Review | null>(null);
+
+  async function sync(command: {
+    action: string;
+    id?: string;
+    before?: number;
+    [k: string]: unknown;
+  }) {
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
+    waiting(true);
+    notify('');
+    try {
+      const state = await historyRequest(command, request.signal);
+      if (request.signal.aborted || document.hidden) return;
+      list(state.threads);
+      if (state.messages && command.id) {
+        const page = state.messages;
+        show((items) =>
+          command.before && items[0]?.revision === state.revision ? [...page, ...items] : page,
+        );
+        select(command.id);
+      } else if (
+        (command.action === 'erase' || command.action === 'archive') &&
+        command.id === selected
+      ) {
+        select(undefined);
+        show([]);
+      } else if (command.action === 'propose') notify('Submitted for review.');
+    } catch (error) {
+      if (!request.signal.aborted) {
+        show([]);
+        list([]);
+        select(undefined);
+        notify(error instanceof Error ? error.message : 'History unavailable.');
+      }
+    } finally {
+      if (pending.current === request) {
+        pending.current = null;
+        waiting(false);
+      }
+    }
+  }
+  useResearchLease(messages.find((m) => m.revision)?.revision, () => {
+    show((items) => items.filter((item) => !item.revision));
+    if (saved && selected && !document.hidden) void sync({ action: 'open', id: selected });
+  });
+  const reloadHistory = useEffectEvent(() => {
+    if (document.hidden) {
+      pending.current?.abort();
+      pending.current = null;
+      waiting(false);
+      show([]);
+      list([]);
+      return;
+    }
+    void sync(selected ? { action: 'open', id: selected } : { action: 'list' });
+  });
+  useEffect(() => {
+    if (!saved) return;
+    function refresh() {
+      reloadHistory();
+    }
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [saved]);
   useEffect(() => {
     if (!review) return;
     const timeout = window.setTimeout(
@@ -247,6 +352,7 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false) {
     };
   }, []);
   function reset() {
+    notify('');
     pending.current?.abort();
     pending.current = null;
     waiting(false);
@@ -295,6 +401,16 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false) {
   }
   async function ask(question: string) {
     if (pending.current) return;
+    if (saved) {
+      await sync({
+        action: 'ask',
+        question,
+        id: selected ?? crypto.randomUUID(),
+        create: !selected,
+        turn: crypto.randomUUID(),
+      });
+      return;
+    }
     const id = ++sequence.current;
     const general =
       'A rollback restores a previous working version after a change causes a problem.';
@@ -405,13 +521,35 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false) {
   }
   function reopen(id: string) {
     if (!threads.some((t) => t.id === id)) return;
+    if (saved) {
+      show([]);
+      void sync({ action: 'open', id });
+      return;
+    }
     reset();
     history.replaceState(history.state, '', '#chat-' + id);
     void ask('What proof is still missing?');
   }
   function archive(id: string, archived: boolean) {
+    if (saved) {
+      void sync({ action: 'archive', id, archived });
+      return;
+    }
     list((rows) => rows.map((row) => (row.id === id ? { ...row, archived } : row)));
     if (id === selected) reset();
   }
-  return { ask, reset, review, answerReview, messages, busy, threads, selected, reopen, archive };
+  return {
+    sync,
+    notice,
+    ask,
+    reset,
+    review,
+    answerReview,
+    messages,
+    busy,
+    threads,
+    selected,
+    reopen,
+    archive,
+  };
 }

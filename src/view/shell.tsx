@@ -5,6 +5,7 @@ import { Appearance } from './appearance';
 import type { ViewAdapter } from './contracts';
 import { useConversation } from './conversation';
 import { Engagements } from './engagements';
+import { ManageChat, ReviewSources } from './manage-chat';
 import { Profiles } from './profile';
 import { PublicProfiles, Sources } from './public-reports';
 import { Icon, type Navigation, Sidebar } from './sidebar';
@@ -13,8 +14,12 @@ export function Shell({
   navigation,
   adapter,
   publicResearch = false,
+  binding,
+  saved,
 }: {
   publicResearch?: boolean;
+  binding?: string;
+  saved?: 'reviewer' | 'member';
   navigation?: Navigation;
   adapter?: ViewAdapter;
 }) {
@@ -38,7 +43,12 @@ export function Shell({
   const [menu, setMenu] = useState(false);
   const [draft, setDraft] = useState('');
   const enabled = publicResearch && !adapter;
-  const conversation = useConversation(adapter, enabled);
+  const conversation = useConversation(adapter, enabled, enabled && !!saved);
+  const [manage, edit] = useState<Navigation['threads'][number]>();
+  const [queue, review] = useState(false);
+  const isReviewer = saved === 'reviewer';
+  const current = conversation.threads.find((t) => t.id === conversation.selected);
+
   const { messages, busy } = conversation;
   useEffect(() => {
     if (!messages.length) setArchived(false);
@@ -77,7 +87,7 @@ export function Shell({
       : undefined;
   function send() {
     const question = draft.trim();
-    if (!question || overflow || busy) return;
+    if (!question || overflow || busy || (saved && current?.archived)) return;
     void conversation.ask(question);
     setDraft('');
     editor.current?.focus();
@@ -108,7 +118,7 @@ export function Shell({
     };
   }, [menu]);
   return (
-    <main className="shell" data-drawer={menu ? 'open' : 'closed'}>
+    <main data-binding={binding} className="shell" data-drawer={menu ? 'open' : 'closed'}>
       <aside id="sidebar" aria-label="Turas Sidebar">
         <div className="brand">
           <button type="button" aria-label="Turas · Chat Home" onClick={reset}>
@@ -147,21 +157,37 @@ export function Shell({
           <Sidebar
             query={query}
             navigation={{
-              items: ['Customer Profiles'],
+              items: isReviewer
+                ? ['Customer Profiles', 'Context Management']
+                : ['Customer Profiles'],
               active: profiles && !delivery ? 'Customer Profiles' : undefined,
-              select: () => location.assign('/customer-profiles'),
-              account: { name: 'Turas', initials: 'T', role: 'Build account' },
+              select: (item) =>
+                item === 'Context Management'
+                  ? review(true)
+                  : location.assign('/customer-profiles'),
+              account: {
+                name: 'Turas',
+                initials: 'T',
+                role: isReviewer ? 'Admin' : 'Build account',
+              },
               settings: () => account.current?.showModal(),
-              threads: messages.length
-                ? [{ id: 'current', title: 'Current conversation', archived }]
-                : [],
-              current: messages.length ? 'current' : undefined,
-              open: () => {
+              threads: saved
+                ? conversation.threads
+                : messages.length
+                  ? [{ id: 'current', title: 'Current conversation', archived }]
+                  : [],
+              manage: saved ? edit : undefined,
+              current: saved ? conversation.selected : messages.length ? 'current' : undefined,
+              open: (id) => {
+                if (saved) {
+                  conversation.reopen(id);
+                  setDraft('');
+                }
                 setMenu(false);
                 if (profiles) toggle(true);
                 requestAnimationFrame(() => editor.current?.focus());
               },
-              archive: (_, value) => setArchived(value),
+              archive: saved ? conversation.archive : (_, value) => setArchived(value),
             }}
           />
         )}
@@ -196,6 +222,18 @@ export function Shell({
           />
         )}
       </aside>
+      {enabled && saved && manage && (
+        <ManageChat thread={manage} close={() => edit(undefined)} save={conversation.sync} />
+      )}
+      {enabled && isReviewer && queue && (
+        <ReviewSources
+          close={() => review(false)}
+          updated={() => {
+            conversation.reset();
+            if (profiles) location.reload();
+          }}
+        />
+      )}
       {enabled && (
         <dialog
           onClose={() => document.getElementById('chatAccount')?.focus()}
@@ -205,7 +243,11 @@ export function Shell({
         >
           <h2>Account</h2>
           <p>Build account · Public research</p>
-          <p>Chat history is limited to this page. Leaving the page clears the conversation.</p>
+          <p>
+            {saved
+              ? 'Conversations are saved to this account until deleted. Updated or removed research is marked in the original conversation.'
+              : 'Chat history is limited to this page. Leaving the page clears the conversation.'}
+          </p>
           <div className="ceBetween">
             <form method="post" action="/session">
               <button type="submit" name="action" value="logout">
@@ -321,6 +363,23 @@ export function Shell({
           className={`${messages.length ? 'chatting' : ''} ${profiles ? 'floating' : ''}`}
         >
           <div ref={log} role="log" aria-label="Conversation">
+            {conversation.notice && <p role="status">{conversation.notice}</p>}
+            {saved && current?.archived && <p>Restore this conversation to continue.</p>}
+            {saved && messages.length > 0 && messages.length % 40 === 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void conversation.sync({
+                    action: 'open',
+                    id: conversation.selected,
+                    before: messages[0].id,
+                  })
+                }
+              >
+                Load earlier messages
+              </button>
+            )}
             {busy && <p>Checking current evidence…</p>}
             {messages.map(({ id, question, answer, ...sources }) => (
               <article key={id}>
@@ -328,6 +387,39 @@ export function Shell({
                 <strong>Turi</strong>
                 <p>{answer}</p>
                 {enabled && <Sources {...sources} />}
+                {sources.replacement && (
+                  <a
+                    className="source"
+                    href={
+                      '/customer-profile-details?company=' + encodeURIComponent(sources.replacement)
+                    }
+                  >
+                    View updated information
+                  </a>
+                )}
+                {saved === 'member' &&
+                  sources.reports
+                    ?.filter((r) => !r.finding)
+                    .map((r) =>
+                      r.products.map((product) => (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          key={r.source + product}
+                          onClick={() =>
+                            void conversation.sync({
+                              action: 'propose',
+                              revision: sources.revision,
+                              organization: r.organization,
+                              source: r.source,
+                              product,
+                            })
+                          }
+                        >
+                          Propose {product} for review · {new URL(r.source).hostname}
+                        </button>
+                      )),
+                    )}
               </article>
             ))}
             {conversation.review && (
@@ -392,7 +484,9 @@ export function Shell({
                 </label>
                 <button
                   type="submit"
-                  disabled={!draft.trim() || overflow || busy}
+                  disabled={
+                    !draft.trim() || overflow || busy || Boolean(saved && current?.archived)
+                  }
                   aria-label="Send Message"
                 >
                   <Icon name="send" />
