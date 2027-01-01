@@ -4742,7 +4742,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
         acceptedBy: workload.operator,
         exerciseKind: 'recovery',
         performerId: workload.operator,
-        exercisedAt: at,
+        exercisedAt: demonstration.report.observedAt,
         result: 'passed',
         fdeIntervention: false,
         riskNotes: null,
