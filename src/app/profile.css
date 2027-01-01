@@ -1312,7 +1312,7 @@ fieldset.bands {
   background: var(--ce-card);
   border: 1px solid var(--ce-stroke);
   border-radius: 16px;
-  width: min(520px, 94vw);
+  width: min(620px, calc(100vw - 38px));
   padding: 24px;
   max-height: 90dvh;
   margin: auto;
@@ -1477,14 +1477,39 @@ fieldset.bands {
 @container (max-width: 500px) {
   #ceTabs {
     display: grid;
-    grid-template-columns: repeat(3, auto);
-    justify-content: start;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 3px;
   }
-  #ceTabs button:last-child {
+  #ceTabs button {
     grid-column: span 2;
-    justify-self: start;
+    justify-content: center;
+    height: 36px;
+    width: 100%;
+  }
+  #ceTabs button:nth-last-child(-n + 2) {
+    grid-column: span 3;
   }
   #portfolio .ceTitleLine {
     gap: 8px;
   }
+}
+
+#portfolio dialog.ceNoteDialog {
+  max-width: 565px;
+}
+#portfolio .ceNoteDialog textarea {
+  min-height: 136px;
+}
+#portfolio .ceBy {
+  line-height: 19px;
+  flex-wrap: wrap;
+}
+#portfolio dialog button[aria-label="Close dialog"] {
+  font-size: 1.35rem;
+  min-width: 32px;
+  min-height: 32px;
+}
+#portfolio dialog form > small {
+  color: var(--muted);
+  margin: 10px 0;
 }
