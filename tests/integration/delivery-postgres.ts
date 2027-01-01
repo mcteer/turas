@@ -669,6 +669,7 @@ import { confirmCoverage, prepareCoverage } from '../../src/server/delivery-cont
 /** Use a fresh authorized transaction for confirmation, reconciliation and the former contact. */
 export async function exerciseCoverage(
   engagement: string,
+  logEngagement: string,
   workload: string,
   lead: Issuer,
   former: Issuer,
@@ -690,6 +691,44 @@ export async function exerciseCoverage(
         ).rows[0].ok,
     );
   ensure(await visible());
+  await transaction(lead, async (client) => {
+    const read = async (target: string) =>
+      (
+        await client.query('SELECT customer_data.delivery_frame($1,$2,$3,NULL) AS frame', [
+          lead.customerId,
+          logEngagement,
+          target,
+        ])
+      ).rows[0].frame;
+    const frame = await read(workload);
+    ensure(frame.internal && (await read(randomUUID())) === null);
+    for (const [category, day, body, minutes, detail] of [
+      ['activity', frame.today, 'Bad duration', 1441, null],
+      ['note', '2000-01-01', 'Backdated', null, null],
+      ['note', frame.today, ' ', null, null],
+      ['note', frame.today, 'Note', 1, null],
+      ['note', frame.today, 'Note', null, 'Unexpected'],
+    ]) {
+      const result = await client.query(
+        `SELECT customer_data.append_delivery($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULL,NULL) AS ok`,
+        [
+          lead.customerId,
+          logEngagement,
+          workload,
+          randomUUID(),
+          frame.head,
+          '0'.repeat(64),
+          category,
+          day,
+          body,
+          minutes,
+          detail,
+        ],
+      );
+      ensure(result.rows[0].ok === false);
+    }
+    ensure((await read(workload)).head === frame.head);
+  });
   const current = async (client: Client) => {
     const { rows } = await client.query<{ basis: Basis }>(
       'SELECT customer_data.coverage_basis($1,$2,$3,$4) AS basis',
