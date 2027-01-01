@@ -4343,7 +4343,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       );
     }),
   );
-  const oldest = await consumerCall(run, (write) =>
+  const { oldest, receipt } = await consumerCall(run, (write) =>
     write(async (client) => {
       const rows = (await client.query('SELECT * FROM customer_data.claim_windows(1)')).rows;
       ensure(rows.length === 1 && rows[0].lease_generation === 3);
@@ -4363,7 +4363,18 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       ensure((await publish(2)) === null);
       const receipt = await publish(3);
       ensure(!!receipt && receipt === (await publish(3)));
-      return String(rows[0].window_id);
+      return { oldest: String(rows[0].window_id), receipt };
+    }),
+  );
+  // A new connection can recover the same receipt even if the worker
+  // lost the reply after commit. A stale claimant cannot learn that receipt.
+  await consumerCall(run, (write) =>
+    write(async (client) => {
+      const { rows } = await client.query(
+        'SELECT customer_data.publish_window($1,3) AS current, customer_data.publish_window($1,2) AS stale',
+        [oldest],
+      );
+      ensure(rows[0].current === receipt && rows[0].stale === null);
     }),
   );
   // Bounded competing consumers must drain the two missed dates once.

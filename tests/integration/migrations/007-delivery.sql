@@ -704,11 +704,13 @@ BEGIN
       JOIN membership m ON (m.workspace_id,m.id)=(h.workspace_id,NEW.followup_owner)
       WHERE (h.workspace_id,h.customer_id,h.id)=(NEW.workspace_id,NEW.customer_id,NEW.handoff_id)
         AND h.result='passed' AND h.fde_intervention IS FALSE AND h.performer_id=h.operator_id
-        AND h.accepted_by=h.operator_id AND h.exercised_at<=NEW.transferred_at
+        AND h.exercise_kind='recovery' AND h.acceptance_test=b.recovery_test AND h.evidence_revision_id=b.evidence_id
+        AND h.accepted_by=h.operator_id AND h.exercised_at<=h.accepted_at AND h.exercised_at<=NEW.transferred_at
         AND h.accepted_at<=NEW.transferred_at AND h.delivery_state='complete'
         AND b.accepted_at<=NEW.transferred_at AND b.superseded_at IS NULL
         AND m.state='active' FOR SHARE OF p,b,m;
-    IF NOT FOUND OR NOT coverage_live(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.followup_owner)
+    IF NOT FOUND OR NOT verified_recovery(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.baseline_id)
+      OR NOT coverage_live(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.followup_owner)
       THEN RAISE EXCEPTION 'handoff unavailable'; END IF;
     INSERT INTO engagement_window(workspace_id,customer_id,engagement_id,workload_id,transfer_id,days,due_at,owner_id)
       SELECT NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.id,offset_days,
@@ -769,7 +771,7 @@ GRANT EXECUTE ON FUNCTION customer_data.publish_window TO turas_consumer;
 -- recovery. No access to this setup routine is available to service callers.
 CREATE FUNCTION customer_data.rehearse_windows(w uuid,c uuid,l uuid,a uuid,proof uuid,reviewer uuid,contact uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE e uuid; b uuid; h uuid; t uuid; leased record; started timestamptz:='2026-02-02T18:00:00Z';
+DECLARE e uuid; b uuid; h uuid; t uuid; leased record; reclaimed record; started timestamptz:='2026-02-02T18:00:00Z';
 BEGIN
     SELECT r.id INTO STRICT h FROM handoff_revision r JOIN handoff p
       ON (p.workspace_id,p.customer_id,p.head_revision_id)=(r.workspace_id,r.customer_id,r.id)
@@ -800,6 +802,22 @@ BEGIN
     -- The old day 30 remains independently due alongside both new dates.
     INSERT INTO engagement_transfer(workspace_id,customer_id,engagement_id,workload_id,baseline_id,handoff_id,followup_owner,transferred_at)
       VALUES(w,c,e,l,b,h,a,'2026-03-19T18:00:00Z');
+    -- Expire only the lease. The assigned contact and the due date stay
+    -- fixed. Undo this simulation before the independent worker connections.
+    BEGIN
+      SELECT * INTO STRICT leased FROM claim_windows(1);
+      UPDATE engagement_window SET lease_until=statement_timestamp()-interval '1 second'
+        WHERE id=leased.window_id AND generation=leased.lease_generation AND run_id=current_run();
+      IF NOT FOUND OR publish_window(leased.window_id,leased.lease_generation) IS NOT NULL
+        THEN RETURN false; END IF;
+      SELECT * INTO STRICT reclaimed FROM claim_windows(1);
+      IF reclaimed.window_id<>leased.window_id OR reclaimed.lease_generation<>leased.lease_generation+1
+        OR publish_window(leased.window_id,leased.lease_generation) IS NOT NULL
+        OR publish_window(reclaimed.window_id,reclaimed.lease_generation) IS NULL
+        THEN RETURN false; END IF;
+      RAISE EXCEPTION USING ERRCODE='Z9002';
+    EXCEPTION WHEN SQLSTATE 'Z9002' THEN NULL;
+    END;
     -- Expire the current assignment between claim and publish. Undo only
     -- this simulation so the competing workers can recover the same dates.
     BEGIN
