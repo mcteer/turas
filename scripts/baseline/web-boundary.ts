@@ -11,8 +11,8 @@ const homeGraph = {
   'src/app/public-research/retrieve.ts':
     '25c141cf9772fc7798bb5afc392dc419f68681f992a7cd3533a958078358f5b4',
   'src/app/public-research/history.ts':
-    'cb50dd96b0badee0b35e40de56036ee6d40499e701ccfc77becbdeba7e132e2c',
-  'src/view/manage-chat.tsx': '139aa28592ea9d898c0734dc3bbef9316e6fcd88fb910f5dcd5c9d88678a7920',
+    '81a4717a94140bf6f7c8093923c40ae0077da231611e183772d4162e0485f819',
+  'src/view/manage-chat.tsx': '8990c7df8870f30b87c4c51b5b7d001af81f8b65ec04cd89b2da84ad1c5a0af7',
   'src/app/public-research/route.ts':
     '8afdb3026fb2f56c2eb117b4f0d1b3bd1fc2501612541ccf8034855f96c3d99b',
   'src/app/public-research/search.ts':
@@ -36,16 +36,16 @@ const homeGraph = {
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'a54e3b9783e866ab0af3225537a097765471bfde3f48296fdb0d4cb2f9cf3047',
   'src/view/contracts.ts': 'c7cf80e5359ddf0576f6433234fbf1fd04531204c4dcf7fa48fa7e8583feede5',
-  'src/view/shell.tsx': '12a5a61ee0c7d1e774be19868526b8d7433005420243a8270d6149197df75867',
+  'src/view/shell.tsx': '78e0f5da1938e672a0bea69b6b7900d1022dc0b30efb456c180a5fa7acccddc5',
   'src/view/sidebar.tsx': 'e3720e65a97ff657328148b2b4bb16c0b77178e9a7f0f9871718641113d09ef4',
-  'src/app/profile.css': 'a618f71347d123e3f11972d00e8f8a26a6fc218182f3d210bd7aacac4177c416',
+  'src/app/profile.css': '9299ce2b66e4fc399d6fcb5f06a09f37e28e5523f5db3611e2a04a8b81a6d330',
   'src/app/customer-profiles/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/view/profile.tsx': 'aeb469a8cc0348c360c9e8f6226f0cc9a00e1a30be31234ad198eef8fd102ce3',
   'src/view/milestones.tsx': 'bd42ba055a90e124837534ebfbb5ad529c05f76518f71432eb7228598fe1417c',
-  'src/view/conversation.tsx': 'f0d5f9376ea71d6c77f7ed9066264058703c60223935af59270eb627f8cc64f5',
+  'src/view/conversation.tsx': '2cfa051078fe1bcfdec3806d675db4b7bb9f5cb19436f3b3703bc2f28e9ebe71',
 };
 
 function verifyHome(root: string, fail: () => never) {

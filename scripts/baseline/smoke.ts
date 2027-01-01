@@ -11,6 +11,7 @@ import { cookieName, lifetime, provision, startSession } from '../../src/access.
 import {
   assertHomePage,
   smokePort as port,
+  reviewerJourney,
   savedJourney,
   signedInResearch,
 } from '../../tests/browser/smoke.spec.ts';
@@ -139,8 +140,10 @@ async function checkServer(
       )
         throw Error('expired engagement session');
     }
-    if (saved) await savedJourney(accounts[1]);
-    else if (research) await signedInResearch(accounts[0], stage);
+    if (saved) {
+      await savedJourney(accounts[1]);
+      await reviewerJourney(accounts[0]);
+    } else if (research) await signedInResearch(accounts[0], stage);
     else await assertHomePage(inspectAsset, undefined, stage, accounts);
     if (server.exitCode !== null || server.signalCode !== null) throw Error('server exited');
   } finally {

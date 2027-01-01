@@ -27,6 +27,7 @@ export const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('erase'), id, confirm: id }),
   z.strictObject({ action: z.literal('propose'), ...source, product: z.string().min(1).max(64) }),
   z.strictObject({ action: z.literal('queue') }),
+  z.strictObject({ action: z.literal('pendingCount') }),
   z.strictObject({ action: z.literal('approve'), revision, proposal: id }),
   z.strictObject({ action: z.literal('reject'), revision, proposal: id }),
   z.strictObject({ action: z.literal('eraseSource'), ...source, confirm: z.string().max(512) }),
@@ -49,7 +50,10 @@ export async function savedChat(
   );
   if (!parsed.success) return 400;
   const cmd = parsed.data;
-  if (['queue', 'approve', 'reject', 'eraseSource'].includes(cmd.action) && !account.reviewer)
+  if (
+    ['pendingCount', 'queue', 'approve', 'reject', 'eraseSource'].includes(cmd.action) &&
+    !account.reviewer
+  )
     return 403;
   if (cmd.action === 'propose' && account.reviewer) return 403;
   async function run(input: object) {
@@ -79,10 +83,17 @@ export async function savedChat(
         threads: { id: string; archived: boolean }[];
         revision: string;
         messages?: { question: string }[];
+        queue?: { id: string | null }[];
       };
     } finally {
       await client.end();
     }
+  }
+  if (cmd.action === 'pendingCount') {
+    // Reuse the reviewer's scoped queue without sending source details to unrelated pages.
+    const { queue, revision } = await run({ action: 'queue' });
+    if (!queue) return 503;
+    return { pendingCount: queue.filter((item) => item.id).length, revision };
   }
   if (cmd.action !== 'ask') return run(cmd);
   const state = await run(cmd.create ? { action: 'list' } : { action: 'open', id: cmd.id });

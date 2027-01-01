@@ -514,6 +514,8 @@ test('public search stops on invalid receipts, lost access or cancellation', asy
 
 test('research requests reject extra fields, mixed identities and stalled uploads', async () => {
   const { command } = await import('../../src/app/public-research/history.ts');
+  assert.ok(command.safeParse({ action: 'pendingCount' }).success);
+  assert.ok(!command.safeParse({ action: 'pendingCount', reviewer: true }).success);
   const ask = {
     action: 'ask',
     id: crypto.randomUUID(),

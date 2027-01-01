@@ -202,6 +202,7 @@ type StoredChat = {
   threads: { id: string; title: string; archived: boolean }[];
   messages?: StoredMessage[];
   revision: string;
+  pendingCount?: number;
   queue?: {
     id: string | null;
     organization: string;
