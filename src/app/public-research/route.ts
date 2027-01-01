@@ -12,7 +12,15 @@ import {
 import { type requestFor, topicNamed } from '../../view/public-companies';
 import { savedChat } from './history';
 import { anonymous, retrieve } from './retrieve';
-import { boundedJson, discover, requestSchema, verifyPci, videoRequest } from './search';
+import {
+  boundedJson,
+  discover,
+  requestSchema,
+  storyPath,
+  verifyPci,
+  verifyStory,
+  videoRequest,
+} from './search';
 
 export const maxDuration = 75;
 const host = 'www.turas.dev';
@@ -160,6 +168,7 @@ async function handle(
         [requestId, 'Research'],
       );
       if (start.rowCount !== 1) return deny(409);
+      let checkedStory = false;
       try {
         matched = await discover(subject, signal, {
           allowed: async () => !disconnected && (await allowed()),
@@ -217,6 +226,29 @@ async function handle(
               await client.query(
                 'INSERT INTO public_research.evidence(organization,source,published,products) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING',
                 [lead.organization, lead.source, lead.published, lead.products],
+              );
+              // A correction or withdrawal may have won the race. Read through
+              // RLS before checking the publisher and again at the actual write.
+              const candidate = !checkedStory && storyPath(lead.organization, lead.source);
+              const signals = lead.products.filter((product) => product !== 'Vercel');
+              if (candidate) {
+                const current = await client.query(
+                  'SELECT 1 FROM public_research.evidence WHERE organization=$1 AND source=$2 AND finding IS NULL',
+                  [lead.organization, lead.source],
+                );
+                if (current.rowCount && (await allowed())) {
+                  checkedStory = true;
+                  if (await verifyStory(lead, signal)) signals.push('customer story');
+                }
+              }
+              if (!signals.length) continue;
+              if (!(await allowed())) throw Error('expired');
+              await client.query(
+                `INSERT INTO public_research.profile_observations(organization,source,signal)
+                 SELECT e.organization,e.source,s FROM public_research.evidence e CROSS JOIN unnest($3::text[]) AS hints(s)
+                 WHERE e.organization=$1 AND e.source=$2 AND NOT s=ANY(e.products)
+                 ON CONFLICT DO NOTHING`,
+                [lead.organization, lead.source, signals],
               );
             }
           },

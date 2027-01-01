@@ -247,7 +247,7 @@ test('public company questions release only canonical public names and distingui
   const { companyQuestion, companyName, requestFor, productQuestion } = await import(
     '../../src/view/public-companies.ts'
   );
-  const { sourceLead, captionTimes, videoRequest } = await import(
+  const { sourceLead, captionTimes, videoRequest, verifyStory } = await import(
     '../../src/app/public-research/search.ts'
   );
   for (const q of [
@@ -299,6 +299,58 @@ test('public company questions release only canonical public names and distingui
     highlights: [],
   };
   const lead = sourceLead('Notion', row, Date.UTC(2027, 0, 1));
+  assert.ok(lead);
+  const html = (name: string) =>
+    new Response(
+      '<title>How ' +
+        name +
+        ' builds on Vercel - Customers</title><link rel="canonical" href="' +
+        row.url +
+        '"/>',
+      { headers: { 'content-type': 'text/html' } },
+    );
+  const signal = new AbortController().signal;
+  assert.equal(
+    await verifyStory(lead, signal, async (url, init) => {
+      assert.equal(url, row.url);
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.credentials, 'omit');
+      return html('Notion');
+    }),
+    true,
+  );
+  assert.equal(await verifyStory(lead, signal, async () => html('Different company')), false);
+  const other = 'https://vercel.com/customers/square-enix';
+  assert.equal(
+    await verifyStory(
+      { ...lead, organization: 'Square', source: other },
+      signal,
+      async () =>
+        new Response(
+          '<title>How Square Enix builds on Vercel - Customers</title><link rel="canonical" href="' +
+            other +
+            '"/>',
+          { headers: { 'content-type': 'text/html' } },
+        ),
+    ),
+    false,
+  );
+  let reads = 0;
+  for (const source of [
+    'https://vercel.com/customers/notional',
+    'https://vercel.com/customers/notion?redirect=other',
+    'https://example.com/customers/notion',
+    'https://vercel.com/customers/notion/../redirect',
+  ]) {
+    assert.equal(
+      await verifyStory({ ...lead, source }, signal, async () => {
+        reads++;
+        return html('Notion');
+      }),
+      false,
+    );
+  }
+  assert.equal(reads, 0);
   assert.deepEqual(lead?.products, ['Vercel Sandbox']);
   assert.equal(lead?.finding, null);
   assert.throws(() => videoRequest('https://www.youtube.com/watch?v=abcdefghijk&private=1'));
@@ -382,6 +434,26 @@ test('industry research uses only approved categories, including when a source n
 
 test('public search stops on invalid receipts, lost access or cancellation', async () => {
   const { discover } = await import('../../src/app/public-research/search.ts');
+  const recorded: string[] = [];
+  let stepNumber = 0;
+  await discover('Notion', new AbortController().signal, {
+    allowed: async () => true,
+    search: async () => ({
+      request_id: 'receipt' + ++stepNumber,
+      key_metadata: { credits_consumed: 1 },
+      results: [
+        {
+          url: 'https://example.com/public',
+          title: stepNumber === 1 ? 'Notion Next.js' : 'Notion AI SDK',
+          highlights: [],
+        },
+      ],
+    }),
+    record: async (_step, _id, _credits, leads) => {
+      recorded.push(...leads.flatMap((r) => r.products));
+    },
+  });
+  assert.deepEqual(recorded, ['Next.js', 'AI SDK']);
   for (const failure of ['revoked', 'cancelled', 'wrong', 'missing', 'none']) {
     const controller = new AbortController();
     const url = 'https://www.youtube.com/watch?v=abcdefghijk';

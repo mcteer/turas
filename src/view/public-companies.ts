@@ -68,6 +68,9 @@ export type PublicReport = {
   published: string | null;
   observed: string;
   finding: string | null;
+  story?: boolean;
+  additional?: string[];
+  latest?: string;
   captionTimes?: string[];
 };
 export function companyName(value: unknown) {
@@ -475,7 +478,11 @@ export function formatResearch(
   }
   const target = request.target;
   const reports = data.reports
-    .filter((row) => row.organization === company && (!target || row.products.includes(target)))
+    .filter(
+      (row) =>
+        row.organization === company &&
+        (!target || row.products.includes(target) || row.additional?.includes(target)),
+    )
     .slice(0, 6);
   const confirmed = reports.filter((r) => r.finding);
   const products = [...new Set(confirmed.flatMap((r) => r.products))].filter(

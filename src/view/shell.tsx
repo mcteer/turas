@@ -339,7 +339,11 @@ export function Shell({
               prepareReview={prepareReview}
             />
           ) : enabled ? (
-            <PublicProfiles binding={binding} detail={path === '/customer-profile-details'} />
+            <PublicProfiles
+              refresh={conversation.profileRefresh}
+              binding={binding}
+              detail={path === '/customer-profile-details'}
+            />
           ) : (
             <Profiles
               detail={path === '/customer-profile-details'}
