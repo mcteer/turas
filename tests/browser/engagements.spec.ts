@@ -168,6 +168,7 @@ export async function engagements(page: Page, step: (id: string) => void) {
   );
   await page.getByRole('button', { name: 'Save Activity' }).click();
   await page.getByText(/Save unconfirmed/).waitFor();
+  await page.getByRole('button', { name: 'Reload', exact: true }).waitFor();
   assert.ok(committed);
   assert.ok(await page.getByLabel('Work performed').isDisabled());
   assert.equal(await page.getByText('Activity saved.', { exact: true }).count(), 0);
@@ -201,6 +202,10 @@ export async function engagements(page: Page, step: (id: string) => void) {
   await page.getByRole('link', { name: 'Supplier onboarding', exact: true }).click();
   await page.getByText('Post-transfer reviews', { exact: true }).click();
   await page.getByText('No review dates scheduled.', { exact: true }).waitFor();
+  assert.doesNotMatch(
+    await page.locator('#portfolio').innerText(),
+    /Customer verification pending|Rehearse the rollback/,
+  );
   await page.getByText('Coverage commitments', { exact: true }).click();
   await page.getByText('Verify the manual fallback', { exact: true }).waitFor();
   assert.equal(await page.getByText('Confirm the next recovery drill', { exact: true }).count(), 0);
@@ -238,6 +243,21 @@ export async function engagements(page: Page, step: (id: string) => void) {
   // The SQL fixture independently exercises actual assignment revocation.
   step('del-denied');
   await first.click();
+  await page.getByRole('button', { name: 'Add Note' }).click();
+  await page.getByLabel('Note', { exact: true }).fill('Stale draft');
+  await page.route(
+    '**/view',
+    async (route) => {
+      assert.equal(route.request().postDataJSON().action, 'saveEntry');
+      await route.fulfill({ json: { status: 'conflict' } });
+    },
+    { times: 1 },
+  );
+  await page.getByRole('button', { name: 'Save Note' }).press('Enter');
+  await page.getByText(/The engagement changed/).waitFor();
+  assert.ok(await page.getByRole('button', { name: 'Add Note' }).isDisabled());
+  assert.ok(await page.getByRole('button', { name: 'Log Activity' }).isDisabled());
+  await page.getByRole('button', { name: 'Reload engagement' }).click();
   await page.getByRole('button', { name: 'Add Note' }).click();
   await page.getByLabel('Note', { exact: true }).fill('Do not persist');
   let denied = false;

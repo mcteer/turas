@@ -8,6 +8,8 @@ import type {
   ViewAdapter,
 } from './contracts';
 
+import { Icon } from './sidebar';
+
 const statuses = ['All', 'On Track', 'At Risk', 'Blocked', 'My Engagements'] as const;
 const columns = ['Customer', 'Status', 'Progress', 'Latest Engineer Update'] as const;
 const tones = ['', 'ceGood', 'ceCaution', 'ceBlocked', 'ceMine'];
@@ -135,6 +137,7 @@ function List({
         </fieldset>
         <div className="ceFilters">
           <label className="ceSearch">
+            <Icon name="search" />
             <input
               type="search"
               ref={searchInput}
@@ -147,6 +150,9 @@ function List({
             />
           </label>
           <div className="cePick">
+            <span className="ci">
+              <Icon name="Staffing" />
+            </span>
             <select
               aria-label="Delivery Team"
               value={team}
@@ -164,6 +170,9 @@ function List({
               <option>FDE</option>
               <option>Partner</option>
             </select>
+            <span className="ci">
+              <Icon name="down" />
+            </span>
           </div>
         </div>
       </div>
@@ -323,11 +332,13 @@ function Detail({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [mode, edit] = useState<'note' | 'activity'>('note');
+  const [stale, blockEdits] = useState(false);
   const [notice, announce] = useState('');
   const [problem, warn] = useState('');
   const [busy, wait] = useState(false);
   const pending = useRef<EntryInput | null>(null);
   function open(kind: typeof mode) {
+    if (stale) return;
     edit(kind);
     warn('');
     announce('');
@@ -337,7 +348,7 @@ function Detail({
     });
   }
   async function submit(form: HTMLFormElement) {
-    if (busy) return;
+    if (busy || stale) return;
     const data = new FormData(form);
     const text = (key: string) => String(data.get(key) ?? '').trim();
     const hours = Number(text('hours')),
@@ -386,7 +397,10 @@ function Detail({
     if (status === 'saved') {
       form.reset();
       announce(mode === 'note' ? 'Note saved.' : 'Activity saved.');
-    } else if (status === 'conflict') announce('The engagement changed. Reload before editing.');
+    } else if (status === 'conflict') {
+      blockEdits(true);
+      announce('The engagement changed. Reload before editing.');
+    }
   }
   const notes = mode === 'note';
   return (
@@ -418,12 +432,22 @@ function Detail({
           </div>
         </div>
         {item.canLog && (
-          <button type="button" className="ceButton ceSave" onClick={() => open('activity')}>
+          <button
+            type="button"
+            className="ceButton ceSave"
+            disabled={stale}
+            onClick={() => open('activity')}
+          >
             <span aria-hidden="true">＋</span> Log Activity
           </button>
         )}
       </div>
       <div role="status">{notice}</div>
+      {stale && (
+        <button className="ceButton" type="button" onClick={() => location.reload()}>
+          Reload engagement
+        </button>
+      )}
       <section className="ceBand cePanel" aria-label="Engagement Details">
         <div>
           <span>Completion</span>
@@ -626,7 +650,12 @@ function Detail({
               <div className="ceBetween">
                 <h2>Team Notes</h2>
                 {item.canNote && (
-                  <button type="button" className="ceButton" onClick={() => open('note')}>
+                  <button
+                    type="button"
+                    className="ceButton"
+                    disabled={stale}
+                    onClick={() => open('note')}
+                  >
                     Add Note
                   </button>
                 )}
@@ -677,9 +706,11 @@ function Detail({
           </div>
           <h2 id="entryTitle">{notes ? 'Add Note' : 'Log Activity'}</h2>
           <p className="ceEntrySubject">
-            <span className="ceLogo">
-              <Avatar name={item.customer} />
-            </span>
+            {!notes && (
+              <span className="ceLogo">
+                <Avatar name={item.customer} />
+              </span>
+            )}
             <span>
               <strong>{item.customer}</strong> · {item.title}
             </span>
@@ -690,6 +721,7 @@ function Detail({
                 Note
                 <textarea
                   placeholder="Record a decision, concern, or follow-up…"
+                  className="ceNoteText"
                   name="text"
                   required
                   maxLength={2000}
@@ -786,7 +818,7 @@ function Detail({
           </fieldset>
           <small>Use sample data. Saving adds this entry to the engagement.</small>
           <p role="alert">{problem}</p>
-          <div className="ceBetween ceActions">
+          <div className={notes ? 'ceActions ceFoot' : 'ceBetween ceActions'}>
             <button
               type="button"
               disabled={busy}
@@ -798,7 +830,7 @@ function Detail({
                 formReset(dialog.current);
               }}
             >
-              Cancel
+              {pending.current ? 'Reload' : 'Cancel'}
             </button>
             <button type="submit" className="ceButton ceSave" disabled={busy}>
               {problem && pending.current ? 'Check save' : notes ? 'Save Note' : 'Save Activity'}

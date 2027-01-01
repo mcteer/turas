@@ -1119,7 +1119,7 @@ fieldset.bands {
     color: var(--muted);
   }
   .ceCompactOrder select {
-    appearance: none;
+    appearance: auto;
     min-height: 36px;
     max-width: 54%;
     padding: 5px 8px;
@@ -1392,7 +1392,7 @@ fieldset.bands {
 }
 #portfolio textarea {
   resize: vertical;
-  min-height: 68px;
+  min-height: clamp(59px, calc(69px - 1vw), 64px);
 }
 #portfolio article,
 #portfolio details {
@@ -1761,4 +1761,20 @@ fieldset.bands {
     bottom: auto;
     max-height: calc(100dvh - 74px);
   }
+}
+
+#portfolio .ceNoteDialog .ceEntrySubject {
+  border: 0;
+  padding: 0;
+  margin-top: 0;
+}
+#portfolio .ceNoteDialog .ceFoot button {
+  flex: none;
+  padding-inline: 16px;
+}
+#portfolio .cePick .ci {
+  display: inline-flex;
+}
+#portfolio .ceSearch svg {
+  flex: none;
 }
