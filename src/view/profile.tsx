@@ -254,10 +254,13 @@ export function Directory({
                   key={row.selection}
                   href={href(row, 'Overview')}
                 >
-                  <span>{row.label}</span>
+                  <span>
+                    {row.label}
+                    {row.stage && stages[row.stage - 1] ? ' · Stage ' + row.stage : ''}
+                  </span>
                   <strong>
                     {row.stage && stages[row.stage - 1]
-                      ? 'Stage ' + row.stage + ' · ' + stages[row.stage - 1]
+                      ? stages[row.stage - 1]
                       : row.stage === null
                         ? 'No Verified Stage'
                         : 'Assessment unavailable'}
@@ -393,6 +396,7 @@ export function HealthPanel({ profile, children }: { profile?: Profile; children
     )
     .sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
   const last = points.at(-1);
+  const delta = last && points.length > 1 ? last.score - points[0].score : undefined;
   return (
     <section className="cpHealth">
       <div className="ceBetween">
@@ -451,6 +455,12 @@ export function HealthPanel({ profile, children }: { profile?: Profile; children
         </div>
       ) : (
         <p>Health history unavailable</p>
+      )}
+      {delta !== undefined && (
+        <small>
+          {delta > 0 ? '+' : ''}
+          {Number(delta.toFixed(2))} points since {points[0].date.slice(0, 10)}
+        </small>
       )}
       {children}
     </section>
@@ -569,10 +579,22 @@ function Content({ profile: p, tab, go }: { profile: Profile; tab: Tab; go: (tab
       return (
         <div className="overview">
           <HealthPanel profile={p}>
-            <p>{latest('health', 'Not assessed')}</p>
+            {p.timeline.some((row) => row.kind === 'health') && <p>{latest('health', '')}</p>}
           </HealthPanel>
           <Milestones profile={p} assess={() => go('Maturity')} />
           <ProductPanel products={p.products} open={() => go('Products')} />
+          <section>
+            <h2>
+              <Icon name="engagements" /> Services Engagements
+            </h2>
+            <p>{p.handoffs.map((item) => item.progress).join(', ') || 'No delivery recorded.'}</p>
+          </section>
+          <section>
+            <h2>
+              <Icon name="sentiment" /> Customer Sentiment
+            </h2>
+            <p>{latest('sentiment', 'No sentiment recorded for this workload.')}</p>
+          </section>
           <section>
             <h2>Workload Maturity</h2>
             <p>
@@ -589,14 +611,6 @@ function Content({ profile: p, tab, go }: { profile: Profile; tab: Tab; go: (tab
             ))}
           </section>
 
-          <section>
-            <h2>Services Engagements</h2>
-            <p>{p.handoffs.map((item) => item.progress).join(', ') || 'No delivery recorded.'}</p>
-          </section>
-          <section>
-            <h2>Customer Sentiment</h2>
-            <p>{latest('sentiment', 'No sentiment recorded for this workload.')}</p>
-          </section>
           <section>
             <h2>Next Milestone</h2>
             <p>{p.milestones.find((m) => m.next)?.next ?? 'Unknown'}</p>

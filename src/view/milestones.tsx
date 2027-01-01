@@ -45,8 +45,10 @@ export function Milestones({ profile, assess }: { assess?: () => void; profile?:
         </div>
         {profile ? (
           <>
-            <p>Select a workload to review its evidence. Each follows the same seven stages.</p>
-            <strong>{profile.label}</strong>
+            {!compact && (
+              <p>Select a workload to review its evidence. Each follows the same seven stages.</p>
+            )}
+            <p>{profile.label}</p>
           </>
         ) : (
           <p>Public research does not include workload assessments.</p>
@@ -62,7 +64,11 @@ export function Milestones({ profile, assess }: { assess?: () => void; profile?:
         )}
         <ol className="journey">
           {stages.map((stage, index) => (
-            <li key={stage} data-verified={index < (profile?.stage ?? 0)}>
+            <li
+              key={stage}
+              data-current={profile?.stage === index + 1}
+              data-verified={index < (profile?.stage ?? 0)}
+            >
               <button
                 type="button"
                 title={stage}
@@ -80,7 +86,7 @@ export function Milestones({ profile, assess }: { assess?: () => void; profile?:
                   dialog.current?.showModal();
                 }}
               >
-                <span>{index + 1}</span>
+                <span>{index + 1 < (profile?.stage ?? 0) ? '✓' : index + 1}</span>
                 {!compact && stage}
                 <small>
                   {!profile ? 'Unknown' : index < (profile?.stage ?? 0) ? 'Verified' : 'Unverified'}

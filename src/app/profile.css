@@ -1921,8 +1921,8 @@ a.report:hover {
   font-size: 0.9rem;
 }
 .journey [data-verified="true"] span {
-  background: var(--fg);
-  color: var(--inverse);
+  background: #1768df;
+  color: white;
 }
 .overview .journey small {
   display: none;
@@ -2143,5 +2143,17 @@ a.report:hover {
   .overview .journey li:not(:last-child):before {
     display: block;
     top: 14px;
+  }
+}
+
+.journey [data-current="true"] span {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ce-bar) 18%, transparent);
+}
+.journey [data-verified="true"]:not([data-current="true"]):before {
+  background: #1768df;
+}
+@media (min-width: 601px) {
+  .cpSample + fieldset {
+    margin-left: 4px;
   }
 }
