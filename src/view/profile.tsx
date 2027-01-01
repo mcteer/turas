@@ -106,7 +106,12 @@ function Directory({ items }: { items: Tile[] }) {
     return a.customer.localeCompare(b.customer, 'en');
   });
   useEffect(() => {
-    const prior = new URLSearchParams(location.search).get('return');
+    // The return anchor is a focus hint only. Resolve it against this fresh
+    // directory and remove it before the user opens a conversation.
+    const prior = location.hash.startsWith('#workload-')
+      ? location.hash.slice('#workload-'.length)
+      : new URLSearchParams(location.search).get('return');
+    if (prior) history.replaceState(history.state, '', directory);
     if (prior && items.some((item) => item.selection === prior))
       document.getElementById(prior)?.focus();
   }, [items]);
@@ -160,18 +165,7 @@ function Directory({ items }: { items: Tile[] }) {
               </small>
             </div>
             {workloads.map((item) => (
-              <a
-                key={item.selection}
-                id={item.selection}
-                href={link(item, 'Overview')}
-                onClick={() =>
-                  history.replaceState(
-                    history.state,
-                    '',
-                    directory + '?return=' + encodeURIComponent(item.selection),
-                  )
-                }
-              >
+              <a key={item.selection} id={item.selection} href={link(item, 'Overview')}>
                 <span>
                   {item.label}
                   {item.stage && stages[item.stage - 1] ? ' · Stage ' + item.stage : ''}
@@ -375,7 +369,7 @@ export function Profiles({
         <>
           <a
             className="ceBack"
-            href={directory + '?return=' + encodeURIComponent(selected.selection)}
+            href={directory + '#workload-' + encodeURIComponent(selected.selection)}
           >
             <Icon name="back" /> Customer Profiles
           </a>
