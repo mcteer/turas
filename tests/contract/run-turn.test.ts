@@ -7,7 +7,7 @@ import {
   resolveSubject,
   sameBinding,
 } from '../../src/server/run-session.ts';
-import { parseRequest } from '../../src/server/view-contract.ts';
+import { parseRequest, usablePosture } from '../../src/server/view-contract.ts';
 
 const chat = 'a02be65e-7443-4f3e-83af-1041a1245bbb';
 const turn = 'ac7ecce7-6017-443a-b8db-a3dd50124299';
@@ -209,7 +209,33 @@ test('the isolated posture tool uses the current session once, rechecks before r
     ],
   } as const;
   const brief = { revision: turn, observed: '2026-02-02', answer: 'Customer verification pending' };
+  const profile = {
+    label: 'Alder',
+    track: 'business' as const,
+    revision: turn,
+    decidedAt: '2026-03-01T12:00:00.123456+00:00',
+    period: { from: '2026-01-01T00:00:00Z', to: '2026-02-01T00:00:00Z' },
+    stage: null,
+    dimensions: [],
+    milestones: [],
+    operators: [],
+    measures: [],
+    handoffs: [],
+    timeline: [],
+    products: [],
+  };
+  assert.ok(usablePosture({ status: 'complete', profile }));
+  assert.ok(usablePosture({ status: 'complete', brief }));
+  assert.equal(usablePosture(null), false);
   for (const payload of [
+    { profile: { ...profile, decidedAt: 'invalid' } },
+    {
+      profile: {
+        ...profile,
+        dimensions: [{ key: 'adoption', score: null, basis: 'unknown', private: 'note' }],
+      },
+    },
+    { delivery: [{ ...fact.delivery[0], observedAt: '9999-12-31T12:00:00Z' }] },
     { brief: { ...brief, note: 'Private team note' } },
     { brief: { ...brief, revision: 'unbound' } },
     { brief: { ...brief, observed: '2026-02-29' } },

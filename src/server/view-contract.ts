@@ -340,7 +340,48 @@ function list(value: unknown): value is { status: 'complete'; engagements: Engag
 }
 const preview = fields({ status, preview: fields({ token: id, summary: text, expires: count }) });
 
-// The scoped posture reader validates nested records before projecting them.
+// PostgreSQL emits UTC timestamps with up to six fractional digits.
+function timestamp(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    instant(value.replace(/\+00:00$/, 'Z').replace(/(\.\d{3})\d{1,3}Z$/, '$1Z'))
+  );
+}
+const profileShape = fields({
+  label: text,
+  track: one('business', 'engineering'),
+  revision: id,
+  decidedAt: timestamp,
+  period: fields({ from: timestamp, to: timestamp }),
+  stage: nullable(count),
+  dimensions: arrayOf(fields({ key: text, score: nullable(count), basis: text })),
+  milestones: arrayOf(
+    fields({
+      code: text,
+      result: text,
+      reason: nullable(text),
+      next: nullable(text),
+      proof: arrayOf(fields({ revision: id, locator: text, relation: text })),
+    }),
+  ),
+  operators: arrayOf(text),
+  measures: arrayOf(
+    fields({
+      definition: text,
+      population: text,
+      unit: text,
+      baseline: text,
+      observed: text,
+      from: timestamp,
+      to: timestamp,
+      revision: id,
+    }),
+  ),
+  handoffs: arrayOf(fields({ progress: text, test: text, accepted: timestamp, independent: flag })),
+  timeline: arrayOf(fields({ kind: text, date: timestamp, text, historicalRule: nullable(text) })),
+  products: arrayOf(fields({ revision: id, name: text, kind: text, version: nullable(text) })),
+});
+
 function posture(value: unknown) {
   if (shape(value, ['status', 'delivery']))
     return (
@@ -350,16 +391,16 @@ function posture(value: unknown) {
     shape(value, ['status', 'profile']) &&
     ((value.status === 'partial' && value.profile === null) ||
       (value.status === 'complete' &&
-        !!value.profile &&
-        typeof value.profile === 'object' &&
-        !Array.isArray(value.profile)))
+        profileShape(value.profile) &&
+        Date.parse(value.profile.decidedAt) <= Date.now() &&
+        Date.parse(value.profile.period.from) < Date.parse(value.profile.period.to)))
   );
 }
 
 /** Validate the complete projection before inference and again on release.
  * An answer carrying an additional field may contain another audience's data. */
-export function usablePosture(value: ViewResult): boolean {
-  if (!validateEnvelope(value) || value.status !== 'complete') return false;
+export function usablePosture(value: ViewResult | null): boolean {
+  if (!value || !validateEnvelope(value) || value.status !== 'complete') return false;
   if ('brief' in value) {
     const { brief } = value;
     return (
@@ -373,7 +414,11 @@ export function usablePosture(value: ViewResult): boolean {
     );
   }
   return (
-    posture(value) && ('profile' in value || ('delivery' in value && value.delivery.length > 0))
+    posture(value) &&
+    ('profile' in value ||
+      ('delivery' in value &&
+        value.delivery.length > 0 &&
+        value.delivery.every((fact) => Date.parse(fact.observedAt) <= Date.now())))
   );
 }
 
