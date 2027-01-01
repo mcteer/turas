@@ -89,24 +89,43 @@ export function ReviewSources({
   const [filter, search] = useState('');
   const pending = useRef<AbortController | null>(null);
   useResearchLease(state?.revision, close, binding);
-  async function load(command?: object) {
+  async function load(
+    command?:
+      | { action: 'approve' | 'reject'; proposal: string; revision: string }
+      | {
+          action: 'eraseSource';
+          organization: string;
+          source: string;
+          confirm: string;
+          revision: string;
+        },
+  ) {
+    // At most one decision can be outstanding, including the subsequent queue refresh.
+    if (pending.current || document.hidden) return;
     const request = new AbortController();
     pending.current = request;
+    confirm(undefined);
     set(undefined);
     status(command ? 'Checking the decision…' : 'Loading sources…');
     try {
       if (command) {
         await historyRequest(command, request.signal, binding);
+        if (request.signal.aborted || document.hidden) return;
         updated();
       }
       const data = await historyRequest({ action: 'queue' }, request.signal, binding);
-      if (!request.signal.aborted) {
+      if (!request.signal.aborted && !document.hidden) {
         set(data);
         status(data.queue?.length ? '' : 'No current sources.');
       }
     } catch {
       if (!request.signal.aborted) status('Close and reopen to check the latest decision.');
+    } finally {
+      if (pending.current === request) pending.current = null;
     }
+  }
+  function decide(action: 'approve' | 'reject', proposal: string | null) {
+    if (proposal && state) void load({ action, proposal, revision: state.revision });
   }
   const rows = state?.queue ?? [];
   const visible = rows.filter(
@@ -117,10 +136,26 @@ export function ReviewSources({
       (!until || row.review_by.slice(0, 10) <= until),
   );
   const initial = useEffectEvent(() => load());
+  const dismiss = useEffectEvent(close);
   useEffect(() => {
     ref.current?.showModal();
-    void initial();
-    return () => pending.current?.abort();
+    // A pending queue has no revision lease yet. Close it immediately on tab change.
+    const cancel = () => {
+      pending.current?.abort();
+      pending.current = null;
+    };
+    const hidden = () => {
+      if (!document.hidden) return;
+      cancel();
+      dismiss();
+    };
+    document.addEventListener('visibilitychange', hidden);
+    if (document.hidden) hidden();
+    else void initial();
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      cancel();
+    };
   }, []);
   return (
     <dialog
@@ -182,20 +217,10 @@ export function ReviewSources({
                 <p>
                   {row.organization} reported using {row.product}.
                 </p>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void load({ action: 'approve', proposal: row.id, revision: state.revision })
-                  }
-                >
+                <button type="button" onClick={() => decide('approve', row.id)}>
                   Verify and approve
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void load({ action: 'reject', proposal: row.id, revision: state.revision })
-                  }
-                >
+                <button type="button" onClick={() => decide('reject', row.id)}>
                   Reject
                 </button>
               </>

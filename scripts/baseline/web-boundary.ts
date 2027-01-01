@@ -12,7 +12,7 @@ const homeGraph = {
     '47d31d6683235c05d2df824508cd6acadc8efa7df21da263296f7b33623d2ae9',
   'src/app/public-research/history.ts':
     'cb50dd96b0badee0b35e40de56036ee6d40499e701ccfc77becbdeba7e132e2c',
-  'src/view/manage-chat.tsx': '97c815aa1c15b344f17579a5f4c20b114af6885f4b60eae95665449fe00636eb',
+  'src/view/manage-chat.tsx': '1ca9ee388daa5e52bdbf34e1254d119f917e9d99053ca40e69758a0f594040d9',
   'src/app/public-research/route.ts':
     'fd5f9b81c2274f16d96942f9424ad05afb74a12e0c4c46d839a480bfeb6534d5',
   'src/app/public-research/search.ts':
