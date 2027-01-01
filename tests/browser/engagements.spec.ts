@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import type { Page } from 'playwright-core';
 
-export async function engagements(page: Page) {
+export async function engagements(page: Page, step: (id: string) => void) {
   // The earlier service-only package has no delivery procedures. Once the
   // group lands, compare the released answer across four navigation contexts.
   const routing = existsSync('agent/skills/execution-explanation/SKILL.md');
@@ -39,6 +39,7 @@ export async function engagements(page: Page) {
       await page.getByRole('button', { name: 'Close Turi' }).click();
     }
   }
+  step('del-chat');
   await checkBrief(true);
   const editor = page.getByRole('textbox', { name: 'Message Turi' });
   await editor.fill('Log 20 minutes on Alder / Release readiness: Cancelled drill');
@@ -53,6 +54,7 @@ export async function engagements(page: Page) {
     .waitFor();
   await page.getByRole('button', { name: 'Confirm change' }).press('Enter');
   await page.getByText('Note saved.', { exact: true }).waitFor();
+  step('del-report');
   await editor.fill(
     'Submit report for Alder / Release readiness: At Risk | workaround | Drill pending | Orders remain on hold | Verify rollback',
   );
@@ -70,6 +72,7 @@ export async function engagements(page: Page) {
     .getByText(/No change prepared/)
     .waitFor();
   assert.equal(await page.getByRole('button', { name: 'Confirm change' }).count(), 0);
+  step('del-approve');
   await editor.fill(
     'Approve report for Alder / Supplier onboarding: Maintain the workaround pending verification',
   );
@@ -82,6 +85,7 @@ export async function engagements(page: Page) {
   await page.getByRole('button', { name: 'Confirm change' }).click();
   await page.getByText('Report approved.', { exact: true }).waitFor();
   const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  step('del-contact');
   const reassignment =
     'Change coverage for Alder / Supplier onboarding: Ari | ' +
     day +
@@ -105,6 +109,7 @@ export async function engagements(page: Page) {
     .getByText(/No change prepared/)
     .waitFor();
   assert.equal(await page.getByRole('button', { name: 'Confirm change' }).count(), 0);
+  step('del-list');
   await page.goto('http://127.0.0.1:3000/customer-profiles');
   await page.getByRole('heading', { name: 'Customer Profiles', exact: true }).waitFor();
   await checkBrief();
@@ -124,6 +129,7 @@ export async function engagements(page: Page) {
   await search.fill('release');
   await page.getByLabel('Delivery Team').selectOption('FDE');
   await page.getByRole('button', { name: /Blocked 1|Blocked1/ }).click();
+  step('del-detail');
   await first.press('Enter');
   await page.getByText(/Pending review ·/).click();
   await page.getByText('Drill pending', { exact: true }).waitFor();
@@ -138,6 +144,7 @@ export async function engagements(page: Page) {
   await page.getByText(/480 min logged .*480 min committed/).waitFor();
   await checkBrief();
   const log = page.getByRole('button', { name: 'Log Activity' });
+  step('del-activity');
   await log.click();
   await page.getByLabel('Work performed').fill('cancel this');
   await page.keyboard.press('Escape');
@@ -192,6 +199,7 @@ export async function engagements(page: Page) {
   await page.getByText('Activity saved.', { exact: true }).waitFor();
   await page.getByText(/500 min lifetime/).waitFor();
   await page.getByText(/480 min logged .*480 min committed/).waitFor();
+  step('del-note');
   await page.getByRole('button', { name: 'Add Note' }).click();
   const note = 'Customer verification pending <strong data-probe>private</strong>';
   await page.getByLabel('Note', { exact: true }).fill(note);
@@ -201,6 +209,7 @@ export async function engagements(page: Page) {
   await page.getByText(note, { exact: true }).waitFor();
   assert.equal(await page.locator('[data-probe]').count(), 0);
   assert.equal(await page.getByText('Rehearse the rollback', { exact: true }).count(), 1);
+  step('del-profile');
   await page.getByRole('link', { name: 'Open Customer Profile' }).click();
   await page.getByRole('link', { name: 'Supplier onboarding', exact: true }).click();
   await page.getByText('Post-transfer reviews', { exact: true }).click();
@@ -214,6 +223,7 @@ export async function engagements(page: Page) {
   await page.getByRole('link', { name: 'Release readiness', exact: true }).click();
   await page.getByText(note, { exact: true }).waitFor();
   assert.equal(await page.locator('[data-probe]').count(), 0);
+  step('del-return');
   await page.getByRole('link', { name: 'Current Engagements', exact: true }).click();
   await first.waitFor();
   assert.equal(await search.inputValue(), 'release');
@@ -239,6 +249,7 @@ export async function engagements(page: Page) {
 
   // Simulate the access-loss response after opening a fresh draft.
   // The SQL fixture independently exercises actual assignment revocation.
+  step('del-denied');
   await first.click();
   await page.getByRole('button', { name: 'Add Note' }).click();
   await page.getByLabel('Note', { exact: true }).fill('Do not persist');

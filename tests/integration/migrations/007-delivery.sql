@@ -418,7 +418,7 @@ BEGIN
        OR (slot IS NOT NULL AND (slot NOT BETWEEN 1 AND 52 OR secondary OR drill)) THEN RAISE EXCEPTION 'fixture denied'; END IF;
     INSERT INTO engagement(workspace_id,customer_id,external_ref,title,kind,starts,target,zone,commercial,delivery)
       VALUES(w,c,CASE WHEN other_workload IS NOT NULL THEN 'combined' WHEN slot IS NOT NULL THEN 'scale-'||slot::text WHEN drill THEN 'rollback' WHEN secondary THEN 'supplier' ELSE 'release' END,
-      CASE WHEN slot>50 THEN 'Restricted scale marker' WHEN drill THEN 'Restore service' WHEN secondary THEN 'Supplier onboarding' ELSE 'Release readiness' END,
+      CASE WHEN other_workload IS NOT NULL THEN 'Shared operating baseline' WHEN slot>50 THEN 'Restricted scale marker' WHEN drill THEN 'Restore service' WHEN secondary THEN 'Supplier onboarding' ELSE 'Release readiness' END,
       CASE WHEN secondary THEN 'Partner' ELSE 'FDE' END,'2026-01-01','2027-03-31','UTC','sold','active') RETURNING id INTO e;
     INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,log_work,team_notes,account_lead)
@@ -662,7 +662,8 @@ BEGIN
     SELECT * INTO assignment FROM engagement_assignment WHERE (workspace_id,customer_id,engagement_id,workload_id,member_id)=
       (auth.workspace,c,e,l,auth.actor) AND responsibility<>'Eligible contact'
       AND (responsibility<>'Coverage' OR coverage_live(auth.workspace,c,e,l,auth.actor)) AND valid_from<=clock_timestamp()
-      AND (valid_to IS NULL OR valid_to>clock_timestamp()) ORDER BY valid_from DESC,id DESC LIMIT 1 FOR SHARE;
+      AND (valid_to IS NULL OR valid_to>clock_timestamp())
+      ORDER BY (responsibility IN ('Lead','Reviewer')) DESC,valid_from DESC,id DESC LIMIT 1 FOR SHARE;
     IF NOT FOUND THEN RETURN NULL; END IF;
     today:=(clock_timestamp() AT TIME ZONE item.zone)::date;
     SELECT * INTO b FROM engagement_baseline WHERE (workspace_id,customer_id,engagement_id)=(auth.workspace,c,e)
@@ -712,7 +713,7 @@ BEGIN
         AND x.responsibility<>'Eligible contact'
         AND (x.responsibility<>'Coverage' OR coverage_live(auth.workspace,c,e,linked,auth.actor))
         AND x.valid_from<=clock_timestamp() AND (x.valid_to IS NULL OR x.valid_to>clock_timestamp())
-        ORDER BY x.valid_from DESC,x.id DESC LIMIT 1 FOR SHARE;
+        ORDER BY (x.responsibility IN ('Lead','Reviewer')) DESC,x.valid_from DESC,x.id DESC LIMIT 1 FOR SHARE;
       IF NOT FOUND THEN RETURN NULL; END IF;
       internal:=internal AND peer.team_notes;
       common_duty:=common_duty AND peer.responsibility=assignment.responsibility;

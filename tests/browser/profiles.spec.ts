@@ -87,5 +87,5 @@ export async function profiles(
   assert.doesNotMatch(await page.locator('body').innerText(), /Alder/);
   step('home');
   await homeConversation(page);
-  await engagements(page);
+  await engagements(page, step);
 }
