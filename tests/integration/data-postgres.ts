@@ -103,6 +103,7 @@ import { type CrashJob, interrupt } from './data-worker.ts';
 import {
   deliveryReader,
   exerciseCoverage,
+  exerciseOutcomes,
   exerciseReports,
   inspectDelivery,
 } from './delivery-postgres.ts';
@@ -197,7 +198,7 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
   AND ($1 = 'migrator' OR NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('customer_data')
     AND (has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') OR has_function_privilege(f.oid,'EXECUTE') <>
       (f.proname='current_run' OR ($1 IN ('verifier','cleanup') AND f.proname='retire_delivery') OR ($1='verifier' AND f.proname IN ('probe_keys','probe_proposal')) OR
-       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('coverage_basis','change_coverage','report_basis','record_report','delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
+       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('window_basis','record_outcome','coverage_basis','change_coverage','report_basis','record_report','delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
   AND ($1 = 'migrator' OR NOT EXISTS (
     SELECT FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(priv)
     WHERE c.relnamespace = to_regnamespace('customer_data') AND c.relkind = 'r' AND (
@@ -4325,18 +4326,19 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       await client.query('ROLLBACK TO SAVEPOINT foreign_delivery');
       ensure(
         (
-          await client.query('SELECT customer_data.rehearse_windows($1,$2,$3,$4,$5) AS ready', [
+          await client.query('SELECT customer_data.rehearse_windows($1,$2,$3,$4,$5,$6) AS ready', [
             actor.workspace,
             actor.customerId,
             f.engineering.workloadId,
             actor.actor,
             f.rollback.accepted.revision,
+            admin.actor,
           ])
         ).rows[0].ready === true,
       );
     }),
   );
-  await consumerCall(run, (write) =>
+  const oldest = await consumerCall(run, (write) =>
     write(async (client) => {
       const rows = (await client.query('SELECT * FROM customer_data.claim_windows(1)')).rows;
       ensure(rows.length === 1 && rows[0].lease_generation === 3);
@@ -4356,6 +4358,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       ensure((await publish(2)) === null);
       const receipt = await publish(3);
       ensure(!!receipt && receipt === (await publish(3)));
+      return String(rows[0].window_id);
     }),
   );
   // Bounded competing consumers must drain the two missed dates once.
@@ -4428,6 +4431,40 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
         () => ensure(person.active && person.expires > Date.now()),
       ),
     );
+  const observed = '2026-03-05T18:00:00Z';
+  const reviewProof = await fixtureCall(run, (write) =>
+    recordFixture(write, admin).admit(randomUUID(), {
+      ...reportFor(
+        f.engineering,
+        'engineering-followup-30',
+        JSON.stringify({
+          window: oldest,
+          due: '2026-03-04',
+          observed: {
+            usage: 3,
+            quality: 98,
+            minutes: 60,
+            costCents: 1000,
+            independent: false,
+            fallback: false,
+            assistance: 1,
+          },
+        }),
+      ),
+      observedAt: observed,
+      capturedAt: observed,
+      verifiedAt: observed,
+    }),
+  );
+  await exerciseOutcomes(
+    oldest,
+    f.engineering.workloadId,
+    reviewProof.accepted.revision,
+    f.rollback.accepted.revision,
+    admin,
+    actor,
+    accountTransaction,
+  );
   await stage(157, () =>
     exerciseReports(engagement[0], f.procurement.workloadId, actor, admin, accountTransaction),
   );

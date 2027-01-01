@@ -196,6 +196,7 @@ test('a window correction links only current proof and keeps the original due da
     head: id(8),
     proof: id(9),
     baseline: id(10),
+    measured: { ...targets, independent: true, fallback: false, assistance: 0 },
     targets,
   };
   const raw = {
@@ -205,6 +206,17 @@ test('a window correction links only current proof and keeps the original due da
     observed: { ...targets, independent: true, fallback: false, assistance: 0 },
     corrective: null,
   };
+  assert.equal(
+    recordOutcome(
+      grant,
+      { ...basis, measured: { ...basis.measured, assistance: 1 } },
+      id(11),
+      raw,
+      null,
+      3,
+    ).status,
+    'unavailable',
+  );
   const effect = recordOutcome(grant, basis, id(11), raw, null, 3);
   assert.equal(effect.status, 'apply');
   if (effect.status !== 'apply') return;

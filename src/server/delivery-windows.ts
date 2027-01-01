@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { instant, shape, validateEnvelope, validId } from './data-policy.ts';
 import { calendarDay } from './delivery-command.ts';
 
@@ -171,7 +172,10 @@ import { createHash } from 'node:crypto';
 import { authorizeDelivery, type DeliveryGrant, type DeliveryRequest } from './delivery-policy.ts';
 
 type LockedWindow = ReviewBasis &
-  Omit<DeliveryRequest, 'actor' | 'action' | 'audience'> & { window: string };
+  Omit<DeliveryRequest, 'actor' | 'action' | 'audience'> & {
+    window: string;
+    measured: Observations;
+  };
 type Receipt = { key: string; digest: string; effect: string };
 
 /** Resolve under the same locks used to apply the decision. A receipt can outlive
@@ -221,6 +225,7 @@ export function recordOutcome(
     !shape(raw, ['expected', 'baseline', 'evidence', 'observed', 'corrective']) ||
     !validId(raw.expected) ||
     raw.evidence !== proof ||
+    !isDeepStrictEqual(raw.observed, basis.measured) ||
     raw.baseline !== baseline
   )
     return { status: 'unavailable' } as const;

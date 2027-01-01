@@ -657,3 +657,134 @@ export async function exerciseCoverage(
   const effect = await apply();
   ensure(effect === (await apply()) && !(await visible()));
 }
+
+import { recordOutcome } from '../../src/server/delivery-windows.ts';
+
+/** Use a reviewed post-transfer observation. An earlier handoff or a due
+ * notification alone cannot demonstrate continued independent operation. */
+export async function exerciseOutcomes(
+  window: string,
+  workload: string,
+  proof: string,
+  early: string,
+  reviewer: Issuer,
+  owner: Issuer,
+  transaction: ReportTransaction,
+) {
+  type Basis = Parameters<typeof recordOutcome>[1] & {
+    role: 'Admin' | 'User';
+    prior: Parameters<typeof recordOutcome>[4];
+  };
+  const key = randomUUID();
+  const customer = reviewer.customerId;
+  async function load(client: Client, source: string, k: string) {
+    return reportStage(
+      158,
+      async () =>
+        (
+          await client.query<{ basis: Basis | null }>(
+            'SELECT customer_data.window_basis($1,$2,$3,$4,$5) AS basis',
+            [customer, workload, window, k, source],
+          )
+        ).rows[0].basis,
+    );
+  }
+  ensure(await transaction(owner, async (client) => (await load(client, proof, key)) === null));
+  const frame = await transaction(reviewer, async (client) => {
+    ensure((await load(client, early, key)) === null);
+    return load(client, proof, key);
+  });
+  ensure(
+    frame &&
+      frame.owner === owner.actor &&
+      frame.reviewer === reviewer.actor &&
+      frame.due === '2026-03-04' &&
+      frame.replaced === '2026-03-19',
+  );
+  const request = {
+    expected: frame.head,
+    baseline: frame.baseline,
+    evidence: proof,
+    observed: {
+      usage: 3,
+      quality: 98,
+      minutes: 60,
+      costCents: 1000,
+      independent: false,
+      fallback: false,
+      assistance: 1,
+    },
+    corrective: {
+      owner: owner.actor,
+      day: frame.today,
+      action: 'Repeat recovery without assistance',
+    },
+  };
+  async function commit(k: string, input: typeof request) {
+    return transaction(reviewer, async (client) => {
+      const basis = await load(client, proof, k);
+      ensure(basis);
+      const locked = { ...basis, workspace: reviewer.workspace, customer, workload };
+      const result = recordOutcome(
+        {
+          ...locked,
+          actor: reviewer.actor,
+          epoch: reviewer.access,
+          active: reviewer.active,
+          assigned: true,
+          from: 0,
+          until: reviewer.expires,
+          actions: ['outcome'],
+          audiences: ['delivery'],
+        },
+        locked,
+        k,
+        input,
+        basis.prior,
+        Date.now(),
+      );
+      if (result.status !== 'apply') return result;
+      ensure(result.decision.outcome === 'corrective' && result.reassessment.due === frame?.due);
+      const effect = (
+        await client.query(
+          'SELECT customer_data.record_outcome($1,$2,$3,$4,$5,$6,$7,$8,$9) AS id',
+          [
+            customer,
+            workload,
+            window,
+            k,
+            input.expected,
+            proof,
+            input.baseline,
+            result.decision,
+            result.digest,
+          ],
+        )
+      ).rows[0].id;
+      ensure(typeof effect === 'string');
+      return { status: 'committed', effect } as const;
+    });
+  }
+  // The reviewer cannot convert an assisted run to independent operation.
+  const contradiction = {
+    ...request,
+    observed: { ...request.observed, assistance: 0, independent: true },
+  };
+  ensure((await commit(randomUUID(), contradiction)).status === 'unavailable');
+  const original = await commit(key, request);
+  ensure(original.status === 'committed');
+  const replay = await commit(key, request);
+  ensure(replay.status === 'committed' && replay.effect === original.effect);
+  ensure((await commit(randomUUID(), request)).status === 'conflict');
+  const corrected = await commit(randomUUID(), {
+    ...request,
+    expected: original.effect,
+    corrective: {
+      ...request.corrective,
+      action: 'Repeat and reconcile recovery without assistance',
+    },
+  });
+  ensure(corrected.status === 'committed' && corrected.effect !== original.effect);
+  const latest = await transaction(reviewer, (client) => load(client, proof, randomUUID()));
+  ensure(latest?.head === corrected.effect && latest.due === frame.due);
+}
