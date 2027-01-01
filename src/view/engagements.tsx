@@ -480,6 +480,22 @@ function Detail({
                 </ol>
               </details>
             )}
+            {item.coverage && (
+              <details>
+                <summary>Coverage commitments</summary>
+                <p>
+                  {item.coverage.own ? 'You are the current ' : 'Current contact role · '}
+                  {item.coverage.kind}
+                </p>
+                <ul>
+                  {item.coverage.commitments.map((task, index) => (
+                    <li key={task.day + '-' + index}>
+                      <time dateTime={task.day}>{day(task.day)}</time> · <span>{task.action}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
             {item.reporting?.pending && (
               <details>
                 <summary>Pending review · {day(item.reporting.pending.day)}</summary>
