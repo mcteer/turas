@@ -104,3 +104,69 @@ test('lost reply reconciles before stale head check and never after revocation',
   assert.equal(decideEntry(grant, request, 2, changed, id(7), receipt).status, 'conflict');
   assert.equal(decideEntry(grant, request, 2, changed, id(7), undefined).status, 'pending');
 });
+
+test('coverage confirmation binds the exact contact, lead, account, commitments and current epoch', async () => {
+  const { prepareCoverage, confirmCoverage } = await import(
+    '../../src/server/delivery-continuity.ts'
+  );
+  const lead = { ...grant, actions: ['coverage'] as const };
+  const proposal = {
+    key: id(10),
+    expected: id(11),
+    contact: id(12),
+    day: '2026-12-01',
+    commitments: [{ day: '2026-12-04', action: 'Confirm independent drill' }],
+  };
+  const state = {
+    ...scope,
+    epoch: 7,
+    lead: grant.actor,
+    head: proposal.expected,
+    previous: id(13),
+    today: proposal.day,
+    eligible: [{ revision: id(12), kind: 'TAM' as const }],
+    prior: null,
+  };
+  const prepared = prepareCoverage(lead, state, proposal, 2);
+  assert.ok(prepared);
+  assert.equal(prepareCoverage(lead, state, { ...proposal, actor: id(50) }, 2), null);
+  assert.equal(prepareCoverage(lead, state, { ...proposal, commitments: [] }, 2), null);
+  for (const delta of [
+    { lead: id(30) },
+    { epoch: 8 },
+    { eligible: [] },
+    { customer: id(50) },
+    { head: id(29) },
+  ])
+    assert.equal(
+      confirmCoverage(lead, { ...state, ...delta }, prepared, prepared.token, 3).status,
+      'unavailable',
+    );
+  assert.equal(confirmCoverage(lead, state, prepared, null, 3).status, 'cancelled');
+  assert.equal(confirmCoverage(lead, state, prepared, prepared.token, 20).status, 'unavailable');
+  assert.equal(
+    confirmCoverage(
+      lead,
+      state,
+      {
+        ...prepared,
+        command: { ...prepared.command, commitments: [{ day: '2026-12-04', action: 'Other' }] },
+      },
+      prepared.token,
+      3,
+    ).status,
+    'unavailable',
+  );
+  const applied = confirmCoverage(lead, state, prepared, prepared.token, 3);
+  assert.equal(applied.status, 'apply');
+  if (applied.status !== 'apply') return;
+  assert.equal(applied.retire, state.previous);
+  const after = {
+    ...state,
+    head: id(19),
+    previous: proposal.contact,
+    prior: { key: proposal.key, digest: applied.digest, effect: id(19) },
+  };
+  assert.equal(confirmCoverage(lead, after, prepared, prepared.token, 4).status, 'committed');
+  assert.equal(confirmCoverage(null, after, prepared, prepared.token, 4).status, 'unavailable');
+});
