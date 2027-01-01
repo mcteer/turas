@@ -4699,15 +4699,66 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   };
   // The approved scope covers both teams. The receiving operator has only the
   // purchasing assignment and must not see even a partial denominator.
-  const combined = await fixtureCall(run, async (write) => {
+  const { combined, engineering } = await fixtureCall(run, async (write) => {
     const pair = await issueScope(write, admin, [f.procurement, f.engineering], 91);
     const proof = await recordFixture(write, admin).admit(
       randomUUID(),
       reportFor(pair, 'combined-delivery', 'Both teams approved the operating baseline.', '1'),
     );
-    return write(async (client) => {
+    const operations = recordFixture(write, admin);
+    const demonstrate = async (
+      track: 'business' | 'engineering',
+      workload: typeof f.engineering,
+    ) => {
+      const exercise = receivingDrill(track, workload, workload.operator);
+      ensure(
+        exercise &&
+          exercise.denied === 1 &&
+          exercise.changes === 2 &&
+          exercise.recovered === 1 &&
+          exercise.duplicates === 0,
+      );
+      const acceptanceTest = 'Manual fallback, reconciliation and restoration';
+      const demonstration = await operations.admit(
+        randomUUID(),
+        reportFor(
+          { ...pair, operator: workload.operator },
+          'combined-' + track,
+          track + ' operator restored and reconciled independently.',
+          '1',
+          { kind: 'recovery', performerId: workload.operator, acceptanceTest, result: 'passed' },
+        ),
+      );
+      const at = demonstration.report.observedAt;
+      await operations.commit(writeRecord, randomUUID(), {
+        type: 'handoff',
+        scopeRevisionId: pair.scopeRevisionId,
+        deliveryMode: 'partner-assisted',
+        deliveryLeadId: f.lead,
+        operatorId: workload.operator,
+        acceptanceTest,
+        deliveryState: 'complete',
+        acceptedAt: at,
+        acceptedBy: workload.operator,
+        exerciseKind: 'recovery',
+        performerId: workload.operator,
+        exercisedAt: at,
+        result: 'passed',
+        fdeIntervention: false,
+        riskNotes: null,
+        nextReviewAt: '2026-03-04T12:00:00Z',
+        proof: {
+          evidenceRevisionId: demonstration.accepted.revision,
+          locator: demonstration.report.locator,
+        },
+      });
+      return demonstration;
+    };
+    const business = await demonstrate('business', f.procurement);
+    const engineering = await demonstrate('engineering', f.engineering);
+    const combined = await write(async (client) => {
       const { rows } = await client.query(
-        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,other_workload=>$7,receiver=>$8) AS id',
+        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,other_workload=>$7,receiver=>$8,first_proof=>$9,second_proof=>$10) AS id',
         [
           actor.workspace,
           actor.customerId,
@@ -4717,10 +4768,13 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
           proof.accepted.revision,
           f.engineering.workloadId,
           tenants[0].reviewer.actor,
+          business.accepted.revision,
+          engineering.accepted.revision,
         ],
       );
       return String(rows[0].id);
     });
+    return { combined, engineering };
   });
   const partial = { ...admin, ...tenants[0].reviewer, access: 1 };
   for (const person of [actor, admin, partial])
@@ -4743,6 +4797,30 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
             .reduce((n: number, item: { weight: number }) => n + item.weight, 0) === 45,
       );
     });
+  const currentRecovery = () =>
+    accountTransaction(admin, async (client) => {
+      const { rows } = await client.query(
+        'SELECT customer_data.report_basis($1,$2,$3,$4) AS basis',
+        [admin.customerId, combined, f.procurement.workloadId, randomUUID()],
+      );
+      ensure(rows[0].basis?.action === 'review' && rows[0].basis.objectives.length === 5);
+      return rows[0].basis.customerVerified;
+    });
+  ensure((await currentRecovery()) === true);
+  await fixtureCall(run, (write) =>
+    recordFixture(write, admin).commit(
+      decideEvidence,
+      engineering.target,
+      {
+        ...engineering.decision,
+        action: 'withdraw',
+        basis: null,
+        generation: engineering.accepted.generation,
+      },
+      engineering.accepted.revision,
+    ),
+  );
+  ensure((await currentRecovery()) === false);
   const untouched = await independentState();
   const observed = '2026-03-05T18:00:00Z';
   const reviewProof = await fixtureCall(run, (write) =>

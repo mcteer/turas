@@ -409,7 +409,7 @@ CREATE POLICY owned ON customer_data.engagement_operation FOR ALL TO turas_migra
 
 -- Build a reviewed synthetic starting position using existing customer identities.
 -- This fixture has no callers in the hosted application.
-CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean,former uuid DEFAULT NULL,original_contact uuid DEFAULT NULL,next_contact uuid DEFAULT NULL,drill boolean DEFAULT false,slot integer DEFAULT NULL,receiver uuid DEFAULT NULL,other_workload uuid DEFAULT NULL)
+CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean,former uuid DEFAULT NULL,original_contact uuid DEFAULT NULL,next_contact uuid DEFAULT NULL,drill boolean DEFAULT false,slot integer DEFAULT NULL,receiver uuid DEFAULT NULL,other_workload uuid DEFAULT NULL,first_proof uuid DEFAULT NULL,second_proof uuid DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE e uuid; b uuid; first_goal uuid:=gen_random_uuid(); second_goal uuid:=gen_random_uuid();
 BEGIN
@@ -465,8 +465,10 @@ BEGIN
           (sm.workspace_id,sm.customer_id,sm.scope_revision_id)=(er.workspace_id,er.customer_id,er.scope_revision_id)
           WHERE (er.workspace_id,er.customer_id,er.id,sm.workload_id)=(w,c,proof,other_workload))
         THEN RAISE EXCEPTION 'missing shared scope'; END IF;
-      INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id)
-        VALUES(w,c,e,other_workload);
+      UPDATE engagement_workload SET recovery_proof_id=first_proof
+        WHERE (workspace_id,customer_id,engagement_id,workload_id)=(w,c,e,l);
+      INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id,recovery_proof_id)
+        VALUES(w,c,e,other_workload,second_proof);
       INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
         VALUES(w,c,e,other_workload,a,'Lead','2026-01-01'),
               (w,c,e,other_workload,r,'Reviewer','2026-01-01');
