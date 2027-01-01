@@ -601,10 +601,10 @@ export function deliveryReader(
       const selected = list ? choices : [choice];
       guard();
       const { rows: frames } = await client.query<{ id: string; frame: Frame | null }>(
-        `SELECT subject.id, customer_data.delivery_frame($1,subject.id,$3,NULL) AS frame
+        `SELECT subject.id, customer_data.delivery_frame($1,subject.id,$3,$4) AS frame
          FROM unnest($2::uuid[]) WITH ORDINALITY AS subject(id,ordinal)
          ORDER BY subject.ordinal`,
-        [a.customerId, selected.map((item) => item.engagement), workload],
+        [a.customerId, selected.map((item) => item.engagement), workload, raw?.key ?? null],
       );
       guard();
       ensure(frames.length === selected.length);
