@@ -2249,21 +2249,28 @@ async function settleRecords(run: DataRun) {
     refused = error instanceof Error && error.message.includes('invalid lease');
   }
   ensure(refused);
-  for (const recipient of ['posture-refresh', 'draft-refresh'] as const)
-    await connect(run, 'consumer', async (client) => {
-      const consume: Writer = (work, guard) =>
-        transaction(client, run, 'consumer', () => work(client), guard);
-      for (;;) {
-        const leases = await leaseDue(
-          consume,
-          recipient,
-          Math.min(run.expires, Date.now() + 25000),
-        );
-        if (!leases.length) break;
-        for (const lease of leases)
-          ensure(['applied', 'suppressed'].includes(await deliverLocal(consume, lease)));
-      }
-    });
+  // Each recipient has its own cursor and leases. Preserve ordered delivery
+  // within a cursor and drain both connections before propagating a failure.
+  const recipients = ['posture-refresh', 'draft-refresh'] as const;
+  const drained = await Promise.allSettled(
+    recipients.map((recipient) =>
+      connect(run, 'consumer', async (client) => {
+        const consume: Writer = (work, guard) =>
+          transaction(client, run, 'consumer', () => work(client), guard);
+        for (;;) {
+          const leases = await leaseDue(
+            consume,
+            recipient,
+            Math.min(run.expires, Date.now() + 25000),
+          );
+          if (!leases.length) break;
+          for (const lease of leases)
+            ensure(['applied', 'suppressed'].includes(await deliverLocal(consume, lease)));
+        }
+      }),
+    ),
+  );
+  for (const result of drained) if (result.status === 'rejected') throw result.reason;
 }
 
 const codesFor = (track: Track) =>
