@@ -430,13 +430,15 @@ const failed = fields({
 });
 const identity = { selection: id, group: id, label: text, customer: text };
 const tile = fields(identity);
-const assessedTile = fields({
+const assessed = {
   ...identity,
   stage: nullable((v: unknown): v is number => count(v) && v >= 1 && v <= 7),
-});
+};
+const assessedTile = fields(assessed);
+const measuredTile = fields({ ...assessed, health: percent });
 const directory = arrayOf(
   (value: unknown): value is import('../view/contracts.ts').Tile =>
-    tile(value) || assessedTile(value),
+    tile(value) || assessedTile(value) || measuredTile(value),
 );
 const listShape = fields({ status, engagements: arrayOf(fields(summary)) });
 function list(value: unknown): value is { status: 'complete'; engagements: EngagementSummary[] } {
@@ -454,7 +456,21 @@ function timestamp(value: unknown): value is string {
     instant(value.replace(/\+00:00$/, 'Z').replace(/(\.\d{3})\d{1,3}Z$/, '$1Z'))
   );
 }
-const profileShape = fields({
+const productFields = {
+  revision: id,
+  name: text,
+  kind: one('interest', 'proposal', 'entitlement', 'observed-use'),
+  version: nullable(text),
+  feature: nullable(text),
+  vendor: nullable(text),
+  environment: nullable(text),
+  entitlement: nullable(text),
+  from: timestamp,
+  to: nullable(timestamp),
+};
+const product = fields(productFields);
+const adopted = fields({ ...productFields, kind: one('observed-use'), adoption: percent });
+const profileFields = {
   account: nullable(
     fields({
       lifecycle: one('active', 'inactive', 'prospect'),
@@ -504,21 +520,25 @@ const profileShape = fields({
       due: nullable(timestamp),
     }),
   ),
-  products: arrayOf(
-    fields({
-      revision: id,
-      name: text,
-      kind: one('interest', 'proposal', 'entitlement', 'observed-use'),
-      version: nullable(text),
-      feature: nullable(text),
-      vendor: nullable(text),
-      environment: nullable(text),
-      entitlement: nullable(text),
-      from: timestamp,
-      to: nullable(timestamp),
-    }),
-  ),
+  products: arrayOf((v: unknown): v is Record<string, unknown> => product(v) || adopted(v)),
+};
+const unmeasured = fields(profileFields);
+const measured = fields({
+  ...profileFields,
+  healthHistory: arrayOf(fields({ date: timestamp, score: percent })),
 });
+function profileShape(
+  value: unknown,
+): value is Pick<import('../view/contracts.ts').Profile, 'period' | 'decidedAt'> {
+  if (unmeasured(value)) return true;
+  if (!measured(value) || !value.healthHistory.length) return false;
+  const from = Date.parse(value.period.from),
+    until = Math.min(Date.parse(value.period.to), Date.now());
+  return value.healthHistory.every(({ date }, index, rows) => {
+    const at = Date.parse(date);
+    return at >= from && at < until && (!index || at > Date.parse(rows[index - 1].date));
+  });
+}
 
 function posture(value: unknown) {
   if (shape(value, ['status', 'delivery']))

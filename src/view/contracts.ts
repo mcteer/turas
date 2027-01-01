@@ -214,6 +214,8 @@ export type ViewResult =
 // Only adapters with workload assessment support accept expanded directory requests.
 export type ViewAdapter = ((request: ViewRequest, signal: AbortSignal) => Promise<ViewResult>) & {
   assessedDirectory?: true;
+  // Bound by the service adapter. Fixtures use their own clock.
+  profilePeriod?: Profile['period'];
 };
 
 export type Profile = {

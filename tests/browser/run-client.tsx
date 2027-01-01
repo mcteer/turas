@@ -162,6 +162,7 @@ export function useProgress() {
     () =>
       Object.assign((...args: Parameters<ViewAdapter>) => read(...args), {
         assessedDirectory: true as const,
+        profilePeriod: { from: '2026-01-01T00:00:00Z', to: '2026-04-01T00:00:00Z' },
       }),
     [read],
   );

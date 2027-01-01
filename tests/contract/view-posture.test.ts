@@ -60,6 +60,8 @@ test('revocation, workspace collisions and changed scope invalidate both page an
   }
 });
 
+import { postureMeasure } from '../../src/server/data-records.ts';
+import { allowedViewResult, usablePosture } from '../../src/server/view-contract.ts';
 import { subjectOf } from '../../src/server/view-directory.ts';
 import { directoryStage, projectProfile } from '../../src/server/view-profile.ts';
 
@@ -114,6 +116,36 @@ test('missing assessment withholds maturity and claims even if other data is pre
     members: [{ workloadRevisionId: workload }],
     findings: [],
   };
+  function metric(outcome: string, value: string) {
+    return {
+      id: randomUUID(),
+      ...postureMeasure(
+        {
+          current_head: true,
+          parent_id: randomUUID(),
+          number: 1,
+          scope_revision_id: alder.scope.revisionId,
+          outcome,
+          definition: 'Reported measurement',
+          population: 'Assigned workload',
+          unit: 'percent',
+          aggregation: 'reported',
+          direction: 'higher',
+          window_rule: 'day',
+          points: ['baseline', 'observed'].map((kind, i) => ({
+            kind,
+            value: i ? value : '10',
+            missing_reason: null,
+            evidence_revision_id: randomUUID(),
+            locator: 'p.1',
+            period_from: `2026-02-0${1 + i}T00:00:00Z`,
+            period_to: `2026-02-0${2 + i}T00:00:00Z`,
+          })),
+        },
+        period,
+      ),
+    };
+  }
   const sample = {
     subject: subjectOf(alder),
     profile: {
@@ -125,7 +157,7 @@ test('missing assessment withholds maturity and claims even if other data is pre
       },
     },
     assessment,
-    measures: [],
+    measures: [] as ReturnType<typeof metric>[],
     handoffs: [],
     operators: [],
     observations: [],
@@ -159,6 +191,77 @@ test('missing assessment withholds maturity and claims even if other data is pre
   assert.equal(projected.profile.products.length, 1);
   assert.equal(projected.profile.products[0].feature, 'Preview');
   assert.equal(projected.profile.products[0].adoption, undefined);
+  const health = metric('profile.health.v1', '0');
+  const adoption = metric('product.adoption.v1/' + sample.products[0].id, '76.5');
+  const measured = read({ ...sample, measures: [health, adoption] });
+  assert.ok('profile' in measured && measured.profile);
+  assert.deepEqual(measured.profile.healthHistory, [{ date: '2026-02-02T00:00:00Z', score: 0 }]);
+  assert.equal(measured.profile.products[0].adoption, 76.5);
+  assert.equal(measured.profile.stage, 2);
+  assert.ok(usablePosture(measured));
+  assert.ok(
+    !usablePosture({
+      ...measured,
+      profile: { ...measured.profile, healthHistory: [{ date: period.from, score: 101 }] },
+    }),
+  );
+  const superseded = { ...health, currentHead: false, id: randomUUID() };
+  const revised = read({ ...sample, measures: [superseded, { ...health, number: 2 }] });
+  assert.ok('profile' in revised && revised.profile);
+  assert.deepEqual(revised.profile.healthHistory, measured.profile.healthHistory);
+  for (const candidate of [superseded, { ...health, direction: 'lower' as const }]) {
+    const missing = read({ ...sample, measures: [candidate] });
+    assert.ok('profile' in missing && missing.profile);
+    assert.equal(missing.profile.healthHistory, undefined);
+  }
+  const late = read({
+    ...sample,
+    products: sample.products.map((product) => ({
+      ...product,
+      data: { ...product.data, observed_from: '2026-02-05T00:00:00Z' },
+    })),
+    measures: [adoption],
+  });
+  assert.ok('profile' in late && late.profile);
+  assert.equal(late.profile.products[0].adoption, undefined);
+  for (const dates of [
+    ['2030-01-01T00:00:00Z'],
+    [period.from, period.from],
+    ['2026-02-03T00:00:00Z', period.from],
+  ]) {
+    assert.ok(
+      !usablePosture({
+        ...measured,
+        profile: { ...measured.profile, healthHistory: dates.map((date) => ({ date, score: 90 })) },
+      }),
+    );
+  }
+  const unknown = read({
+    ...sample,
+    measures: [
+      health,
+      metric('profile.health.v1', '94'),
+      { ...adoption, scope_revision_id: randomUUID() },
+    ],
+  });
+  assert.ok('profile' in unknown && unknown.profile);
+  assert.equal(unknown.profile.healthHistory, undefined);
+  assert.equal(unknown.profile.products[0].adoption, undefined);
+  const item = {
+    selection: randomUUID(),
+    group: randomUUID(),
+    label: 'Work',
+    customer: 'Customer',
+    stage: 2,
+  };
+  for (const score of [0, 100, 101, -1])
+    assert.equal(
+      allowedViewResult(
+        { action: 'directory', version: 1 },
+        { status: 'complete', items: [{ ...item, health: score }] },
+      ),
+      score >= 0 && score <= 100,
+    );
   assert.ok(!JSON.stringify(projected).includes('restricted'));
   assert.equal(
     read({ ...sample, assessment: { ...assessment, needsReview: true } }).status,
