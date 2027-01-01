@@ -245,7 +245,7 @@ function snapshot(
   return { version: 1, digest: createHash('sha256').update(JSON.stringify(tools)).digest('hex') };
 }
 // One read-only tree observation per grant check, including fresh installed
-// tool versions. Only the pure parser retains a copy of its input.
+// tool versions. Pure parsing and hashing use private byte copies.
 export function livePackage(root = process.cwd()) {
   const files = new Map<string, Buffer>();
   const entries = sourceEntries(root, true, files);

@@ -89,6 +89,24 @@ export function publicInput(path: string) {
         /^ops\/review\/(package(-lock)?\.json|evaluation\/requirements\.lock)$/.test(path)))
   );
 }
+// The DATA runner repeatedly verifies the same read-only installation. Reuse
+// only the pure SHA-256 calculation after comparing every fresh byte. Never
+// retain a caller-owned buffer or infer equality from a stat or filename.
+const observed = new Map<string, { bytes: Buffer; digest: string }>();
+let retained = 0;
+function contentDigest(file: string, bytes: Buffer) {
+  const prior = observed.get(file);
+  if (prior?.bytes.equals(bytes)) return prior.digest;
+  const digest = hash('sha256', bytes, 'hex');
+  if (!prior && observed.size < 512 && retained + bytes.length <= 8 * 1024 * 1024) {
+    const copy = Buffer.alloc(bytes.length);
+    bytes.copy(copy);
+    observed.set(file, { bytes: copy, digest });
+    retained += bytes.length;
+  }
+  return digest;
+}
+
 // Only post-install checks may ignore generated roots. Initial admission always
 // uses the stricter inputs() below; neither mode follows links into other trees.
 export function sourceEntries(root: string, installed = false, capture?: Map<string, Buffer>) {
@@ -125,7 +143,9 @@ export function sourceEntries(root: string, installed = false, capture?: Map<str
     if (!stat.isFile() || stat.nlink !== 1 || !buildInput(relative))
       throw Error('unexpected input');
     const bytes = readFileSync(path);
-    entries.push([relative, hash('sha256', bytes, 'hex')]);
+    const checksum =
+      installed && capture ? contentDigest(relative, bytes) : hash('sha256', bytes, 'hex');
+    entries.push([relative, checksum]);
     capture?.set(relative, bytes);
   }
   walk('');
