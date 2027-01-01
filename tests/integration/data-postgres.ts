@@ -4324,22 +4324,24 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
           (error) => ensure(error.code === '23503'),
         );
       await client.query('ROLLBACK TO SAVEPOINT foreign_delivery');
-      ensure(
-        (
-          await client.query(
-            'SELECT customer_data.rehearse_windows($1,$2,$3,$4,$5,$6,$7) AS ready',
-            [
-              actor.workspace,
-              actor.customerId,
-              f.engineering.workloadId,
-              actor.actor,
-              f.rollback.accepted.revision,
-              admin.actor,
-              f.owner,
-            ],
-          )
-        ).rows[0].ready === true,
-      );
+      const rehearse = async (reviewer: string, workload: string) => {
+        const { rows } = await client.query(
+          'SELECT customer_data.rehearse_windows($1,$2,$3,$4,$5,$6,$7) AS ready',
+          [
+            actor.workspace,
+            actor.customerId,
+            workload,
+            actor.actor,
+            f.rollback.accepted.revision,
+            reviewer,
+            f.owner,
+          ],
+        );
+        return rows[0].ready;
+      };
+      ensure((await rehearse(actor.actor, f.engineering.workloadId)) === false);
+      ensure((await rehearse(admin.actor, f.procurement.workloadId)) === false);
+      ensure((await rehearse(admin.actor, f.engineering.workloadId)) === true);
     }),
   );
   const oldest = await consumerCall(run, (write) =>
