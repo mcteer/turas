@@ -504,9 +504,18 @@ export async function signedInResearch(
     await page.locator('input[name=password]').fill(account.password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     const input = page.getByRole('textbox', { name: 'Message Turi' });
-    step?.('submit');
+    step?.('composer');
+    await page.waitForURL(localOrigin + '/');
     await input.fill('Which products is Notion currently using?');
-    await input.press('Enter');
+    await page.locator('button[aria-label="Send Message"]:enabled').waitFor();
+    step?.('submit');
+    await Promise.all([
+      page.waitForRequest(
+        (r) => r.method() === 'POST' && r.url() === localOrigin + '/public-research',
+      ),
+      input.press('Enter'),
+    ]);
+    step?.('answer');
     await page.getByRole('log').getByText('Synthetic reviewed example').waitFor();
     assert.deepEqual(requests, ['Notion']);
     step?.('profiles');

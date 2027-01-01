@@ -36,7 +36,7 @@ const homeGraph = {
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'a54e3b9783e866ab0af3225537a097765471bfde3f48296fdb0d4cb2f9cf3047',
   'src/view/contracts.ts': '6629052e5d7b389d61400a2e6228c8cbb657dd52e584fa41ed1ef923cc270c5a',
-  'src/view/shell.tsx': '23b439ce9aeaa1e026c5782b5315b1503eb4054b5ad0b7cbd87702621f91e6df',
+  'src/view/shell.tsx': '010a7bb4fbd2d7baef552b5e0e17931f282aee1f653fcc6d047cbecbdf11fc52',
   'src/view/sidebar.tsx': 'e3720e65a97ff657328148b2b4bb16c0b77178e9a7f0f9871718641113d09ef4',
   'src/app/profile.css': 'a618f71347d123e3f11972d00e8f8a26a6fc218182f3d210bd7aacac4177c416',
   'src/app/customer-profiles/page.tsx':

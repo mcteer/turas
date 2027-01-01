@@ -25,7 +25,10 @@ export function Shell({
   adapter?: ViewAdapter;
 }) {
   const path = usePathname();
+  // Server-rendered text would otherwise accept keystrokes before Enter can submit.
+  const [interactive, setInteractive] = useState(false);
   useEffect(() => {
+    setInteractive(true);
     // Revalidate after history restoration, including after a sign-out.
     function restored(event: PageTransitionEvent) {
       if (event.persisted) location.reload();
@@ -464,6 +467,7 @@ export function Shell({
             >
               <textarea
                 ref={editor}
+                disabled={!interactive}
                 rows={1}
                 aria-invalid={overflow}
                 value={draft}
