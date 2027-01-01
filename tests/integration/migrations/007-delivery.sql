@@ -1291,8 +1291,13 @@ CREATE FUNCTION customer_data.window_basis(c uuid,l uuid,win uuid,k uuid,source_
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE auth record; row_data record; prior jsonb; current_id uuid; reviewed jsonb;
 BEGIN
+    IF session_user<>'turas_service' OR current_database() NOT IN ('turas_a','turas_b')
+       OR current_run() IS NULL OR NOT EXISTS (
+         SELECT FROM probe WHERE run_id=current_run() AND kind='exercise'
+       ) THEN RETURN NULL; END IF;
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
-    IF NOT FOUND OR auth.destination<>'profile' OR auth.audience<>'internal'
+    IF NOT FOUND OR auth.active IS NOT TRUE OR auth.customer IS DISTINCT FROM c
+       OR auth.purpose IS DISTINCT FROM 'delivery' OR auth.destination<>'profile' OR auth.audience<>'internal'
        OR auth.role NOT IN ('Admin','User') THEN RETURN NULL; END IF;
     SELECT w.engagement_id AS engagement, w.owner_id AS owner, w.due_event AS receipt,
       (w.due_at AT TIME ZONE e.zone)::date AS due, (clock_timestamp() AT TIME ZONE e.zone)::date AS today,
@@ -1317,7 +1322,7 @@ BEGIN
     JOIN handoff hp ON (hp.workspace_id,hp.customer_id,hp.head_revision_id)=(auth.workspace,c,hr.id)
     JOIN evidence_revision base ON (base.workspace_id,base.customer_id,base.id)=(auth.workspace,c,b.evidence_id)
     JOIN evidence parent ON (parent.workspace_id,parent.customer_id,parent.head_revision_id)=(auth.workspace,c,base.id)
-    WHERE (w.workspace_id,w.customer_id,w.workload_id,w.id)=(auth.workspace,c,l,win)
+    WHERE w.run_id=current_run() AND (w.workspace_id,w.customer_id,w.workload_id,w.id)=(auth.workspace,c,l,win)
       AND (base.expires_at IS NULL OR base.expires_at>clock_timestamp())
       AND NOT EXISTS (SELECT FROM evidence_tombstone x WHERE (x.workspace_id,x.customer_id,x.revision_id)=(auth.workspace,c,base.id))
       AND (SELECT s.state FROM evidence_state s WHERE (s.workspace_id,s.customer_id,s.revision_id)=(auth.workspace,c,base.id)
@@ -1344,10 +1349,10 @@ BEGIN
     SELECT d.id, CASE WHEN d.evidence_id=source_id THEN
         jsonb_build_object('decision',d.id,'evidence',d.evidence_id,'outcome',d.outcome) END
       INTO current_id,reviewed FROM engagement_decision d
-      WHERE (d.workspace_id,d.customer_id,d.engagement_id,d.workload_id,d.window_id)=
+      WHERE d.run_id=current_run() AND (d.workspace_id,d.customer_id,d.engagement_id,d.workload_id,d.window_id)=
         (auth.workspace,c,row_data.engagement,l,win) AND d.replaced_at IS NULL FOR UPDATE;
     SELECT jsonb_build_object('key',intent_key,'digest',command_hash,'effect',effect_id) INTO prior
-      FROM engagement_operation WHERE (workspace_id,customer_id,engagement_id,actor_id,intent_key)=
+      FROM engagement_operation WHERE run_id=current_run() AND (workspace_id,customer_id,engagement_id,actor_id,intent_key)=
        (auth.workspace,c,row_data.engagement,auth.actor,k) AND action='outcome' AND epoch=auth.access;
     RETURN (to_jsonb(row_data)-'receipt'-'observation') || jsonb_build_object('measured',row_data.observation::jsonb->'observed','head',coalesce(current_id,row_data.receipt),
       'window',win,'current',reviewed,'prior',prior,'reviewer',auth.actor,'role',auth.role,'epoch',auth.access);
@@ -1361,6 +1366,10 @@ RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,custom
 DECLARE basis jsonb; auth record; e uuid; effect uuid; stats jsonb; targets jsonb; correction jsonb;
     independent boolean; metric text;
 BEGIN
+    IF session_user<>'turas_service' OR current_database() NOT IN ('turas_a','turas_b')
+       OR current_run() IS NULL OR NOT EXISTS (
+         SELECT FROM probe WHERE run_id=current_run() AND kind='exercise'
+       ) THEN RETURN NULL; END IF;
     basis:=window_basis(c,l,win,k,proof);
     IF basis IS NULL OR (basis->>'proof')::uuid IS DISTINCT FROM proof
       OR (basis->>'baseline')::uuid IS DISTINCT FROM baseline THEN RETURN NULL; END IF;
@@ -1373,18 +1382,29 @@ BEGIN
     IF NOT FOUND OR auth.actor IS DISTINCT FROM (basis->>'reviewer')::uuid
        OR auth.access IS DISTINCT FROM (basis->>'epoch')::integer THEN RETURN NULL; END IF;
     e:=(basis->>'engagement')::uuid;
+    -- Validate every target before replay or comparison. A false conjunct
+    -- must never turn incomplete measurements into a corrective decision.
+    targets:=basis->'targets';
+    IF jsonb_typeof(targets) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
+    FOREACH metric IN ARRAY ARRAY['usage','quality','minutes','costCents'] LOOP
+      IF jsonb_typeof(targets->metric) IS DISTINCT FROM 'number' THEN RETURN NULL; END IF;
+      IF (targets->>metric)!~'^[0-9]{1,16}$' OR (targets->>metric)::numeric>9007199254740991
+        OR (metric='quality' AND (targets->>metric)::numeric>100) THEN RETURN NULL; END IF;
+    END LOOP;
     IF basis->'prior'<>'null'::jsonb THEN
       -- The caller-supplied digest alone cannot identify a previous effect.
       RETURN (SELECT d.id FROM engagement_decision d JOIN engagement_operation op ON
         (op.workspace_id,op.customer_id,op.engagement_id,op.effect_id)=(d.workspace_id,d.customer_id,d.engagement_id,d.id)
         WHERE (d.workspace_id,d.customer_id,d.engagement_id,d.workload_id,d.window_id,d.id)=
           (auth.workspace,c,e,l,win,(basis#>>'{prior,effect}')::uuid)
+          AND d.run_id=current_run() AND op.run_id=current_run() AND op.epoch=auth.access AND op.next_head=d.id
           AND d.evidence_id=proof AND d.observations=decision AND d.reviewer_id=(basis->>'reviewer')::uuid
           AND op.actor_id=d.reviewer_id AND op.intent_key=k AND op.action='outcome' AND op.prior_head=expected AND op.command_hash=h);
     END IF;
-    IF (basis->>'head')::uuid IS DISTINCT FROM expected THEN RETURN NULL; END IF;
+    IF (basis->>'head')::uuid IS DISTINCT FROM expected OR EXISTS (
+      SELECT FROM engagement_operation WHERE (workspace_id,customer_id,actor_id,intent_key)=(auth.workspace,c,auth.actor,k)
+    ) THEN RETURN NULL; END IF;
     stats:=decision->'observed';
-    targets:=basis->'targets';
     correction:=decision->'corrective';
     FOREACH metric IN ARRAY ARRAY['usage','quality','minutes','costCents','assistance'] LOOP
       IF jsonb_typeof(stats->metric) IS DISTINCT FROM 'number' OR (stats->>metric)!~'^[0-9]{1,16}$'
@@ -1400,16 +1420,20 @@ BEGIN
       AND (stats->>'independent')::boolean AND NOT (stats->>'fallback')::boolean AND (stats->>'assistance')::numeric=0;
     IF independent IS NULL OR decision->>'outcome' IS DISTINCT FROM
         (CASE WHEN independent THEN 'independent' ELSE 'corrective' END)
-      OR (independent AND correction IS DISTINCT FROM 'null'::jsonb)
-      OR (NOT independent AND (jsonb_typeof(correction) IS DISTINCT FROM 'object'
-        OR correction - ARRAY['owner','day','action'] <> '{}'::jsonb
+      OR (independent AND correction IS DISTINCT FROM 'null'::jsonb) THEN RETURN NULL; END IF;
+    IF NOT independent THEN
+      IF jsonb_typeof(correction) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
+      IF correction - ARRAY['owner','day','action'] <> '{}'::jsonb
         OR jsonb_typeof(correction->'action') IS DISTINCT FROM 'string'
+        OR jsonb_typeof(correction->'day') IS DISTINCT FROM 'string'
+        OR jsonb_typeof(correction->'owner') IS DISTINCT FROM 'string'
         OR (correction->>'action') !~ '[^[:space:]]'
+        OR length(correction->>'action') NOT BETWEEN 1 AND 750
         OR (correction->>'day') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
         OR NOT pg_input_is_valid(correction->>'day','date')
-        OR correction->>'owner' IS DISTINCT FROM basis->>'owner'
-        OR (correction->>'day')::date IS NULL OR (correction->>'day')::date<(basis->>'today')::date
-        OR length(trim(coalesce(correction->>'action',''))) NOT BETWEEN 1 AND 750)) THEN RETURN NULL; END IF;
+        OR correction->>'owner' IS DISTINCT FROM basis->>'owner' THEN RETURN NULL; END IF;
+      IF (correction->>'day')::date<(basis->>'today')::date THEN RETURN NULL; END IF;
+    END IF;
     -- The initial head is a dispatch receipt. A correction instead has to
     -- replace precisely the decision locked for this window and current run.
     IF NOT EXISTS (SELECT FROM engagement_window WHERE run_id=current_run()

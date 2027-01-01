@@ -251,6 +251,15 @@ test('a window correction links only current proof and keeps the original due da
   assert.equal(approval.consume(grant, binding, reply, effect, 4), 'unavailable');
   const prior = { key: id(11), digest: effect.digest, effect: id(12) };
   const updated = { ...basis, head: id(12) };
+  for (const invalid of [
+    { quality: 101 },
+    { minutes: -1 },
+    { usage: 0.1 },
+    { costCents: Number.MAX_SAFE_INTEGER + 1 },
+  ]) {
+    const changed = { ...updated, targets: { ...targets, ...invalid } };
+    assert.equal(recordOutcome(grant, changed, id(11), raw, prior, 4).status, 'unavailable');
+  }
   const reviewed = {
     ...updated,
     current: { decision: id(12), evidence: basis.proof, outcome: 'independent' as const },
