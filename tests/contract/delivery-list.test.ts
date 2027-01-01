@@ -93,19 +93,26 @@ test('assignment, trimmed search, health and team filters use the permitted popu
 test('100 admitted engagements retain identical projections when restricted rows are interleaved', () => {
   const visible = Array.from({ length: 100 }, (_, index) => {
     const engagement = id(100 + index);
+    const customer = id(1000 + (index % 5));
     return {
-      request: { ...request, engagement },
-      grant: { ...a.grant, engagement },
+      request: { ...request, engagement, customer },
+      grant: { ...a.grant, engagement, customer },
       row: { ...a.row, selection: id(300 + index), title: 'Release ' + index },
     };
   });
   const mixed = visible.flatMap((item, index) => [
     {
       ...item,
-      grant: { ...item.grant, until: 2 },
+      request: { ...item.request, customer: id(2000 + index) },
+      grant: { ...item.grant, customer: id(2000 + index), until: 2 },
       row: { ...item.row, summary: 'Restricted ' + index, day: '2026-12-31' },
     },
     item,
+    {
+      ...item,
+      request: { ...item.request, workload: id(3000 + index) },
+      grant: { ...item.grant, workload: id(3000 + index) },
+    },
   ]);
   for (const sort of ['date', 'progress', 'customer', 'status'] as const) {
     const criteria = { ...filter, sort };

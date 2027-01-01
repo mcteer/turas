@@ -376,7 +376,7 @@ BEGIN
       VALUES(w,c,e,l,r,'Reviewer','2026-01-01');
     INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
       initial_value,target_value,unit,period_start,period_end,rule,denominator,committed_minutes)
-      VALUES(w,c,e,'2026-01-01',proof,'Recover stalled purchase approvals independently','Manual fallback, reconciliation and restoration',60,15,'minutes','2026-01-01','2027-03-31','weighted',100,60)
+      VALUES(w,c,e,'2026-01-01',proof,'Recover stalled purchase approvals independently','Manual fallback, reconciliation and restoration',60,15,'minutes','2026-01-01','2027-03-31','weighted',100,CASE WHEN secondary THEN 60 ELSE 480 END)
       RETURNING id INTO b;
     INSERT INTO engagement_objective(workspace_id,customer_id,engagement_id,workload_id,baseline_id,objective_id,title,owner_id,due_day,weight)
       VALUES(w,c,e,l,b,first_goal,'Document the approval process',a,'2026-01-15',20),
@@ -385,14 +385,17 @@ BEGIN
             (w,c,e,l,b,gen_random_uuid(),'Reconcile outstanding approvals',a,'2027-02-15',20),
             (w,c,e,l,b,gen_random_uuid(),'Verify unassisted recovery',a,'2027-03-31',20);
     INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,baseline_id,author_id,reviewer_id,
-      report_day,health,state,facts) VALUES(w,c,e,b,a,r,'2026-02-02','Blocked','approved',
+      report_day,health,state,facts) VALUES(w,c,e,b,a,r,CASE WHEN secondary THEN DATE '2026-02-02' ELSE DATE '2026-12-21' END,'Blocked','approved',
       jsonb_build_object('complete',jsonb_build_array(first_goal,second_goal),'summary','Runbook validated',
-        'blocker','Recovery still requires assistance. Orders remain on hold.','recovery','Rin will schedule an independent drill. Customer proof pending.'));
+        'blocker','Recovery still requires assistance. Orders remain on hold.',
+        'recovery','Operator Rin will schedule an independent drill. Customer proof pending.',
+        'decision',CASE WHEN NOT secondary THEN 'The sponsor decides whether to resume the release on 23 December 2026 after the customer rollback test.' END));
     WITH activity AS (
       INSERT INTO engagement_entry(workspace_id,customer_id,engagement_id,workload_id,author_id,work_day,kind,body)
-      VALUES(w,c,e,l,a,'2026-02-01','activity','Validate the approval runbook') RETURNING id
+      SELECT w,c,e,l,a,DATE '2026-02-01'+n,'activity','Validate the approval runbook'
+        FROM generate_series(0,CASE WHEN secondary THEN 0 ELSE 99 END) n RETURNING id,work_day
     ) INSERT INTO engagement_effort(workspace_id,customer_id,engagement_id,workload_id,id,minutes)
-      SELECT w,c,e,l,id,60 FROM activity;
+      SELECT w,c,e,l,id,CASE WHEN secondary THEN 60 WHEN work_day<DATE '2026-02-21' THEN 4 ELSE 5 END FROM activity;
     RETURN e;
 END $$;
 REVOKE ALL ON FUNCTION customer_data.seed_delivery FROM PUBLIC;
@@ -520,7 +523,8 @@ BEGIN
       'target',item.target,'today',today,'goal',b.outcome,'rule',b.rule,'denominator',b.denominator,
       'reportId',report.id,'startPeriod',b.period_start,'endPeriod',b.period_end,
       'role',auth.role,'canLog',assignment.log_work AND auth.destination='profile','commitment',b.committed_minutes,'internal',internal,'day',report.report_day,'health',report.health,
-      'summary',report.facts->>'summary','blocker',report.facts->>'blocker','recovery',concat_ws(' · ',report.facts->>'mode',report.facts->>'recovery'),
+      'summary',report.facts->>'summary','blocker',report.facts->>'blocker','recovery',concat_ws(' · ',report.facts->>'mode',report.facts->>'recovery',report.facts->>'decision'),
+      'decision',report.facts->>'decision',
       'objectives',(SELECT jsonb_agg(jsonb_build_object('id',o.objective_id,'weight',o.weight,
         'title',o.title,'due',o.due_day,'complete',(report.facts->'complete') ? o.objective_id::text)
         ORDER BY o.due_day,o.id) FROM engagement_objective o WHERE

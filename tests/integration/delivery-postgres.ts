@@ -93,6 +93,7 @@ type Frame = Pick<
 > & {
   role: 'Admin' | 'User' | 'Partner';
   reportId: string | null;
+  decision: string | null;
   startPeriod: string;
   endPeriod: string;
   internal: boolean;
@@ -324,7 +325,9 @@ export function deliveryReader(
           source.blocker,
           source.recovery,
           source.goal,
-          'Decision authority and next review date are unconfirmed. The reviewed report provides neither.',
+          source.decision
+            ? null
+            : 'Decision authority and next review date are unconfirmed. The reviewed report provides neither.',
           request.skill === 'engagement-health-and-risk'
             ? 'Check for independent customer evidence against the agreed recovery test before declaring resolution.'
             : null,

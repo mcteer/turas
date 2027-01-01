@@ -15,13 +15,14 @@ export async function engagements(page: Page) {
     await editor.press('Enter');
     const reply = page.getByRole('log').getByText(/45% complete/);
     const text = await reply.innerText();
-    assert.match(text, /Reviewed 2026-02-02/);
+    assert.match(text, /Reviewed 2026-12-21/);
     assert.match(text, /2 completed, 3 remaining/);
     assert.match(text, /45% complete under the weighted rule/);
-    assert.match(text, /60 min logged against 60 min committed/);
+    assert.match(text, /480 min logged against 480 min committed/);
     assert.match(text, /Forecast unconfirmed/);
     assert.match(text, /Orders remain on hold/);
     assert.match(text, /Rin will schedule/);
+    assert.match(text, /sponsor decides.*23 December 2026/);
     assert.doesNotMatch(
       text,
       /Customer verification pending|Private verification|Supplier onboarding/,
@@ -52,7 +53,7 @@ export async function engagements(page: Page) {
   await first.press('Enter');
   await page.getByText('45%', { exact: true }).waitFor();
   await page.getByText(/^2 of 5/).waitFor();
-  await page.getByText(/60 min logged .*60 min committed/).waitFor();
+  await page.getByText(/480 min logged .*480 min committed/).waitFor();
   await checkBrief();
   const log = page.getByRole('button', { name: 'Log Activity' });
   await log.click();
