@@ -298,17 +298,36 @@ export function deliveryReader(
         if (match.length !== 1) return;
         const { row, source } = match[0];
         if (!source.reportId || !source.day || !source.summary) return;
+        // Compare the same dated position on every page. Work after the
+        // review is not evidence that the earlier report changed.
+        const work = source.entries?.filter((entry) => entry.kind === 'activity') ?? [];
+        const logged = effort(work, source.startPeriod, source.day)?.period;
+        const counts = completion(source.objectives, null);
         const answer = [
           row.customer + ' · ' + row.title + ' · ' + (row.health ?? 'Health unknown'),
           source.startPeriod + ' – ' + source.endPeriod,
           'Reviewed ' + source.day + ' · ' + source.summary,
-          row.percent === null ? 'Completion unavailable' : row.percent + '% complete',
+          counts
+            ? `${counts.completed} completed, ${counts.remaining} remaining.`
+            : 'Objective counts unavailable.',
+          row.percent === null
+            ? 'Completion unavailable'
+            : `${row.percent}% complete under the ${source.rule} rule.`,
+          logged === undefined || source.commitment === null
+            ? 'Effort unavailable.'
+            : `Through the review date, ${logged} min logged against ${source.commitment} min committed. Effort does not establish completion.`,
+          source.target
+            ? `Target ${source.target}. Forecast unconfirmed.`
+            : 'Target and forecast unconfirmed.',
           source.blocker,
           source.recovery,
           source.goal,
-          'Decision authority and next review date are unconfirmed.',
+          'Decision authority and next review date are unconfirmed. The reviewed report provides neither.',
+          request.skill === 'engagement-health-and-risk'
+            ? 'Check for independent customer evidence against the agreed recovery test before declaring resolution.'
+            : null,
           request.skill === 'tam-support-guidance'
-            ? 'Support leads the Vercel response. The operator restores the workload. The TAM coordinates communication and review. No escalation was sent.'
+            ? 'Support leads the Vercel response. The operator restores the workload. The TAM coordinates communication and review. The partner lead owns partner corrections with partner engineering support. No escalation was sent.'
             : null,
         ]
           .filter(Boolean)

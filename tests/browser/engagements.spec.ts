@@ -16,6 +16,10 @@ export async function engagements(page: Page) {
     const reply = page.getByRole('log').getByText(/45% complete/);
     const text = await reply.innerText();
     assert.match(text, /Reviewed 2026-02-02/);
+    assert.match(text, /2 completed, 3 remaining/);
+    assert.match(text, /45% complete under the weighted rule/);
+    assert.match(text, /60 min logged against 60 min committed/);
+    assert.match(text, /Forecast unconfirmed/);
     assert.match(text, /Orders remain on hold/);
     assert.match(text, /Rin will schedule/);
     assert.doesNotMatch(
