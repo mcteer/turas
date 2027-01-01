@@ -732,6 +732,28 @@ export async function exerciseCoverage(
     ensure(
       confirmCoverage(grant, state, planned, planned.token, Date.now()).status === 'unavailable',
     );
+    // A caller bypassing the wire parser cannot store a backdated or
+    // unscoped commitment through the database routine.
+    for (const item of [
+      { day: '2000-01-01', action: 'Past' },
+      { day: state.today, action: ' ' },
+      { day: state.today, action: 'Unexpected owner', owner: former.actor },
+      { day: '2027-02-29', action: 'Impossible date' },
+    ]) {
+      const bad = { ...planned.command, key: randomUUID(), commitments: [item] };
+      const { rows } = await client.query(
+        'SELECT customer_data.change_coverage($1,$2,$3,$4,$5) AS effect',
+        [lead.customerId, engagement, workload, bad, planned.digest],
+      );
+      ensure(rows[0].effect === null);
+    }
+    for (const id of [undefined, null, 'invalid']) {
+      const { rows } = await client.query(
+        'SELECT customer_data.change_coverage($1,$2,$3,$4,$5) AS effect',
+        [lead.customerId, engagement, workload, { ...planned.command, key: id }, planned.digest],
+      );
+      ensure(rows[0].effect === null);
+    }
     const fresh = prepareCoverage(grant, state, planned.command, Date.now());
     ensure(fresh && fresh.token !== planned.token);
     return fresh;
@@ -751,6 +773,18 @@ export async function exerciseCoverage(
     });
   const effect = await apply();
   ensure(effect === (await apply()) && !(await visible()));
+  await transaction(lead, async (client) => {
+    const { state } = await current(client);
+    const original = state.eligible.find((entry) => entry.revision !== contact);
+    ensure(original && state.previous === contact);
+    // A current head and another eligible contact cannot revive a consumed key.
+    const reuse = { ...proposal.command, expected: state.head, contact: original.revision };
+    const { rows } = await client.query(
+      'SELECT customer_data.change_coverage($1,$2,$3,$4,$5) AS effect',
+      [lead.customerId, engagement, workload, reuse, proposal.digest],
+    );
+    ensure(rows[0].effect === null && (await current(client)).state.head === state.head);
+  });
 }
 
 import { recordOutcome, reviewedOutcome } from '../../src/server/delivery-windows.ts';
