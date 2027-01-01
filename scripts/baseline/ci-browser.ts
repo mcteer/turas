@@ -128,11 +128,14 @@ if (import.meta.main) {
                   'research startup',
                   'research launch',
                   'form',
+                  'composer',
                   'submit',
+                  'answer',
                   'profiles',
                   'mobile',
                   'back',
                   'account',
+                  'history',
                 ].includes(phase)
               )
                 stage += ' ' + phase;

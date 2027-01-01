@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import { type PublicReport, transferFor } from '../../view/public-companies.ts';
+import { type PublicReport, publicDecision, transferFor } from '../../view/public-companies.ts';
 import { embedPublic } from './embedding.ts';
 
 // A correction invalidates the old vector immediately. A withdrawal removes
@@ -61,7 +61,7 @@ export async function retrieve(
  SELECT *,row_number() OVER (PARTITION BY organization ORDER BY finding IS NULL,published DESC NULLS LAST,source) AS position,
  embedding OPERATOR(public.<=>) $3::public.vector AS distance FROM active)
  SELECT organization,source,products,finding,published,observed FROM ranked WHERE position<=12
- ORDER BY finding IS NULL,distance NULLS LAST,published DESC NULLS LAST,organization,source LIMIT 240`,
+ ORDER BY CASE WHEN $1::text IS NULL THEN position END,finding IS NULL,distance NULLS LAST,published DESC NULLS LAST,organization,source LIMIT 720`,
     [...scope, vector],
   );
   return { reports: rows, indexed: vector !== null };
@@ -94,7 +94,7 @@ export async function anonymous(
     }
   }
   const { rows } = await client.query(
-    `SELECT guidance,ARRAY(SELECT json_build_object('control',p.control,'edition',d.edition,
+    `SELECT series,guidance,ARRAY(SELECT json_build_object('control',p.control,'edition',d.edition,
         'prior_design',d.prior_design,'next_design',d.next_design,'outcome',d.outcome)
         FROM public_research.decisions d WHERE d.series=p.series ORDER BY d.edition DESC LIMIT 5) AS decisions
         FROM public_research.patterns p
@@ -106,21 +106,24 @@ export async function anonymous(
   const patterns = rows.map((row) => row.guidance as string);
   // The comparison is advisory only. Similarity cannot change the approved
   // edition, introduce customer material, or establish compliance.
+  const series = rows.map((row) => row.series as string);
   let related: string | undefined;
   if (transfer && candidate && (await allowed())) {
     const other = await client.query(
-      `SELECT guidance FROM public_research.patterns
+      `SELECT series,guidance FROM public_research.patterns
     WHERE sector='general' AND product=$1 AND purpose=$2
       AND (embedding OPERATOR(public.<=>) $3::public.vector)<=0.70
     ORDER BY embedding OPERATOR(public.<=>) $3::public.vector,control LIMIT 1`,
       [transfer.product, transfer.purpose, candidate],
     );
     related = other.rows[0]?.guidance;
+    if (related) series.push(other.rows[0].series);
   }
   return {
     reports: [],
     patterns,
-    decisions: rows.flatMap((row) => row.decisions),
+    series,
+    decisions: rows.flatMap((row) => row.decisions).filter(publicDecision),
     related,
     indexed: vector !== null,
   };

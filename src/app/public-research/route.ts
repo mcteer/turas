@@ -1,17 +1,30 @@
 import { checkRateLimit } from '@vercel/firewall';
 import type { NextRequest } from 'next/server';
 import pg from 'pg';
-import { configuration, cookieName, validSession } from '../../access';
-import { topicNamed } from '../../view/public-companies';
+import {
+  configuration,
+  cookieName,
+  historyAccount,
+  sessionBinding,
+  sessionSubject,
+  validSession,
+} from '../../access';
+import { type requestFor, topicNamed } from '../../view/public-companies';
+import { savedChat } from './history';
 import { anonymous, retrieve } from './retrieve';
-import { boundedJson, discover, requestSchema, verifyPci } from './search';
+import { boundedJson, discover, requestSchema, verifyPci, videoRequest } from './search';
 
 export const maxDuration = 75;
 const host = 'www.turas.dev';
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
 const deny = (status: number) => new Response(null, { status, headers });
 
-async function handle(request: NextRequest) {
+async function handle(
+  request: NextRequest,
+  selection?: NonNullable<ReturnType<typeof requestFor>> & { id: string },
+): Promise<Response> {
+  const history =
+    request.method === 'POST' && request.headers.get('x-turas-research') === 'history';
   const post = request.method === 'POST';
   const revisionOnly =
     request.method === 'GET' && request.headers.get('x-turas-research') === 'revision';
@@ -20,7 +33,7 @@ async function handle(request: NextRequest) {
     request.nextUrl.pathname !== '/public-research' ||
     request.nextUrl.search ||
     request.headers.get('host') !== host ||
-    (!revisionOnly && request.headers.get('x-turas-research') !== '1') ||
+    (!history && !revisionOnly && request.headers.get('x-turas-research') !== '1') ||
     (post && request.headers.get('origin') !== `https://${host}`)
   )
     return deny(403);
@@ -29,6 +42,8 @@ async function handle(request: NextRequest) {
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60000)]);
   const allowed = async () => !signal.aborted && (await validSession(token, bundle, secret));
   if (!(await allowed())) return deny(401);
+  const binding = request.headers.get('x-turas-binding');
+  if ((history || binding) && (!token || binding !== sessionBinding(token))) return deny(401);
   const {
     TURAS_RESEARCH_PASSWORD: password,
     PGHOST_UNPOOLED: dbHost,
@@ -49,27 +64,59 @@ async function handle(request: NextRequest) {
   )
     return deny(503);
 
-  // Shared fixed buckets across the three build sessions. A client cannot
-  // select a fresh key. Only the search bucket permits paid work.
+  // The shared paid limit also covers discovery from saved conversations.
+  // Nonbillable history reads and writes have a stable bucket per build account.
+  const account = history ? historyAccount(await sessionSubject(token, bundle, secret)) : null;
+  if (history && !account) return deny(401);
   const limit = await checkRateLimit('turas-public-research', {
     headers: { host },
-    rateLimitKey: post ? 'search' : revisionOnly ? 'revision' : 'profiles',
+    rateLimitKey:
+      account && !selection
+        ? 'history-' + account.user
+        : post
+          ? 'search'
+          : revisionOnly
+            ? 'revision'
+            : 'profiles',
     timeout: 2000,
   });
   if (limit.error !== undefined || typeof limit.rateLimited !== 'boolean') return deny(503);
   if (limit.rateLimited) return deny(429);
   if (post && request.headers.get('content-type') !== 'application/json') return deny(415);
-  const parsed = post
-    ? requestSchema.safeParse(
-        await boundedJson(
-          request.body,
-          256,
-          AbortSignal.any([signal, AbortSignal.timeout(3000)]),
-        ).catch(() => null),
-      )
-    : null;
+  if (account && !selection) {
+    const output = await savedChat(
+      request.body,
+      signal,
+      account,
+      dbHost,
+      database,
+      allowed,
+      (input) => handle(request, input),
+    ).catch((error: unknown) => {
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+      return code === '42501'
+        ? 403
+        : code === '40001' || code === '23505' || code === 'P0002'
+          ? 409
+          : 503;
+    });
+    if (!(await allowed())) return deny(401);
+    return typeof output === 'number' ? deny(output) : Response.json(output, { headers });
+  }
+  const parsed = selection
+    ? requestSchema.safeParse(JSON.parse(JSON.stringify(selection)))
+    : post
+      ? requestSchema.safeParse(
+          await boundedJson(
+            request.body,
+            256,
+            AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+          ).catch(() => null),
+        )
+      : null;
   if (post && !parsed?.success) return deny(400);
   const body = parsed?.data;
+  const target = body && 'target' in body ? body.target : undefined;
   const company = body && 'company' in body ? body.company : null;
   const topic = body && 'product' in body ? topicNamed(body.product) : undefined;
   const focus = body && 'focus' in body ? body.focus : 'general';
@@ -101,6 +148,7 @@ async function handle(request: NextRequest) {
     const revision = await currentRevision();
     if (!(await allowed())) return deny(401);
     if (revisionOnly) return Response.json({ revision }, { headers });
+    const hints = new Map<string, string[]>();
     let matched = new Set<string>();
     let complete = false;
     const subject = company ?? topic;
@@ -115,6 +163,28 @@ async function handle(request: NextRequest) {
       try {
         matched = await discover(subject, signal, {
           allowed: async () => !disconnected && (await allowed()),
+          hints,
+          target,
+          readVideo: async (source) => {
+            const active = await client.query(
+              'SELECT 1 FROM public_research.evidence WHERE organization=$1 AND source=$2',
+              [company, source],
+            );
+            if (!active.rowCount || !(await allowed())) throw Error('source unavailable');
+            const res = await fetch('https://api.context.dev/v1/web/scrape', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${api}`, 'Content-Type': 'application/json' },
+              cache: 'no-store',
+              redirect: 'error',
+              signal: AbortSignal.any([signal, AbortSignal.timeout(14000)]),
+              body: JSON.stringify(videoRequest(source)),
+            });
+            if (!res.ok) {
+              await res.body?.cancel();
+              throw Error('captions unavailable');
+            }
+            return boundedJson(res.body, 524288, signal);
+          },
           search: async (query) => {
             const res = await fetch('https://api.context.dev/v1/search', {
               method: 'POST',
@@ -159,7 +229,7 @@ async function handle(request: NextRequest) {
       }
     }
     if (!(await allowed())) return deny(401);
-    const query = topic?.query ?? `${company} reported Vercel product deployments`;
+    const query = topic?.query ?? `${company} reported ${target ?? 'Vercel product'} deployments`;
     if (focus === 'pci' && (!complete || !(await verifyPci(signal)))) return deny(503);
     const result = topic
       ? await anonymous(
@@ -171,13 +241,14 @@ async function handle(request: NextRequest) {
           signal,
           allowed,
         )
-      : await retrieve(client, company, null, complete ? query : null, signal, allowed);
+      : await retrieve(client, company, target ?? null, complete ? query : null, signal, allowed);
     if (!(await allowed())) return deny(401);
     if (revision !== (await currentRevision()) || !(await allowed())) return deny(409);
     const visible = result.reports
       .filter((row) => matched.has(row.source))
       .map((row) => row.source);
-    return Response.json({ ...result, revision, complete, matched: visible }, { headers });
+    const reports = result.reports.map((row) => ({ ...row, captionTimes: hints.get(row.source) }));
+    return Response.json({ ...result, reports, revision, complete, matched: visible }, { headers });
   } finally {
     await client.end();
   }

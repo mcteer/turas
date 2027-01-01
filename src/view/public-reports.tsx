@@ -3,30 +3,27 @@ import { type Tile, tabs } from './contracts';
 import { Milestones } from './milestones';
 import { Directory, HealthPanel, ProductPanel, ProfileHeader } from './profile';
 import {
+  type Answer,
+  citationAddress,
   companyName,
-  companyQuestion,
-  contextFor,
-  focusFor,
+  formatResearch,
   type PublicReport,
   type PublicResult,
-  technicalQuestion,
-  topicNamed,
-  transferFor,
+  requestFor,
 } from './public-companies';
 import { Icon } from './sidebar';
 
-export type Answer = {
-  answer: string;
-  revision?: string;
-  reports?: PublicReport[];
-  docs?: string[];
-  matched?: string[];
-};
+export type { Answer } from './public-companies';
+
 const endpoint = '/public-research';
 const headers = { 'x-turas-research': '1' };
 // Revalidate open results without repeating a paid search. Hidden tabs drop
 // results immediately. A failed authorization or version check clears them too.
-export function useResearchLease(revision: string | undefined, clear: () => void) {
+export function useResearchLease(
+  revision: string | undefined,
+  clear: () => void,
+  binding?: string,
+) {
   const invalidate = useEffectEvent(clear);
   useEffect(() => {
     if (!revision) return;
@@ -34,7 +31,10 @@ export function useResearchLease(revision: string | undefined, clear: () => void
     const check = async () => {
       try {
         const response = await fetch(endpoint, {
-          headers: { 'x-turas-research': 'revision' },
+          headers: {
+            'x-turas-research': 'revision',
+            'x-turas-binding': binding ?? '',
+          },
           cache: 'no-store',
           redirect: 'error',
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
@@ -54,26 +54,29 @@ export function useResearchLease(revision: string | undefined, clear: () => void
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', hidden);
     };
-  }, [revision]);
+  }, [revision, binding]);
 }
-export async function research(text: string, signal: AbortSignal): Promise<Answer> {
-  const company = companyQuestion(text);
-  const topic = company ? undefined : technicalQuestion(text);
-  const focus = focusFor(text);
-  if (!company && !topic)
+export async function research(text: string, signal: AbortSignal, prior?: string): Promise<Answer> {
+  if (signal.aborted || document.hidden) return { answer: 'Please refresh the research.' };
+  const request = requestFor(text, prior);
+  if (!request)
     return {
       answer:
-        'Try “Which products is Notion currently using?” or ask about Sandbox isolation, feature flags, Next.js deployment, AI SDK tools or rollbacks.',
+        'Which public company or Vercel product should I research? Try “What does Notion use?” or “How should I isolate agent code?”',
     };
-  const context = contextFor(text);
-  const request = company ? { company } : { product: topic?.product, focus, context };
+  // Enumerate the wire fields so new conversational state cannot be forwarded by a spread.
+  const selection = request.company
+    ? { company: request.company, target: request.target }
+    : { product: request.product, focus: request.focus, context: request.context };
   const response = await fetch(endpoint, {
+    credentials: 'same-origin',
+    mode: 'same-origin',
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     cache: 'no-store',
     signal,
     redirect: 'error',
-    body: JSON.stringify({ ...request, id: crypto.randomUUID() }),
+    body: JSON.stringify({ ...selection, id: crypto.randomUUID() }),
   });
   if (!response.ok)
     return {
@@ -85,85 +88,25 @@ export async function research(text: string, signal: AbortSignal): Promise<Answe
             : 'Public research is unavailable right now.',
     };
   const data: PublicResult = await response.json();
-  if (!data.revision || document.hidden) return { answer: 'Please refresh the research.' };
-  const note = !data.complete
-    ? 'Live search was incomplete. Showing previously reviewed information.\n\n'
-    : !data.indexed
-      ? 'Semantic ranking is unavailable. Showing saved evidence.\n\n'
-      : '';
-  if (topic) {
-    const bank =
-      focus === 'banking' || /\b(banks?|banking|financial institutions?)\b/i.test(text)
-        ? 'There is insufficient reviewed evidence to describe adoption by major banks. These are general design considerations.\n\n'
-        : '';
-    const pci = focus === 'pci';
-    const docs = [topic.docs];
-    if (topic.product === 'Vercel Sandbox')
-      docs.push('https://vercel.com/docs/sandbox/concepts/credentials');
-    if (pci)
-      docs.push(
-        'https://www.pcisecuritystandards.org/faqs/1333/',
-        'https://www.pcisecuritystandards.org/faqs/1135/',
-      );
-    if (!data.patterns?.length && !data.related)
-      return {
-        answer:
-          note +
-          bank +
-          'No reviewed guidance is available for this topic. See the documentation below.',
-        docs,
-      };
-    const guidance = data.patterns?.length ? data.patterns : ['No direct match is available.'];
-    const transfer = transferFor(topic.product, focus, context);
-    const other = topicNamed(transfer?.product);
-    const analogy =
-      transfer && other && data.related
-        ? `\n\nRelated approach to test · ${other.product}\n${transfer.constraint} ${data.related} ${transfer.check}`
-        : '';
-    if (analogy && other) docs.push(other.docs);
-    const history = data.decisions?.map(
-      (d) =>
-        `${d.control} · Revision ${d.edition} · ${d.prior_design} → ${d.next_design} met the improvement target for ${d.outcome}.`,
-    );
-    const evolution = history?.length ? '\n\nWhy this changed\n' + history.join('\n') : '';
-    return {
-      revision: data.revision,
-      answer:
-        note +
-        bank +
-        topic.product +
-        '\n\n' +
-        guidance.join('\n\n') +
-        evolution +
-        analogy +
-        (pci ? '\n\nConfirm scope and validation requirements with your assessor.' : ''),
-      docs,
-    };
-  }
-  const confirmed = data.reports.filter((r) => r.finding);
-  const products = [...new Set(confirmed.flatMap((r) => r.products))];
-  return {
-    answer:
-      note +
-      (products.length
-        ? company +
-          ' has publicly reported use of ' +
-          products.join(', ') +
-          '. Current use is unconfirmed.'
-        : `I found no reviewed public evidence of product use by ${company}.`),
-    revision: data.revision,
-    reports: data.reports.slice(0, 6),
-    matched: data.matched,
-  };
+  if (signal.aborted || !data.revision || document.hidden)
+    return { answer: 'Please refresh the research.' };
+  return formatResearch(text, request, data);
 }
-
+function Citation({ source, doc = false }: { source: string; doc?: boolean }) {
+  const url = citationAddress(source);
+  if (!url || url.protocol !== 'https:') return <div className="source">{source}</div>;
+  return (
+    <a className="source" href={url.href} target="_blank" rel="noopener noreferrer">
+      {url.hostname}
+      {doc && ' · ' + url.pathname.split('/').filter(Boolean).at(-1)} ↗
+    </a>
+  );
+}
 export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answer>) {
   return (
     <>
       {docs.map((link) => (
-        <a className="source" href={link} key={link} target="_blank" rel="noreferrer">
-          {new URL(link).hostname} · {new URL(link).pathname.split('/').filter(Boolean).at(-1)} ↗
-        </a>
+        <Citation key={link} source={link} doc />
       ))}
       {reports.map((row) => (
         <div className="report" key={row.source}>
@@ -177,23 +120,35 @@ export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answe
             {row.published ? `Published ${row.published}` : `Found ${row.observed}`}
             {matched.includes(row.source) ? ' · Matched this search' : ''}
           </small>
-          <a className="source" href={row.source} target="_blank" rel="noreferrer">
-            {new URL(row.source).hostname} ↗
-          </a>
+          {!!row.captionTimes?.length && (
+            <p>
+              Caption matches for review · {row.captionTimes.join(', ')}. Speaker and use
+              unverified.
+            </p>
+          )}
+          {row.finding ? (
+            <Citation source={row.source} />
+          ) : (
+            <div className="source">{row.source}</div>
+          )}
         </div>
       ))}
     </>
   );
 }
-export function PublicProfiles({ detail }: { detail: boolean }) {
+export function PublicProfiles({ detail, binding }: { binding?: string; detail: boolean }) {
   const [revision, track] = useState<string>();
   const [rows, set] = useState<PublicReport[]>([]);
   const [notice, status] = useState('Loading public research…');
-  useResearchLease(revision, () => {
-    set([]);
-    track(undefined);
-    status('Refresh this page to load current evidence.');
-  });
+  useResearchLease(
+    revision,
+    () => {
+      set([]);
+      track(undefined);
+      status('Refresh this page to load current evidence.');
+    },
+    binding,
+  );
   const [tab, change] = useState<(typeof tabs)[number]>('Overview');
   const [company, select] = useState<string | null>(null);
   useEffect(() => {

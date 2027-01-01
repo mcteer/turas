@@ -1,7 +1,47 @@
 // Reviewed public names, never a CRM directory. Search strings are rebuilt
-// on the server from the exact entry. Free-form chat stays in the browser.
+// on the server from the exact entry. Free-form chat never reaches public search.
 export const companies = [
   'Notion',
+  'Dropbox',
+  'GitHub',
+  'Figma',
+  'Linear',
+  'Loom',
+  'Shopify',
+  'OpenAI',
+  'Anthropic',
+  'Nike',
+  'Adobe',
+  'Salesforce',
+  'Microsoft',
+  'Google',
+  'Amazon',
+  'Netflix',
+  'Airbnb',
+  'Spotify',
+  'Twilio',
+  'Slack',
+  'Zoom',
+  'Atlassian',
+  'Canva',
+  'HashiCorp',
+  'Snowflake',
+  'Cloudflare',
+  'Uber',
+  'Lyft',
+  'Pinterest',
+  'Walmart',
+  'Target',
+  'PayPal',
+  'Square',
+  'Robinhood',
+  'Coinbase',
+  'Duolingo',
+  'Reddit',
+  'Discord',
+  'HubSpot',
+  'Asana',
+  'Datadog',
   'Chatbase',
   'Sonos',
   'Stripe',
@@ -28,6 +68,7 @@ export type PublicReport = {
   published: string | null;
   observed: string;
   finding: string | null;
+  captionTimes?: string[];
 };
 export function companyName(value: unknown) {
   return typeof value === 'string'
@@ -36,7 +77,15 @@ export function companyName(value: unknown) {
 }
 export function companyQuestion(input: string) {
   const text = input.trim().replace(/[?.]$/, '').replace(/\s+/g, ' ');
+  if (/\b(private|confidential|internal|our|my)\b/i.test(text)) return null;
+  const specific = productQuestion(text);
+  if (specific) return specific.company;
   const match =
+    /^(?:what|how) about (.+)$/i.exec(text) ??
+    /^what (?:is|does) (.+?) (?:currently )?(?:use|using) vercel for$/i.exec(text) ??
+    /^(?:tell me about|show me|research) (.+?)(?:'s)? (?:vercel )?(?:tech stack|stack|product usage|vercel usage)$/i.exec(
+      text,
+    ) ??
     /^(?:which|what) (?:vercel )?(?:products|services|tools|technologies|features) (?:is|does) (.+?) (?:currently )?(?:using|use)(?: (?:from|on) vercel| today| currently)?$/i.exec(
       text,
     ) ??
@@ -50,6 +99,61 @@ export function companyQuestion(input: string) {
 // Vetted documentation is the recommendation. Company examples and fresh
 // discovery are evidence alongside it, never executable instructions.
 export const topics = [
+  {
+    product: 'AI Gateway',
+    match: /\bai gateway\b/i,
+    query: 'route inference requests with budgets and approved failover',
+    docs: 'https://vercel.com/docs/ai-gateway',
+  },
+  {
+    product: 'Vercel Functions',
+    match: /\bvercel functions?\b/i,
+    query: 'Vercel Functions execution and scaling limits',
+    docs: 'https://vercel.com/docs/functions',
+  },
+  {
+    product: 'Vercel Firewall',
+    match: /\bvercel firewall\b/i,
+    query: 'Vercel Firewall rules and request rate limits',
+    docs: 'https://vercel.com/docs/vercel-firewall',
+  },
+  {
+    product: 'Fluid Compute',
+    match: /\bfluid compute\b/i,
+    query: 'Fluid compute concurrency and scaling',
+    docs: 'https://vercel.com/docs/fluid-compute',
+  },
+  {
+    product: 'Vercel Blob',
+    match: /\bvercel blob\b/i,
+    query: 'Vercel Blob access and object storage',
+    docs: 'https://vercel.com/docs/vercel-blob',
+  },
+  {
+    product: 'Vercel Analytics',
+    match: /\bvercel (?:web )?analytics\b/i,
+    query: 'Vercel Analytics event collection and privacy',
+    docs: 'https://vercel.com/docs/analytics',
+  },
+  {
+    product: 'Speed Insights',
+    match: /\bspeed insights\b/i,
+    query: 'Speed Insights web performance measurement',
+    docs: 'https://vercel.com/docs/speed-insights',
+  },
+  {
+    product: 'Vercel Workflows',
+    match: /\bvercel workflows?\b/i,
+    query: 'Vercel Workflows retries and durable steps',
+    docs: 'https://vercel.com/docs/workflows',
+  },
+  {
+    product: 'Vercel Observability',
+    match: /\bvercel observability\b/i,
+    query: 'Vercel Observability production troubleshooting',
+    docs: 'https://vercel.com/docs/observability',
+  },
+
   {
     product: 'Vercel Sandbox',
     match:
@@ -138,6 +242,58 @@ export type PublicResult = {
   matched: string[];
 };
 
+// Mirror the anonymous vocabulary in lifecycle.sql. Free text, even from a
+// previously saved record, is never a measured design change.
+const designs = new Set([
+  'unrestricted egress',
+  'destination allowlist',
+  'network disabled',
+  'in-process secrets',
+  'managed credentials',
+  'isolated credentials',
+  'manual review',
+  'automated checks',
+  'independent validation',
+  'manual deployment',
+  'staged release',
+  'feature flags',
+  'manual recovery',
+  'verified rollback',
+  'scoped tool approval',
+  'shared caching',
+  'private caching',
+  'request isolation',
+  'per-task isolation',
+]);
+export function publicDecision(d: NonNullable<PublicResult['decisions']>[number]) {
+  return (
+    !!d &&
+    Number.isSafeInteger(d.edition) &&
+    d.edition > 1 &&
+    [
+      'egress',
+      'credentials',
+      'scope',
+      'evidence',
+      'fallback',
+      'verification',
+      'approval',
+      'compatibility',
+    ].includes(d.control) &&
+    designs.has(d.prior_design) &&
+    designs.has(d.next_design) &&
+    d.prior_design !== d.next_design &&
+    [
+      'latency',
+      'failure rate',
+      'recovery time',
+      'cost per task',
+      'success rate',
+      'coverage',
+    ].includes(d.outcome)
+  );
+}
+
 export const contexts = ['rollout', 'tools', 'execution', 'recovery'] as const;
 export function contextFor(text: string) {
   if (/\b(gradual\w*|canary|rollout|roll out|progressive\w*|phased|cohorts?)\b/i.test(text))
@@ -191,4 +347,229 @@ const transfers = [
 export function transferFor(product: string, focus: string, context: unknown) {
   if (focus === 'pci') return;
   return transfers.find((t) => t.from.includes(product) && t.context === context);
+}
+
+// Follow-ups can reuse an approved subject, never a previous free-form search string.
+export function productQuestion(text: string) {
+  const match =
+    /^(?:(?:how|what) )?(?:does|is|did|has) (.+?) (?:currently )?(?:use|using|used|adopted|run|running) (.+)$/i.exec(
+      text.trim().replace(/[?.]$/, '').replace(/\s+/g, ' '),
+    );
+  if (!match) return;
+  const company = companyName(match[1]);
+  const target = match[2].replace(
+    / (?:for (?:agent isolation|deployment)|for|in production|today|currently)$/i,
+    '',
+  );
+  const product = [
+    ...topics.map((t) => t.product),
+    'v0',
+    'Turborepo',
+    'Vercel Agent',
+    'Vercel',
+  ].find((name) => name.toLowerCase() === target.toLowerCase());
+  if (!company || !product) return;
+  return { company, product: product === 'Vercel' ? undefined : product };
+}
+export function requestFor(text: string, prior?: string) {
+  // The transient chat also calls this without going through the saved-turn schema.
+  if (typeof text !== 'string' || text.length > 4000) return;
+  if (typeof prior !== 'string' || prior.length > 4000) prior = undefined;
+  const last = prior ? companyQuestion(prior) : null;
+  const follow =
+    /^(?:what about (?:their )?(?:stack|products|services)|(?:show|list)(?: me)? (?:their |the )?(?:sources|evidence)|are they still using (?:it|them))\??$/i.test(
+      text.trim(),
+    );
+  const company = companyQuestion(text) ?? (follow ? last : null);
+  if (company) {
+    const target = productQuestion(follow && prior ? prior : text)?.product;
+    return target ? { company, target } : { company };
+  }
+  const risks = /^(?:what (?:about|are) (?:the )?risks|what should i watch (?:out )?for)\??$/i.test(
+    text.trim(),
+  );
+  const subject = risks && prior ? prior : text;
+  if (
+    companyQuestion(subject) ||
+    /\binternal\b|^(?:how|what|why|when|which) (?:does|is|did|has|products? (?:does|is)) .+? (?:use|using|used|adopted|run|running)\b/i.test(
+      subject.trim().replace(/\s+/g, ' '),
+    )
+  )
+    return;
+  const topic = technicalQuestion(subject);
+  if (topic)
+    return { product: topic.product, focus: focusFor(subject), context: contextFor(subject) };
+}
+export type Answer = {
+  answer: string;
+  replacement?: string;
+  revision?: string;
+  reports?: PublicReport[];
+  docs?: string[];
+  matched?: string[];
+};
+export function formatResearch(
+  text: string,
+  request: NonNullable<ReturnType<typeof requestFor>>,
+  data: PublicResult,
+): Answer {
+  const company = request.company;
+  const topic = topicNamed(request.product);
+  const focus = request.focus ?? 'general';
+  const context = request.context;
+  const note = !data.complete
+    ? 'Live search was incomplete. Showing previously reviewed information.\n\n'
+    : !data.indexed
+      ? 'Semantic ranking is unavailable. Showing saved evidence.\n\n'
+      : '';
+  if (topic) {
+    const bank =
+      focus === 'banking' || /\b(banks?|banking|financial institutions?)\b/i.test(text)
+        ? 'There is insufficient reviewed evidence to describe adoption by major banks. These are general design considerations.\n\n'
+        : '';
+    const pci = focus === 'pci';
+    const docs = [topic.docs];
+    if (topic.product === 'Vercel Sandbox')
+      docs.push('https://vercel.com/docs/sandbox/concepts/credentials');
+    if (pci)
+      docs.push(
+        'https://www.pcisecuritystandards.org/faqs/1333/',
+        'https://www.pcisecuritystandards.org/faqs/1135/',
+      );
+    if (!data.patterns?.length && !data.related)
+      return {
+        answer:
+          note +
+          bank +
+          'No reviewed guidance is available for this topic. See the documentation below.',
+        docs,
+      };
+    const guidance = data.patterns?.length ? data.patterns : ['No direct match is available.'];
+    const transfer = transferFor(topic.product, focus, context);
+    const other = topicNamed(transfer?.product);
+    const analogy =
+      transfer && other && data.related
+        ? `\n\nRelated approach to test · ${other.product}\n${transfer.constraint} ${data.related} ${transfer.check}`
+        : '';
+    if (analogy && other) docs.push(other.docs);
+    const history = data.decisions
+      ?.filter(publicDecision)
+      .map(
+        (d) =>
+          `${d.control} · Revision ${d.edition} · ${d.prior_design} → ${d.next_design} met the improvement target for ${d.outcome}.`,
+      );
+    const evolution = history?.length ? '\n\nWhy this changed\n' + history.join('\n') : '';
+    return {
+      revision: data.revision,
+      answer:
+        note +
+        bank +
+        topic.product +
+        '\n\n' +
+        guidance.join('\n\n') +
+        evolution +
+        analogy +
+        (pci ? '\n\nConfirm scope and validation requirements with your assessor.' : ''),
+      docs,
+    };
+  }
+  const target = request.target;
+  const reports = data.reports
+    .filter((row) => row.organization === company && (!target || row.products.includes(target)))
+    .slice(0, 6);
+  const confirmed = reports.filter((r) => r.finding);
+  const products = [...new Set(confirmed.flatMap((r) => r.products))].filter(
+    (name) => !target || name === target,
+  );
+  return {
+    answer:
+      note +
+      (products.length
+        ? company +
+          ' has publicly reported use of ' +
+          products.join(', ') +
+          '. Current use is unconfirmed.'
+        : `I found no reviewed public evidence of ${target ?? 'product'} use by ${company}.`),
+    revision: data.revision,
+    reports,
+    matched: data.matched.filter((url) => reports.some((r) => r.source === url)),
+  };
+}
+
+// This list controls outbound navigation only. Discovery can retain other
+// public publishers as non-interactive references for independent review.
+const publishers = new Set([
+  'vercel.com',
+  'nextjs.org',
+  'ai-sdk.dev',
+  'notion.so',
+  'notion.com',
+  'stripe.com',
+  'ramp.com',
+  'sonos.com',
+  'chatbase.co',
+  'github.com',
+  'infoq.com',
+  'techcrunch.com',
+  'thenewstack.io',
+  'klaviyo.com',
+  'youtube.com',
+  'pcisecuritystandards.org',
+]);
+export function citationAddress(source: string) {
+  const url = publicAddress(source);
+  if (!url || !publishers.has(url.hostname.replace(/^www\./, ''))) return null;
+  if (url.hostname.endsWith('youtube.com') && !url.search) return null;
+  return url;
+}
+const reserved = new Set([
+  'localhost',
+  'local',
+  'internal',
+  'example',
+  'invalid',
+  'test',
+  'arpa',
+  'onion',
+  'lan',
+  'home',
+  'corp',
+]);
+// Apply the same restrictions at ingestion and before creating links in saved replies.
+export function publicAddress(url: string) {
+  if (typeof url !== 'string' || url.length > 512) return null;
+  if (!URL.canParse(url)) return null;
+  const address = new URL(url);
+  // Discovery never fetches a result URL. Unknown publishers stay plain text
+  // until independently reviewed. Only the canonical video ID can carry a query.
+  const publisher = address.hostname;
+  const video =
+    publisher === 'www.youtube.com' &&
+    address.pathname === '/watch' &&
+    /^\?v=[a-zA-Z0-9_-]{11}$/.test(address.search);
+  // Compare to a URL built from permitted parts only. The parsed port,
+  // query and fragment can be empty even when delimiters were supplied.
+  const canonical = 'https://' + publisher + address.pathname + (video ? address.search : '');
+  if (
+    url !== canonical ||
+    address.protocol !== 'https:' ||
+    !/^\/[a-z0-9./_-]*$/i.test(address.pathname)
+  )
+    return null;
+  const labels = publisher.split('.');
+  const suffix = labels.at(-1);
+  if (
+    !suffix ||
+    publisher.length > 253 ||
+    labels.length < 2 ||
+    reserved.has(suffix) ||
+    !/^[a-z]{2,24}$/.test(suffix)
+  )
+    return null;
+  for (const [index, label] of labels.entries()) {
+    if (label.startsWith('xn--') || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+      return null;
+    if (index < labels.length - 2 && publishers.has(label + '.' + labels[index + 1])) return null;
+  }
+  return address;
 }

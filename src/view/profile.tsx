@@ -43,7 +43,12 @@ async function read(
   let cursor: string | undefined;
   do {
     const result = await adapter(
-      { version: 1, action: 'directory', ...(cursor ? { cursor } : {}) },
+      {
+        version: 1,
+        action: 'directory',
+        ...(!detail && adapter.assessedDirectory ? { assessed: true as const } : {}),
+        ...(cursor ? { cursor } : {}),
+      },
       signal,
     );
     if (
@@ -536,7 +541,19 @@ function Content({ profile: p, tab, go }: { profile: Profile; tab: Tab; go: (tab
           {p.products.length
             ? p.products.map((item) => (
                 <p key={item.revision}>
-                  {item.name} · {item.kind} · {item.version ?? 'Version unknown'}
+                  {[
+                    item.name,
+                    item.kind,
+                    item.version ?? 'Version unknown',
+                    item.feature,
+                    item.vendor,
+                    item.environment,
+                    item.entitlement,
+                    item.from &&
+                      item.from.slice(0, 10) + (item.to ? ' – ' + item.to.slice(0, 10) : ''),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </p>
               ))
             : 'No products recorded.'}
@@ -570,6 +587,9 @@ function Content({ profile: p, tab, go }: { profile: Profile; tab: Tab; go: (tab
           {p.timeline.map((item) => (
             <p key={JSON.stringify(item)}>
               {item.date.slice(0, 10)} · {item.text}{' '}
+              {[item.owner, item.status, item.due ? 'Due ' + item.due.slice(0, 10) : null]
+                .filter(Boolean)
+                .join(' · ')}
               {item.historicalRule && `(Historical · ${item.historicalRule})`}
             </p>
           ))}
@@ -597,6 +617,12 @@ function Content({ profile: p, tab, go }: { profile: Profile; tab: Tab; go: (tab
           </section>
           <section>
             <h2>Workload Maturity</h2>
+            {p.account && (
+              <p>
+                Account · {p.account.lifecycle} · {p.account.footprint} · {p.account.entryMotion} ·{' '}
+                {p.account.effectiveFrom.slice(0, 10)}
+              </p>
+            )}
             <p>
               {p.track} · {p.stage === null ? 'No Verified Stage' : `Stage ${p.stage}`}
             </p>

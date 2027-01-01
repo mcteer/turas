@@ -472,8 +472,16 @@ export async function signedInResearch(
           products: ['Next.js'],
           published: null,
           observed: '2026-12-01',
-          source: 'https://example.com/public',
+          source: 'https://vercel.com/public',
           finding: 'Synthetic reviewed example',
+        },
+        {
+          organization: 'Notion',
+          products: ['Next.js'],
+          published: null,
+          observed: '2026-12-01',
+          source: 'https://example.com/public',
+          finding: 'Synthetic external publisher',
         },
       ];
       if (req.method() === 'POST') {
@@ -496,9 +504,18 @@ export async function signedInResearch(
     await page.locator('input[name=password]').fill(account.password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     const input = page.getByRole('textbox', { name: 'Message Turi' });
-    step?.('submit');
+    step?.('composer');
+    await page.waitForURL(localOrigin + '/');
     await input.fill('Which products is Notion currently using?');
-    await input.press('Enter');
+    await page.locator('button[aria-label="Send Message"]:enabled').waitFor();
+    step?.('submit');
+    await Promise.all([
+      page.waitForRequest(
+        (r) => r.method() === 'POST' && r.url() === localOrigin + '/public-research',
+      ),
+      input.press('Enter'),
+    ]);
+    step?.('answer');
     await page.getByRole('log').getByText('Synthetic reviewed example').waitFor();
     assert.deepEqual(requests, ['Notion']);
     step?.('profiles');
@@ -508,7 +525,11 @@ export async function signedInResearch(
     const brief = page.getByRole('button', { name: 'Account Brief' });
     await brief.click();
     assert.equal(
-      await page.locator('dialog[open] .source').getAttribute('href'),
+      await page.locator('dialog[open] a.source').getAttribute('href'),
+      'https://vercel.com/public',
+    );
+    assert.equal(
+      await page.locator('dialog[open] div.source').innerText(),
       'https://example.com/public',
     );
     await page.keyboard.press('Escape');
@@ -538,6 +559,106 @@ export async function signedInResearch(
       303,
     );
     assert.deepEqual(requests, ['Notion']);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+// Disposable in-memory replies exercise the deployed UI without credentials or network access.
+// Database authorization and transactional erasure are exercised in PostgreSQL separately.
+export async function savedJourney(account: { name: string; password: string }) {
+  const { webkit } = await import('playwright');
+  const browser = await webkit.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    page.setDefaultTimeout(7500);
+    const thread = { id: crypto.randomUUID(), title: 'Deployment question', archived: false };
+    const errors: string[] = [];
+    let title = thread.title;
+    let revision = '1';
+    let deleted = false;
+    page.on('pageerror', () => errors.push('client'));
+    await page.route('**/*', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (url.origin !== localOrigin) {
+        errors.push('egress');
+        return route.abort();
+      }
+      if (url.pathname !== '/public-research') return route.continue();
+      const headers = req.headers();
+      if (
+        headers['x-turas-research'] !== 'history' ||
+        !/^[a-f0-9]{64}$/.test(headers['x-turas-binding']) ||
+        req.method() !== 'POST' ||
+        headers.origin !== localOrigin
+      ) {
+        errors.push('request');
+        return route.abort();
+      }
+      const cmd = req.postDataJSON();
+      if (cmd.action !== 'list' && cmd.id !== thread.id) errors.push('id');
+      if (cmd.action === 'rename') title = cmd.title;
+      if (cmd.action === 'archive') thread.archived = cmd.archived;
+      if (cmd.action === 'erase' && cmd.confirm === thread.id) deleted = true;
+      const messages =
+        cmd.action === 'open'
+          ? [
+              { id: 1, question: 'What is a rollback?', answer: 'An earlier version.', revision },
+              {
+                id: 2,
+                question: 'Which products does Notion use?',
+                answer:
+                  revision === '1'
+                    ? 'Previous context.'
+                    : 'This context was replaced by updated information.',
+                replacement: revision === '1' ? undefined : 'Notion',
+                revision,
+              },
+            ]
+          : undefined;
+      return route.fulfill({
+        json: { threads: deleted ? [] : [{ ...thread, title }], revision, messages },
+      });
+    });
+    await page.goto(localOrigin + '/');
+    await page.getByLabel('Username').fill(account.name);
+    await page.locator('input[name=password]').fill(account.password);
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('Sign in').click();
+    await button(title).click();
+    assert.equal(await page.locator('[data-binding]').count(), 0);
+    const log = page.getByRole('log');
+    await log.getByText('Previous context.').waitFor();
+    await button('Chat options').click();
+    await page.getByLabel('Conversation title').fill('Recovery');
+    await button('Save').click();
+    await button('Recovery').waitFor();
+    revision = '2';
+    await page.reload();
+    await button('Recovery').click();
+    await log.getByText('An earlier version.').waitFor();
+    await log.getByText('This context was replaced by updated information.').waitFor();
+    assert.equal(await log.getByText('Previous context.').count(), 0);
+    assert.equal(
+      await log.getByRole('link').getAttribute('href'),
+      '/customer-profile-details?company=Notion',
+    );
+    await button('Chat options').click();
+    await button('Archive').click();
+    await button('Recovery').waitFor({ state: 'hidden' });
+    await button('Archived').click();
+    await button('Recovery').waitFor();
+    await button('Chat options').click();
+    await button('Restore').click();
+    await button('Recent Chats').click();
+    await button('Chat options').click();
+    await button('Delete').click();
+    assert.equal(deleted, false);
+    await button('Confirm deletion').click();
+    await button('Recovery').waitFor({ state: 'hidden' });
+    assert.ok(deleted);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

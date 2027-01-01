@@ -127,30 +127,74 @@ export async function startSession(
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setIssuedAt(now)
     .setIssuer(issuer)
+    .setSubject(id(account.name))
     .setAudience(id(bundle))
     .setJti(randomBytes(16).toString('hex'))
     .setExpirationTime(now + lifetime)
     .sign(Buffer.from(secret, 'hex'));
 }
-export async function validSession(
+export async function sessionSubject(
   value: string | undefined,
   bundle: string | undefined,
   secret: string | undefined,
   now = clock(),
 ) {
-  if (!value || value.length > 1024 || !bundle || !configured(secret)) return false;
+  if (!value || value.length > 1024 || !bundle || !configured(secret)) return null;
   try {
-    await jwtVerify(value, Buffer.from(secret, 'hex'), {
+    const { payload } = await jwtVerify(value, Buffer.from(secret, 'hex'), {
       algorithms: ['HS256'],
       typ: 'JWT',
       issuer,
       audience: id(bundle),
       maxTokenAge: lifetime,
-      requiredClaims: ['exp', 'iat', 'jti'],
+      requiredClaims: ['exp', 'iat', 'jti', 'sub'],
       currentDate: new Date(now * 1000),
     });
-    return true;
+    return payload.sub &&
+      configured(payload.sub) &&
+      bundle.split(',').some((row) => row.startsWith(payload.sub + ':'))
+      ? payload.sub
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }
+
+export async function validSession(...args: Parameters<typeof sessionSubject>) {
+  return Boolean(await sessionSubject(...args));
+}
+
+// Registry order is provisioned separately from sign-in order. No client-supplied role.
+export function historyAccount(subject: string | null, raw = process.env.TURAS_BUILD_HISTORY) {
+  if (!subject || !raw || raw.length > 1024) return null;
+  try {
+    const entries = JSON.parse(raw);
+    if (
+      !Array.isArray(entries) ||
+      entries.length !== 3 ||
+      !entries.every(
+        (e) =>
+          typeof e?.subject === 'string' &&
+          configured(e.subject) &&
+          typeof e.password === 'string' &&
+          configured(e.password),
+      ) ||
+      new Set(entries.map((e) => e.subject)).size !== 3 ||
+      new Set(entries.map((e) => e.password)).size !== 3
+    )
+      return null;
+    const index = entries.findIndex((e) => e.subject === subject);
+    if (index < 0) return null;
+    return {
+      user: ['turas_build_reviewer', 'turas_build_member1', 'turas_build_member2'][index],
+      password: entries[index].password as string,
+      reviewer: index === 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Reject a stale tab after another account signs in using the same browser.
+// This public fingerprint cannot authenticate a request without the signed cookie.
+export const sessionBinding = (ticket: string) => id('chat:' + ticket);

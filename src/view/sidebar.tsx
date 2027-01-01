@@ -86,6 +86,7 @@ export type Navigation = {
   select(item: Item): void;
   open(id: string): void;
   archive(id: string, archived: boolean): void;
+  manage?(thread: Thread): void;
   settings(): void;
 };
 
@@ -165,7 +166,11 @@ export function Sidebar({ navigation, query }: { navigation: Navigation; query: 
                   type="button"
                   aria-label="Chat options"
                   aria-expanded={selected === t.id}
-                  onClick={() => setSelected(selected === t.id ? undefined : t.id)}
+                  onClick={() =>
+                    navigation.manage
+                      ? navigation.manage(t)
+                      : setSelected(selected === t.id ? undefined : t.id)
+                  }
                 >
                   ⋯
                 </button>
