@@ -1039,13 +1039,21 @@ GRANT EXECUTE ON FUNCTION customer_data.coverage_basis TO turas_service;
 
 CREATE FUNCTION customer_data.change_coverage(c uuid,e uuid,l uuid,command jsonb,h customer_data.digest)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE auth record; basis jsonb; k uuid:=(command->>'key')::uuid; effect uuid:=gen_random_uuid();
-    prior uuid:=(command->>'expected')::uuid; contact uuid:=(command->>'contact')::uuid;
+DECLARE auth record; basis jsonb; k uuid; effect uuid:=gen_random_uuid();
+    prior uuid; contact uuid;
     worker uuid; changed timestamptz;
 BEGIN
+    IF jsonb_typeof(command) IS DISTINCT FROM 'object' OR h IS NULL THEN RETURN NULL; END IF;
+    IF EXISTS (SELECT FROM unnest(ARRAY['key','expected','contact']) AS field
+               WHERE jsonb_typeof(command->field) IS DISTINCT FROM 'string'
+                 OR command->>field !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+       THEN RETURN NULL; END IF;
+    k:=(command->>'key')::uuid;
+    prior:=(command->>'expected')::uuid;
+    contact:=(command->>'contact')::uuid;
     basis:=coverage_basis(c,e,l,k);
     IF basis IS NULL OR prior IS DISTINCT FROM (basis->>'head')::uuid
-       OR basis->'prior'<>'null'::jsonb OR command->>'day' IS DISTINCT FROM basis->>'today'
+       OR basis->'prior' IS DISTINCT FROM 'null'::jsonb OR command->>'day' IS DISTINCT FROM basis->>'today'
        OR contact IS NOT DISTINCT FROM (basis->>'previous')::uuid
        OR NOT EXISTS (SELECT FROM jsonb_array_elements(basis->'eligible') x WHERE (x->>'revision')::uuid=contact)
        OR jsonb_typeof(command->'commitments') IS DISTINCT FROM 'array'

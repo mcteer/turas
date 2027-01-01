@@ -1204,6 +1204,13 @@ export async function exerciseCoverage(
       );
       ensure(rows[0].effect === null);
     }
+    for (const id of [undefined, null, 'invalid']) {
+      const { rows } = await client.query(
+        'SELECT customer_data.change_coverage($1,$2,$3,$4,$5) AS effect',
+        [lead.customerId, engagement, workload, { ...planned.command, key: id }, planned.digest],
+      );
+      ensure(rows[0].effect === null);
+    }
     const fresh = prepareCoverage(grant, state, planned.command, Date.now());
     ensure(fresh && fresh.token !== planned.token);
     return fresh;
@@ -1244,6 +1251,18 @@ export async function exerciseCoverage(
         frame.summary === 'Approval drill pending' &&
         !frame.internal,
     );
+  });
+  await transaction(lead, async (client) => {
+    const { state } = await current(client);
+    const original = state.eligible.find((entry) => entry.revision !== contact);
+    ensure(original && state.previous === contact);
+    // A current head and another eligible contact cannot revive a consumed key.
+    const reuse = { ...proposal.command, expected: state.head, contact: original.revision };
+    const { rows } = await client.query(
+      'SELECT customer_data.change_coverage($1,$2,$3,$4,$5) AS effect',
+      [lead.customerId, engagement, workload, reuse, proposal.digest],
+    );
+    ensure(rows[0].effect === null && (await current(client)).state.head === state.head);
   });
 }
 
