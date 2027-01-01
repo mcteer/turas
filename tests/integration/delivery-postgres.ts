@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Client } from 'pg';
 import { assertDeliveryMigration } from '../../scripts/baseline/storage-manifest.ts';
-import type { DataRun } from './data-run.ts';
+import { type DataRun, RehearsalFailure } from './data-run.ts';
 import { requireCondition as ensure, sha } from './run.ts';
 
 /** The rollback target must still support the 006 reader after reverting delivery. */
@@ -382,6 +382,33 @@ export function deliveryReader(
   };
 }
 
+// Map only known categories to the private supervisor. Never forward SQL or row values.
+async function reportStage<T>(code: number, run: () => Promise<T>) {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof RehearsalFailure) throw error;
+    const state = (error as { code?: string })?.code;
+    const label =
+      typeof state !== 'string'
+        ? code
+        : state === '42702'
+          ? 167
+          : state.startsWith('23')
+            ? 163
+            : state === '42501'
+              ? 164
+              : state.startsWith('22')
+                ? 165
+                : state.startsWith('42')
+                  ? 162
+                  : state.startsWith('P0')
+                    ? 166
+                    : code;
+    throw new RehearsalFailure(label);
+  }
+}
+
 /** Exercise review on an independent engagement. The published baseline is immutable. */
 export async function inspectReports(
   transact: (
@@ -410,7 +437,7 @@ export async function inspectReports(
     blocker: 'Orders still on hold',
     next: 'Rin to verify',
   };
-  const submitted = await transact(false, proposal);
+  const submitted = await reportStage(153, () => transact(false, proposal));
   ensure(
     submitted.status === 'committed' &&
       submitted.effect &&
@@ -428,11 +455,11 @@ export async function inspectReports(
     decision: 'approve',
     reason: 'Workaround confirmed. Recovery remains open.',
   };
-  ensure((await transact(false, review)).status === 'unavailable');
-  const [a, b] = await Promise.all([
-    transact(true, review),
-    transact(true, { ...review, key: randomUUID() }),
-  ]);
+  if ((await reportStage(156, () => transact(false, review))).status !== 'unavailable')
+    throw new RehearsalFailure(156);
+  const [a, b] = await reportStage(154, () =>
+    Promise.all([transact(true, review), transact(true, { ...review, key: randomUUID() })]),
+  );
   const winner = a.status === 'committed' ? a : b;
   ensure(
     winner.effect &&
@@ -473,15 +500,17 @@ export async function exerciseReports(
       'SELECT customer_data.report_basis($1,$2,$3,$4) AS basis',
       [author.customerId, engagement, workload, key],
     );
-    ensure(rows[0].basis);
+    if (!rows[0].basis) throw new RehearsalFailure(161);
     return rows[0].basis;
   };
-  const basis = await transaction(author, (client) => load(client, randomUUID()));
+  const basis = await reportStage(152, () =>
+    transaction(author, (client) => load(client, randomUUID())),
+  );
   await inspectReports(
     async (review, input) => {
       const person = review ? reviewer : author;
       const cmd = reportCommand(input);
-      ensure(cmd);
+      if (!cmd) throw new RehearsalFailure(160);
       const transact = () =>
         transaction(person, async (client) => {
           const frame = await load(client, cmd.key);
@@ -526,14 +555,14 @@ export async function exerciseReports(
             'SELECT customer_data.record_report($1,$2,$3,$4,$5) AS effect',
             [person.customerId, engagement, workload, decision.command, decision.digest],
           );
-          ensure(rows[0].effect);
+          if (!rows[0].effect) throw new RehearsalFailure(159);
           return { status: 'written' as const };
         });
       const response = await transact();
       if (response.status !== 'written') return response;
       // Model a lost reply. Resolve against a fresh authenticated transaction.
-      const replay = await transact();
-      ensure(replay.status === 'committed');
+      const replay = await reportStage(155, transact);
+      if (replay.status !== 'committed') throw new RehearsalFailure(155);
       return replay;
     },
     { ...basis, complete: basis.objectives.slice(0, 2) },
