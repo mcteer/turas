@@ -64,6 +64,12 @@ test('scope loss, self-review and withdrawn proof cannot advance review', () => 
     assert.equal(reviewReport(grant, { ...report, ...patch }, snapshot, 2).status, 'unavailable');
   }
   assert.equal(reviewReport(grant, report, snapshot, 20).status, 'unavailable');
+  for (const role of ['Admin', 'User'] as const) {
+    assert.equal(
+      reviewReport({ ...grant, role, assigned: false }, report, snapshot, 2).status,
+      'unavailable',
+    );
+  }
   assert.equal(
     reviewReport(grant, report, { ...snapshot, evidence: [] }, 2).status,
     'missing-proof',
@@ -164,6 +170,10 @@ test('pending reports are inert and reviewed against a locked, complete objectiv
     prior: { key: input.key, digest: proposal.digest, effect: report.revision },
   };
   assert.equal(decideReport(submitter, input, recorded, 2).status, 'committed');
+  assert.equal(
+    decideReport({ ...submitter, assigned: false }, input, recorded, 2).status,
+    'unavailable',
+  );
   assert.equal(
     decideReport(submitter, { ...input, next: 'Changed' }, recorded, 2).status,
     'conflict',
