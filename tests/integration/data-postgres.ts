@@ -2767,7 +2767,15 @@ async function exerciseAssessments(
   const engineering = await group(2);
   const link = { revisionId: engineering.original.approvedRevision, generation: 1 };
   const portfolio = await group(3, link);
-  for (let n = 11; n <= 22; n++) await group(n, [14, 20, 21].includes(n) ? link : null);
+  // These controls have separate scopes, connections and proof keys. Keep
+  // both reference assessments above and the time-sensitive drills below
+  // outside the pairs, and wait for both sessions to close on failure.
+  for (let first = 11; first <= 22; first += 2) {
+    const pair = await Promise.allSettled(
+      [first, first + 1].map((n) => group(n, [14, 20, 21].includes(n) ? link : null)),
+    );
+    for (const result of pair) if (result.status === 'rejected') throw result.reason;
+  }
   // Read the paired controls before conflict and expiry drills invalidate their sources.
   await stage(116, async () => {
     const { profile, conversation } = customerCallers(run, admin);
@@ -2807,13 +2815,17 @@ async function exerciseAssessments(
             'internal',
             period,
           );
-        const card = project(await profile('readPosture', { ...fields, projection: 'detail' }));
-        const answer = project(
-          await conversation({
+        const [detail, brief] = await Promise.allSettled([
+          profile('readPosture', { ...fields, projection: 'detail' }),
+          conversation({
             intent: 'readPosture',
             slots: Object.entries({ ...fields, projection: 'brief' }),
           }),
-        );
+        ]);
+        if (detail.status === 'rejected') throw detail.reason;
+        if (brief.status === 'rejected') throw brief.reason;
+        const card = project(detail.value);
+        const answer = project(brief.value);
         ensure(
           matchingEvidence(card, answer) &&
             'profile' in card &&
