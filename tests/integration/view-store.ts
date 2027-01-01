@@ -105,7 +105,21 @@ export function viewStore(
       );
     }
     if (request.action === 'start') await bind?.(access, list, posture)?.(request, release, signal);
-    if (request.action === 'profile') await posture(request.selection, release);
+    if (request.action === 'profile') {
+      if (request.tab === 'Engagements' && delivery) {
+        // Resolve inside this session, then let the delivery reader lock
+        // and authorize only this workload. Never return portfolio filters.
+        const tiles = list.page(access)?.items.filter((t) => t.selection === request.selection);
+        if (tiles?.length === 1)
+          await delivery(
+            { action: 'profileEngagements', profile: request.selection },
+            tiles,
+            (id) => list.resolve(access, id),
+            release,
+            signal,
+          );
+      } else await posture(request.selection, release);
+    }
     if (request.action === 'turn') await dispatch(request, posture, release, signal);
     if (!sent) release({ status: 'unavailable' });
   };

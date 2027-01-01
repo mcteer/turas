@@ -58,15 +58,20 @@ async function read(
     { version: 1, action: 'profile', selection: selected.selection, period, tab },
     signal,
   );
-  if (!('profile' in result || 'delivery' in result)) return null;
-  if (tab === 'Engagements') {
-    const current = await adapter({ version: 1, action: 'engagements' }, signal);
-    const engagements =
-      'engagements' in current && current.status === 'complete'
-        ? current.engagements.filter((row) => row.profile === selected.selection)
-        : undefined;
-    return { items, selected, tab, result, engagements };
+  if (signal.aborted) return null;
+  if (tab === 'Engagements' && 'engagements' in result) {
+    // One scoped service response. Reject mixed projections instead of
+    // receiving a whole portfolio and selecting rows in the browser.
+    if (
+      result.status !== 'complete' ||
+      result.position ||
+      result.engagements.some((row) => row.profile !== selected.selection) ||
+      new Set(result.engagements.map((row) => row.selection)).size !== result.engagements.length
+    )
+      return null;
+    return { items, selected, tab, result, engagements: result.engagements };
   }
+  if (!('profile' in result || 'delivery' in result)) return null;
   return { items, selected, tab, result };
 }
 
@@ -403,6 +408,12 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
                       {row.title}
                     </a>{' '}
                     · {row.health ?? 'Unknown'}
+                    <br />
+                    {row.summary}
+                    <br />
+                    <small>
+                      {row.lead} · {row.team} · {row.day ?? 'Date unavailable'}
+                    </small>
                   </p>
                 ))
               ) : (
@@ -414,7 +425,7 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
               )}
             </section>
           )}
-          {'delivery' in result ? (
+          {'engagements' in result ? null : 'delivery' in result && result.delivery.length ? (
             <section>
               <h2>Recovery</h2>
               {result.delivery.map((d) => (
