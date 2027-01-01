@@ -109,6 +109,7 @@ test('transfer needs a separately verified demonstration, exact head and a curre
     scope: facts.scope,
     team: facts.team,
     acceptanceTest: facts.test,
+    recorder: actor,
     receiver: id(17),
     reviewer: id(16),
     transferLead: actor,
@@ -124,8 +125,23 @@ test('transfer needs a separately verified demonstration, exact head and a curre
     action: 'demonstrate' | 'verify' | 'accept' | 'transfer',
     who = actor,
     expected = state.head,
-  ) => advanceHandoff({ ...grant, actor: who }, state, action, expected, exercise, facts);
+  ) =>
+    advanceHandoff(
+      { ...grant, actor: who },
+      state,
+      action,
+      expected,
+      exercise,
+      facts,
+      Date.parse(facts.asOf),
+    );
   assert.equal(transition(initial, 'transfer').status, 'conflict');
+  assert.equal(transition(initial, 'demonstrate', id(18)).status, 'unavailable');
+  assert.equal(
+    advanceHandoff(grant, initial, 'demonstrate', initial.head, exercise, facts, grant.until)
+      .status,
+    'unavailable',
+  );
   const shown = transition(initial, 'demonstrate');
   assert.ok(shown.status === 'recorded');
   assert.equal(transition(shown.state, 'verify', actor).status, 'unavailable');
@@ -156,17 +172,33 @@ test('transfer needs a separately verified demonstration, exact head and a curre
   assert.deepEqual(done.dates, ['2027-01-01', '2027-03-02']);
   assert.equal(transition(done.state, 'transfer').status, 'conflict');
   assert.equal(
-    advanceHandoff(grant, accepted.state, 'transfer', accepted.state.head, exercise, {
-      ...facts,
-      owner: null,
-    }).status,
+    advanceHandoff(
+      grant,
+      accepted.state,
+      'transfer',
+      accepted.state.head,
+      exercise,
+      {
+        ...facts,
+        owner: null,
+      },
+      Date.parse(facts.asOf),
+    ).status,
     'gap',
   );
   assert.equal(
-    advanceHandoff(grant, accepted.state, 'transfer', accepted.state.head, exercise, {
-      ...facts,
-      evidence: null,
-    }).status,
+    advanceHandoff(
+      grant,
+      accepted.state,
+      'transfer',
+      accepted.state.head,
+      exercise,
+      {
+        ...facts,
+        evidence: null,
+      },
+      Date.parse(facts.asOf),
+    ).status,
     'gap',
   );
 });

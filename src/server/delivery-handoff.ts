@@ -91,6 +91,7 @@ type HandoffState = Omit<DeliveryRequest, 'actor' | 'action' | 'audience'> & {
   operator: string;
   // Relationship revisions identify the operator. These membership IDs
   // independently bind who may acknowledge and transfer the workload.
+  recorder: string;
   receiver: string;
   reviewer: string;
   transferLead: string;
@@ -115,14 +116,14 @@ export function advanceHandoff(
   expected: string,
   exercise: unknown,
   facts: Readiness,
+  now: number,
 ) {
   if (
     !grant?.assigned ||
-    !authorizeDelivery(
-      grant,
-      { ...current, actor: grant.actor, action, audience: 'delivery' },
-      Date.parse(facts.asOf),
-    )
+    !instant(facts.asOf) ||
+    Date.parse(facts.asOf) > now ||
+    !validId(current.recorder) ||
+    !authorizeDelivery(grant, { ...current, actor: grant.actor, action, audience: 'delivery' }, now)
   )
     return { status: 'unavailable' } as const;
   if (
@@ -151,6 +152,9 @@ export function advanceHandoff(
           : null;
   if (action !== next) return { status: 'conflict' } as const;
   if (
+    (action === 'demonstrate'
+      ? current.recorder !== grant.actor
+      : current.demonstrator !== current.recorder) ||
     (action === 'verify' && grant.actor !== current.reviewer) ||
     ((action === 'accept' || action === 'transfer') &&
       (current.verifier !== current.reviewer ||
@@ -159,7 +163,7 @@ export function advanceHandoff(
     (action === 'transfer' && grant.actor !== current.transferLead)
   )
     return { status: 'unavailable' } as const;
-  const gap = handoffGap(exercise, facts);
+  const gap = handoffGap(exercise, { ...facts, asOf: new Date(now).toISOString() });
   if (gap && !(gap === 'follow-up owner' && action !== 'transfer'))
     return { status: 'gap', gap } as const;
   if (
@@ -196,6 +200,6 @@ export function advanceHandoff(
   return {
     status: 'recorded',
     state,
-    dates: action === 'transfer' ? reviewDates(facts.asOf, state.zone) : [],
+    dates: action === 'transfer' ? reviewDates(new Date(now).toISOString(), state.zone) : [],
   } as const;
 }

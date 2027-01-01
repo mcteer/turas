@@ -41,6 +41,8 @@ export async function inspectDelivery(client: Client, run: DataRun) {
   const rows = await client.query(
     `SELECT relname FROM pg_class WHERE relnamespace='customer_data'::regnamespace
  AND relname=ANY($1) AND relkind='r' AND relrowsecurity AND relforcerowsecurity AND relowner='turas_migrator'::regrole
+ AND EXISTS (SELECT FROM pg_policy p WHERE p.polrelid=pg_class.oid AND p.polname='owned'
+             AND p.polqual IS NOT NULL AND p.polwithcheck IS NOT NULL)
  AND NOT has_table_privilege('turas_service',oid,'SELECT,INSERT,UPDATE,DELETE')`,
     [tables],
   );
