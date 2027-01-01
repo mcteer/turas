@@ -4546,6 +4546,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       f.procurement.workloadId,
       actor,
       fx.contributor,
+      admin,
       f.successor,
       accountTransaction,
     ),

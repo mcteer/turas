@@ -616,6 +616,20 @@ BEGIN
          WHERE (x.workspace_id,x.customer_id,x.engagement_id,x.workload_id)=(auth.workspace,c,e,l)
            AND x.responsibility='Lead' AND m.state='active' AND x.valid_from<=clock_timestamp()
            AND (x.valid_to IS NULL OR x.valid_to>clock_timestamp())),
+      -- Commitments stay within the current handoff. The prior holder's
+      -- revision is retained for audit but cannot supply today's contact.
+      'coverage',CASE WHEN auth.destination='profile' AND auth.audience='internal'
+         AND auth.role IN ('Admin','User') THEN (
+         SELECT jsonb_build_object('kind',CASE WHEN r.role='TAM' THEN 'TAM' ELSE 'account contact' END,
+           'own',x.member_id=auth.actor,'commitments',x.commitments)
+         FROM engagement_assignment x JOIN relationship_revision r ON
+           (r.workspace_id,r.customer_id,r.id)=(x.workspace_id,x.customer_id,x.contact_id)
+         WHERE (x.workspace_id,x.customer_id,x.engagement_id,x.workload_id)=(auth.workspace,c,e,l)
+           AND x.responsibility='Coverage' AND (assignment.account_lead OR x.member_id=auth.actor)
+           AND x.valid_from<=clock_timestamp() AND (x.valid_to IS NULL OR x.valid_to>clock_timestamp())
+           AND x.commitments IS NOT NULL AND coverage_live(auth.workspace,c,e,l,x.member_id)
+         FOR SHARE OF x
+      ) END,
       'history',CASE WHEN auth.destination='profile' THEN
         (SELECT jsonb_agg(jsonb_build_object('revision',recent.id,'day',recent.report_day,'health',recent.health,
           'summary',recent.facts->>'summary','current',coalesce(recent.id=report.id,false))

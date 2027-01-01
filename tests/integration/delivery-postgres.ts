@@ -1129,6 +1129,7 @@ export async function exerciseCoverage(
   workload: string,
   lead: Issuer,
   former: Issuer,
+  successor: Issuer,
   contact: string,
   transaction: ReportTransaction,
 ) {
@@ -1205,6 +1206,28 @@ export async function exerciseCoverage(
     });
   const effect = await apply();
   ensure(effect === (await apply()) && !(await visible()));
+  // The receiving operator gets the authorized report and the dated handoff
+  // on a fresh connection, without relying on notes or a former session.
+  await transaction(successor, async (client) => {
+    const { rows } = await client.query(
+      'SELECT customer_data.delivery_frame($1,$2,$3,NULL) AS frame',
+      args.slice(0, 3),
+    );
+    const frame = rows[0].frame;
+    ensure(
+      frame?.coverage?.kind === 'account contact' &&
+        frame.coverage.own === true &&
+        frame.coverage.commitments.length === 1 &&
+        frame.coverage.commitments[0].day === frame.today &&
+        frame.coverage.commitments[0].action === 'Confirm the next recovery drill' &&
+        frame.blocker === 'Orders still on hold' &&
+        frame.recovery.includes('Rin to verify') &&
+        frame.decision === null &&
+        !frame.verified &&
+        frame.summary === 'Approval drill pending' &&
+        !frame.internal,
+    );
+  });
 }
 
 import {
