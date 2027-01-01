@@ -1602,6 +1602,8 @@ export async function exerciseOutcomes(
       { action: { internal: true } },
       { extra: true },
       { day: 'infinity' },
+      { day: '2027-02-29' },
+      { action: ' '.repeat(750) + 'a' },
     ]) {
       const decision = {
         outcome: 'corrective',
