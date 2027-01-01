@@ -12,6 +12,7 @@ import {
   assertFrozen,
   assertMigration,
   assertResearchMigration,
+  livePackage,
   storageManifest,
 } from '../../scripts/baseline/storage-manifest.ts';
 import { seedDigest } from '../integration/fixtures.ts';
@@ -99,6 +100,7 @@ test('the active storage graph resolves from the clean package without a target'
   else assert.throws(() => assertNpmLauncher());
   assert.throws(() => assertPackage('f'.repeat(64)));
   const snapshot = storageManifest();
+  assert.deepEqual(livePackage(), { input: approved, storage: snapshot.digest });
   assert.match(snapshot.digest, /^[a-f0-9]{64}$/);
   assertFrozen(snapshot);
   assert.throws(() => assertFrozen({ ...snapshot, version: 2 }));

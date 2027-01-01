@@ -4,6 +4,7 @@ import { isBuiltin } from 'node:module';
 import { join, posix } from 'node:path';
 import ts from 'typescript';
 import { digest, sameFingerprint } from './evidence.ts';
+import { sourceEntries } from './prepare.ts';
 import type { Manifest } from './proofs.ts';
 
 const baseline = 'tests/integration/migrations/001-baseline.sql';
@@ -98,7 +99,11 @@ function dependencies(file: string, source: string) {
 }
 
 /** Recompute in the runner's reviewed, read-only clean package, never in an untrusted reference tree. */
-function snapshot(root: string, migration?: { path: string; bytes: Uint8Array }): Manifest {
+function snapshot(
+  root: string,
+  migration?: { path: string; bytes: Uint8Array },
+  live?: { files: Map<string, Buffer>; hashes: Map<string, string> },
+): Manifest {
   const entries = new Map<string, string>();
   // The admitted package is read-only. Enumerate each directory once in this
   // snapshot. Recheck every link, file and byte and discard listings on return.
@@ -124,19 +129,28 @@ function snapshot(root: string, migration?: { path: string; bytes: Uint8Array })
       )
     )
       throw Error('unapproved storage dependency');
-    let path = root;
-    for (const part of file.split('/')) {
-      if (!/^[a-zA-Z0-9][\w.-]*$/.test(part) || !names(path).has(part))
-        throw Error('missing dependency');
-      path = join(path, part);
-      if (lstatSync(path).isSymbolicLink()) throw Error('linked dependency');
+    let bytes: Buffer;
+    if (live) {
+      // The exact-case tree walk already rejected aliases, links, non-files and
+      // unexpected roots. Require the exact dependency in that same observation.
+      const captured = live.files.get(file);
+      if (!captured) throw Error('missing live dependency');
+      bytes = captured;
+    } else {
+      let path = root;
+      for (const part of file.split('/')) {
+        if (!/^[a-zA-Z0-9][\w.-]*$/.test(part) || !names(path).has(part))
+          throw Error('missing dependency');
+        path = join(path, part);
+        if (lstatSync(path).isSymbolicLink()) throw Error('linked dependency');
+      }
+      const stat = lstatSync(path);
+      if (!stat.isFile() || stat.nlink !== 1) throw Error('invalid storage input');
+      bytes = readFileSync(path);
     }
-    const stat = lstatSync(path);
-    if (!stat.isFile() || stat.nlink !== 1) throw Error('invalid storage input');
-    const bytes = readFileSync(path);
     if (file === migration?.path && !bytes.equals(migration.bytes))
       throw Error('migration differs from reviewed input');
-    entries.set(file, createHash('sha256').update(bytes).digest('hex'));
+    entries.set(file, live?.hashes.get(file) ?? createHash('sha256').update(bytes).digest('hex'));
     if (file.endsWith('.ts'))
       for (const child of dependencies(file, bytes.toString('utf8'))) include(child);
     if (file === 'package.json') {
@@ -229,6 +243,14 @@ function snapshot(root: string, migration?: { path: string; bytes: Uint8Array })
     digest([...entries]),
   ];
   return { version: 1, digest: createHash('sha256').update(JSON.stringify(tools)).digest('hex') };
+}
+// One read-only tree observation per grant check, including fresh installed
+// tool versions. No file stats, byte buffers or digests survive this call.
+export function livePackage(root = process.cwd()) {
+  const files = new Map<string, Buffer>();
+  const entries = sourceEntries(root, true, files);
+  const storage = snapshot(root, undefined, { files, hashes: new Map(entries) });
+  return { input: digest(entries), storage: storage.digest };
 }
 export function storageManifest(root = process.cwd()): Manifest {
   return snapshot(root);
