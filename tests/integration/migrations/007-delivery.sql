@@ -1053,13 +1053,25 @@ BEGIN
     basis:=window_basis(c,l,win,k,proof);
     IF basis IS NULL OR (basis->>'proof')::uuid IS DISTINCT FROM proof
       OR (basis->>'baseline')::uuid IS DISTINCT FROM baseline THEN RETURN NULL; END IF;
-    IF decision->'observed' IS DISTINCT FROM basis->'measured' THEN RETURN NULL; END IF;
+    IF expected IS NULL OR k IS NULL OR h IS NULL OR jsonb_typeof(decision) IS DISTINCT FROM 'object'
+      OR decision - ARRAY['outcome','observed','corrective'] <> '{}'::jsonb
+      OR decision->'observed' IS DISTINCT FROM basis->'measured'
+      OR (decision->'observed') - ARRAY['usage','quality','minutes','costCents','independent','fallback','assistance'] <> '{}'::jsonb
+      THEN RETURN NULL; END IF;
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND OR auth.actor IS DISTINCT FROM (basis->>'reviewer')::uuid
+       OR auth.access IS DISTINCT FROM (basis->>'epoch')::integer THEN RETURN NULL; END IF;
+    e:=(basis->>'engagement')::uuid;
     IF basis->'prior'<>'null'::jsonb THEN
-      RETURN CASE WHEN basis#>>'{prior,digest}'=h THEN (basis#>>'{prior,effect}')::uuid END;
+      -- The caller-supplied digest alone cannot identify a previous effect.
+      RETURN (SELECT d.id FROM engagement_decision d JOIN engagement_operation op ON
+        (op.workspace_id,op.customer_id,op.engagement_id,op.effect_id)=(d.workspace_id,d.customer_id,d.engagement_id,d.id)
+        WHERE (d.workspace_id,d.customer_id,d.engagement_id,d.workload_id,d.window_id,d.id)=
+          (auth.workspace,c,e,l,win,(basis#>>'{prior,effect}')::uuid)
+          AND d.evidence_id=proof AND d.observations=decision AND d.reviewer_id=(basis->>'reviewer')::uuid
+          AND op.actor_id=d.reviewer_id AND op.intent_key=k AND op.action='outcome' AND op.prior_head=expected AND op.command_hash=h);
     END IF;
     IF (basis->>'head')::uuid IS DISTINCT FROM expected THEN RETURN NULL; END IF;
-    SELECT * INTO STRICT auth FROM account_bindings(ARRAY[c],NULL);
-    e:=(basis->>'engagement')::uuid;
     stats:=decision->'observed';
     targets:=basis->'targets';
     correction:=decision->'corrective';
@@ -1078,12 +1090,24 @@ BEGIN
     IF independent IS NULL OR decision->>'outcome' IS DISTINCT FROM
         (CASE WHEN independent THEN 'independent' ELSE 'corrective' END)
       OR (independent AND correction IS DISTINCT FROM 'null'::jsonb)
-      OR (NOT independent AND (correction->>'owner' IS DISTINCT FROM basis->>'owner'
+      OR (NOT independent AND (jsonb_typeof(correction) IS DISTINCT FROM 'object'
+        OR correction - ARRAY['owner','day','action'] <> '{}'::jsonb
+        OR jsonb_typeof(correction->'action') IS DISTINCT FROM 'string'
+        OR (correction->>'action') !~ '[^[:space:]]'
+        OR (correction->>'day') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+        OR NOT pg_input_is_valid(correction->>'day','date')
+        OR correction->>'owner' IS DISTINCT FROM basis->>'owner'
         OR (correction->>'day')::date IS NULL OR (correction->>'day')::date<(basis->>'today')::date
         OR length(trim(coalesce(correction->>'action',''))) NOT BETWEEN 1 AND 750)) THEN RETURN NULL; END IF;
-    UPDATE engagement_decision SET replaced_at=clock_timestamp()
-      WHERE (workspace_id,customer_id,engagement_id,workload_id,window_id,id)=(auth.workspace,c,e,l,win,expected)
-        AND replaced_at IS NULL;
+    -- The initial head is a dispatch receipt. A correction instead has to
+    -- replace precisely the decision locked for this window and current run.
+    IF NOT EXISTS (SELECT FROM engagement_window WHERE run_id=current_run()
+       AND (workspace_id,customer_id,engagement_id,workload_id,id,due_event)=(auth.workspace,c,e,l,win,expected)) THEN
+      UPDATE engagement_decision SET replaced_at=clock_timestamp()
+        WHERE run_id=current_run() AND (workspace_id,customer_id,engagement_id,workload_id,window_id,id)=
+          (auth.workspace,c,e,l,win,expected) AND replaced_at IS NULL;
+      IF NOT FOUND THEN RETURN NULL; END IF;
+    END IF;
     INSERT INTO engagement_decision(workspace_id,customer_id,engagement_id,workload_id,window_id,reviewer_id,
       evidence_id,outcome,observations,action_owner,action_due)
       VALUES(auth.workspace,c,e,l,win,auth.actor,proof,decision->>'outcome',decision,
