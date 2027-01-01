@@ -7,8 +7,9 @@ import test from 'node:test';
 import { interact } from './home.spec.ts';
 
 const host = '127.0.0.1';
-const port = 3000;
-const localOrigin = `http://${host}:${port}`;
+const startPort = 3000;
+export const smokePort = 3109;
+const localOrigin = `http://${host}:${smokePort}`;
 const excluded = [
   '/design-references/visual-mocks/home.html',
   '/AGENTS.md',
@@ -332,7 +333,14 @@ async function command(name: 'start' | 'smoke', timeout: number) {
   const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
   const args =
     name === 'start'
-      ? ['node_modules/next/dist/bin/next', 'start', '--hostname', host, '--port', String(port)]
+      ? [
+          'node_modules/next/dist/bin/next',
+          'start',
+          '--hostname',
+          host,
+          '--port',
+          String(startPort),
+        ]
       : ['scripts/baseline/smoke.ts'];
   assert.equal(
     scripts[name],
@@ -369,29 +377,33 @@ if (import.meta.main) {
     );
   });
 
-  test('start and smoke refuse a busy port without making requests to the incumbent', async () => {
-    assert.ok(scripts.start && scripts.smoke, 'both commands must be registered');
-    let connections = 0;
-    const incumbent = createServer((socket) => {
-      connections++;
-      socket.destroy();
+  for (const [name, port, expected] of [
+    ['start', startPort, 1],
+    ['smoke', smokePort, 2],
+  ] as const) {
+    test(`${name} refuses a busy port without making requests to the incumbent`, async () => {
+      assert.ok(scripts[name]);
+      let connections = 0;
+      const incumbent = createServer((socket) => {
+        connections++;
+        socket.destroy();
+      });
+      await once(incumbent.listen(port, host), 'listening');
+      try {
+        assert.equal(await command(name, 10_000), expected);
+        assert.ok(incumbent.listening);
+        assert.equal(connections, 0);
+      } finally {
+        await incumbent[Symbol.asyncDispose]();
+      }
     });
-    await once(incumbent.listen(port, host), 'listening');
-    try {
-      assert.equal(await command('start', 10_000), 1);
-      assert.equal(await command('smoke', 10_000), 2);
-      assert.ok(incumbent.listening);
-      assert.equal(connections, 0);
-    } finally {
-      await incumbent[Symbol.asyncDispose]();
-    }
-  });
+  }
 
   test('smoke verifies the built page and idle worker, then releases the port', async () => {
     assert.ok(scripts.smoke, 'smoke must be registered');
     assert.equal(await command('smoke', 120_000), 0);
     const probe = createServer();
-    await once(probe.listen(port, host), 'listening');
+    await once(probe.listen(smokePort, host), 'listening');
     await probe[Symbol.asyncDispose]();
   });
 }
