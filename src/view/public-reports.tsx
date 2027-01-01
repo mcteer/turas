@@ -1,21 +1,57 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import {
   companyName,
   companyQuestion,
+  contextFor,
   focusFor,
   type PublicReport,
   type PublicResult,
   technicalQuestion,
+  topicNamed,
+  transferFor,
 } from './public-companies';
 
 export type Answer = {
   answer: string;
+  revision?: string;
   reports?: PublicReport[];
   docs?: string[];
   matched?: string[];
 };
 const endpoint = '/public-research';
 const headers = { 'x-turas-research': '1' };
+// Revalidate open results without repeating a paid search. Hidden tabs drop
+// results immediately. A failed authorization or version check clears them too.
+export function useResearchLease(revision: string | undefined, clear: () => void) {
+  const invalidate = useEffectEvent(clear);
+  useEffect(() => {
+    if (!revision) return;
+    const controller = new AbortController();
+    const check = async () => {
+      try {
+        const response = await fetch(endpoint, {
+          headers: { 'x-turas-research': 'revision' },
+          cache: 'no-store',
+          redirect: 'error',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
+        });
+        if (response.ok && (await response.json()).revision === revision) return;
+      } catch {}
+      if (!controller.signal.aborted) invalidate();
+    };
+    const hidden = () => {
+      if (document.hidden) invalidate();
+    };
+    const timer = window.setInterval(check, 45000);
+    document.addEventListener('visibilitychange', hidden);
+    hidden();
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', hidden);
+    };
+  }, [revision]);
+}
 export async function research(text: string, signal: AbortSignal): Promise<Answer> {
   const company = companyQuestion(text);
   const topic = company ? undefined : technicalQuestion(text);
@@ -25,7 +61,8 @@ export async function research(text: string, signal: AbortSignal): Promise<Answe
       answer:
         'Try “Which products is Notion currently using?” or ask about Sandbox isolation, feature flags, Next.js deployment, AI SDK tools or rollbacks.',
     };
-  const request = company ? { company } : { product: topic?.product, focus };
+  const context = contextFor(text);
+  const request = company ? { company } : { product: topic?.product, focus, context };
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
@@ -44,6 +81,7 @@ export async function research(text: string, signal: AbortSignal): Promise<Answe
             : 'Public research is unavailable right now.',
     };
   const data: PublicResult = await response.json();
+  if (!data.revision || document.hidden) return { answer: 'Please refresh the research.' };
   const note = !data.complete
     ? 'Live search was incomplete. Showing previously reviewed information.\n\n'
     : !data.indexed
@@ -63,7 +101,7 @@ export async function research(text: string, signal: AbortSignal): Promise<Answe
         'https://www.pcisecuritystandards.org/faqs/1333/',
         'https://www.pcisecuritystandards.org/faqs/1135/',
       );
-    if (!data.patterns?.length)
+    if (!data.patterns?.length && !data.related)
       return {
         answer:
           note +
@@ -71,14 +109,29 @@ export async function research(text: string, signal: AbortSignal): Promise<Answe
           'No reviewed guidance is available for this topic. See the documentation below.',
         docs,
       };
-    const guidance = data.patterns;
+    const guidance = data.patterns?.length ? data.patterns : ['No direct match is available.'];
+    const transfer = transferFor(topic.product, focus, context);
+    const other = topicNamed(transfer?.product);
+    const analogy =
+      transfer && other && data.related
+        ? `\n\nRelated approach to test · ${other.product}\n${transfer.constraint} ${data.related} ${transfer.check}`
+        : '';
+    if (analogy && other) docs.push(other.docs);
+    const history = data.decisions?.map(
+      (d) =>
+        `${d.control} · Revision ${d.edition} · ${d.prior_design} → ${d.next_design} met the improvement target for ${d.outcome}.`,
+    );
+    const evolution = history?.length ? '\n\nWhy this changed\n' + history.join('\n') : '';
     return {
+      revision: data.revision,
       answer:
         note +
         bank +
         topic.product +
         '\n\n' +
         guidance.join('\n\n') +
+        evolution +
+        analogy +
         (pci ? '\n\nConfirm scope and validation requirements with your assessor.' : ''),
       docs,
     };
@@ -94,6 +147,7 @@ export async function research(text: string, signal: AbortSignal): Promise<Answe
           products.join(', ') +
           '. Current use is unconfirmed.'
         : `I found no reviewed public evidence of product use by ${company}.`),
+    revision: data.revision,
     reports: data.reports.slice(0, 6),
     matched: data.matched,
   };
@@ -131,8 +185,14 @@ export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answe
   );
 }
 export function PublicProfiles({ detail }: { detail: boolean }) {
+  const [revision, track] = useState<string>();
   const [rows, set] = useState<PublicReport[]>([]);
   const [notice, status] = useState('Loading public research…');
+  useResearchLease(revision, () => {
+    set([]);
+    track(undefined);
+    status('Refresh this page to load current evidence.');
+  });
   const [company, select] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -147,6 +207,8 @@ export function PublicProfiles({ detail }: { detail: boolean }) {
         if (!response.ok) throw Error();
         const data: PublicResult = await response.json();
         if (controller.signal.aborted) return;
+        if (!data.revision) throw Error();
+        track(data.revision);
         set(data.reports);
         status(data.reports.length ? '' : 'No public evidence yet.');
       })

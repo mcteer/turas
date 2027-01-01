@@ -85,7 +85,7 @@ export function publicInput(path: string) {
     setupInputs.includes(path) ||
     (path.split('/').every(sourcePart) &&
       (buildInput(path) ||
-        /^ops\/public-research\/(schema|observations|vectors|patterns)\.sql$/.test(path) ||
+        /^ops\/public-research\/(schema|lifecycle|vectors|patterns)\.sql$/.test(path) ||
         /^ops\/(review|orbstack)\/.+\.(ts|py|sh)$/.test(path) ||
         /^ops\/review\/(package(-lock)?\.json|evaluation\/requirements\.lock)$/.test(path)))
   );

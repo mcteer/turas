@@ -171,7 +171,6 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     'src/proxy.ts',
     'src/access.ts',
     'src/app/public-research/embedding.ts',
-    'src/app/public-research/patterns.ts',
     'src/app/public-research/retrieve.ts',
     'src/app/public-research/route.ts',
     'src/app/public-research/search.ts',
@@ -371,4 +370,39 @@ test('research requests reject extra fields, mixed identities and stalled upload
   assert.equal(aborted.locked, false);
   assert.ok(cancelled);
   await assert.rejects(boundedJson(new Response(' '.repeat(257)).body, 256));
+});
+
+test('PCI guidance needs fresh support for both scope and validation', async () => {
+  const { verifyPci } = await import('../../src/app/public-research/search.ts');
+  const signal = new AbortController().signal;
+  const source = (url: string) =>
+    Promise.resolve(
+      new Response(
+        url.endsWith('/1333/')
+          ? 'the assessor could not complete a PCI DSS assessment until the environment is in use'
+          : 'Qualified Security Assessor (QSA) to assist in scoping your cardholder data environment',
+        { headers: { 'content-type': 'text/html' } },
+      ),
+    );
+  assert.equal(await verifyPci(signal, source), true);
+  assert.equal(await verifyPci(signal, async () => new Response('no evidence')), false);
+  assert.equal(await verifyPci(signal, async () => new Response(null, { status: 503 })), false);
+  assert.equal(await verifyPci(AbortSignal.abort(), source), false);
+});
+
+test('related approaches require compatible constraints and never qualify PCI guidance', async () => {
+  const { contextFor, transferFor } = await import('../../src/view/public-companies.ts');
+  const scenario = contextFor('How do I roll out a risky Next.js change gradually?');
+  assert.equal(transferFor('Next.js', 'general', scenario)?.product, 'Edge Config');
+  assert.equal(transferFor('Next.js', 'pci', scenario), undefined);
+  assert.equal(transferFor('AI SDK', 'general', scenario), undefined);
+  assert.equal(contextFor('How do I deploy Next.js?'), undefined);
+  assert.equal(
+    transferFor(
+      'Vercel Sandbox',
+      'banking',
+      contextFor('How can agents in Sandboxes safely invoke external tools?'),
+    )?.product,
+    'AI SDK',
+  );
 });

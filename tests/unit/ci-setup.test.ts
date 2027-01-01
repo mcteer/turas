@@ -219,7 +219,7 @@ test('only the four reviewed public research SQL files are operator inputs', (t)
   checkout(root, []);
   const before = inventoryForCi(root);
   mkdirSync(join(root, 'ops/public-research'));
-  for (const name of ['schema', 'observations', 'vectors', 'patterns']) {
+  for (const name of ['schema', 'lifecycle', 'vectors', 'patterns']) {
     writeFileSync(join(root, 'ops/public-research', name + '.sql'), name);
   }
   const withSql = inventoryForCi(root);

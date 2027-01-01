@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import type { PublicReport } from '../../view/public-companies.ts';
+import { type PublicReport, transferFor } from '../../view/public-companies.ts';
 import { embedPublic } from './embedding.ts';
 
 // A correction invalidates the old vector immediately. A withdrawal removes
@@ -67,46 +67,61 @@ export async function retrieve(
   return { reports: rows, indexed: vector !== null };
 }
 
-import { practices } from './patterns.ts';
-
 // This path must never consult the named evidence collection, even on failure.
 export async function anonymous(
   client: pg.Client,
   product: string,
   focus: string,
+  context: unknown,
   query: string | null,
   signal: AbortSignal,
   allowed: () => Promise<boolean>,
 ) {
   let vector: string | null = null;
+  let candidate: string | undefined;
+  const transfer = transferFor(product, focus, context);
   if (query && (await allowed())) {
     try {
       const batch = await embedPublic(
-        [query],
+        transfer ? [query, transfer.constraint] : [query],
         AbortSignal.any([signal, AbortSignal.timeout(10000)]),
       );
       console.info('Public pattern receipt', batch.generation, batch.tokens);
       vector = batch.vectors[0];
+      candidate = batch.vectors[1];
     } catch {
       console.warn('Pattern ranking unavailable');
     }
   }
   const { rows } = await client.query(
-    `SELECT sector,product,purpose,control FROM public_research.patterns
+    `SELECT guidance,ARRAY(SELECT json_build_object('control',p.control,'edition',d.edition,
+        'prior_design',d.prior_design,'next_design',d.next_design,'outcome',d.outcome)
+        FROM public_research.decisions d WHERE d.series=p.series ORDER BY d.edition DESC LIMIT 5) AS decisions
+        FROM public_research.patterns p
  WHERE product=$1 AND (sector='general' OR sector=$2)
  AND (purpose<>'validation' OR $2='pci')
  ORDER BY (sector=$2) DESC,(purpose='validation') DESC,embedding OPERATOR(public.<=>) $3::public.vector,control LIMIT 6`,
     [product, focus, vector],
   );
-  const patterns = rows.flatMap((row) => {
-    const match = practices.find(
-      (p) =>
-        p.product === row.product &&
-        p.purpose === row.purpose &&
-        p.control === row.control &&
-        p.sector === row.sector,
+  const patterns = rows.map((row) => row.guidance as string);
+  // The comparison is advisory only. Similarity cannot change the approved
+  // edition, introduce customer material, or establish compliance.
+  let related: string | undefined;
+  if (transfer && candidate && (await allowed())) {
+    const other = await client.query(
+      `SELECT guidance FROM public_research.patterns
+    WHERE sector='general' AND product=$1 AND purpose=$2
+      AND (embedding OPERATOR(public.<=>) $3::public.vector)<=0.70
+    ORDER BY embedding OPERATOR(public.<=>) $3::public.vector,control LIMIT 1`,
+      [transfer.product, transfer.purpose, candidate],
     );
-    return match ? [match.text] : [];
-  });
-  return { reports: [], patterns, indexed: vector !== null };
+    related = other.rows[0]?.guidance;
+  }
+  return {
+    reports: [],
+    patterns,
+    decisions: rows.flatMap((row) => row.decisions),
+    related,
+    indexed: vector !== null,
+  };
 }
