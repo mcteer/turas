@@ -222,12 +222,16 @@ type StoredChat = {
   }[];
 };
 
-export async function historyRequest(command: object, signal: AbortSignal): Promise<StoredChat> {
+export async function historyRequest(
+  command: object,
+  signal: AbortSignal,
+  binding: string,
+): Promise<StoredChat> {
   const response = await fetch('/public-research', {
     method: 'POST',
     headers: {
       'x-turas-research': 'history',
-      'x-turas-binding': document.querySelector('main')?.dataset.binding ?? '',
+      'x-turas-binding': binding,
       'Content-Type': 'application/json',
     },
     cache: 'no-store',
@@ -247,7 +251,8 @@ export async function historyRequest(command: object, signal: AbortSignal): Prom
     );
   return response.json();
 }
-export function useConversation(adapter?: ViewAdapter, publicResearch = false, saved = false) {
+export function useConversation(adapter?: ViewAdapter, publicResearch = false, binding?: string) {
+  const saved = !!binding;
   const [messages, show] = useState<StoredMessage[]>([]);
   const [listRevision, mark] = useState<string>();
   const [notice, notify] = useState('');
@@ -263,13 +268,14 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, s
     before?: number;
     [k: string]: unknown;
   }) {
+    if (!binding) return;
     pending.current?.abort();
     const request = new AbortController();
     pending.current = request;
     waiting(true);
     notify('');
     try {
-      const state = await historyRequest(command, request.signal);
+      const state = await historyRequest(command, request.signal, binding);
       if (request.signal.aborted || document.hidden) return;
       list(state.threads);
       mark(state.revision);
@@ -301,15 +307,19 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, s
       }
     }
   }
-  useResearchLease(messages.find((m) => m.revision)?.revision ?? listRevision, () => {
-    show((items) => items.filter((item) => !item.revision));
-    if (saved) {
-      list([]);
-      mark(undefined);
-      if (!document.hidden)
-        void sync(selected ? { action: 'open', id: selected } : { action: 'list' });
-    }
-  });
+  useResearchLease(
+    messages.find((m) => m.revision)?.revision ?? listRevision,
+    () => {
+      show((items) => items.filter((item) => !item.revision));
+      if (saved) {
+        list([]);
+        mark(undefined);
+        if (!document.hidden)
+          void sync(selected ? { action: 'open', id: selected } : { action: 'list' });
+      }
+    },
+    binding,
+  );
   const reloadHistory = useEffectEvent(() => {
     if (document.hidden) {
       pending.current?.abort();

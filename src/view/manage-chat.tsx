@@ -71,7 +71,15 @@ export function ManageChat({
   );
 }
 
-export function ReviewSources({ close, updated }: { close: () => void; updated: () => void }) {
+export function ReviewSources({
+  close,
+  updated,
+  binding,
+}: {
+  binding: string;
+  close: () => void;
+  updated: () => void;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const [state, set] = useState<Awaited<ReturnType<typeof historyRequest>>>();
   const [notice, status] = useState('Loading sources…');
@@ -80,7 +88,7 @@ export function ReviewSources({ close, updated }: { close: () => void; updated: 
   const [erase, confirm] = useState<string>();
   const [filter, search] = useState('');
   const pending = useRef<AbortController | null>(null);
-  useResearchLease(state?.revision, close);
+  useResearchLease(state?.revision, close, binding);
   async function load(command?: object) {
     const request = new AbortController();
     pending.current = request;
@@ -88,10 +96,10 @@ export function ReviewSources({ close, updated }: { close: () => void; updated: 
     status(command ? 'Checking the decision…' : 'Loading sources…');
     try {
       if (command) {
-        await historyRequest(command, request.signal);
+        await historyRequest(command, request.signal, binding);
         updated();
       }
-      const data = await historyRequest({ action: 'queue' }, request.signal);
+      const data = await historyRequest({ action: 'queue' }, request.signal, binding);
       if (!request.signal.aborted) {
         set(data);
         status(data.queue?.length ? '' : 'No current sources.');

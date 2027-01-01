@@ -607,6 +607,7 @@ export async function savedJourney(account: { name: string; password: string }) 
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await button('Sign in').click();
     await button(title).click();
+    assert.equal(await page.locator('[data-binding]').count(), 0);
     const log = page.getByRole('log');
     await log.getByText('Previous context.').waitFor();
     await button('Chat options').click();

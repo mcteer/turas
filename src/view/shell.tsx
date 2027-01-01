@@ -7,6 +7,7 @@ import { useConversation } from './conversation';
 import { Engagements } from './engagements';
 import { ManageChat, ReviewSources } from './manage-chat';
 import { Profiles } from './profile';
+import { publicAddress } from './public-companies';
 import { PublicProfiles, Sources } from './public-reports';
 import { Icon, type Navigation, Sidebar } from './sidebar';
 
@@ -15,7 +16,7 @@ export function Shell({
   adapter,
   publicResearch = false,
   binding,
-  saved,
+  saved: mode,
 }: {
   publicResearch?: boolean;
   binding?: string;
@@ -43,7 +44,8 @@ export function Shell({
   const [menu, setMenu] = useState(false);
   const [draft, setDraft] = useState('');
   const enabled = publicResearch && !adapter;
-  const conversation = useConversation(adapter, enabled, enabled && !!saved);
+  const saved = enabled && binding ? mode : undefined;
+  const conversation = useConversation(adapter, enabled, saved ? binding : undefined);
   const [manageId, edit] = useState<string>();
   const manage = conversation.threads.find((t) => t.id === manageId);
   useEffect(() => {
@@ -122,7 +124,7 @@ export function Shell({
     };
   }, [menu]);
   return (
-    <main data-binding={binding} className="shell" data-drawer={menu ? 'open' : 'closed'}>
+    <main className="shell" data-drawer={menu ? 'open' : 'closed'}>
       <aside id="sidebar" aria-label="Turas Sidebar">
         <div className="brand">
           <button type="button" aria-label="Turas · Chat Home" onClick={reset}>
@@ -229,8 +231,9 @@ export function Shell({
       {enabled && saved && manage && (
         <ManageChat thread={manage} close={() => edit(undefined)} save={conversation.sync} />
       )}
-      {enabled && isReviewer && queue && (
+      {enabled && isReviewer && binding && queue && (
         <ReviewSources
+          binding={binding}
           close={() => review(false)}
           updated={() => {
             conversation.reset();
@@ -333,7 +336,7 @@ export function Shell({
               prepareReview={prepareReview}
             />
           ) : enabled ? (
-            <PublicProfiles detail={path === '/customer-profile-details'} />
+            <PublicProfiles binding={binding} detail={path === '/customer-profile-details'} />
           ) : (
             <Profiles
               detail={path === '/customer-profile-details'}
@@ -403,7 +406,7 @@ export function Shell({
                 )}
                 {saved === 'member' &&
                   sources.reports
-                    ?.filter((r) => !r.finding)
+                    ?.filter((r) => !r.finding && publicAddress(r.source))
                     .map((r) =>
                       r.products.map((product) => (
                         <button
@@ -420,7 +423,7 @@ export function Shell({
                             })
                           }
                         >
-                          Propose {product} for review · {new URL(r.source).hostname}
+                          Propose {product} for review · {publicAddress(r.source)?.hostname}
                         </button>
                       )),
                     )}

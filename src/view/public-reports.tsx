@@ -19,7 +19,11 @@ const endpoint = '/public-research';
 const headers = { 'x-turas-research': '1' };
 // Revalidate open results without repeating a paid search. Hidden tabs drop
 // results immediately. A failed authorization or version check clears them too.
-export function useResearchLease(revision: string | undefined, clear: () => void) {
+export function useResearchLease(
+  revision: string | undefined,
+  clear: () => void,
+  binding?: string,
+) {
   const invalidate = useEffectEvent(clear);
   useEffect(() => {
     if (!revision) return;
@@ -29,7 +33,7 @@ export function useResearchLease(revision: string | undefined, clear: () => void
         const response = await fetch(endpoint, {
           headers: {
             'x-turas-research': 'revision',
-            'x-turas-binding': document.querySelector('main')?.dataset.binding ?? '',
+            'x-turas-binding': binding ?? '',
           },
           cache: 'no-store',
           redirect: 'error',
@@ -50,7 +54,7 @@ export function useResearchLease(revision: string | undefined, clear: () => void
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', hidden);
     };
-  }, [revision]);
+  }, [revision, binding]);
 }
 export async function research(text: string, signal: AbortSignal, prior?: string): Promise<Answer> {
   const request = requestFor(text, prior);
@@ -124,15 +128,19 @@ export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answe
     </>
   );
 }
-export function PublicProfiles({ detail }: { detail: boolean }) {
+export function PublicProfiles({ detail, binding }: { binding?: string; detail: boolean }) {
   const [revision, track] = useState<string>();
   const [rows, set] = useState<PublicReport[]>([]);
   const [notice, status] = useState('Loading public research…');
-  useResearchLease(revision, () => {
-    set([]);
-    track(undefined);
-    status('Refresh this page to load current evidence.');
-  });
+  useResearchLease(
+    revision,
+    () => {
+      set([]);
+      track(undefined);
+      status('Refresh this page to load current evidence.');
+    },
+    binding,
+  );
   const [tab, change] = useState<(typeof tabs)[number]>('Overview');
   const [company, select] = useState<string | null>(null);
   useEffect(() => {
