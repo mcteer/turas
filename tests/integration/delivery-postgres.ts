@@ -193,11 +193,11 @@ export function deliveryReader(
     if (!choice) return;
     const { engagement, selection } = choice;
     const raw = request.action === 'saveEntry' ? request.entry : null;
-    const load = async (client: Client, id = engagement) => {
+    const load = async (client: Client) => {
       guard();
       const result = await client.query<{ frame: Frame | null }>(
         'SELECT customer_data.delivery_frame($1,$2,$3,$4) AS frame',
-        [a.customerId, id, workload, raw?.key ?? null],
+        [a.customerId, engagement, workload, raw?.key ?? null],
       );
       return result.rows[0].frame;
     };
@@ -596,8 +596,21 @@ export function deliveryReader(
         request.action === 'profileEngagements' ||
         request.action === 'explain';
       const projected: (ListCandidate & { row: EngagementSummary; source: Frame })[] = [];
-      for (const item of list ? choices : [choice]) {
-        const source = await load(client, item.engagement);
+      // Keep the per-engagement authorization and locks, with one round trip
+      // for the server-owned list. Retain denied slots so selections cannot shift.
+      const selected = list ? choices : [choice];
+      guard();
+      const { rows: frames } = await client.query<{ id: string; frame: Frame | null }>(
+        `SELECT subject.id, customer_data.delivery_frame($1,subject.id,$3,NULL) AS frame
+         FROM unnest($2::uuid[]) WITH ORDINALITY AS subject(id,ordinal)
+         ORDER BY subject.ordinal`,
+        [a.customerId, selected.map((item) => item.engagement), workload],
+      );
+      guard();
+      ensure(frames.length === selected.length);
+      for (const [index, item] of selected.entries()) {
+        ensure(frames[index].id === item.engagement);
+        const source = frames[index].frame;
         if (!source) continue;
         const { summary } = describe(source, item.selection, tile);
         projected.push({

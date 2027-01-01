@@ -2015,7 +2015,7 @@ async function portfolioScale(run: DataRun, auth: Issuer, accounts: PortfolioSco
   const t = tenants[0];
   const request = { version: 1, action: 'engagements' } as const;
   const samples: number[] = [];
-  for (const { customerId, pair, proof } of accounts) {
+  async function measure({ customerId, pair, proof }: PortfolioScope) {
     const reader = { ...auth, customerId };
     const ids = await fixtureCall(run, (write) =>
       write(async (client) =>
@@ -2076,6 +2076,11 @@ async function portfolioScale(run: DataRun, auth: Issuer, accounts: PortfolioSco
     const clean = await read(ids.slice(0, 50));
     ensure(isDeepStrictEqual(clean, await read([ids[50], ...ids.slice(0, 50), ids[51]])));
   }
+  // The two customer fixtures own separate connections and rows. Drain both
+  // before the supervisor proceeds, including if either measurement failed.
+  ensure(accounts[0].customerId !== accounts[1].customerId);
+  const runs = await Promise.allSettled(accounts.map(measure));
+  for (const result of runs) if (result.status === 'rejected') throw result.reason;
   ensure(samples.length === 4 && samples.every((t) => t < 8000));
 }
 async function exerciseRecords(run: DataRun) {
