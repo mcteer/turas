@@ -56,6 +56,47 @@ test('typed reads accept a bounded cursor and authorized selection shape', () =>
     },
   };
   assert.deepEqual(parseRequest(review), review);
+  const target = {
+    version: 1,
+    action: 'reviewTarget',
+    customer: 'Alder',
+    title: 'Engineering recovery',
+    due: '2026-03-04',
+  };
+  assert.deepEqual(parseRequest(target), target);
+  for (const patch of [
+    { due: '2027-02-29' },
+    { customer: '' },
+    { title: ' ' },
+    { owner: id },
+    { customer: id, scope: id },
+  ]) {
+    assert.equal(parseRequest({ ...target, ...patch }), null);
+  }
+  const outcome = {
+    ...inquiry,
+    action: 'outcome',
+    review: prepare.review,
+    outcome: {
+      key: id,
+      due: '2027-01-02',
+      evidence: id,
+      followUp: { day: '2027-01-03', action: 'Repeat recovery' },
+    },
+  };
+  assert.deepEqual(parseRequest(outcome), outcome);
+  assert.equal(parseRequest({ ...outcome, review: undefined }), null);
+  for (const patch of [
+    { due: '2027-02-29' },
+    { owner: id },
+    { expected: id },
+    { observed: {} },
+    { evidence: '' },
+    { followUp: { day: '2027-01-02', action: ' ' } },
+    { followUp: { day: '2027-01-03', action: 'Verify', owner: id } },
+  ]) {
+    assert.equal(parseRequest({ ...outcome, outcome: { ...outcome.outcome, ...patch } }), null);
+  }
   const coverage = {
     ...inquiry,
     action: 'coverage',

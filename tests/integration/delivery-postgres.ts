@@ -153,7 +153,15 @@ type Request =
   | Extract<
       ViewRequest,
       {
-        action: 'engagements' | 'engagement' | 'coverage' | 'report' | 'saveEntry' | 'rememberList';
+        action:
+          | 'engagements'
+          | 'engagement'
+          | 'reviewTarget'
+          | 'outcome'
+          | 'coverage'
+          | 'report'
+          | 'saveEntry'
+          | 'rememberList';
       }
     >;
 
@@ -166,6 +174,7 @@ export function deliveryReader(
   a: Issuer,
   audience: Access['audience'],
   writer: (destination: 'conversation' | 'profile') => Writer,
+  transferred: readonly { engagement: string; workload: string; scope: string }[] = [],
 ) {
   // The pending capability stays in the authenticated reader, never in the model.
   let coverage:
@@ -173,6 +182,14 @@ export function deliveryReader(
     | undefined;
   let pending: ReturnType<typeof prepareDeliveryReview> = null;
   let confirmed: { token: string; chat: string; key: string } | undefined;
+  const reviews = [
+    ...engagements.map((engagement) => ({ engagement, workload, scope })),
+    ...transferred,
+  ].map((item) => ({
+    ...item,
+    selection: randomUUID(),
+    review: outcomeReader(a, item.workload),
+  }));
   const choices = engagements.map((engagement) => ({ engagement, selection: randomUUID() }));
   // Only this server session retains list controls. Re-authorize before restoration.
   let position: Extract<ViewResult, { engagements: unknown }>['position'];
@@ -190,6 +207,48 @@ export function deliveryReader(
     });
     const guard = () =>
       ensure(!signal.aborted && a.active && a.policy === 1 && Date.now() < a.expires);
+    // A transfer can outlive its active-list entry. Restrict lookup to the
+    // session roster and recheck reviewer assignment in the SQL transaction.
+    if (request.action === 'reviewTarget' || request.action === 'outcome') {
+      if (audience !== 'internal' || reviews.length > 100) return;
+      const available = reviews.flatMap((item) => {
+        const subject = tiles.find((candidate) => {
+          const current = resolve(candidate.selection);
+          return current?.customerId === a.customerId && current.scope.id === item.scope;
+        });
+        return subject ? [{ ...item, customer: subject.customer }] : [];
+      });
+      const transaction = writer('profile');
+      if (request.action === 'outcome') {
+        const target = available.find((item) => item.selection === request.selection);
+        if (!target || !bindEntry) return;
+        return target.review(request, target.engagement, transaction, bindEntry, guard, send);
+      }
+      return transaction(async (client) => {
+        const matches: string[] = [];
+        for (const target of available) {
+          if (target.customer.toLowerCase() !== request.customer.toLowerCase()) continue;
+          const { rows } = await client.query<{
+            schedule: { title: string; today: string; windows: { due: string }[] } | null;
+          }>('SELECT customer_data.review_schedule($1,$2,$3) AS schedule', [
+            a.customerId,
+            target.engagement,
+            target.workload,
+          ]);
+          const schedule = rows[0].schedule;
+          if (
+            schedule &&
+            schedule.title.toLowerCase() === request.title.toLowerCase() &&
+            request.due <= schedule.today
+          ) {
+            for (const row of schedule.windows)
+              if (row.due === request.due) matches.push(target.selection);
+          }
+        }
+        guard();
+        if (matches.length === 1) send({ status: 'complete', reviewTarget: matches[0] });
+      }, guard);
+    }
     if (!tile || ('profile' in request && request.profile !== tile.selection)) return;
     const write = writer(request.action === 'explain' ? 'conversation' : 'profile');
     const choice =
@@ -1413,11 +1472,9 @@ export async function exerciseOutcomes(
   reviewer: Issuer,
   owner: Issuer,
   transaction: ReportTransaction,
+  open: (engagement: string) => ReturnType<typeof import('./view-store.ts').viewStore>,
 ) {
-  type Basis = Parameters<typeof reviewedOutcome>[1] & {
-    role: 'Admin' | 'User';
-    prior: Parameters<typeof recordOutcome>[4];
-  };
+  type Basis = OutcomeBasis;
   const key = randomUUID();
   const customer = reviewer.customerId;
   async function load(client: Client, source: string, k: string) {
@@ -1629,15 +1686,70 @@ export async function exerciseOutcomes(
       ensure(rows[0].id === null && check?.head === original.effect && check.prior === null);
     }
   });
-  const corrected = await commit(randomUUID(), {
-    ...request,
-    expected: original.effect,
-    corrective: {
-      ...request.corrective,
-      action: 'Repeat and reconcile recovery without assistance',
+  // The completed engagement is absent from the active list. Resolve the
+  // authorized calendar and use the real session-bound turn store for retry.
+  const read = open(engagement);
+  const run = async (change: ViewRequest): Promise<ViewResult> => {
+    const messages: ViewResult[] = [];
+    await read(change, (r) => messages.push(r), AbortSignal.timeout(9000));
+    ensure(messages.length === 1);
+    return messages[0];
+  };
+  const inquiry = {
+    version: 1,
+    action: 'reviewTarget',
+    customer: 'Alder',
+    title: 'Engineering recovery',
+    due: frame.due,
+  } as const;
+  ensure((await run({ ...inquiry, customer: 'Elsewhere' })).status === 'unavailable');
+  const target = await run(inquiry);
+  ensure('reviewTarget' in target);
+  const chat = randomUUID(),
+    intent = randomUUID();
+  const draft: OutcomeRequest = {
+    version: 1,
+    action: 'outcome',
+    selection: target.reviewTarget,
+    outcome: {
+      key: intent,
+      due: frame.due,
+      evidence: proof,
+      followUp: { day: frame.today, action: 'Repeat and reconcile recovery without assistance' },
     },
+    review: { action: 'prepare', chat },
+  };
+  const trial = await run(draft);
+  ensure(
+    'preview' in trial &&
+      trial.preview.summary.includes(frame.due) &&
+      trial.preview.summary.includes(proof),
+  );
+  const cancel = await run({
+    ...draft,
+    review: { chat, action: 'cancel', token: trial.preview.token },
   });
-  ensure(corrected.status === 'committed' && corrected.effect !== original.effect);
+  ensure('general' in cancel && cancel.general === 'Change cancelled.');
+  const second = await run(draft);
+  ensure('preview' in second);
+  const approval = {
+    ...draft,
+    review: { chat, action: 'confirm' as const, token: second.preview.token },
+  };
+  const changed = await run({
+    ...approval,
+    outcome: { ...approval.outcome, followUp: { day: frame.today, action: 'Changed' } },
+  });
+  ensure(changed.status === 'unavailable');
+  for (const _ of [1, 2]) {
+    const response = await run(approval);
+    ensure('general' in response && response.general === 'Corrective action recorded.');
+  }
+  const corrected = await transaction(
+    reviewer,
+    async (client) => (await load(client, proof, intent))?.prior,
+  );
+  ensure(corrected && corrected.effect !== original.effect);
   const latest = await transaction(reviewer, (client) => load(client, proof, randomUUID()));
   ensure(frame.current === null && latest?.head === corrected.effect && latest.due === frame.due);
   const scope = { ...latest, workspace: reviewer.workspace, customer, workload };
@@ -1652,4 +1764,213 @@ export async function exerciseOutcomes(
       link.baseline === frame.baseline &&
       link.outcome === 'corrective',
   );
+}
+
+type OutcomeBasis = Parameters<typeof reviewedOutcome>[1] & {
+  title: string;
+  role: 'Admin' | 'User';
+  prior: Parameters<typeof recordOutcome>[4];
+};
+type OutcomeRequest = Extract<ViewRequest, { action: 'outcome' }>;
+type BindReview = ReturnType<typeof import('./run-view.ts').runtimeReader>['bindEntry'];
+
+/** Resolve only the assigned reviewer's calendar. Keep the revision and owner
+ * server-side and check the same source again on confirmation and readback. */
+function outcomeReader(person: Issuer, workload: string) {
+  let pending: ReturnType<typeof prepareDeliveryReview> = null;
+  let committed: { token: string; chat: string; key: string; expected: string } | undefined;
+  return async (
+    request: OutcomeRequest,
+    engagement: string,
+    write: Writer,
+    bind: BindReview,
+    guard: () => void,
+    send: (result: ViewResult) => void,
+  ) => {
+    const { review, outcome } = request;
+    const { due, key, evidence, followUp } = outcome;
+    const customer = person.customerId;
+    const binding = {
+      workspace: person.workspace,
+      customer,
+      engagement,
+      workload,
+      actor: person.actor,
+      epoch: person.access,
+      chat: review.chat,
+      action: 'outcome',
+      audience: 'delivery',
+    } as const;
+    async function resolve(client: Client, expected?: string) {
+      guard();
+      const { rows } = await client.query<{
+        schedule: { windows: { window: string; due: string }[] } | null;
+      }>('SELECT customer_data.review_schedule($1,$2,$3) AS schedule', [
+        customer,
+        engagement,
+        workload,
+      ]);
+      const matches = rows[0].schedule?.windows.filter((row) => row.due === due);
+      if (matches?.length !== 1) return null;
+      const window = matches[0].window;
+      const basis = (
+        await client.query<{ basis: OutcomeBasis | null }>(
+          'SELECT customer_data.window_basis($1,$2,$3,$4,$5) AS basis',
+          [customer, workload, window, key, evidence],
+        )
+      ).rows[0].basis;
+      if (
+        !basis ||
+        basis.engagement !== engagement ||
+        basis.window !== window ||
+        basis.due !== due ||
+        basis.reviewer !== person.actor ||
+        basis.epoch !== person.access ||
+        basis.proof !== evidence
+      )
+        return null;
+      const locked = { ...basis, workspace: person.workspace, customer, workload };
+      const grant = {
+        ...locked,
+        actor: person.actor,
+        active: person.active,
+        assigned: true,
+        from: 0,
+        until: person.expires,
+        actions: ['outcome'] as const,
+        audiences: ['delivery'] as const,
+      };
+      const input = {
+        expected: expected ?? basis.head,
+        baseline: basis.baseline,
+        evidence,
+        observed: basis.measured,
+        corrective: followUp ? { ...followUp, owner: basis.owner } : null,
+      };
+      const result = recordOutcome(grant, locked, key, input, basis.prior, Date.now());
+      return { grant, result, locked, input };
+    }
+    const answer = await write(async (client) => {
+      const replay =
+        review.action === 'confirm' &&
+        committed?.token === review.token &&
+        committed.chat === review.chat &&
+        committed.key === key;
+      const expected =
+        review.action === 'prepare'
+          ? undefined
+          : replay
+            ? committed?.expected
+            : pending?.preview.command.expected;
+      if (review.action !== 'prepare' && !expected) return null;
+      const state = await resolve(client, expected);
+      if (!state) return null;
+      const { result, grant, locked, input } = state;
+      if (result.status === 'committed') {
+        if (
+          !replay ||
+          !locked.prior ||
+          !(await bind(client, review.chat, key, locked.prior.digest, 'replay'))
+        )
+          return null;
+        return { effect: result.effect, expected: input.expected };
+      }
+      if (result.status !== 'apply' || replay) return null;
+      if (review.action === 'prepare') {
+        const capability = prepareDeliveryReview(grant, binding, result, Date.now());
+        if (!capability || !(await bind(client, review.chat, key, result.digest, 'prepare')))
+          return null;
+        // Post-transfer reviews can outlive the active engagement list.
+        // Use the title returned by the same locked reviewer projection.
+        const m = locked.measured;
+        const summary = [
+          locked.title + ' · Delivery audience · Review due ' + due,
+          'Baseline ' + locked.baseline + ' · Evidence ' + evidence,
+          'Use ' +
+            m.usage +
+            ' · Quality ' +
+            m.quality +
+            '% · ' +
+            m.minutes +
+            ' minutes · ' +
+            m.costCents +
+            ' cents',
+          'Independent ' +
+            m.independent +
+            ' · Fallback ' +
+            m.fallback +
+            ' · Assistance ' +
+            m.assistance,
+          followUp
+            ? 'Corrective action for ' +
+              locked.owner +
+              ' by ' +
+              followUp.day +
+              ' · ' +
+              followUp.action
+            : 'Record independent operation',
+        ].join('\n');
+        return { capability, summary };
+      }
+      const accepted = pending?.consume(
+        grant,
+        binding,
+        { action: review.action, token: review.token },
+        result,
+        Date.now(),
+      );
+      if (accepted === 'cancelled') return 'cancelled';
+      if (
+        accepted !== 'confirmed' ||
+        !(await bind(client, review.chat, key, result.digest, 'confirm'))
+      )
+        return null;
+      guard();
+      const effect = (
+        await client.query<{ id: string | null }>(
+          'SELECT customer_data.record_outcome($1,$2,$3,$4,$5,$6,$7,$8,$9) AS id',
+          [
+            customer,
+            workload,
+            locked.window,
+            key,
+            input.expected,
+            evidence,
+            input.baseline,
+            result.decision,
+            result.digest,
+          ],
+        )
+      ).rows[0].id;
+      if (!effect) throw Error('review unavailable');
+      return { effect, expected: input.expected };
+    }, guard);
+    guard();
+    if (!answer) return send({ status: 'unavailable' });
+    if (answer === 'cancelled') return send({ status: 'complete', general: 'Change cancelled.' });
+    if ('capability' in answer && answer.capability) {
+      pending = answer.capability;
+      const { token, expires } = pending.preview;
+      return send({ status: 'complete', preview: { token, expires, summary: answer.summary } });
+    }
+    if (review.action !== 'confirm' || !answer.expected) return;
+    committed = { token: review.token, chat: review.chat, key, expected: answer.expected };
+    await write(async (client) => {
+      const current = await resolve(client, answer.expected);
+      if (
+        current?.result.status !== 'committed' ||
+        current.result.effect !== answer.effect ||
+        current.locked.current?.decision !== answer.effect ||
+        !reviewedOutcome(current.grant, current.locked, Date.now()) ||
+        !current.locked.prior ||
+        !(await bind(client, review.chat, key, current.locked.prior.digest, 'replay'))
+      )
+        return;
+      guard();
+      send({
+        status: 'complete',
+        general: followUp ? 'Corrective action recorded.' : 'Independent operation recorded.',
+      });
+    }, guard);
+  };
 }

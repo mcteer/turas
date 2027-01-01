@@ -201,7 +201,51 @@ test('both readers must preserve all maturity pairs and match authorized profile
 });
 
 test('the isolated posture tool uses the current session once, rechecks before release and discards late results', async () => {
-  const { boundPosture, withPosture } = await import('../../src/server/run-binding.ts');
+  const { boundPosture, withPosture, remotePosture } = await import(
+    '../../src/server/run-binding.ts'
+  );
+  const live = new AbortController();
+  const claimed = async () => true;
+  assert.equal(await remotePosture(chat, live.signal, async () => 'verified', claimed), false);
+  assert.equal(
+    await remotePosture(
+      chat,
+      live.signal,
+      async () => 'unavailable',
+      async () => {
+        assert.equal(await boundPosture(chat), 'unavailable');
+        return true;
+      },
+    ),
+    false,
+  );
+  assert.equal(
+    await remotePosture(
+      chat,
+      live.signal,
+      async () => 'verified',
+      async () => {
+        assert.equal(await boundPosture(chat), 'verified');
+        live.abort();
+        return true;
+      },
+    ),
+    false,
+  );
+  assert.equal(
+    await remotePosture(
+      chat,
+      new AbortController().signal,
+      async () => 'verified',
+      async () => {
+        assert.equal(await boundPosture(turn), 'unavailable');
+        assert.equal(await boundPosture(chat), 'verified');
+        assert.equal(await boundPosture(chat), 'unavailable');
+        return true;
+      },
+    ),
+    true,
+  );
   const fact = {
     status: 'complete',
     delivery: [

@@ -3070,6 +3070,7 @@ export function customerCallers(
   hold?: { payloads: number; revoke?: boolean; status?: string; loseAck?: boolean },
   fixture?: { engineering?: PortfolioScope['pair']; procurement: PortfolioScope['pair'] },
   engagement?: readonly string[],
+  transferred?: Parameters<typeof deliveryReader>[6],
 ) {
   const handle = Object.freeze({});
   const executed = new WeakSet<object>();
@@ -3283,6 +3284,7 @@ export function customerCallers(
                     return work(client);
                   }, guard),
                 ),
+              transferred,
             )
           : undefined,
       );
@@ -4495,7 +4497,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       ensure(
         (await rehearse(admin.actor, f.engineering.workloadId, undefined, randomUUID())) === false,
       );
-      ensure((await rehearse(admin.actor, f.engineering.workloadId)) === true);
+      ensure((await rehearse(fx.contributor.actor, f.engineering.workloadId)) === true);
     }),
   );
   const { oldest, receipt } = await consumerCall(run, (write) =>
@@ -4907,9 +4909,13 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       f.engineering.workloadId,
       reviewProof.accepted.revision,
       f.rollback.accepted.revision,
-      admin,
+      fx.contributor,
       actor,
       accountTransaction,
+      (target) =>
+        customerCallers(run, fx.contributor, undefined, f, engagement, [
+          { engagement: target, workload: f.engineering.workloadId, scope: f.engineering.scopeId },
+        ]).views(viewScopes(fx.contributor, f), 'internal'),
     ),
   ]);
   for (const result of checks) if (result.status === 'rejected') throw result.reason;

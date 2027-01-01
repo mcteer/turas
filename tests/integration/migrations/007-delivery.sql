@@ -1299,7 +1299,7 @@ BEGIN
     IF NOT FOUND OR auth.active IS NOT TRUE OR auth.customer IS DISTINCT FROM c
        OR auth.purpose IS DISTINCT FROM 'delivery' OR auth.destination<>'profile' OR auth.audience<>'internal'
        OR auth.role NOT IN ('Admin','User') THEN RETURN NULL; END IF;
-    SELECT w.engagement_id AS engagement, w.owner_id AS owner, w.due_event AS receipt,
+    SELECT w.engagement_id AS engagement, e.title AS title, w.owner_id AS owner, w.due_event AS receipt,
       (w.due_at AT TIME ZONE e.zone)::date AS due, (clock_timestamp() AT TIME ZONE e.zone)::date AS today,
       (t.replaced_at AT TIME ZONE e.zone)::date AS replaced, b.id AS baseline, b.review_targets AS targets,
       er.id AS proof, er.excerpt AS observation INTO row_data
@@ -1459,12 +1459,12 @@ GRANT EXECUTE ON FUNCTION customer_data.record_outcome TO turas_service;
 -- current evidence separately so losing proof never deletes an obligation.
 CREATE FUNCTION customer_data.review_schedule(c uuid,e uuid,l uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE auth record; tz text; item record; reviewed text; windows jsonb:='[]';
+DECLARE auth record; tz text; subject text; item record; reviewed text; windows jsonb:='[]';
 BEGIN
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
     IF NOT FOUND OR auth.destination<>'profile' OR auth.audience<>'internal'
        OR auth.role NOT IN ('Admin','User') THEN RETURN NULL; END IF;
-    SELECT engagement.zone INTO tz FROM engagement JOIN engagement_assignment a
+    SELECT engagement.zone,engagement.title INTO tz,subject FROM engagement JOIN engagement_assignment a
       ON (a.workspace_id,a.customer_id,a.engagement_id)=(engagement.workspace_id,engagement.customer_id,engagement.id)
       WHERE (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id,a.member_id)=(auth.workspace,c,e,l,auth.actor)
       AND a.responsibility='Reviewer' AND a.valid_from<=clock_timestamp()
@@ -1486,10 +1486,10 @@ BEGIN
       IF jsonb_array_length(windows)>=100 THEN RETURN NULL; END IF;
       reviewed:=CASE WHEN item.evidence_id IS NOT NULL THEN
         window_basis(c,l,item.id,NULL,item.evidence_id)->'current'->>'outcome' END;
-      windows:=windows||jsonb_build_array(jsonb_build_object('days',item.days,'due',item.due,'replaced',item.replaced,
+      windows:=windows||jsonb_build_array(jsonb_build_object('window',item.id,'days',item.days,'due',item.due,'replaced',item.replaced,
         'reviewed',reviewed IS NOT NULL,'outcome',reviewed));
     END LOOP;
-    RETURN jsonb_build_object('today',(clock_timestamp() AT TIME ZONE tz)::date,'windows',windows);
+    RETURN jsonb_build_object('title',subject,'today',(clock_timestamp() AT TIME ZONE tz)::date,'windows',windows);
 END $$;
 REVOKE ALL ON FUNCTION customer_data.review_schedule FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.review_schedule TO turas_service;

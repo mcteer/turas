@@ -18,6 +18,27 @@ export function parseRequest(raw: unknown): ViewRequest | null {
   if (value.version !== 1) return null;
   const common = ['version', 'action'];
   switch (value.action) {
+    case 'reviewTarget': {
+      if (!shape(value, [...common, 'customer', 'title', 'due'])) return null;
+      const { customer, title, due } = value;
+      if (
+        !text(customer) ||
+        !customer.trim() ||
+        customer.length > 180 ||
+        !text(title) ||
+        !title.trim() ||
+        title.length > 180 ||
+        !calendarDay(due)
+      )
+        return null;
+      return {
+        version: 1,
+        action: 'reviewTarget',
+        customer: customer.trim(),
+        title: title.trim(),
+        due,
+      };
+    }
     case 'engagements':
       if (shape(value, common)) return { version: 1, action: 'engagements' };
       break;
@@ -61,6 +82,7 @@ export function parseRequest(raw: unknown): ViewRequest | null {
       if (shape(value, [...common, 'selection']) && validId(value.selection))
         return { version: 1, action: 'engagement', selection: value.selection };
       break;
+    case 'outcome':
     case 'coverage':
     case 'report':
     case 'saveEntry': {
@@ -84,6 +106,31 @@ export function parseRequest(raw: unknown): ViewRequest | null {
           review = { action: r.action, chat: r.chat, token: r.token };
         else return null;
       } else if (!shape(value, fields)) return null;
+      if (value.action === 'outcome') {
+        const input = value.outcome;
+        if (!review || !shape(input, ['key', 'due', 'evidence', 'followUp'])) return null;
+        const { key, due, evidence, followUp } = input;
+        if (!validId(key) || !validId(evidence) || !calendarDay(due)) return null;
+        let correction = null;
+        if (followUp !== null) {
+          if (
+            !shape(followUp, ['day', 'action']) ||
+            !calendarDay(followUp.day) ||
+            !text(followUp.action) ||
+            !followUp.action.trim() ||
+            followUp.action.length > 750
+          )
+            return null;
+          correction = { day: followUp.day, action: followUp.action.trim() };
+        }
+        return {
+          version: 1,
+          action: 'outcome',
+          selection: value.selection,
+          review,
+          outcome: { key, due, evidence, followUp: correction },
+        };
+      }
       if (value.action === 'coverage') {
         const input = value.coverage;
         if (!review || !shape(input, ['key', 'expected', 'contact', 'day', 'commitment']))
@@ -425,6 +472,12 @@ export function usablePosture(value: ViewResult | null): boolean {
 export function allowedViewResult(request: ViewRequest, result: unknown): boolean {
   if (failed(result)) return true;
   switch (request.action) {
+    case 'reviewTarget':
+      return (
+        shape(result, ['status', 'reviewTarget']) &&
+        status(result.status) &&
+        id(result.reviewTarget)
+      );
     case 'profile':
       if (request.tab === 'Engagements')
         return list(result) && result.engagements.every((row) => row.profile === request.selection);
@@ -471,6 +524,7 @@ export function allowedViewResult(request: ViewRequest, result: unknown): boolea
         selected(result.engagement, request.selection)
       );
     case 'saveEntry':
+    case 'outcome':
     case 'coverage':
     case 'report':
       if (request.review?.action === 'prepare') return preview(result);
@@ -483,6 +537,13 @@ export function allowedViewResult(request: ViewRequest, result: unknown): boolea
         );
       if (!shape(result, ['status', 'general']) || !status(result.status)) return false;
       if (request.review?.action === 'cancel') return result.general === 'Change cancelled.';
+      if (request.action === 'outcome')
+        return (
+          result.general ===
+          (request.outcome.followUp
+            ? 'Corrective action recorded.'
+            : 'Independent operation recorded.')
+        );
       if (request.action === 'coverage') return result.general === 'Coverage updated.';
       return (
         request.action === 'report' &&

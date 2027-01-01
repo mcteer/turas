@@ -7,19 +7,33 @@ import { usablePosture } from './view-contract.ts';
 type Read = (release: (answer: ViewResult) => void) => Promise<void>;
 type Capability = (session: string) => Promise<'verified' | 'unavailable'>;
 
-// Eve compiles a separate copy of the tool. Share the async context carrier
-// across both module copies in this trusted process, never a global caller.
-const key = Symbol.for('turas.isolated.posture.v1');
-const host = globalThis as typeof globalThis & { [key]?: AsyncLocalStorage<Capability> };
-if (!Object.hasOwn(host, key))
-  Object.defineProperty(host, key, { value: new AsyncLocalStorage<Capability>() });
-const context = host[key];
-if (!(context instanceof AsyncLocalStorage)) throw Error('missing isolated context');
-const channel = context;
+// Eve bundles a second copy of this module. Only the trusted host installs
+// the status reader. Never expose the store or its run/enterWith methods.
+const channel = new AsyncLocalStorage<Capability>();
+const key = Symbol.for('turas.isolated.posture.status.v2');
+const host = globalThis as typeof globalThis & { [key]?: Capability };
+const status: Capability = Object.freeze(
+  async (session: string) => channel.getStore()?.(session) ?? ('unavailable' as const),
+);
+function hostReady() {
+  if (!Object.hasOwn(host, key)) Object.defineProperty(host, key, { value: status });
+  // Refuse to start a turn if another module claimed this process first.
+  return Object.getOwnPropertyDescriptor(host, key)?.value === status;
+}
 
 /** The tool receives neither protected text nor a reusable caller handle. */
 export async function boundPosture(session: string) {
-  return channel.getStore()?.(session) ?? 'unavailable';
+  const descriptor = Object.getOwnPropertyDescriptor(host, key);
+  if (
+    !validId(session) ||
+    !descriptor ||
+    descriptor.configurable ||
+    descriptor.writable ||
+    typeof descriptor.value !== 'function'
+  )
+    return 'unavailable';
+  const read: Capability = descriptor.value;
+  return (await read(session)) === 'verified' ? 'verified' : 'unavailable';
 }
 
 /** Keep profile data on the service side. Reopen current scope synchronously
@@ -31,7 +45,7 @@ export async function withPosture(
   execute: () => Promise<boolean>,
   send: (answer: ViewResult) => void,
 ) {
-  if (!validId(session) || signal.aborted || channel.getStore()) return false;
+  if (!validId(session) || signal.aborted || channel.getStore() || !hostReady()) return false;
   let closed = false;
   let used = false;
   let observed: ViewResult | undefined;
@@ -78,16 +92,18 @@ export async function remotePosture(
   read: () => ReturnType<Capability>,
   execute: () => Promise<boolean>,
 ) {
-  if (!validId(session) || signal.aborted || channel.getStore()) return false;
+  if (!validId(session) || signal.aborted || channel.getStore() || !hostReady()) return false;
   let open = true,
-    used = false;
+    used = false,
+    verified = false;
   try {
-    return await channel.run(async (caller) => {
+    const completed = await channel.run(async (caller) => {
       if (!open || used || caller !== session || signal.aborted) return 'unavailable';
       used = true;
-      const status = await read();
-      return open && !signal.aborted ? status : 'unavailable';
+      verified = (await read()) === 'verified' && open && !signal.aborted;
+      return verified ? 'verified' : 'unavailable';
     }, execute);
+    return completed === true && verified && !signal.aborted;
   } finally {
     open = false;
   }
