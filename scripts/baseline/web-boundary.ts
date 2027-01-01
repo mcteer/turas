@@ -19,9 +19,9 @@ const homeGraph = {
   'src/proxy.ts': 'b681b0faef59b28bb208919506c423d49c7f3f9d17ae701e7d1a2dbdba72b24f',
   'src/app/page.tsx': '2852be56608db965ac25b723d05aac4f0eb4928a6fd8950e52567ba4066a425c',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
-  'src/app/shell.css': 'b1ec65d5b2095134b2185f66f26db0651bd4bb52d9010e57271fd626d8bbf901',
+  'src/app/shell.css': 'a54e3b9783e866ab0af3225537a097765471bfde3f48296fdb0d4cb2f9cf3047',
   'src/view/contracts.ts': 'b80c1bc3c188043c0c93c1f438dad36f00fc74f87e63e3af05f42f3fddeb57c2',
-  'src/view/shell.tsx': '89e9a23c91f62c62f0f43175a79f40a379137396d9b7dcfa12bb6b55e63b6f49',
+  'src/view/shell.tsx': '9eefa52347105e0fcc05a3d0e3b0559c9da1f26718f023664d6413abdbeb7a70',
   'src/view/sidebar.tsx': '095e68555b977d3801e185d8170340f8951e103c637eb8baf7a1d228a915a78a',
   'src/app/profile.css': 'dc45ce0060863203e2cb5c1106a488591862048b83d02b44d6640bc5ccd53be0',
   'src/app/customer-profiles/page.tsx':

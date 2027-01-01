@@ -239,7 +239,7 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
             {busy && <p>Checking current evidence…</p>}
             {messages.map(({ id, question, answer }) => (
               <article key={id}>
-                <p>{question}</p>
+                {question && <p>{question}</p>}
                 <strong>Turi</strong>
                 <p>{answer}</p>
               </article>
