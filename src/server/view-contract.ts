@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { type DeliveryFact, type EntryReview, tabs, type ViewRequest } from '../view/contracts.ts';
 import { instant, shape, validateEnvelope, validId } from './data-policy.ts';
 import { calendarDay, entryCommand } from './delivery-command.ts';
@@ -195,4 +196,145 @@ export function parseDelivery(value: unknown): DeliveryFact[] | null {
     facts.push({ status, observedAt, proofNeeded });
   }
   return facts;
+}
+
+// Validate the serialized projection, including nested records from PostgreSQL.
+// Extra properties are a release error even when the browser would ignore them.
+const id = z.string().refine(validId);
+const day = z.iso.date();
+const count = z.int().nonnegative();
+const text = z.string();
+const health = z.enum(['On Track', 'At Risk', 'Blocked']).nullable();
+const summary = z.strictObject({
+  profile: id,
+  selection: id,
+  customer: text,
+  title: text,
+  team: z.enum(['FDE', 'Partner']),
+  lead: text,
+  health,
+  percent: z.number().min(0).max(100).nullable(),
+  day: day.nullable(),
+  summary: text,
+  assigned: z.boolean(),
+});
+const detail = summary.extend({
+  head: id,
+  start: day,
+  target: day.nullable(),
+  today: day,
+  goal: text,
+  report: text,
+  reportDay: day.nullable(),
+  history: z.array(
+    z.strictObject({ revision: id, day, health, summary: text, current: z.boolean() }),
+  ),
+  reporting: z
+    .strictObject({
+      baseline: id,
+      evidence: id,
+      action: z.enum(['submit', 'review']),
+      pending: z
+        .strictObject({
+          revision: id,
+          day,
+          summary: text,
+          blocker: text,
+          next: text,
+          health: text,
+          recovery: text,
+          complete: z.array(id),
+        })
+        .nullable(),
+    })
+    .optional(),
+  context: z
+    .strictObject({
+      outcome: text,
+      source: text,
+      test: text.nullable(),
+      verified: z.boolean(),
+      forecast: text.nullable(),
+    })
+    .nullable(),
+  reviewedEffort: z.strictObject({ from: day, through: day, minutes: count }).nullable(),
+  minutes: count.nullable(),
+  commitment: count.nullable(),
+  blocker: text.nullable(),
+  recovery: text.nullable(),
+  objectives: z
+    .array(z.strictObject({ id, title: text, owner: text, due: day, complete: z.boolean() }))
+    .nullable(),
+  log: z.array(
+    z.strictObject({
+      id,
+      day,
+      author: text,
+      minutes: count,
+      work: text,
+      diagnosis: text,
+      solution: text,
+      result: text,
+    }),
+  ),
+  notes: z.array(z.strictObject({ id, day, author: text, text })).nullable(),
+  canNote: z.boolean(),
+  canLog: z.boolean(),
+});
+const status = z.literal('complete');
+const failed = z.strictObject({
+  status: z.enum(['invalid', 'unavailable', 'needs_detail', 'blocked', 'conflict', 'pending']),
+});
+const list = z.strictObject({ status, engagements: z.array(summary) });
+const single = z.strictObject({ status, engagement: detail });
+const preview = z.strictObject({
+  status,
+  preview: z.strictObject({ token: id, summary: text, expires: count }),
+});
+const cancelled = z.strictObject({ status, general: z.literal('Change cancelled.') });
+
+export function allowedViewResult(request: ViewRequest, result: unknown): boolean {
+  if (failed.safeParse(result).success) return true;
+  switch (request.action) {
+    case 'profile':
+      return request.tab !== 'Engagements' || list.safeParse(result).success;
+    case 'rememberList':
+    case 'engagements': {
+      if (!shape(result, ['status', 'engagements', 'position']))
+        return list.safeParse(result).success;
+      const { position, ...rest } = result;
+      if (!shape(position, ['search', 'tab', 'team', 'key', 'direction', 'scroll', 'selection']))
+        return false;
+      const { selection, ...state } = position;
+      return (
+        !!parseRequest({ version: 1, action: 'rememberList', selection, state }) &&
+        list.safeParse(rest).success
+      );
+    }
+    case 'engagement':
+      return single.safeParse(result).success;
+    case 'saveEntry':
+    case 'coverage':
+    case 'report':
+      if (request.review?.action === 'prepare') return preview.safeParse(result).success;
+      if (request.review?.action === 'cancel') return cancelled.safeParse(result).success;
+      if (request.action === 'saveEntry')
+        return single.extend({ receipt: z.literal(request.entry.key) }).safeParse(result).success;
+      return z
+        .strictObject({
+          status,
+          general: z.literal(
+            request.action === 'coverage'
+              ? 'Coverage updated.'
+              : request.report.action === 'submit'
+                ? 'Report submitted for review.'
+                : request.report.decision === 'return'
+                  ? 'Report returned for correction.'
+                  : 'Report approved.',
+          ),
+        })
+        .safeParse(result).success;
+    default:
+      return true;
+  }
 }

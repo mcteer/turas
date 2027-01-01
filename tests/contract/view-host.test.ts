@@ -129,3 +129,40 @@ test('the isolated management listener requires a separate supervisor ticket on 
     async () => ({ status: 'blocked' }),
   );
 });
+
+test('engagement responses reject hidden fields and mismatched actions before release', async () => {
+  const selection = '00000000-0000-4000-8000-000000000001';
+  const row = {
+    selection,
+    profile: selection,
+    customer: 'Example',
+    title: 'Release',
+    team: 'FDE',
+    lead: 'Lead',
+    health: null,
+    percent: null,
+    day: null,
+    summary: 'Unknown',
+    assigned: true,
+  } as const;
+  const hidden = { ...row, notes: ['internal only'] };
+  await withViewHost(
+    async (request, send) => {
+      send({
+        status: 'complete',
+        engagements: request.action === 'engagements' ? [hidden] : [row],
+      });
+    },
+    async (origin) => {
+      for (const request of [{ action: 'engagements' }, { action: 'engagement', selection }]) {
+        const result = await fetch(origin + '/view', {
+          method: 'POST',
+          headers: { Origin: origin, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ version: 1, ...request }),
+        });
+        assert.equal(result.status, 500);
+        assert.equal(await result.text(), '');
+      }
+    },
+  );
+});
