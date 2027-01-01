@@ -167,6 +167,24 @@ function List({
           </div>
         </div>
       </div>
+      <div className="ceCompactOrder">
+        <small>{latest ? 'As of ' + day(latest) : 'Date unknown'}</small>
+        <select
+          aria-label="Sort engagements"
+          value={order.key + ':' + order.direction}
+          onChange={(event) => {
+            const [key, direction] = event.target.value.split(':');
+            sort({ key: Number(key), direction: direction === '1' ? 1 : -1 });
+          }}
+        >
+          {columns.map((label, index) => (
+            <optgroup key={label} label={label}>
+              <option value={index + ':1'}>{index === 3 ? 'Oldest first' : label + ' ↑'}</option>
+              <option value={index + ':-1'}>{index === 3 ? 'Newest first' : label + ' ↓'}</option>
+            </optgroup>
+          ))}
+        </select>
+      </div>
       <div id="ceResult" role="status">
         {rows.length} {rows.length === 1 ? 'engagement' : 'engagements'}
       </div>
