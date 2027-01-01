@@ -849,7 +849,15 @@ BEGIN
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
     IF NOT FOUND THEN RETURN NULL; END IF;
     IF command->>'action'='submit' THEN
-      IF jsonb_typeof(command->'complete') IS DISTINCT FROM 'array'
+      IF basis->'pending' IS DISTINCT FROM 'null'::jsonb
+        OR command - ARRAY['action','key','expected','baseline','day','evidence','summary','blocker','next','recovery','complete','health'] <> '{}'::jsonb
+        OR command->>'health' IS NULL OR command->>'health' NOT IN ('On Track','At Risk','Blocked')
+        OR EXISTS (SELECT FROM unnest(ARRAY['summary','blocker','next']) AS field(name)
+          WHERE jsonb_typeof(command->field.name) IS DISTINCT FROM 'string'
+            OR length(command->>field.name) NOT BETWEEN 1 AND 750
+            OR (command->>field.name) !~ '[^[:space:]]')
+        OR jsonb_typeof(command->'complete') IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
+      IF jsonb_array_length(command->'complete')>100
         OR basis->'objectives' IS NULL OR basis->'objectives'='null'::jsonb
         OR NOT ((basis->'objectives') @> (command->'complete'))
         OR jsonb_array_length(command->'complete')<>(SELECT count(DISTINCT value) FROM jsonb_array_elements(command->'complete'))
@@ -861,7 +869,10 @@ BEGIN
           jsonb_build_object('complete',command->'complete','summary',command->'summary','blocker',command->'blocker',
             'mode',command->'recovery','recovery',command->'next','evidence',command->'evidence'));
     ELSE
-      IF command->>'revision' IS DISTINCT FROM basis->'pending'->>'revision' OR command->>'decision' IS NULL
+      IF command - ARRAY['action','key','expected','baseline','day','evidence','reason','decision','revision'] <> '{}'::jsonb
+          OR jsonb_typeof(command->'reason') IS DISTINCT FROM 'string'
+          OR length(command->>'reason') NOT BETWEEN 1 AND 750 OR (command->>'reason') !~ '[^[:space:]]'
+          OR command->>'revision' IS DISTINCT FROM basis->'pending'->>'revision' OR command->>'decision' IS NULL
           OR command->>'decision' NOT IN ('approve','return') THEN RETURN NULL; END IF;
       -- A fixture assertion or workaround is never customer verification.
       INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,id,baseline_id,author_id,
