@@ -859,9 +859,15 @@ export async function inspectReports(
   };
   if ((await reportStage(156, () => transact(false, review))).status !== 'unavailable')
     throw new RehearsalFailure(156);
-  const [a, b] = await reportStage(154, () =>
-    Promise.all([transact(true, review), transact(true, { ...review, key: randomUUID() })]),
-  );
+  const [a, b] = await reportStage(154, async () => {
+    const [left, right] = await Promise.allSettled([
+      transact(true, review),
+      transact(true, { ...review, key: randomUUID() }),
+    ]);
+    if (left.status === 'rejected') throw left.reason;
+    if (right.status === 'rejected') throw right.reason;
+    return [left.value, right.value] as const;
+  });
   const winner = a.status === 'committed' ? a : b;
   ensure(
     winner.effect &&
