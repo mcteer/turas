@@ -1492,10 +1492,16 @@ fieldset.bands {
   color: inherit;
 }
 #portfolio .ceTitle h1 {
-  font-size: clamp(1.42rem, 3cqw, 2rem);
+  font-size: clamp(1.7rem, 2.12vw, 2rem);
+  font-weight: 600;
   margin: 0;
   line-height: 1.24;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.047em;
+}
+@container (max-width: 500px) {
+  #portfolio .ceTitle h1 {
+    font-size: 1.47rem;
+  }
 }
 #portfolio .ceTitle h1 a:hover {
   text-decoration: underline;
@@ -1823,11 +1829,12 @@ fieldset.bands {
   color: var(--ce-ink);
 }
 #portfolio .ceNoteDialog textarea {
-  line-height: 1.15;
+  margin-top: 0;
+  line-height: 1.375rem;
   font-size: 0.92rem;
 }
 #portfolio .ceNoteDialog label {
-  margin-bottom: 4px;
+  margin-block: 7px 4px;
   gap: 8px;
 }
 #portfolio .ceNoteDialog form > small {
