@@ -4674,7 +4674,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   );
   // An independent engineering rollback can establish recovery. It cannot
   // be reused to close the purchasing workflow above.
-  const recovery = await fixtureCall(run, (write) =>
+  const recoveryEngagement = await fixtureCall(run, (write) =>
     write(async (client) => {
       const { rows } = await client.query(
         'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,drill=>true,receiver=>$7) AS id',
@@ -4692,7 +4692,14 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     }),
   );
   await stage(154, () =>
-    exerciseReports(recovery, f.engineering.workloadId, actor, admin, accountTransaction, true),
+    exerciseReports(
+      recoveryEngagement,
+      f.engineering.workloadId,
+      actor,
+      admin,
+      accountTransaction,
+      true,
+    ),
   );
   // Read as a third person. Neither the outgoing lead nor the approver
   // can supply the reconstruction. A newer pending draft is not history.
@@ -4708,7 +4715,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       '2026-03-05',
     ],
     [
-      recovery,
+      recoveryEngagement,
       f.engineering.workloadId,
       'Release restored after interruption',
       'Kai',
