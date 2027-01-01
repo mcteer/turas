@@ -104,9 +104,123 @@ test('fresh discovery and prior lookup start independently, even without stored 
 
 test('pending expansion is suppressed on changed proof and an interrupted check', async () => {
   const { trialExpansion } = await import('../integration/research-turn.ts');
+  const { claim, scope, oracle } = await import('../integration/research-oracle.ts');
+  const { rehearse } = await import('../integration/research-transport.ts');
+  const grant = { intent: claim, scope, validUntil: 180, primary: 'none', approved: true } as const;
+  const fact = {
+    handle: id(2),
+    verified: true,
+    classification: 'public-name',
+    term: oracle.pilot.publisher,
+    scope,
+    expires: 160,
+  };
+  const { group: _group, ...base } = claim;
+  for (const reason of ['abort', 'revoke']) {
+    const controller = new AbortController();
+    const probe = rehearse(
+      grant,
+      fact,
+      ['gap', 'sufficient'],
+      {
+        ...grant,
+        primary: 'supported-gap',
+        intent: {
+          ...base,
+          action: 'evidence_gap',
+          impact: 'stage',
+          receipt: id(70),
+          missing: id(71),
+        },
+      },
+      undefined,
+      {
+        signal: controller.signal,
+        current: () => {
+          if (probe.calls.length) {
+            if (reason === 'abort') controller.abort();
+            else return false;
+          }
+          return true;
+        },
+      },
+    );
+    assert.notEqual(await probe.request('primary'), 'verified');
+    assert.equal(probe.calls.length, 1);
+  }
   let proof = 'original';
   const read = async () => proof;
   const current = () => true;
+  const measure = {
+    from: '2026-01-01T00:00:00Z',
+    to: '2026-01-15T00:00:00Z',
+    population: 'All completed requests',
+    definition: 'Elapsed per approval',
+    revision: id(66),
+    baseline: '4',
+    observed: '2',
+    unit: 'days',
+  };
+  const profile = {
+    label: 'Alder Procurement',
+    track: 'business' as const,
+    revision: id(79),
+    period: { from: measure.from, to: measure.to },
+    decidedAt: measure.to,
+    stage: null,
+    operators: ['Rin'],
+    dimensions: [],
+    milestones: [],
+    handoffs: [],
+    timeline: [],
+    products: [],
+    measures: [
+      measure,
+      {
+        ...measure,
+        definition: 'Reviewer effort',
+        unit: 'minutes',
+        revision: id(67),
+        baseline: '15',
+        observed: '15',
+      },
+    ],
+  };
+  const bound = {
+    identity: {
+      ...scope,
+      actor: id(75),
+      principal: id(76),
+      role: 'User' as const,
+      turn: id(77),
+      investigation: id(78),
+    },
+    team: id(80),
+    profile: async () => profile,
+    signal: new AbortController().signal,
+  };
+  const result = await trialExpansion(read, current, false, bound);
+  assert.match(result ?? '', /Target 2 days from 4 days. Reviewer time stays at 15 minutes/);
+  let reads = 0;
+  assert.equal(
+    await trialExpansion(read, current, false, {
+      ...bound,
+      profile: async () => (++reads === 1 ? profile : null),
+    }),
+    null,
+  );
+  assert.equal(reads, 2);
+  assert.equal(
+    await trialExpansion(read, current, false, {
+      ...bound,
+      profile: async () => ({ ...profile, measures: [measure] }),
+    }),
+    null,
+  );
+  assert.equal(
+    await trialExpansion(read, current, false, { ...bound, signal: AbortSignal.abort() }),
+    null,
+  );
   assert.match((await trialExpansion(read, current)) ?? '', /Rin/);
   assert.equal(await trialExpansion(read, current, true), null);
   assert.equal(

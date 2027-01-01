@@ -11,6 +11,7 @@ export function rehearse(
   results: readonly ResearchAttempt['status'][],
   gap?: SearchApproval,
   parent?: { budget: Budget },
+  session?: { signal: AbortSignal; current: () => boolean },
 ) {
   // Check the independently frozen publisher before any reservation.
   let active =
@@ -29,8 +30,8 @@ export function rehearse(
     [fact],
     {
       clock: () => 110,
-      scope: () => (active ? grant.scope : null),
-      signal: new AbortController().signal,
+      scope: () => (active && (!session || session.current()) ? grant.scope : null),
+      signal: session?.signal ?? new AbortController().signal,
       attempt: (_provider, ordinal) => ({
         operation: id(69 + ordinal),
         ceiling: 1,

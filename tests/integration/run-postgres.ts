@@ -33,7 +33,10 @@ export function sessionFor(run: DataRun) {
 
 const sessionsByRun = new WeakMap<
   DataRun,
-  (work: Parameters<typeof managementSession>[4]) => Promise<void>
+  (
+    work: Parameters<typeof managementSession>[4],
+    procurement: Parameters<typeof managementSession>[5],
+  ) => Promise<void>
 >();
 export function managementFor(run: DataRun) {
   return sessionsByRun.get(run);
@@ -135,9 +138,9 @@ export async function exerciseTurns(
   assignedReaders.set(run, tokens[5]);
   discoveryReaders.set(run, tokens[6]);
   reviewers.set(run, user);
-  sessionsByRun.set(run, (work) =>
+  sessionsByRun.set(run, (work, procurement) =>
     connect(run, 'service', (client) =>
-      managementSession(client, tokens[7], user, run.expires, work),
+      managementSession(client, tokens[7], user, run.expires, work, procurement),
     ),
   );
   readers.set(run, (access, list, read) => {
