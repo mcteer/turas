@@ -65,7 +65,8 @@ export async function profiles(
       'Maturity',
     ]) {
       const button = page.getByRole('button', { name, exact: true });
-      await button.click();
+      // Exercise keyboard activation as well as pointer navigation.
+      await button.press('Enter');
       await page
         .locator('button[aria-current=page]')
         .getByText(name, { exact: true })
