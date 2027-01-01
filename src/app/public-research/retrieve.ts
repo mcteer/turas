@@ -94,7 +94,7 @@ export async function anonymous(
     }
   }
   const { rows } = await client.query(
-    `SELECT guidance,ARRAY(SELECT json_build_object('product',p.product,'edition',d.edition,
+    `SELECT guidance,ARRAY(SELECT json_build_object('control',p.control,'edition',d.edition,
         'prior_design',d.prior_design,'next_design',d.next_design,'outcome',d.outcome)
         FROM public_research.decisions d WHERE d.series=p.series ORDER BY d.edition DESC LIMIT 5) AS decisions
         FROM public_research.patterns p

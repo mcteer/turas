@@ -126,7 +126,7 @@ export type PublicResult = {
   patterns?: string[];
   related?: string;
   decisions?: {
-    product: string;
+    control: string;
     edition: number;
     prior_design: string;
     next_design: string;

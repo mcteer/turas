@@ -119,7 +119,7 @@ export async function research(text: string, signal: AbortSignal): Promise<Answe
     if (analogy && other) docs.push(other.docs);
     const history = data.decisions?.map(
       (d) =>
-        `Revision ${d.edition} · ${d.prior_design} → ${d.next_design} met the improvement target for ${d.outcome}.`,
+        `${d.control} · Revision ${d.edition} · ${d.prior_design} → ${d.next_design} met the improvement target for ${d.outcome}.`,
     );
     const evolution = history?.length ? '\n\nWhy this changed\n' + history.join('\n') : '';
     return {
