@@ -667,7 +667,7 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
 $$;
 REVOKE ALL ON FUNCTION customer_data.coverage_live FROM PUBLIC;
 
-CREATE FUNCTION customer_data.delivery_frame(c uuid,e uuid,l uuid,k uuid)
+CREATE FUNCTION customer_data.delivery_frame(c uuid,e uuid,l uuid,k uuid,details boolean DEFAULT true)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE auth record; item engagement%ROWTYPE; b engagement_baseline%ROWTYPE; proof evidence_revision%ROWTYPE;
     report engagement_report%ROWTYPE; internal boolean; today date; assignment engagement_assignment%ROWTYPE;
@@ -769,7 +769,7 @@ BEGIN
            AND (x.valid_to IS NULL OR x.valid_to>clock_timestamp())),
       -- Commitments stay within the current handoff. The prior holder's
       -- revision is retained for audit but cannot supply today's contact.
-      'coverage',CASE WHEN auth.destination='profile' AND auth.audience='internal'
+      'coverage',CASE WHEN details AND auth.destination='profile' AND auth.audience='internal'
          AND auth.role IN ('Admin','User') THEN (
          SELECT jsonb_build_object('kind',CASE WHEN r.role='TAM' THEN 'TAM' ELSE 'account contact' END,
            'own',x.member_id=auth.actor,'commitments',x.commitments)
@@ -782,7 +782,7 @@ BEGIN
          FOR SHARE OF x
       ) END,
       -- Prior actions do not establish current ownership or completion.
-      'priorActions',CASE WHEN auth.audience='internal' AND auth.role IN ('Admin','User')
+      'priorActions',CASE WHEN details AND auth.audience='internal' AND auth.role IN ('Admin','User')
         AND EXISTS (SELECT FROM engagement_assignment a
           WHERE (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id)=(auth.workspace,c,e,l)
             AND a.responsibility='Coverage' AND a.valid_to IS NULL AND a.valid_from<=clock_timestamp()
@@ -795,12 +795,12 @@ BEGIN
             AND responsibility='Coverage' AND valid_to<=clock_timestamp() AND commitments IS NOT NULL
           ORDER BY a.valid_to DESC,a.id DESC,entry.position LIMIT 20
         ) x) END,
-      'returnedDay',CASE WHEN auth.audience='internal' AND auth.role IN ('Admin','User') THEN (
+      'returnedDay',CASE WHEN details AND auth.audience='internal' AND auth.role IN ('Admin','User') THEN (
         SELECT max(r.decision_day) FROM engagement_report r
         WHERE (r.workspace_id,r.customer_id,r.engagement_id,r.baseline_id)=(auth.workspace,c,e,b.id)
           AND auth.actor IN (r.author_id,r.reviewer_id) AND r.state='returned'
           AND r.decision_day<=today AND r.recorded_at>report.recorded_at) END,
-      'previous',CASE WHEN report.facts->>'decision' IS NULL AND report.facts->>'champion' IS NULL THEN (
+      'previous',CASE WHEN details AND report.facts->>'decision' IS NULL AND report.facts->>'champion' IS NULL THEN (
         SELECT jsonb_build_object('day',r.report_day,'decision',r.facts->>'decision',
           'decisionDay',r.facts->>'decisionDay','champion',r.facts->>'champion')
         FROM engagement_report r
@@ -809,7 +809,7 @@ BEGIN
           AND (r.facts->>'decision' IS NOT NULL OR r.facts->>'champion' IS NOT NULL)
           AND (r.facts->>'mode' IS DISTINCT FROM 'verified' OR verified_recovery(auth.workspace,c,e,l,b.id,r.report_day,internal_proof=>auth.audience='internal' AND auth.role IN ('Admin','User')))
         ORDER BY r.report_day DESC,r.recorded_at DESC,r.id DESC LIMIT 1) END,
-      'history',CASE WHEN auth.destination='profile' THEN
+      'history',CASE WHEN details AND auth.destination='profile' THEN
         (SELECT jsonb_agg(jsonb_build_object('revision',recent.id,'day',recent.report_day,'health',recent.health,
           'summary',recent.facts->>'summary','current',coalesce(recent.id=report.id,false))
           ORDER BY recent.report_day DESC,recent.recorded_at DESC,recent.id DESC) FROM (
