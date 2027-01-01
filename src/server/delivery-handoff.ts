@@ -89,6 +89,14 @@ type HandoffState = Omit<DeliveryRequest, 'actor' | 'action' | 'audience'> & {
   head: string;
   stage: 'proposed' | 'demonstrated' | 'accepted' | 'transferred';
   operator: string;
+  // Relationship revisions identify the operator. These membership IDs
+  // independently bind who may acknowledge and transfer the workload.
+  receiver: string;
+  transferLead: string;
+  acceptedBy: string | null;
+  scope: string;
+  team: string;
+  acceptanceTest: string;
   baseline: string;
   zone: string;
   proof: string | null;
@@ -108,7 +116,7 @@ export function advanceHandoff(
   facts: Readiness,
 ) {
   if (
-    !grant ||
+    !grant?.assigned ||
     !authorizeDelivery(
       grant,
       { ...current, actor: grant.actor, action, audience: 'delivery' },
@@ -119,6 +127,12 @@ export function advanceHandoff(
   if (
     !validId(expected) ||
     current.head !== expected ||
+    !validId(current.receiver) ||
+    !validId(current.transferLead) ||
+    facts.scope !== current.scope ||
+    facts.team !== current.team ||
+    facts.test !== current.acceptanceTest ||
+    (action === 'transfer' && current.acceptedBy !== current.receiver) ||
     facts.baseline !== current.baseline ||
     current.operator !== facts.operator.revisionId
   )
@@ -134,6 +148,11 @@ export function advanceHandoff(
           ? 'transfer'
           : null;
   if (action !== next) return { status: 'conflict' } as const;
+  if (
+    (action === 'accept' && grant.actor !== current.receiver) ||
+    (action === 'transfer' && grant.actor !== current.transferLead)
+  )
+    return { status: 'unavailable' } as const;
   const gap = handoffGap(exercise, facts);
   if (gap && !(gap === 'follow-up owner' && action !== 'transfer'))
     return { status: 'gap', gap } as const;
@@ -161,6 +180,7 @@ export function advanceHandoff(
       state.verifier = grant.actor;
       break;
     case 'accept':
+      state.acceptedBy = grant.actor;
       state.stage = 'accepted';
       break;
     case 'transfer':

@@ -267,38 +267,85 @@ CREATE TABLE customer_data.engagement_operation (
     FOREIGN KEY(workspace_id,actor_id) REFERENCES customer_data.membership(workspace_id,id)
 );
 
-DO $security$
-DECLARE rel text;
-BEGIN
-    FOREACH rel IN ARRAY ARRAY[
-        'engagement',
-        'engagement_workload',
-        'engagement_assignment',
-        'engagement_baseline',
-        'engagement_objective',
-        'engagement_report',
-        'engagement_entry',
-        'engagement_effort',
-        'engagement_transfer',
-        'engagement_window',
-        'engagement_decision',
-        'engagement_operation'
-    ] LOOP
-        EXECUTE format('ALTER TABLE customer_data.%I ENABLE ROW LEVEL SECURITY',rel);
-        EXECUTE format('ALTER TABLE customer_data.%I FORCE ROW LEVEL SECURITY',rel);
-        EXECUTE format('CREATE POLICY owned ON customer_data.%I TO turas_migrator
-            USING (run_id=customer_data.current_run() AND EXISTS
-              (SELECT FROM customer_data.probe p WHERE p.run_id=customer_data.current_run() AND p.kind=''exercise''))
-            WITH CHECK (run_id=customer_data.current_run() AND EXISTS
-              (SELECT FROM customer_data.probe p WHERE p.run_id=customer_data.current_run() AND p.kind=''exercise''))',rel);
-    END LOOP;
-END
-$security$;
+-- The protected probe table permits only one exercise. A session setting
+-- alone cannot select a different run. PostgreSQL applies USING to writes
+-- as well when the ALL policy has no separate WITH CHECK expression.
+ALTER TABLE customer_data.engagement ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_data.engagement FORCE ROW LEVEL SECURITY;
+CREATE POLICY owned ON customer_data.engagement FOR ALL TO turas_migrator
+    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run());
+
+ALTER TABLE customer_data.engagement_workload ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_data.engagement_workload FORCE ROW LEVEL SECURITY;
+CREATE POLICY owned ON customer_data.engagement_workload FOR ALL TO turas_migrator
+    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run());
+
+ALTER TABLE customer_data.engagement_assignment ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_data.engagement_assignment FORCE ROW LEVEL SECURITY;
+CREATE POLICY owned ON customer_data.engagement_assignment FOR ALL TO turas_migrator
+    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run());
+
+ALTER TABLE customer_data.engagement_baseline ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_data.engagement_baseline FORCE ROW LEVEL SECURITY;
+CREATE POLICY owned ON customer_data.engagement_baseline FOR ALL TO turas_migrator
+    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run());
+
+ALTER TABLE customer_data.engagement_objective ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_data.engagement_objective FORCE ROW LEVEL SECURITY;
+CREATE POLICY owned ON customer_data.engagement_objective FOR ALL TO turas_migrator
+    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run());
+
+ALTER TABLE customer_data.engagement_report ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_data.engagement_report FORCE ROW LEVEL SECURITY;
+CREATE POLICY owned ON customer_data.engagement_report FOR ALL TO turas_migrator
+    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run());
+
+ALTER TABLE customer_data.engagement_entry ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_data.engagement_entry FORCE ROW LEVEL SECURITY;
+CREATE POLICY owned ON customer_data.engagement_entry FOR ALL TO turas_migrator
+    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run());
+
+ALTER TABLE customer_data.engagement_effort ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_data.engagement_effort FORCE ROW LEVEL SECURITY;
+CREATE POLICY owned ON customer_data.engagement_effort FOR ALL TO turas_migrator
+    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run());
+
+ALTER TABLE customer_data.engagement_transfer ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_data.engagement_transfer FORCE ROW LEVEL SECURITY;
+CREATE POLICY owned ON customer_data.engagement_transfer FOR ALL TO turas_migrator
+    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run());
+
+ALTER TABLE customer_data.engagement_window ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_data.engagement_window FORCE ROW LEVEL SECURITY;
+CREATE POLICY owned ON customer_data.engagement_window FOR ALL TO turas_migrator
+    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run());
+
+ALTER TABLE customer_data.engagement_decision ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_data.engagement_decision FORCE ROW LEVEL SECURITY;
+CREATE POLICY owned ON customer_data.engagement_decision FOR ALL TO turas_migrator
+    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run());
+
+ALTER TABLE customer_data.engagement_operation ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_data.engagement_operation FORCE ROW LEVEL SECURITY;
+CREATE POLICY owned ON customer_data.engagement_operation FOR ALL TO turas_migrator
+    USING (run_id=(SELECT p.run_id FROM customer_data.probe p WHERE p.kind='exercise')
+           AND run_id=customer_data.current_run());
 
 -- Build a reviewed synthetic starting position using existing customer identities.
 -- This fixture has no callers in the hosted application.
 CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean)
-RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE e uuid; b uuid; first_goal uuid:=gen_random_uuid(); second_goal uuid:=gen_random_uuid();
 BEGIN
     IF current_database() NOT IN ('turas_a','turas_b') OR a=r THEN RAISE EXCEPTION 'fixture denied'; END IF;
@@ -337,7 +384,7 @@ GRANT EXECUTE ON FUNCTION customer_data.seed_delivery TO turas_fixture;
 
 -- Cleanup runs before the parent workload and evidence rows are removed.
 CREATE FUNCTION customer_data.retire_delivery(clean boolean)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE rel text; remains boolean;
 BEGIN
     IF current_database() NOT IN ('turas_a','turas_b') OR current_run() IS NULL THEN RETURN false; END IF;
@@ -358,7 +405,7 @@ GRANT EXECUTE ON FUNCTION customer_data.retire_delivery TO turas_cleanup,turas_v
 -- Resolve the exact agreed test through the current scope, operator and handoff.
 -- Called only after authorizing the baseline evidence for this workload.
 CREATE FUNCTION customer_data.verified_recovery(w uuid,c uuid,e uuid,l uuid,b uuid)
-RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
  SELECT EXISTS (
    SELECT FROM engagement_baseline base JOIN handoff_revision h ON
      (h.workspace_id,h.customer_id,h.evidence_revision_id,h.acceptance_test)=
@@ -380,7 +427,7 @@ $$;
 REVOKE ALL ON FUNCTION customer_data.verified_recovery FROM PUBLIC;
 
 CREATE FUNCTION customer_data.delivery_frame(c uuid,e uuid,l uuid,k uuid)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE auth record; item engagement%ROWTYPE; b engagement_baseline%ROWTYPE;
     report engagement_report%ROWTYPE; internal boolean; today date; assignment engagement_assignment%ROWTYPE;
 BEGIN
@@ -449,7 +496,7 @@ GRANT EXECUTE ON FUNCTION customer_data.delivery_frame TO turas_service;
 
 CREATE FUNCTION customer_data.append_delivery(c uuid,e uuid,l uuid,k uuid,prior uuid,h customer_data.digest,
     category text,d date,body_text text,minutes_spent integer,diagnosis_text text,solution_text text,result_text text)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE auth record; frame jsonb; effect uuid:=gen_random_uuid(); successor uuid:=gen_random_uuid();
 BEGIN
     frame:=delivery_frame(c,e,l,k);
@@ -480,7 +527,7 @@ GRANT EXECUTE ON FUNCTION customer_data.append_delivery TO turas_service;
 -- One confirmed transfer creates exactly two obligations. Reassignment never
 -- changes the original calendar and replacement cannot erase overdue work.
 CREATE FUNCTION customer_data.schedule_transfer() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE tz text;
 BEGIN
     IF TG_OP='UPDATE' THEN
@@ -528,7 +575,7 @@ CREATE TRIGGER delivery_schedule AFTER INSERT OR UPDATE ON customer_data.engagem
 -- sensitive destination is copied to the dispatch receipt.
 CREATE FUNCTION customer_data.claim_windows(batch integer)
 RETURNS TABLE(window_id uuid,lease_generation integer)
-LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
     WITH due AS (
       SELECT w.workspace_id,w.customer_id,w.engagement_id,w.workload_id,w.id FROM engagement_window w
         JOIN membership m ON (m.workspace_id,m.id)=(w.workspace_id,w.owner_id)
@@ -548,7 +595,7 @@ REVOKE ALL ON FUNCTION customer_data.claim_windows FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.claim_windows TO turas_consumer;
 
 CREATE FUNCTION customer_data.publish_window(key_id uuid,epoch integer)
-RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE entry engagement_window%ROWTYPE; receipt uuid;
 BEGIN
     SELECT * INTO entry FROM engagement_window WHERE id=key_id AND run_id=current_run()
@@ -569,7 +616,7 @@ GRANT EXECUTE ON FUNCTION customer_data.publish_window TO turas_consumer;
 -- Synthetic transfer replay uses the pre-existing independent engineering
 -- recovery. No access to this setup routine is available to service callers.
 CREATE FUNCTION customer_data.rehearse_windows(w uuid,c uuid,l uuid,a uuid,proof uuid)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE e uuid; b uuid; h uuid; t uuid; started timestamptz:='2026-02-02T18:00:00Z';
 BEGIN
     SELECT r.id INTO STRICT h FROM handoff_revision r JOIN handoff p
@@ -598,7 +645,7 @@ GRANT EXECUTE ON FUNCTION customer_data.rehearse_windows TO turas_fixture;
 -- Report and decision are separate immutable rows. The engagement head
 -- serializes replacement, entry writes and review across service sessions.
 CREATE FUNCTION customer_data.report_basis(c uuid,e uuid,l uuid,k uuid)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE auth record; frame jsonb; b engagement_baseline%ROWTYPE; duty text;
 BEGIN
     frame:=delivery_frame(c,e,l,NULL);
@@ -631,7 +678,7 @@ REVOKE ALL ON FUNCTION customer_data.report_basis FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.report_basis TO turas_service;
 
 CREATE FUNCTION customer_data.record_report(c uuid,e uuid,l uuid,command jsonb,h customer_data.digest)
-RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE auth record; basis jsonb; k uuid:=(command->>'key')::uuid; effect uuid:=gen_random_uuid();
     prior uuid:=(command->>'expected')::uuid; b uuid:=(command->>'baseline')::uuid; d date:=(command->>'day')::date;
 BEGIN

@@ -106,6 +106,12 @@ test('transfer needs a separately verified demonstration, exact head and a curre
     head: id(20),
     stage: 'proposed',
     operator: operator.revisionId,
+    scope: facts.scope,
+    team: facts.team,
+    acceptanceTest: facts.test,
+    receiver: id(17),
+    transferLead: actor,
+    acceptedBy: null,
     baseline: facts.baseline,
     zone: 'Europe/Madrid',
     proof: null,
@@ -125,8 +131,16 @@ test('transfer needs a separately verified demonstration, exact head and a curre
   const verified = transition(shown.state, 'verify', id(16));
   assert.ok(verified.status === 'recorded');
   assert.equal(transition(verified.state, 'accept', id(17), initial.head).status, 'conflict');
+  assert.equal(transition(verified.state, 'accept', actor).status, 'unavailable');
+  assert.equal(transition(verified.state, 'accept', id(16)).status, 'unavailable');
+  assert.equal(
+    transition({ ...verified.state, scope: id(42) }, 'accept', id(17)).status,
+    'conflict',
+  );
   const accepted = transition(verified.state, 'accept', id(17));
   assert.ok(accepted.status === 'recorded');
+  assert.equal(transition(accepted.state, 'transfer', id(17)).status, 'unavailable');
+  assert.equal(transition({ ...accepted.state, acceptedBy: null }, 'transfer').status, 'conflict');
   const done = transition(accepted.state, 'transfer');
   assert.ok(done.status === 'recorded');
   assert.deepEqual(done.dates, ['2027-01-01', '2027-03-02']);
