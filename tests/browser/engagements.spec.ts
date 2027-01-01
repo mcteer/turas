@@ -39,76 +39,7 @@ export async function engagements(page: Page, step: (id: string) => void) {
       await page.getByRole('button', { name: 'Close Turi' }).click();
     }
   }
-  step('del-chat');
   await checkBrief(true);
-  const editor = page.getByRole('textbox', { name: 'Message Turi' });
-  await editor.fill('Log 20 minutes on Alder / Release readiness: Cancelled drill');
-  await editor.press('Enter');
-  await page.getByRole('button', { name: 'Cancel change' }).click();
-  await page.getByText('Change cancelled.', { exact: true }).waitFor();
-  await editor.fill('Add a note to Alder / Release readiness: Verify fallback independently');
-  await editor.press('Enter');
-  await page
-    .getByRole('log')
-    .getByText(/Team note: Verify fallback independently/)
-    .waitFor();
-  await page.getByRole('button', { name: 'Confirm change' }).press('Enter');
-  await page.getByText('Note saved.', { exact: true }).waitFor();
-  step('del-report');
-  await editor.fill(
-    'Submit report for Alder / Release readiness: At Risk | workaround | Drill pending | Orders remain on hold | Verify rollback',
-  );
-  await editor.press('Enter');
-  await page
-    .getByRole('log')
-    .getByText(/Submit for review.*Drill pending/)
-    .waitFor();
-  await page.getByRole('button', { name: 'Confirm change' }).click();
-  await page.getByText('Report submitted for review.', { exact: true }).waitFor();
-  await editor.fill('Approve report for Alder / Release readiness: Looks good');
-  await editor.press('Enter');
-  await page
-    .getByRole('log')
-    .getByText(/No change prepared/)
-    .waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Confirm change' }).count(), 0);
-  step('del-approve');
-  await editor.fill(
-    'Approve report for Alder / Supplier onboarding: Maintain the workaround pending verification',
-  );
-  await editor.press('Enter');
-  const approval = page.getByRole('log').getByText(/approve.*Fallback remains available/);
-  assert.match(
-    await approval.innerText(),
-    /Audience: authorized delivery team.*Accepted baseline.*revision.*observed/,
-  );
-  await page.getByRole('button', { name: 'Confirm change' }).click();
-  await page.getByText('Report approved.', { exact: true }).waitFor();
-  const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
-  step('del-contact');
-  const reassignment =
-    'Change coverage for Alder / Supplier onboarding: Ari | ' +
-    day +
-    ' | Verify the manual fallback';
-  for (const action of ['Cancel change', 'Confirm change']) {
-    await editor.fill(reassignment);
-    await editor.press('Enter');
-    const proposed = page.getByRole('log').getByText(/Replace current coverage with Ari/);
-    assert.ok((await proposed.innerText()).includes(day + ' · Verify the manual fallback'));
-    await page.getByRole('button', { name: action }).click();
-    await page
-      .getByText(action === 'Cancel change' ? 'Change cancelled.' : 'Coverage updated.', {
-        exact: true,
-      })
-      .waitFor();
-  }
-  await editor.fill(reassignment);
-  await editor.press('Enter');
-  await page
-    .getByRole('log')
-    .getByText(/No change prepared/)
-    .waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Confirm change' }).count(), 0);
   step('del-list');
   await page.goto('http://127.0.0.1:3000/customer-profiles');
   await page.getByRole('heading', { name: 'Customer Profiles', exact: true }).waitFor();
@@ -269,4 +200,79 @@ export async function engagements(page: Page, step: (id: string) => void) {
     await page.locator('body').innerText(),
     /Customer verification pending|Do not persist|Note saved|Rehearse the rollback/,
   );
+}
+
+// Commit before the independent maturity review. Reopen the resulting
+// coverage and reports from a fresh page after the review.
+export async function deliveryChanges(page: Page, step: (id: string) => void) {
+  step('del-chat');
+  await page.goto('http://127.0.0.1:3000/');
+  const editor = page.getByRole('textbox', { name: 'Message Turi' });
+  await editor.fill('Log 20 minutes on Alder / Release readiness: Cancelled drill');
+  await editor.press('Enter');
+  await page.getByRole('button', { name: 'Cancel change' }).click();
+  await page.getByText('Change cancelled.', { exact: true }).waitFor();
+  await editor.fill('Add a note to Alder / Release readiness: Verify fallback independently');
+  await editor.press('Enter');
+  await page
+    .getByRole('log')
+    .getByText(/Team note: Verify fallback independently/)
+    .waitFor();
+  await page.getByRole('button', { name: 'Confirm change' }).press('Enter');
+  await page.getByText('Note saved.', { exact: true }).waitFor();
+  step('del-report');
+  await editor.fill(
+    'Submit report for Alder / Release readiness: At Risk | workaround | Drill pending | Orders remain on hold | Verify rollback',
+  );
+  await editor.press('Enter');
+  await page
+    .getByRole('log')
+    .getByText(/Submit for review.*Drill pending/)
+    .waitFor();
+  await page.getByRole('button', { name: 'Confirm change' }).click();
+  await page.getByText('Report submitted for review.', { exact: true }).waitFor();
+  await editor.fill('Approve report for Alder / Release readiness: Looks good');
+  await editor.press('Enter');
+  await page
+    .getByRole('log')
+    .getByText(/No change prepared/)
+    .waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Confirm change' }).count(), 0);
+  step('del-approve');
+  await editor.fill(
+    'Approve report for Alder / Supplier onboarding: Maintain the workaround pending verification',
+  );
+  await editor.press('Enter');
+  const approval = page.getByRole('log').getByText(/approve.*Fallback remains available/);
+  assert.match(
+    await approval.innerText(),
+    /Audience: authorized delivery team.*Accepted baseline.*revision.*observed/,
+  );
+  await page.getByRole('button', { name: 'Confirm change' }).click();
+  await page.getByText('Report approved.', { exact: true }).waitFor();
+  const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  step('del-contact');
+  const reassignment =
+    'Change coverage for Alder / Supplier onboarding: Ari | ' +
+    day +
+    ' | Verify the manual fallback';
+  for (const action of ['Cancel change', 'Confirm change']) {
+    await editor.fill(reassignment);
+    await editor.press('Enter');
+    const proposed = page.getByRole('log').getByText(/Replace current coverage with Ari/);
+    assert.ok((await proposed.innerText()).includes(day + ' · Verify the manual fallback'));
+    await page.getByRole('button', { name: action }).click();
+    await page
+      .getByText(action === 'Cancel change' ? 'Change cancelled.' : 'Coverage updated.', {
+        exact: true,
+      })
+      .waitFor();
+  }
+  await editor.fill(reassignment);
+  await editor.press('Enter');
+  await page
+    .getByRole('log')
+    .getByText(/No change prepared/)
+    .waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Confirm change' }).count(), 0);
 }

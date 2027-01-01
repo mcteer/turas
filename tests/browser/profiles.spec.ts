@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright-core';
 
 import { converse, homeConversation } from './conversation.spec.ts';
-import { engagements } from './engagements.spec.ts';
+import { deliveryChanges, engagements } from './engagements.spec.ts';
 import { milestones } from './milestones.spec.ts';
 export async function profiles(
   page: Page,
@@ -59,6 +59,13 @@ export async function profiles(
     await milestones(second, false);
     step('chat');
     await converse(second, false, step);
+    const home = await page.context().newPage();
+    home.setDefaultTimeout(5000);
+    try {
+      await deliveryChanges(home, step);
+    } finally {
+      await home.close();
+    }
     await review();
     step('reload');
     const checks = await Promise.allSettled(
