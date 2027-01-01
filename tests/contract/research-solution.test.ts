@@ -216,3 +216,40 @@ test('a public finding requires the same current observation through final deliv
     );
   }
 });
+
+test('delivery advice checks fresh risks on follow-up and withholds an unsupported trial', async () => {
+  const { deliveryAdvice } = await import('../../src/server/delivery-continuity.ts');
+  const { expansion } = await import('../integration/research-turn.ts');
+  let authorized = true;
+  const events: string[] = [];
+  const sources = {
+    current: () => authorized,
+    previous: async () => {
+      events.push('prior');
+      return [{ issue: id(7), version: first.version }];
+    },
+    discover: async (emit: (value: unknown) => Promise<void>) => {
+      events.push('fresh');
+      await emit({ ...first, issue: id(7), revision: id(14), status: 'affected' });
+      return true;
+    },
+    record: async () => true,
+  };
+  const basis = { ...expansion, risk: id(14) };
+  const result = await deliveryAdvice(first, basis, sources);
+  assert.equal(result?.recommendation, 'test-enablement');
+  assert.equal(result?.laborSaved, 0);
+  assert.equal(
+    (await deliveryAdvice(first, { ...basis, disposition: 'deferred' }, sources))?.recommendation,
+    'hold',
+  );
+  assert.equal(await deliveryAdvice(first, { ...basis, risk: id(15) }, sources), null);
+  assert.equal(events.filter((x) => x === 'fresh').length, 3);
+  assert.equal(events.filter((x) => x === 'prior').length, 3);
+  assert.equal(
+    await deliveryAdvice(first, basis, { ...sources, discover: async () => false }),
+    null,
+  );
+  authorized = false;
+  assert.equal(await deliveryAdvice(first, basis, sources), null);
+});

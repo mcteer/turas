@@ -95,6 +95,7 @@ type Frame = Pick<
 > & {
   role: 'Admin' | 'User' | 'Partner';
   reportId: string | null;
+  decision: string | null;
   startPeriod: string;
   endPeriod: string;
   internal: boolean;
@@ -302,17 +303,38 @@ export function deliveryReader(
         if (match.length !== 1) return;
         const { row, source } = match[0];
         if (!source.reportId || !source.day || !source.summary) return;
+        // Compare the same dated position on every page. Work after the
+        // review is not evidence that the earlier report changed.
+        const work = source.entries?.filter((entry) => entry.kind === 'activity') ?? [];
+        const logged = effort(work, source.startPeriod, source.day)?.period;
+        const counts = completion(source.objectives, null);
         const answer = [
           row.customer + ' · ' + row.title + ' · ' + (row.health ?? 'Health unknown'),
           source.startPeriod + ' – ' + source.endPeriod,
           'Reviewed ' + source.day + ' · ' + source.summary,
-          row.percent === null ? 'Completion unavailable' : row.percent + '% complete',
+          counts
+            ? `${counts.completed} completed, ${counts.remaining} remaining.`
+            : 'Objective counts unavailable.',
+          row.percent === null
+            ? 'Completion unavailable'
+            : `${row.percent}% complete under the ${source.rule} rule.`,
+          logged === undefined || source.commitment === null
+            ? 'Effort unavailable.'
+            : `Through the review date, ${logged} min logged against ${source.commitment} min committed. Effort does not establish completion.`,
+          source.target
+            ? `Target ${source.target}. Forecast unconfirmed.`
+            : 'Target and forecast unconfirmed.',
           source.blocker,
           source.recovery,
           source.goal,
-          'Decision authority and next review date are unconfirmed.',
+          source.decision
+            ? null
+            : 'Decision authority and next review date are unconfirmed. The reviewed report provides neither.',
+          request.skill === 'engagement-health-and-risk'
+            ? 'Check for independent customer evidence against the agreed recovery test before declaring resolution.'
+            : null,
           request.skill === 'tam-support-guidance'
-            ? 'Support leads the Vercel response. The operator restores the workload. The TAM coordinates communication and review. No escalation was sent.'
+            ? 'Support leads the Vercel response. The operator restores the workload. The TAM coordinates communication and review. The partner lead owns partner corrections with partner engineering support. No escalation was sent.'
             : null,
         ]
           .filter(Boolean)
@@ -497,6 +519,8 @@ type ReportBasis = {
   prior: { key: string; digest: string; effect: string } | null;
 };
 type ReportTransaction = <T>(person: Issuer, work: (client: Client) => Promise<T>) => Promise<T>;
+
+import { prepareDeliveryReview } from '../../src/server/delivery-command.ts';
 export async function exerciseReports(
   engagement: string,
   workload: string,
@@ -549,7 +573,9 @@ export async function exerciseReports(
       const person = review ? reviewer : author;
       const cmd = reportCommand(input);
       if (!cmd) throw new RehearsalFailure(160);
-      const transact = () =>
+      const chat = randomUUID();
+      type Review = NonNullable<ReturnType<typeof prepareDeliveryReview>>;
+      const transact = (approval?: { review: Review; reply: unknown }) =>
         transaction(person, async (client) => {
           const frame = await load(client, cmd.key);
           const scope = {
@@ -559,18 +585,19 @@ export async function exerciseReports(
             workload,
             epoch: person.access,
           };
+          const grant = {
+            ...scope,
+            actor: person.actor,
+            active: person.active,
+            assigned: true,
+            from: 0,
+            until: person.expires,
+            role: frame.role,
+            actions: [frame.action],
+            audiences: ['delivery'],
+          } as const;
           const decision = decideReport(
-            {
-              ...scope,
-              actor: person.actor,
-              active: person.active,
-              assigned: true,
-              from: 0,
-              until: person.expires,
-              role: frame.role,
-              actions: [frame.action],
-              audiences: ['delivery'],
-            },
+            grant,
             cmd,
             {
               ...frame,
@@ -589,6 +616,22 @@ export async function exerciseReports(
           );
           if (decision.status !== 'apply')
             return { ...decision, head: frame.head, published: frame.published };
+          const binding = {
+            ...scope,
+            actor: person.actor,
+            chat,
+            action: cmd.action,
+            audience: 'delivery' as const,
+          };
+          if (!approval) {
+            const review = prepareDeliveryReview(grant, binding, decision, Date.now());
+            ensure(review);
+            return { status: 'confirm' as const, review };
+          }
+          ensure(
+            approval.review.consume(grant, binding, approval.reply, decision, Date.now()) ===
+              'confirmed',
+          );
           const { rows } = await client.query(
             'SELECT customer_data.record_report($1,$2,$3,$4,$5) AS effect',
             [person.customerId, engagement, workload, decision.command, decision.digest],
@@ -596,7 +639,16 @@ export async function exerciseReports(
           if (!rows[0].effect) throw new RehearsalFailure(159);
           return { status: 'written' as const };
         });
-      const response = await transact();
+      const prepared = await transact();
+      if (prepared.status !== 'confirm') return prepared;
+      // The synthetic reviewer explicitly confirms the displayed proposal.
+      // No automatic approval in the reader or the write transaction.
+      const { review: pending } = prepared;
+      ensure(pending.preview.engagement === engagement && pending.preview.command.key === cmd.key);
+      const response = await transact({
+        review: pending,
+        reply: { action: 'confirm', token: pending.preview.token },
+      });
       if (response.status !== 'written') return response;
       // Model a lost reply. Resolve against a fresh authenticated transaction.
       const replay = await reportStage(155, transact);
@@ -605,4 +657,224 @@ export async function exerciseReports(
     },
     { ...basis, complete: basis.objectives.slice(0, 2) },
   );
+}
+
+import { confirmCoverage, prepareCoverage } from '../../src/server/delivery-continuity.ts';
+
+/** Use a fresh authorized transaction for confirmation, reconciliation and the former contact. */
+export async function exerciseCoverage(
+  engagement: string,
+  workload: string,
+  lead: Issuer,
+  former: Issuer,
+  contact: string,
+  transaction: ReportTransaction,
+) {
+  type Basis = Parameters<typeof prepareCoverage>[1] & { role: 'Admin' | 'User' };
+  const key = randomUUID();
+  const args = [lead.customerId, engagement, workload, key];
+  const visible = () =>
+    transaction(
+      former,
+      async (client) =>
+        (
+          await client.query(
+            'SELECT customer_data.delivery_frame($1,$2,$3,$4) IS NOT NULL AS ok',
+            args,
+          )
+        ).rows[0].ok,
+    );
+  ensure(await visible());
+  const current = async (client: Client) => {
+    const { rows } = await client.query<{ basis: Basis }>(
+      'SELECT customer_data.coverage_basis($1,$2,$3,$4) AS basis',
+      args,
+    );
+    const stored = rows[0].basis;
+    ensure(stored && stored.lead === lead.actor && stored.epoch === lead.access);
+    const scope = { workspace: lead.workspace, customer: lead.customerId, engagement, workload };
+    const grant = {
+      ...scope,
+      actor: lead.actor,
+      role: stored.role,
+      epoch: lead.access,
+      assigned: true,
+      active: lead.active,
+      from: 0,
+      until: lead.expires,
+      actions: ['coverage'] as const,
+      audiences: ['delivery'] as const,
+    };
+    return { grant, state: { ...stored, ...scope } };
+  };
+  const proposal = await transaction(lead, async (client) => {
+    const { grant, state } = await current(client);
+    const planned = prepareCoverage(
+      grant,
+      state,
+      {
+        key,
+        expected: state.head,
+        contact,
+        day: state.today,
+        commitments: [{ day: state.today, action: 'Confirm the next recovery drill' }],
+      },
+      Date.now(),
+    );
+    ensure(
+      planned && confirmCoverage(grant, state, planned, null, Date.now()).status === 'cancelled',
+    );
+    ensure(
+      confirmCoverage(grant, state, planned, planned.token, Date.now()).status === 'unavailable',
+    );
+    const fresh = prepareCoverage(grant, state, planned.command, Date.now());
+    ensure(fresh && fresh.token !== planned.token);
+    return fresh;
+  });
+  const apply = () =>
+    transaction(lead, async (client) => {
+      const { grant, state } = await current(client);
+      const decision = confirmCoverage(grant, state, proposal, proposal.token, Date.now());
+      if (decision.status === 'committed') return decision.effect;
+      ensure(decision.status === 'apply' && decision.retire !== null);
+      const { rows } = await client.query(
+        'SELECT customer_data.change_coverage($1,$2,$3,$4,$5) AS effect',
+        [lead.customerId, engagement, workload, decision.command, decision.digest],
+      );
+      ensure(rows[0].effect);
+      return rows[0].effect;
+    });
+  const effect = await apply();
+  ensure(effect === (await apply()) && !(await visible()));
+}
+
+import { recordOutcome } from '../../src/server/delivery-windows.ts';
+
+/** Use a reviewed post-transfer observation. An earlier handoff or a due
+ * notification alone cannot demonstrate continued independent operation. */
+export async function exerciseOutcomes(
+  window: string,
+  workload: string,
+  proof: string,
+  early: string,
+  reviewer: Issuer,
+  owner: Issuer,
+  transaction: ReportTransaction,
+) {
+  type Basis = Parameters<typeof recordOutcome>[1] & {
+    role: 'Admin' | 'User';
+    prior: Parameters<typeof recordOutcome>[4];
+  };
+  const key = randomUUID();
+  const customer = reviewer.customerId;
+  async function load(client: Client, source: string, k: string) {
+    return reportStage(
+      158,
+      async () =>
+        (
+          await client.query<{ basis: Basis | null }>(
+            'SELECT customer_data.window_basis($1,$2,$3,$4,$5) AS basis',
+            [customer, workload, window, k, source],
+          )
+        ).rows[0].basis,
+    );
+  }
+  ensure(await transaction(owner, async (client) => (await load(client, proof, key)) === null));
+  const frame = await transaction(reviewer, async (client) => {
+    ensure((await load(client, early, key)) === null);
+    return load(client, proof, key);
+  });
+  ensure(
+    frame &&
+      frame.owner === owner.actor &&
+      frame.reviewer === reviewer.actor &&
+      frame.due === '2026-03-04' &&
+      frame.replaced === '2026-03-19',
+  );
+  const request = {
+    expected: frame.head,
+    baseline: frame.baseline,
+    evidence: proof,
+    observed: {
+      usage: 3,
+      quality: 98,
+      minutes: 60,
+      costCents: 1000,
+      independent: false,
+      fallback: false,
+      assistance: 1,
+    },
+    corrective: {
+      owner: owner.actor,
+      day: frame.today,
+      action: 'Repeat recovery without assistance',
+    },
+  };
+  async function commit(k: string, input: typeof request) {
+    return transaction(reviewer, async (client) => {
+      const basis = await load(client, proof, k);
+      ensure(basis);
+      const locked = { ...basis, workspace: reviewer.workspace, customer, workload };
+      const result = recordOutcome(
+        {
+          ...locked,
+          actor: reviewer.actor,
+          epoch: reviewer.access,
+          active: reviewer.active,
+          assigned: true,
+          from: 0,
+          until: reviewer.expires,
+          actions: ['outcome'],
+          audiences: ['delivery'],
+        },
+        locked,
+        k,
+        input,
+        basis.prior,
+        Date.now(),
+      );
+      if (result.status !== 'apply') return result;
+      ensure(result.decision.outcome === 'corrective' && result.reassessment.due === frame?.due);
+      const effect = (
+        await client.query(
+          'SELECT customer_data.record_outcome($1,$2,$3,$4,$5,$6,$7,$8,$9) AS id',
+          [
+            customer,
+            workload,
+            window,
+            k,
+            input.expected,
+            proof,
+            input.baseline,
+            result.decision,
+            result.digest,
+          ],
+        )
+      ).rows[0].id;
+      ensure(typeof effect === 'string');
+      return { status: 'committed', effect } as const;
+    });
+  }
+  // The reviewer cannot convert an assisted run to independent operation.
+  const contradiction = {
+    ...request,
+    observed: { ...request.observed, assistance: 0, independent: true },
+  };
+  ensure((await commit(randomUUID(), contradiction)).status === 'unavailable');
+  const original = await commit(key, request);
+  ensure(original.status === 'committed');
+  const replay = await commit(key, request);
+  ensure(replay.status === 'committed' && replay.effect === original.effect);
+  ensure((await commit(randomUUID(), request)).status === 'conflict');
+  const corrected = await commit(randomUUID(), {
+    ...request,
+    expected: original.effect,
+    corrective: {
+      ...request.corrective,
+      action: 'Repeat and reconcile recovery without assistance',
+    },
+  });
+  ensure(corrected.status === 'committed' && corrected.effect !== original.effect);
+  const latest = await transaction(reviewer, (client) => load(client, proof, randomUUID()));
+  ensure(latest?.head === corrected.effect && latest.due === frame.due);
 }
