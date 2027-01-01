@@ -2,9 +2,9 @@ import { checkRateLimit } from '@vercel/firewall';
 import type { NextRequest } from 'next/server';
 import pg from 'pg';
 import { configuration, cookieName, validSession } from '../../access';
-import { companyName, topicNamed } from '../../view/public-companies';
+import { topicNamed } from '../../view/public-companies';
 import { anonymous, retrieve } from './retrieve';
-import { boundedJson, discover } from './search';
+import { boundedJson, discover, requestSchema } from './search';
 
 export const maxDuration = 75;
 const host = 'www.turas.dev';
@@ -36,35 +36,16 @@ async function handle(request: NextRequest) {
   if (
     process.env.VERCEL_ENV !== 'production' ||
     process.env.VERCEL_PROJECT_ID !== 'prj_QA7qjF0H4M9rwVb4sPJlgsK7IQc0' ||
-    !dbHost?.endsWith('.neon.tech') ||
+    process.env.VERCEL !== '1' ||
+    !dbHost ||
+    !/^ep-[a-z0-9-]+(?:\.[a-z0-9-]+)+\.neon\.tech$/.test(dbHost) ||
     !database ||
     !password ||
+    !/^[a-f0-9]{64}$/.test(password) ||
     !api
   )
     return deny(503);
 
-  let company = null;
-  let topic: ReturnType<typeof topicNamed>;
-  let focus = 'general';
-  let requestId = '';
-  if (post) {
-    if (request.headers.get('content-type') !== 'application/json') return deny(415);
-    const body = await boundedJson(request.body, 256).catch(() => null);
-    if (
-      !body ||
-      Object.keys(body).length !== (body.product ? 3 : 2) ||
-      typeof body.id !== 'string' ||
-      !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(body.id)
-    )
-      return deny(400);
-    company = companyName(body.company);
-    topic = topicNamed(body.product);
-    if (topic) {
-      if (company || !['general', 'pci', 'banking'].includes(body.focus)) return deny(400);
-      focus = body.focus;
-    } else if (!company || Object.keys(body).length !== 2) return deny(400);
-    requestId = body.id;
-  }
   const limit = await checkRateLimit('turas-public-research', {
     headers: { host },
     rateLimitKey: post ? 'search' : 'profiles',
@@ -72,6 +53,23 @@ async function handle(request: NextRequest) {
   });
   if (limit.error !== undefined || typeof limit.rateLimited !== 'boolean') return deny(503);
   if (limit.rateLimited) return deny(429);
+  if (post && request.headers.get('content-type') !== 'application/json') return deny(415);
+  const parsed = post
+    ? requestSchema.safeParse(
+        await boundedJson(
+          request.body,
+          256,
+          AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+        ).catch(() => null),
+      )
+    : null;
+  if (post && !parsed?.success) return deny(400);
+  const body = parsed?.data;
+  const company = body && 'company' in body ? body.company : null;
+  const topic = body && 'product' in body ? topicNamed(body.product) : undefined;
+  const focus = body && 'focus' in body ? body.focus : 'general';
+  if (post && !company && !topic) return deny(400);
+  if (!(await allowed())) return deny(401);
   const client = new pg.Client({
     host: dbHost,
     port: 5432,
@@ -92,7 +90,8 @@ async function handle(request: NextRequest) {
     let matched = new Set<string>();
     let complete = false;
     const subject = company ?? topic;
-    if (subject) {
+    if (subject && body) {
+      const requestId = body.id;
       if (!(await allowed())) return deny(401);
       const start = await client.query(
         'INSERT INTO public_research.lookups(request,organization) VALUES ($1,$2) ON CONFLICT DO NOTHING',

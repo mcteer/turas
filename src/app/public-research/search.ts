@@ -1,4 +1,14 @@
-import type { Company, PublicReport, topics } from '../../view/public-companies.ts';
+import { z } from 'zod';
+import { type Company, companies, type PublicReport, topics } from '../../view/public-companies.ts';
+
+export const requestSchema = z.union([
+  z.strictObject({ id: z.uuidv4(), company: z.enum(companies) }),
+  z.strictObject({
+    id: z.uuidv4(),
+    product: z.enum(topics.map((topic) => topic.product)),
+    focus: z.enum(['general', 'banking', 'pci']),
+  }),
+]);
 
 // Convert fresh public signals to a fixed vocabulary before ranking. No
 // company identifiers, excerpts, model instructions or URLs cross this seam.
@@ -114,22 +124,35 @@ export function sourceLead(organization: Company, row: unknown, now: number): Pu
   };
 }
 
-export async function boundedJson(stream: ReadableStream<Uint8Array> | null, limit: number) {
+export async function boundedJson(
+  stream: ReadableStream<Uint8Array> | null,
+  limit: number,
+  signal?: AbortSignal,
+) {
   if (!stream) throw Error('missing body');
   const reader = stream.getReader();
+  const stop = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort', stop, { once: true });
   const bytes = Buffer.alloc(limit);
   let total = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
+      signal?.throwIfAborted();
       if (done) break;
       if (total + value.length > limit) throw Error('oversize');
       bytes.set(value, total);
       total += value.length;
     }
-    return JSON.parse(bytes.toString('utf8', 0, total));
+    return JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, total)),
+    ) as unknown;
   } finally {
-    await reader.cancel().catch(() => undefined);
+    signal?.removeEventListener('abort', stop);
+    stop();
   }
 }
 

@@ -13,9 +13,9 @@ const homeGraph = {
   'src/app/public-research/retrieve.ts':
     '5afdc1fd7c8aa820348f34385f6f326bb3d87f3faeca89d22719683e19832abd',
   'src/app/public-research/route.ts':
-    '10e2f906a417702624132f16986f04ef3d496d0745ad6196629b28c15d37d849',
+    '9681a75a40738507d315342511b8f5fae3f2463aec16d384ed0f1626a0a8e180',
   'src/app/public-research/search.ts':
-    '15a10bc76d1d54edc1dd6803059a2603e157955ae28e62ec5852b89bbef8e52c',
+    '3de2fcc1806f94229ebea2bdedc54c238684f56204385211d2efae9f53deaa50',
   'src/view/public-companies.ts':
     '8e2f5237466fa66c9c7fd0649343bb9305294393cfec29297cf16ee65553985f',
   'src/view/public-reports.tsx': 'ff541bc3c15f69c970faf8c8370672d6dcffca3212430b2952ef248711724347',

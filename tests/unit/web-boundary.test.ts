@@ -343,3 +343,23 @@ test('public search stops on invalid receipts, lost access or cancellation', asy
     assert.equal(calls, status === 'invalid' ? 1 : 0);
   }
 });
+
+test('research requests reject extra fields, mixed identities and stalled uploads', async () => {
+  const { requestSchema, boundedJson } = await import('../../src/app/public-research/search.ts');
+  const id = crypto.randomUUID();
+  assert.ok(requestSchema.safeParse({ company: 'Notion', id }).success);
+  assert.ok(requestSchema.safeParse({ product: 'Vercel Sandbox', focus: 'pci', id }).success);
+  for (const body of [
+    { id, company: 'Notion', product: 'Vercel Sandbox' },
+    { id, company: 'Notion', extra: 1 },
+    { id, company: 'unknown' },
+    { id, product: 'Vercel Sandbox', focus: 'unknown' },
+    { id: 'invalid', company: 'Notion' },
+  ])
+    assert.ok(!requestSchema.safeParse(body).success);
+  const controller = new AbortController();
+  const reading = boundedJson(new ReadableStream(), 256, controller.signal);
+  controller.abort();
+  await assert.rejects(reading);
+  await assert.rejects(boundedJson(new Response(' '.repeat(257)).body, 256));
+});
