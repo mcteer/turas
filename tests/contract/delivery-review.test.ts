@@ -144,6 +144,7 @@ test('pending reports are inert and reviewed against a locked, complete objectiv
   };
   const locked = {
     ...snapshot,
+    scope: { ...binding, actor: report.author },
     objectives: [id(12)],
     start: '2026-01-01',
     prior: null,
@@ -169,6 +170,35 @@ test('pending reports are inert and reviewed against a locked, complete objectiv
     head: id(23),
     prior: { key: input.key, digest: proposal.digest, effect: report.revision },
   };
+  for (const change of [
+    { workspace: id(51) },
+    { customer: id(52) },
+    { engagement: id(53) },
+    { workload: id(54) },
+    { epoch: 2 },
+    { actor: id(56) },
+  ]) {
+    const scope = { ...locked.scope, ...change };
+    for (const source of [locked, recorded])
+      assert.equal(decideReport(submitter, input, { ...source, scope }, 2).status, 'unavailable');
+  }
+  assert.equal(
+    decideReport(submitter, input, { ...recorded, baseline: id(55) }, 2).status,
+    'conflict',
+  );
+  assert.equal(
+    decideReport(submitter, input, { ...recorded, objectives: [] }, 2).status,
+    'missing-proof',
+  );
+  const proven = decideReport(submitter, verified, { ...locked, customerVerified: true }, 2);
+  assert.equal(proven.status, 'apply');
+  if (proven.status === 'apply') {
+    const prior = { ...recorded.prior, digest: proven.digest };
+    assert.equal(
+      decideReport(submitter, verified, { ...recorded, prior }, 2).status,
+      'missing-proof',
+    );
+  }
   assert.equal(decideReport(submitter, input, recorded, 2).status, 'committed');
   assert.equal(
     decideReport({ ...submitter, assigned: false }, input, recorded, 2).status,
@@ -190,8 +220,11 @@ test('pending reports are inert and reviewed against a locked, complete objectiv
     decision: 'approve',
     reason: 'Rechecked',
   };
-  const frame = { ...locked, pending: report };
-  assert.equal(decideReport(submitter, input, frame, 2).status, 'conflict');
+  const frame = { ...locked, scope: { ...binding, actor: grant.actor }, pending: report };
+  assert.equal(
+    decideReport(submitter, input, { ...locked, pending: report }, 2).status,
+    'conflict',
+  );
   assert.equal(decideReport(grant, review, frame, 2).status, 'apply');
   // An unrelated entry invalidates confirmation but leaves the pending revision available.
   const refreshed = { ...frame, head: id(25), pending: { ...report, head: id(25) } };

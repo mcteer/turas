@@ -889,6 +889,7 @@ export async function inspectReports(
 import { decideReport, reportCommand, type Submission } from '../../src/server/delivery-review.ts';
 
 type ReportBasis = {
+  scope: Parameters<typeof decideReport>[2]['scope'];
   evidenceLabel: string;
   customerVerified: boolean;
   head: string;

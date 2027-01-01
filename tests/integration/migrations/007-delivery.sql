@@ -971,7 +971,9 @@ BEGIN
     IF NOT FOUND OR duty NOT IN ('Lead','Reviewer') THEN RETURN NULL; END IF;
     SELECT * INTO STRICT b FROM engagement_baseline WHERE (workspace_id,customer_id,engagement_id)=
       (auth.workspace,c,e) AND accepted_at<=clock_timestamp() AND superseded_at IS NULL FOR SHARE;
-    RETURN jsonb_build_object('head',frame->'head','start',frame->'start','day',frame->'today',
+    RETURN jsonb_build_object('scope',jsonb_build_object('workspace',auth.workspace,'customer',c,
+      'engagement',e,'workload',l,'actor',auth.actor,'epoch',auth.access),
+      'head',frame->'head','start',frame->'start','day',frame->'today',
       'customerVerified',verified_recovery(auth.workspace,c,e,l,b.id),'criteria',frame->'objectives',
       'published',frame->'reportId','baseline',b.id,'evidence',b.evidence_id,'role',auth.role,
       'evidenceLabel',(SELECT concat('Accepted baseline · ',er.claim_kind,' · revision ',er.number,' · observed ',
@@ -985,9 +987,14 @@ BEGIN
         FROM engagement_report r WHERE (r.workspace_id,r.customer_id,r.engagement_id,r.baseline_id,r.id)=
           (auth.workspace,c,e,b.id,(SELECT pending_report FROM engagement WHERE
            (workspace_id,customer_id,id)=(auth.workspace,c,e))) AND r.state='pending'),
-      'prior',(SELECT jsonb_build_object('key',intent_key,'digest',command_hash,'effect',effect_id)
-        FROM engagement_operation WHERE (workspace_id,customer_id,engagement_id,actor_id,intent_key)=
-         (auth.workspace,c,e,auth.actor,k) AND action IN ('submit','review') AND epoch=auth.access));
+      'prior',(SELECT jsonb_build_object('key',op.intent_key,'digest',op.command_hash,'effect',op.effect_id)
+        FROM engagement_operation op JOIN engagement_report r ON
+         (r.workspace_id,r.customer_id,r.engagement_id,r.id)=(op.workspace_id,op.customer_id,op.engagement_id,op.effect_id)
+        WHERE (op.workspace_id,op.customer_id,op.engagement_id,op.actor_id,op.intent_key)=
+         (auth.workspace,c,e,auth.actor,k) AND op.epoch=auth.access AND r.baseline_id=b.id
+         AND op.action=CASE WHEN duty='Reviewer' THEN 'review' ELSE 'submit' END
+         AND (r.state='returned' OR r.facts->>'mode' IN ('open','workaround','exception')
+           OR (r.facts->>'mode'='verified' AND verified_recovery(auth.workspace,c,e,l,b.id,r.report_day)))));
 END $$;
 REVOKE ALL ON FUNCTION customer_data.report_basis FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.report_basis TO turas_service;
@@ -1004,7 +1011,10 @@ BEGIN
        OR basis->'prior'<>'null'::jsonb OR d IS NULL OR d NOT BETWEEN (basis->>'start')::date AND (basis->>'day')::date
        OR command->'evidence' IS DISTINCT FROM jsonb_build_array(basis->'evidence') THEN RETURN NULL; END IF;
     SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
-    IF NOT FOUND THEN RETURN NULL; END IF;
+    -- A receipt hidden by changed scope or evidence must not free its key.
+    IF NOT FOUND OR EXISTS (SELECT FROM engagement_operation op WHERE
+      (op.workspace_id,op.customer_id,op.actor_id,op.intent_key)=(auth.workspace,c,auth.actor,k))
+      THEN RETURN NULL; END IF;
     IF command->>'action'='submit' THEN
       IF basis->'pending' IS DISTINCT FROM 'null'::jsonb
         OR command - ARRAY['action','key','expected','baseline','day','evidence','summary','blocker','next','recovery','complete','health'] <> '{}'::jsonb
