@@ -327,7 +327,8 @@ fieldset.bands {
   --ink: var(--fg);
   --c-border: var(--edge);
 }
-#portfolio {
+#portfolio,
+.ceProfile {
   --ce-card: #fff;
   --ce-stroke: #dedfe3;
   --ce-bar: #2274eb;
@@ -338,7 +339,8 @@ fieldset.bands {
   --ce-ink: #43464d;
   container-type: inline-size;
 }
-[data-theme="dark"] #portfolio {
+[data-theme="dark"] #portfolio,
+[data-theme="dark"] .ceProfile {
   --ce-card: #16171a;
   --ce-stroke: #303239;
   --ce-bar: #5693ff;
@@ -435,13 +437,16 @@ fieldset.bands {
   color: var(--muted);
   font-weight: 450;
 }
-#portfolio .ceGood {
+#portfolio .ceGood,
+.ceProfile .ceGood {
   --signal: var(--ce-ok);
 }
-#portfolio .ceCaution {
+#portfolio .ceCaution,
+.ceProfile .ceCaution {
   --signal: var(--ce-risk);
 }
-#portfolio .ceBlocked {
+#portfolio .ceBlocked,
+.ceProfile .ceBlocked {
   --signal: var(--ce-stop);
 }
 #ceTabs i,
@@ -1312,13 +1317,17 @@ fieldset.bands {
   background: var(--ce-card);
   border: 1px solid var(--ce-stroke);
   border-radius: 16px;
-  width: min(520px, 94vw);
+  width: min(620px, calc(100vw - 38px));
   padding: 24px;
   max-height: 90dvh;
   margin: auto;
 }
 #portfolio dialog::backdrop {
-  background: #0007;
+  background: #0a101c50;
+  backdrop-filter: blur(3px);
+}
+[data-theme="dark"] #portfolio dialog::backdrop {
+  background: #020306a8;
 }
 #portfolio fieldset {
   margin: 0;
@@ -1398,8 +1407,9 @@ fieldset.bands {
 }
 #portfolio .ceWhen {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
-  gap: 12px;
+  grid-template-columns: 1fr 1fr;
+  align-items: end;
+  gap: 16px;
 }
 #portfolio .ceHistory {
   padding-block: 14px;
@@ -1416,10 +1426,8 @@ fieldset.bands {
 }
 @container (max-width: 480px) {
   #portfolio .ceWhen {
-    grid-template-columns: 1fr 1fr;
-  }
-  #portfolio .ceWhen label:first-child {
-    grid-column: span 2;
+    grid-template-columns: 1fr;
+    gap: 10px;
   }
 }
 
@@ -1457,7 +1465,16 @@ fieldset.bands {
   overflow-y: auto;
   overscroll-behavior: contain;
   min-height: 0;
-  padding-inline: 5px;
+  padding-inline: 0;
+}
+#portfolio dialog.ceActivityDialog {
+  max-height: 95dvh;
+}
+#portfolio .ceActivityDialog form {
+  max-height: calc(95dvh - 2 * clamp(14px, 4vw, 24px) - 2px);
+}
+#portfolio dialog fieldset :focus-visible {
+  outline-offset: -2px;
 }
 #portfolio .ceActions {
   flex-shrink: 0;
@@ -1477,14 +1494,147 @@ fieldset.bands {
 @container (max-width: 500px) {
   #ceTabs {
     display: grid;
-    grid-template-columns: repeat(3, auto);
-    justify-content: start;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 3px;
   }
-  #ceTabs button:last-child {
+  #ceTabs button {
     grid-column: span 2;
-    justify-self: start;
+    justify-content: center;
+    height: 36px;
+    width: 100%;
+  }
+  #ceTabs button:nth-last-child(-n + 2) {
+    grid-column: span 3;
   }
   #portfolio .ceTitleLine {
     gap: 8px;
   }
+}
+
+#portfolio dialog.ceNoteDialog {
+  max-width: 565px;
+}
+#portfolio .ceNoteDialog textarea {
+  min-height: 136px;
+}
+#portfolio .ceBy {
+  line-height: 19px;
+  flex-wrap: wrap;
+}
+#portfolio dialog button[aria-label="Close dialog"] {
+  font-size: 1.35rem;
+  min-width: 32px;
+  min-height: 32px;
+}
+#portfolio dialog form > small {
+  color: var(--muted);
+  margin: 10px 0;
+}
+
+#portfolio .ceDialogContext {
+  font-size: 0.81rem;
+  color: var(--muted);
+  border-bottom: 1px solid var(--ce-stroke);
+  padding-bottom: 10px;
+}
+#portfolio .ceEntrySubject {
+  font-size: 0.89rem;
+  border-bottom: 1px solid var(--ce-stroke);
+  padding-bottom: 15px;
+}
+#portfolio dialog .ceWhen label,
+#portfolio dialog .ceWhen .ceTime {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+#portfolio dialog label:has(:focus-visible) {
+  outline: none;
+}
+#portfolio dialog .ceActions button {
+  min-height: 38px;
+  padding-inline: 10px;
+  border: 1px solid var(--ce-stroke);
+  border-radius: 8px;
+}
+#portfolio dialog label,
+#portfolio dialog .ceTime {
+  font-size: 0.84rem;
+  font-weight: 550;
+}
+#portfolio dialog :is(input, textarea) {
+  font-weight: 400;
+  font-size: max(0.89rem, 16px);
+  line-height: 1.45;
+}
+#portfolio dialog input {
+  height: 38px;
+}
+#portfolio .ceDuration {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-top: 6px;
+  gap: 6px;
+}
+#portfolio dialog .ceDuration label {
+  display: flex;
+  align-items: center;
+  font-weight: 400;
+  color: var(--muted);
+  gap: 4px;
+}
+#portfolio .ceDuration input {
+  color: var(--ink);
+  padding-inline: 6px;
+}
+#portfolio .ceActions button {
+  flex: 1;
+}
+
+.profiles nav:has(+ .ceProfile) {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 0;
+}
+.profiles nav:has(+ .ceProfile) button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.profiles nav:has(+ .ceProfile) [aria-current] {
+  background: none;
+  border-bottom: 2px solid currentColor;
+  border-radius: 0;
+}
+.profiles .ceProfile {
+  padding: 16px 0 0;
+  overflow-wrap: anywhere;
+}
+.ceProfile > h2,
+.ceProfile > small {
+  margin: 0 16px 8px;
+}
+.ceProfile > small {
+  display: inline-block;
+  background: var(--hover);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.ceProfile article {
+  border-top: 1px solid var(--line);
+  padding: 16px;
+}
+.ceProfile article a {
+  text-decoration: none;
+  color: inherit;
+  font-weight: 550;
+}
+.ceProfile article a:hover {
+  text-decoration: underline;
+}
+.ceProfile article p {
+  font-size: 0.89rem;
+  line-height: 1.55;
+}
+.ceProfile article small {
+  color: var(--muted);
 }

@@ -11,7 +11,7 @@ import type {
 const statuses = ['All', 'On Track', 'At Risk', 'Blocked', 'My Engagements'] as const;
 const columns = ['Customer', 'Status', 'Progress', 'Latest Engineer Update'] as const;
 const tones = ['', 'ceGood', 'ceCaution', 'ceBlocked', 'ceMine'];
-function day(value: string | null) {
+export function day(value: string | null) {
   return value
     ? new Intl.DateTimeFormat('en-US', {
         month: 'short',
@@ -21,7 +21,21 @@ function day(value: string | null) {
       }).format(new Date(value))
     : 'Unavailable';
 }
-function Status({ health }: { health: EngagementSummary['health'] }) {
+function Avatar({ name }: { name: string }) {
+  const initials = name
+    .trim()
+    .split(/\s+/u)
+    .slice(0, 2)
+    .map((part) => Array.from(part)[0])
+    .join('')
+    .toUpperCase();
+  return (
+    <span className="cePerson" aria-hidden="true">
+      {initials}
+    </span>
+  );
+}
+export function Status({ health }: { health: EngagementSummary['health'] }) {
   return (
     <span className={`ceFlag ${health ? tones[statuses.indexOf(health)] : ''}`}>
       <i />
@@ -243,7 +257,12 @@ function List({
                   <td>
                     <div className="ceSummary">{row.summary}</div>
                     <div className="ceBy">
-                      {row.lead} · {day(row.day)}
+                      <Avatar name={row.lead} />
+                      {row.lead}
+                      <span>·</span>
+                      {row.team}
+                      <span>·</span>
+                      {day(row.day)}
                     </div>
                   </td>
                   <td aria-hidden="true">→</td>
@@ -419,33 +438,34 @@ function Detail({
             )}
           </section>
           <section className="cePanel ceBox">
-            <h2>Engagement Objectives</h2>
-            {item.objectives ? (
-              <>
+            <div className="ceBetween ceObjectivesHead">
+              <h2>Engagement Objectives</h2>
+              {item.objectives && (
                 <small>
                   {item.objectives.filter((o) => o.complete).length} of {item.objectives.length}{' '}
                   complete
                 </small>
-                <ul className="ceWork">
-                  {item.objectives.map((o) => (
-                    <li key={o.id}>
-                      <span
-                        role="img"
-                        aria-label={o.complete ? 'Complete' : 'Open'}
-                        className={o.complete ? 'ceObjective ceDone' : 'ceObjective ceOpen'}
-                      >
-                        {o.complete ? '✓' : ''}
-                      </span>
-                      <div>
-                        {o.title}
-                        <small>
-                          {o.owner} · {day(o.due)}
-                        </small>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </>
+              )}{' '}
+            </div>
+            {item.objectives ? (
+              <ul className="ceWork">
+                {item.objectives.map((o) => (
+                  <li key={o.id}>
+                    <span
+                      role="img"
+                      aria-label={o.complete ? 'Complete' : 'Open'}
+                      className={o.complete ? 'ceObjective ceDone' : 'ceObjective ceOpen'}
+                    >
+                      {o.complete ? '✓' : ''}
+                    </span>
+                    <div>
+                      <strong>{o.title}</strong>
+                      <small>{o.owner}</small>
+                    </div>
+                    <time dateTime={o.due}>{day(o.due)}</time>
+                  </li>
+                ))}
+              </ul>
             ) : (
               <p>Unavailable</p>
             )}
@@ -491,10 +511,12 @@ function Detail({
               </div>
               {item.notes.map((n) => (
                 <article className="ceComment" key={n.id}>
+                  <Avatar name={n.author} />
                   <div>
-                    <small>
-                      {n.author} · {day(n.day)}
-                    </small>
+                    <div className="ceBetween">
+                      <strong>{n.author}</strong>
+                      <small>{day(n.day)}</small>
+                    </div>
                     <p>{n.text}</p>
                   </div>
                 </article>
@@ -504,6 +526,7 @@ function Detail({
         </div>
       </div>
       <dialog
+        className={notes ? 'ceNoteDialog' : 'ceActivityDialog'}
         ref={dialog}
         aria-labelledby="entryTitle"
         onCancel={(e) => {
@@ -519,22 +542,39 @@ function Detail({
             void submit(e.currentTarget);
           }}
         >
+          <div className="ceBetween ceDialogContext">
+            <span>Current Engagements / Sample Data</span>
+            <button
+              type="button"
+              aria-label="Close dialog"
+              disabled={busy || !!pending.current}
+              onClick={() => formReset(dialog.current)}
+            >
+              ×
+            </button>
+          </div>
           <h2 id="entryTitle">{notes ? 'Add Note' : 'Log Activity'}</h2>
-          <p>
-            {item.customer} · {item.title}
+          <p className="ceEntrySubject">
+            <strong>{item.customer}</strong> · {item.title}
           </p>
           <fieldset disabled={busy || !!pending.current}>
             {notes ? (
               <label>
                 Note
-                <textarea name="text" required maxLength={2000} />
+                <textarea
+                  placeholder="Record a decision, concern, or follow-up…"
+                  name="text"
+                  required
+                  maxLength={2000}
+                />
               </label>
             ) : (
               <>
                 <div className="ceWhen">
                   <label>
-                    Work date
+                    Activity Date
                     <input
+                      aria-label="Activity Date (Work date)"
                       type="date"
                       name="day"
                       required
@@ -543,41 +583,81 @@ function Detail({
                       defaultValue={item.today}
                     />
                   </label>
-                  <label>
-                    Hours
-                    <input type="number" name="hours" min="0" max="24" required defaultValue="0" />
-                  </label>
-                  <label>
-                    Minutes
-                    <input
-                      type="number"
-                      name="minutes"
-                      min="0"
-                      max="59"
-                      required
-                      defaultValue="0"
-                    />
-                  </label>
+                  <fieldset className="ceTime" aria-labelledby="durationTitle">
+                    <span id="durationTitle">Time Spent</span>
+                    <div className="ceDuration">
+                      <label>
+                        <input
+                          aria-label="Hours"
+                          inputMode="numeric"
+                          type="number"
+                          name="hours"
+                          min="0"
+                          max="24"
+                          required
+                          defaultValue="0"
+                        />
+                        hr
+                      </label>
+                      <label>
+                        <input
+                          aria-label="Minutes"
+                          inputMode="numeric"
+                          type="number"
+                          name="minutes"
+                          min="0"
+                          max="59"
+                          required
+                          defaultValue="0"
+                        />
+                        min
+                      </label>
+                    </div>
+                  </fieldset>
                 </div>
                 <label>
-                  Work performed
-                  <textarea name="work" required maxLength={750} />
+                  Work Performed
+                  <textarea
+                    placeholder="What did you work on and why?"
+                    name="work"
+                    required
+                    maxLength={750}
+                  />
                 </label>
                 <label>
-                  Diagnosis
-                  <textarea name="diagnosis" maxLength={3000} />
+                  <span>
+                    Issue &amp; Troubleshooting <small>Optional</small>
+                  </span>
+                  <textarea
+                    placeholder="What went wrong? What did you try or rule out?"
+                    name="diagnosis"
+                    maxLength={3000}
+                  />
                 </label>
                 <label>
-                  Solution
-                  <textarea name="solution" maxLength={3000} />
+                  <span>
+                    Solution Implemented <small>Optional</small>
+                  </span>
+                  <textarea
+                    placeholder="Describe the changes you made and how they work."
+                    name="solution"
+                    maxLength={3000}
+                  />
                 </label>
                 <label>
-                  Result
-                  <textarea name="result" maxLength={3000} />
+                  <span>
+                    Outcome &amp; Next Steps <small>Optional</small>
+                  </span>
+                  <textarea
+                    placeholder="What did you verify? Include any blockers or follow-up."
+                    name="result"
+                    maxLength={3000}
+                  />
                 </label>
               </>
             )}
           </fieldset>
+          <small>Use sample data. Saving adds this entry to the engagement.</small>
           <p role="alert">{problem}</p>
           <div className="ceBetween ceActions">
             <button

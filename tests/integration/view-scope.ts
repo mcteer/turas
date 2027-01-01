@@ -159,6 +159,21 @@ export async function inspectEngagements(fresh: () => ReturnType<typeof viewStor
       primary.selection !== secondary.selection &&
       primary.profile === secondary.profile,
   );
+  const tab = {
+    version: 1,
+    action: 'profile',
+    period,
+    tab: 'Engagements',
+    selection: primary.profile,
+  } as const;
+  const scoped = await first(tab);
+  ensure(
+    'engagements' in scoped &&
+      scoped.engagements.length === 2 &&
+      !scoped.position &&
+      scoped.engagements.every((row) => row.profile === primary.profile),
+  );
+  ensure((await first({ ...tab, selection: primary.selection })).status === 'unavailable');
   const detail = await first({ version: 1, action: 'engagement', selection: primary.selection });
   ensure('engagement' in detail);
   const { percent, objectives, health, minutes, commitment, head, day } = detail.engagement;

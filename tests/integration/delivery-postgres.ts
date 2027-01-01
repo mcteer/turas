@@ -110,6 +110,7 @@ type Frame = Pick<
   prior: { key: string; digest: string; effect: string } | null;
 };
 type Request =
+  | { action: 'profileEngagements'; profile: string }
   | {
       action: 'explain';
       profile: string;
@@ -145,7 +146,7 @@ export function deliveryReader(
     });
     const guard = () =>
       ensure(!signal.aborted && a.active && a.policy === 1 && Date.now() < a.expires);
-    if (!tile || (request.action === 'explain' && request.profile !== tile.selection)) return;
+    if (!tile || ('profile' in request && request.profile !== tile.selection)) return;
     const write = writer(request.action === 'explain' ? 'conversation' : 'profile');
     const choice =
       'selection' in request
@@ -261,6 +262,7 @@ export function deliveryReader(
       const list =
         request.action === 'engagements' ||
         request.action === 'rememberList' ||
+        request.action === 'profileEngagements' ||
         request.action === 'explain';
       const projected: (ListCandidate & { row: EngagementSummary; source: Frame })[] = [];
       for (const item of list ? choices : [choice]) {
@@ -319,6 +321,11 @@ export function deliveryReader(
           status: 'complete',
           brief: { revision: source.reportId, observed: source.day, answer },
         });
+      }
+      if (request.action === 'profileEngagements') {
+        if (rows.every((row) => row.profile === request.profile))
+          send({ status: 'complete', engagements: rows });
+        return;
       }
       if (list) {
         if (request.action === 'rememberList' && rows.some((r) => r.selection === selection))
