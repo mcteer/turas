@@ -174,3 +174,29 @@ test('delivery projection rejects extras, invalid facts and oversized pages', ()
   ])
     assert.equal(parseDelivery(bad), null);
 });
+
+test('completed review calendars are profile-only and never increase the active count', async () => {
+  const { allowedViewResult } = await import('../../src/server/view-contract.ts');
+  const scope = parseRequest({ ...profile, tab: 'Engagements' });
+  assert.ok(scope);
+  const review = { days: 30, due: '2026-03-04', state: 'reviewed', outcome: 'corrective' };
+  const calendar = { profile: id, title: 'Engineering recovery', reviews: [review] };
+  const response = { status: 'complete', engagements: [], followUps: [calendar] };
+  assert.ok(allowedViewResult(scope, response));
+  assert.equal(allowedViewResult({ version: 1, action: 'engagements' }, response), false);
+  for (const patch of [
+    { profile: 'bb998877-1111-4222-8333-111111111112' },
+    { reviews: [] },
+    { reviews: [review, review] },
+    { reviews: [{ ...review, state: 'overdue' }] },
+    { reviews: [{ ...review, outcome: null }] },
+    { reviews: [{ ...review, actor: id }] },
+    { title: '' },
+    { reason: 'private' },
+  ])
+    assert.equal(
+      allowedViewResult(scope, { ...response, followUps: [{ ...calendar, ...patch }] }),
+      false,
+    );
+  assert.equal(allowedViewResult(scope, { ...response, followUps: [calendar, calendar] }), false);
+});

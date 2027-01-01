@@ -349,18 +349,45 @@ const schedule = arrayOf(
     outcome: nullable(one('independent', 'corrective', 'unknown')),
   }),
 );
+function validSchedule(value: unknown) {
+  return (
+    schedule(value) &&
+    value.length <= 100 &&
+    new Set(value.map((r) => r.days + '-' + r.due)).size === value.length &&
+    value.every((r) => (r.state === 'reviewed') === (r.outcome !== null))
+  );
+}
+function profileList(value: unknown, selection: string) {
+  const matches = (raw: unknown) =>
+    list(raw) && raw.engagements.every((row) => row.profile === selection);
+  if (!shape(value, ['status', 'engagements', 'followUps'])) return matches(value);
+  const { followUps, ...active } = value;
+  return (
+    matches(active) &&
+    Array.isArray(followUps) &&
+    followUps.length > 0 &&
+    followUps.length <= 100 &&
+    followUps.every(
+      (group) =>
+        shape(group, ['profile', 'title', 'reviews']) &&
+        group.profile === selection &&
+        text(group.title) &&
+        !!group.title.trim() &&
+        group.title.length <= 180 &&
+        Array.isArray(group.reviews) &&
+        group.reviews.length > 0 &&
+        validSchedule(group.reviews),
+    ) &&
+    new Set(followUps.map((group) => group.title.toLowerCase())).size === followUps.length
+  );
+}
 function selected(raw: unknown, selection: string) {
   if (!raw || typeof raw !== 'object') return false;
   const { reporting: review, coverage: contact, reviews, ...rest } = raw as Record<string, unknown>;
   return (
     (review === undefined || reporting(review)) &&
     (reviews === undefined ||
-      (reporting(review) &&
-        review.action === 'review' &&
-        schedule(reviews) &&
-        new Set(reviews.map((r) => r.days + '-' + r.due)).size === reviews.length &&
-        reviews.length <= 100 &&
-        reviews.every((r) => (r.state === 'reviewed') === (r.outcome !== null)))) &&
+      (reporting(review) && review.action === 'review' && validSchedule(reviews))) &&
     (contact === undefined ||
       (coverage(contact) &&
         contact.commitments.length >= 1 &&
@@ -479,8 +506,7 @@ export function allowedViewResult(request: ViewRequest, result: unknown): boolea
         id(result.reviewTarget)
       );
     case 'profile':
-      if (request.tab === 'Engagements')
-        return list(result) && result.engagements.every((row) => row.profile === request.selection);
+      if (request.tab === 'Engagements') return profileList(result, request.selection);
       return posture(result);
     case 'directory':
       return (

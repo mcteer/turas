@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import type { Client } from 'pg';
 import { assertDeliveryMigration } from '../../scripts/baseline/storage-manifest.ts';
 import { type DataRun, RehearsalFailure } from './data-run.ts';
@@ -260,6 +261,37 @@ export function deliveryReader(
         }
         guard();
         if (matches.length === 1) send({ status: 'complete', reviewTarget: matches[0] });
+      }, guard);
+    }
+    // Completed engineering work has a distinct delivery-only tile.
+    // Never use its old active-list selection to authorize a review.
+    if (request.action === 'profileEngagements' && !tile && audience === 'internal') {
+      const current =
+        tiles.length === 1 && tiles[0].selection === request.profile
+          ? resolve(request.profile)
+          : null;
+      if (!current?.deliveryOnly || current.customerId !== a.customerId || transferred.length > 100)
+        return;
+      return writer('profile')(async (client) => {
+        const followUps = [];
+        for (const target of transferred) {
+          if (target.scope !== current.scope.id) continue;
+          guard();
+          const group = await reviewCalendar(
+            client,
+            a.customerId,
+            target.engagement,
+            target.workload,
+          );
+          if (!group?.reviews.length) continue;
+          followUps.push({ profile: request.profile, ...group });
+        }
+        guard();
+        if (
+          followUps.length &&
+          new Set(followUps.map((group) => group.title.toLowerCase())).size === followUps.length
+        )
+          send({ status: 'complete', engagements: [], followUps });
       }, guard);
     }
     if (!tile || ('profile' in request && request.profile !== tile.selection)) return;
@@ -1466,7 +1498,7 @@ import {
   windowState,
 } from '../../src/server/delivery-windows.ts';
 
-async function reviewDatesFor(
+async function reviewCalendar(
   client: Client,
   customer: string,
   engagement: string,
@@ -1474,6 +1506,7 @@ async function reviewDatesFor(
 ) {
   const { rows } = await client.query<{
     schedule: {
+      title: string;
       today: string;
       windows: (Parameters<typeof eligibleOutcomes>[0][number] & { days: 30 | 90 })[];
     } | null;
@@ -1495,7 +1528,10 @@ async function reviewDatesFor(
         outcome: state === 'reviewed' ? item.outcome : null,
       });
   }
-  return result;
+  return { title: schedule.title, reviews: result };
+}
+async function reviewDatesFor(...args: Parameters<typeof reviewCalendar>) {
+  return (await reviewCalendar(...args))?.reviews ?? null;
 }
 
 /** Use a reviewed post-transfer observation. An earlier handoff or a due
@@ -1800,6 +1836,25 @@ export async function exerciseOutcomes(
   const matches = reopened?.filter((item) => item.due === frame.due);
   ensure(
     matches?.length === 1 && matches[0].state === 'reviewed' && matches[0].outcome === 'corrective',
+  );
+  const directory = await run({ version: 1, action: 'directory' });
+  ensure('items' in directory);
+  const engineering = directory.items.filter((item) => item.label === 'Alder Engineering');
+  ensure(engineering.length === 1);
+  const profile = await run({
+    version: 1,
+    action: 'profile',
+    selection: engineering[0].selection,
+    tab: 'Engagements',
+    period: { from: '2026-01-01T00:00:00Z', to: '2026-04-01T00:00:00Z' },
+  });
+  ensure(
+    'engagements' in profile &&
+      profile.engagements.length === 0 &&
+      profile.followUps?.length === 1 &&
+      profile.followUps[0].title === inquiry.title &&
+      profile.followUps[0].profile === engineering[0].selection &&
+      isDeepStrictEqual(profile.followUps[0].reviews, reopened),
   );
   const link = reviewedOutcome(authority(scope), scope, Date.now());
   ensure(
