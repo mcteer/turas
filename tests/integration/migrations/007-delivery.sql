@@ -637,8 +637,15 @@ BEGIN
       THEN RETURN false; END IF;
     UPDATE engagement_window SET lease_until=clock_timestamp()-interval '1 second' WHERE transfer_id=t;
     UPDATE engagement_transfer SET replaced_at='2026-03-19T18:00:00Z' WHERE id=t;
-    RETURN (SELECT count(*)=2 AND bool_and(superseded=(days=90) AND generation=2 AND lease_until IS NULL)
-        FROM engagement_window WHERE transfer_id=t);
+    IF NOT (SELECT count(*)=2 AND bool_and(superseded=(days=90) AND generation=2 AND lease_until IS NULL)
+        FROM engagement_window WHERE transfer_id=t) THEN RETURN false; END IF;
+    -- The replacement inherits neither the previous lease nor its schedule.
+    -- The old day 30 remains independently due alongside both new dates.
+    INSERT INTO engagement_transfer(workspace_id,customer_id,engagement_id,workload_id,baseline_id,handoff_id,followup_owner,transferred_at)
+      VALUES(w,c,e,l,b,h,a,'2026-03-19T18:00:00Z');
+    RETURN (SELECT array_agg(due_at::timestamptz ORDER BY due_at) FROM engagement_window
+      WHERE (workspace_id,customer_id,engagement_id,workload_id)=(w,c,e,l) AND NOT superseded)
+      = ARRAY['2026-03-04T05:00:00Z'::timestamptz,'2026-04-18T04:00:00Z'::timestamptz,'2026-06-17T04:00:00Z'::timestamptz];
 END $$;
 REVOKE ALL ON FUNCTION customer_data.rehearse_windows FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.rehearse_windows TO turas_fixture;

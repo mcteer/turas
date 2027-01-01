@@ -1,7 +1,34 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import type { Page } from 'playwright-core';
 
 export async function engagements(page: Page) {
+  // The earlier service-only package has no delivery procedures. Once the
+  // group lands, compare the released answer across four navigation contexts.
+  const routing = existsSync('agent/skills/execution-explanation/SKILL.md');
+  let firstBrief: string | undefined;
+  async function checkBrief(home = false) {
+    if (!routing) return;
+    if (!home) await page.getByRole('button', { name: 'Open Turi' }).click();
+    const editor = page.getByRole('textbox', { name: 'Message Turi' });
+    await editor.fill('What changed for Alder Release readiness?');
+    await editor.press('Enter');
+    const reply = page.getByRole('log').getByText(/45% complete/);
+    const text = await reply.innerText();
+    assert.match(text, /Reviewed 2026-02-02/);
+    assert.match(text, /Orders remain on hold/);
+    assert.match(text, /Rin will schedule/);
+    assert.doesNotMatch(
+      text,
+      /Customer verification pending|Private verification|Supplier onboarding/,
+    );
+    if (home) firstBrief = text;
+    else {
+      assert.equal(text, firstBrief);
+      await page.getByRole('button', { name: 'Close Turi' }).click();
+    }
+  }
+  await checkBrief(true);
   const sidebar = page.getByRole('button', { name: 'Current Engagements', exact: true });
   await sidebar.click();
   await page
@@ -9,6 +36,7 @@ export async function engagements(page: Page) {
     .filter({ hasText: 'Current Engagements' })
     .waitFor();
   await page.getByRole('link', { name: /Alder.*Supplier/ }).waitFor();
+  await checkBrief();
   const search = page.getByRole('searchbox', { name: 'Search Engagements' });
   await search.fill('no such engagement');
   await page.getByText('No Matching Engagements').waitFor();
@@ -21,6 +49,7 @@ export async function engagements(page: Page) {
   await page.getByText('45%', { exact: true }).waitFor();
   await page.getByText(/^2 of 5/).waitFor();
   await page.getByText(/60 min logged .*60 min committed/).waitFor();
+  await checkBrief();
   const log = page.getByRole('button', { name: 'Log Activity' });
   await log.click();
   await page.getByLabel('Work performed').fill('cancel this');
@@ -51,6 +80,7 @@ export async function engagements(page: Page) {
   assert.equal(await page.getByText('Rehearse the rollback', { exact: true }).count(), 1);
   await page.getByRole('link', { name: 'Open Customer Profile' }).click();
   await page.getByRole('link', { name: 'Supplier onboarding', exact: true }).waitFor();
+  await checkBrief();
   await page.getByRole('link', { name: 'Release readiness', exact: true }).click();
   await page.getByText('Customer verification pending', { exact: true }).waitFor();
   await page.getByRole('link', { name: 'Current Engagements', exact: true }).click();

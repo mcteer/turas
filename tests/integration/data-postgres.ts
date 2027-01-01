@@ -70,6 +70,7 @@ import {
   leaseDue,
   recoverUncertain,
 } from '../../src/worker/data-delivery.ts';
+import { dispatchReviews } from '../../src/worker/delivery-reviews.ts';
 import {
   assessmentFixture,
   assessmentId,
@@ -4337,9 +4338,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   );
   await consumerCall(run, (write) =>
     write(async (client) => {
-      const claim = async () =>
-        (await client.query('SELECT * FROM customer_data.claim_windows(2)')).rows;
-      const rows = await claim();
+      const rows = (await client.query('SELECT * FROM customer_data.claim_windows(1)')).rows;
       ensure(rows.length === 1 && rows[0].lease_generation === 3);
       const publish = async (epoch: number) =>
         (
@@ -4348,11 +4347,40 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
             epoch,
           ])
         ).rows[0].id;
-      ensure((await claim()).length === 0 && (await publish(2)) === null);
+      // A repeated poll may claim the two replacement windows but must not
+      // return the leased one. Roll back just the poll for the competing ticks.
+      await client.query('SAVEPOINT duplicate_poll');
+      const repeat = (await client.query('SELECT * FROM customer_data.claim_windows(3)')).rows;
+      ensure(repeat.length === 2 && repeat.every((row) => row.window_id !== rows[0].window_id));
+      await client.query('ROLLBACK TO SAVEPOINT duplicate_poll');
+      ensure((await publish(2)) === null);
       const receipt = await publish(3);
-      ensure(!!receipt && receipt === (await publish(3)) && (await claim()).length === 0);
+      ensure(!!receipt && receipt === (await publish(3)));
     }),
   );
+  // Bounded competing consumers must drain the two missed dates once.
+  const tick = () =>
+    consumerCall(run, (write) =>
+      write(async (client) =>
+        dispatchReviews(
+          {
+            claim: async (limit) =>
+              (await client.query('SELECT * FROM customer_data.claim_windows($1)', [limit])).rows,
+            publish: async ({ window_id, lease_generation }) =>
+              (
+                await client.query('SELECT customer_data.publish_window($1,$2) AS id', [
+                  window_id,
+                  lease_generation,
+                ])
+              ).rows[0].id,
+          },
+          1,
+        ),
+      ),
+    );
+  const ticks = await Promise.all([tick(), tick()]);
+  ensure(ticks.every((row) => row.published === 1 && row.held === 0));
+  ensure((await tick()).published === 0);
   const engagement = await fixtureCall(run, (write) =>
     write(async (client) =>
       (

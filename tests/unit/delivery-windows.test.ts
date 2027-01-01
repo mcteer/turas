@@ -135,3 +135,33 @@ test('an overdue window needs current proof, accountable corrective work and an 
     null,
   );
 });
+
+test('bounded review dispatch fences expired claims and stops on uncertain publication', async () => {
+  const { dispatchReviews } = await import('../../src/worker/delivery-reviews.ts');
+  const first = { window_id: '20000000-0000-4000-8000-000000000001', lease_generation: 2 };
+  const second = { ...first, window_id: '20000000-0000-4000-8000-000000000002' };
+  const scope = {
+    claim: async () => [first, second],
+    publish: async (row: typeof first) =>
+      row.window_id === first.window_id ? null : second.window_id,
+  };
+  assert.deepEqual(await dispatchReviews(scope, 2), { published: 1, held: 1 });
+  await assert.rejects(dispatchReviews(scope, 1));
+  await assert.rejects(dispatchReviews(scope, 21));
+  await assert.rejects(dispatchReviews({ ...scope, claim: async () => [first, first] }, 2));
+  const attempted: string[] = [];
+  await assert.rejects(
+    dispatchReviews(
+      {
+        ...scope,
+        publish: async (row) => {
+          attempted.push(row.window_id);
+          throw Error('lost reply');
+        },
+      },
+      2,
+    ),
+    /lost reply/,
+  );
+  assert.deepEqual(attempted, [first.window_id]);
+});
