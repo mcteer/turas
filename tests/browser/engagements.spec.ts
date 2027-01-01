@@ -38,6 +38,11 @@ export async function engagements(page: Page) {
         ),
     );
   }
+  const date = await page.getByLabel('Work date').boundingBox();
+  const duration = await page.getByText('Time Spent', { exact: true }).boundingBox();
+  assert.ok(
+    date && duration && (date.x + date.width <= duration.x || date.y + date.height <= duration.y),
+  );
   await page.getByLabel('Minutes').fill('20');
   await page.getByLabel('Work performed').fill('Rehearse the rollback');
   await page.getByRole('button', { name: 'Save Activity' }).click();

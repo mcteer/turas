@@ -583,8 +583,8 @@ function Detail({
                       defaultValue={item.today}
                     />
                   </label>
-                  <fieldset>
-                    <legend>Time Spent</legend>
+                  <fieldset className="ceTime" aria-labelledby="durationTitle">
+                    <span id="durationTitle">Time Spent</span>
                     <div className="ceDuration">
                       <label>
                         <input

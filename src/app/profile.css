@@ -1538,17 +1538,22 @@ fieldset.bands {
   padding-bottom: 15px;
 }
 #portfolio dialog .ceWhen label,
-#portfolio dialog .ceWhen fieldset,
-#portfolio dialog .ceWhen legend {
+#portfolio dialog .ceWhen .ceTime {
   padding: 0;
   margin: 0;
   min-width: 0;
 }
-#portfolio dialog .ceWhen fieldset {
-  overflow: visible;
+#portfolio dialog label:has(:focus-visible) {
+  outline: none;
+}
+#portfolio dialog .ceActions button {
+  min-height: 38px;
+  padding-inline: 10px;
+  border: 1px solid var(--ce-stroke);
+  border-radius: 8px;
 }
 #portfolio dialog label,
-#portfolio dialog legend {
+#portfolio dialog .ceTime {
   font-size: 0.84rem;
   font-weight: 550;
 }
