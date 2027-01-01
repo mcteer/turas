@@ -10,6 +10,11 @@ type Exception = {
 };
 type Readiness = {
   operator: Parameters<typeof independentHandoff>[1];
+  // Resolve both stable relationship IDs and their active revisions under lock.
+  deliveryMode: 'customer-led' | 'partner-assisted' | 'co-built';
+  deliveryLead: string;
+  leadIdentity: string;
+  operatorIdentity: string;
   team: string;
   scope: string;
   test: string;
@@ -72,10 +77,13 @@ export function handoffGap(exercise: unknown, f: Readiness) {
     proof: { evidenceRevisionId: string } | null;
   };
   if (
-    (record.deliveryMode !== 'customer-led' &&
-      record.deliveryLeadId.toLowerCase() === operator.revisionId.toLowerCase()) ||
-    // Match the recovery evidence required by the transfer repository.
-    // The operator's drill acknowledgement never approves the transfer itself.
+    record.deliveryMode !== f.deliveryMode ||
+    record.deliveryLeadId !== f.deliveryLead ||
+    !validId(f.leadIdentity) ||
+    !validId(f.operatorIdentity) ||
+    (f.deliveryMode !== 'customer-led' &&
+      (f.leadIdentity.toLowerCase() === f.operatorIdentity.toLowerCase() ||
+        f.deliveryLead.toLowerCase() === operator.revisionId.toLowerCase())) ||
     record.deliveryState !== 'complete' ||
     record.exerciseKind !== 'recovery' ||
     record.acceptedBy !== operator.revisionId ||
@@ -128,6 +136,8 @@ type HandoffState = Omit<DeliveryRequest, 'actor' | 'action' | 'audience'> & {
   head: string;
   stage: 'proposed' | 'demonstrated' | 'accepted' | 'transferred';
   operator: string;
+  deliveryMode: Readiness['deliveryMode'];
+  deliveryLead: string;
   // Relationship revisions identify the operator. These membership IDs
   // independently bind who may acknowledge and transfer the workload.
   recorder: string;
@@ -172,6 +182,8 @@ export function advanceHandoff(
     !validId(current.receiver) ||
     !validId(current.reviewer) ||
     !validId(current.transferLead) ||
+    facts.deliveryMode !== current.deliveryMode ||
+    facts.deliveryLead !== current.deliveryLead ||
     facts.track !== current.track ||
     facts.scope !== current.scope ||
     facts.team !== current.team ||
