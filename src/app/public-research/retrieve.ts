@@ -61,7 +61,7 @@ export async function retrieve(
  SELECT *,row_number() OVER (PARTITION BY organization ORDER BY finding IS NULL,published DESC NULLS LAST,source) AS position,
  embedding OPERATOR(public.<=>) $3::public.vector AS distance FROM active)
  SELECT organization,source,products,finding,published,observed FROM ranked WHERE position<=12
- ORDER BY finding IS NULL,distance NULLS LAST,published DESC NULLS LAST,organization,source LIMIT 240`,
+ ORDER BY CASE WHEN $1::text IS NULL THEN position END,finding IS NULL,distance NULLS LAST,published DESC NULLS LAST,organization,source LIMIT 720`,
     [...scope, vector],
   );
   return { reports: rows, indexed: vector !== null };

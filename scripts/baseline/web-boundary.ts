@@ -9,14 +9,14 @@ const homeGraph = {
   'src/app/public-research/embedding.ts':
     '78a9da68ebfa5a0463f78f0f3b61000eb032b96f4db18374549416ab901d87e4',
   'src/app/public-research/retrieve.ts':
-    'f9a9d7009bfff0f8bb5b700ec1cd38778fd7da8ebcc995db05b40249530d3a86',
+    '2604a544e878109101484e56c3983d3c9f9d52b6f4c7f718b87251278a88d724',
   'src/app/public-research/route.ts':
-    'b534127fc1e7e5a3b39cb523f82d50728042e93a42fe4349b86aca6dc2cad2dd',
+    'bb9d5e8feed69133016aa960f488c2436d433405d67b78e46907a1adc2744e9f',
   'src/app/public-research/search.ts':
-    '3e542377407bc31846e715818f763759b5ac1044b2f1ce33d5f6ab55a6a3a421',
+    'eb345f56e826f0f0be0e8f24fcbd5ac542a390a0de37b8bb6d53d8da7e2ef87d',
   'src/view/public-companies.ts':
-    '07fb8423d450783ba86432f3f440eaf47235fe39e659c2e98d915ec70cda93f5',
-  'src/view/public-reports.tsx': '7884e0790d3dcaff89d9952303a99d435eba7a228df905b89ccb28b7c52e9132',
+    '9dcb12f4a1dcc750266d48a8ba1ec2e9a14538150145582fd45ca2a31772f8a5',
+  'src/view/public-reports.tsx': '86273bc1a9c4cc4ce45447cef66cd49e0426f93d843f7d347f783d400d4fb152',
 
   'src/app/current-engagements/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
@@ -42,7 +42,7 @@ const homeGraph = {
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/view/profile.tsx': '5315d8b3140e45f84932e38db8a29bb3b3c1ab279c8ab9b52a2fdc63e5965f86',
   'src/view/milestones.tsx': 'bd42ba055a90e124837534ebfbb5ad529c05f76518f71432eb7228598fe1417c',
-  'src/view/conversation.tsx': '5be4a1fca44f1a59a2ec114f06cf496673f22dcca8fa22183883206ecdd7b9d9',
+  'src/view/conversation.tsx': 'e5746807ebfc3e0bdae6e1ed5fcd309f120f6d265163a1ac958454341d93406e',
 };
 
 function verifyHome(root: string, fail: () => never) {

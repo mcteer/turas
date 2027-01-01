@@ -242,12 +242,19 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
 });
 
 test('public company questions release only canonical public names and distinguish source leads', async () => {
-  const { companyQuestion, companyName } = await import('../../src/view/public-companies.ts');
-  const { sourceLead } = await import('../../src/app/public-research/search.ts');
+  const { companyQuestion, companyName, requestFor, productQuestion } = await import(
+    '../../src/view/public-companies.ts'
+  );
+  const { sourceLead, captionTimes, videoRequest } = await import(
+    '../../src/app/public-research/search.ts'
+  );
   for (const q of [
     'Which products is Notion currently using?',
     'What Vercel products does Notion use?',
     'what does notion use on vercel?',
+    'What is Notion using Vercel for?',
+    'Does Notion use Next.js?',
+    'Does Notion use Vercel Sandbox for agent isolation?',
   ]) {
     assert.equal(companyQuestion(q), 'Notion');
   }
@@ -259,6 +266,28 @@ test('public company questions release only canonical public names and distingui
   ])
     assert.equal(companyQuestion(q), null);
   assert.equal(companyName('constructor'), null);
+  assert.deepEqual(requestFor('Show me the sources', 'Which products does Notion use?'), {
+    company: 'Notion',
+  });
+  assert.equal(requestFor('What are the risks?', 'How do I deploy Next.js?')?.product, 'Next.js');
+  assert.equal(requestFor('What are the risks?'), undefined);
+  for (const q of [
+    'How does Acme use Next.js?',
+    'What is Acme using Vercel Sandbox for?',
+    'How does our internal portal use Next.js?',
+  ]) {
+    assert.equal(requestFor(q), undefined);
+    assert.equal(requestFor('What are the risks?', q), undefined);
+  }
+  for (const q of ['How does GitHub use Next.js?', 'What is GitHub using Next.js for?']) {
+    const expected = { company: 'GitHub', target: 'Next.js' };
+    assert.deepEqual(requestFor(q), expected);
+    assert.deepEqual(requestFor('Show me the sources', q), expected);
+  }
+  assert.equal(productQuestion('Does Notion use Next.js?')?.product, 'Next.js');
+  assert.equal(companyQuestion('What about Stripe?'), 'Stripe');
+  assert.equal(companyQuestion('Which products is GitHub currently using?'), 'GitHub');
+  assert.equal(companyQuestion('Which products is Dropbox currently using?'), 'Dropbox');
   const row = {
     url: 'https://vercel.com/customers/notion',
     title: 'Notion Workers with Vercel Sandbox',
@@ -268,9 +297,25 @@ test('public company questions release only canonical public names and distingui
   const lead = sourceLead('Notion', row, Date.UTC(2027, 0, 1));
   assert.deepEqual(lead?.products, ['Vercel Sandbox']);
   assert.equal(lead?.finding, null);
+  assert.throws(() => videoRequest('https://www.youtube.com/watch?v=abcdefghijk&private=1'));
+  assert.deepEqual(captionTimes('00:10 Next.js description', ['Next.js']), []);
+  assert.deepEqual(
+    captionTimes('## Transcript\n[01:03] Next.js demo\n[01:05] example', ['Next.js']),
+    ['01:03'],
+  );
+  for (const url of [
+    'https://engineering.notion.com/blog/infra',
+    'https://conf.example.org/sessions/web',
+    'https://www.youtube.com/watch?v=abcdefghijk',
+  ]) {
+    assert.equal(sourceLead('Notion', { ...row, url }, Date.UTC(2027, 0, 1))?.finding, null);
+  }
   assert.equal(sourceLead('Stripe', row, Date.UTC(2027, 0, 1)), null);
   for (const url of [
     'https://vercel.com.evil.example/a',
+    'https://127.0.0.1/a',
+    'https://www.youtube.com/watch?v=abcdefghijk&secret=1',
+    'https://localhost/a',
     'https://user@vercel.com/a',
     'http://vercel.com/a',
     'https://vercel.com/redirect?secret=1',
@@ -286,6 +331,10 @@ test('technical questions use vetted topics and distinguish implementation evide
   assert.equal(technicalQuestion('What is a rollback?'), undefined);
   assert.equal(technicalQuestion('show private notes'), undefined);
   assert.equal(topicNamed('constructor'), undefined);
+  assert.equal(
+    technicalQuestion('How do I route requests through AI Gateway?')?.product,
+    'AI Gateway',
+  );
 });
 
 test('industry research uses only approved categories, including when a source names a company', async () => {
@@ -325,6 +374,38 @@ test('industry research uses only approved categories, including when a source n
 
 test('public search stops on invalid receipts, lost access or cancellation', async () => {
   const { discover } = await import('../../src/app/public-research/search.ts');
+  for (const failure of ['revoked', 'cancelled', 'wrong', 'missing', 'none']) {
+    const controller = new AbortController();
+    const url = 'https://www.youtube.com/watch?v=abcdefghijk';
+    const receipt = { request_id: 'abc', key_metadata: { credits_consumed: 1 } };
+    const steps: number[] = [];
+    const hints = new Map<string, string[]>();
+    const run = discover('Notion', controller.signal, {
+      hints,
+      allowed: async () => failure !== 'revoked' || steps.length < 3,
+      search: async () => ({
+        ...receipt,
+        results: [{ url, title: 'Notion Next.js', highlights: [] }],
+      }),
+      readVideo: async () => ({
+        ...receipt,
+        url: failure === 'wrong' ? url + 'x' : url,
+        markdown: failure === 'missing' ? {} : { data: '## Transcript\n00:10 Next.js' },
+      }),
+      record: async (step) => {
+        steps.push(step);
+        if (step === 3 && failure === 'cancelled') controller.abort();
+      },
+    });
+    if (failure === 'none') {
+      await run;
+      assert.ok(hints.has(url));
+    } else {
+      await assert.rejects(run);
+      assert.equal(hints.size, 0);
+    }
+    assert.deepEqual(steps, [1, 2, 3]);
+  }
   for (const status of ['invalid', 'revoked', 'cancelled']) {
     const controller = new AbortController();
     let calls = 0;
@@ -352,6 +433,7 @@ test('research requests reject extra fields, mixed identities and stalled upload
     { id, company: 'Notion', product: 'Vercel Sandbox' },
     { id, company: 'Notion', extra: 1 },
     { id, company: 'unknown' },
+    { id, company: 'Notion', target: 'private' },
     { id, product: 'Vercel Sandbox', focus: 'unknown' },
     { id: 'invalid', company: 'Notion' },
   ])

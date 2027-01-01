@@ -4,12 +4,9 @@ import { Milestones } from './milestones';
 import { Directory, HealthPanel, ProductPanel, ProfileHeader } from './profile';
 import {
   companyName,
-  companyQuestion,
-  contextFor,
-  focusFor,
   type PublicReport,
   type PublicResult,
-  technicalQuestion,
+  requestFor,
   topicNamed,
   transferFor,
 } from './public-companies';
@@ -56,17 +53,17 @@ export function useResearchLease(revision: string | undefined, clear: () => void
     };
   }, [revision]);
 }
-export async function research(text: string, signal: AbortSignal): Promise<Answer> {
-  const company = companyQuestion(text);
-  const topic = company ? undefined : technicalQuestion(text);
-  const focus = focusFor(text);
-  if (!company && !topic)
+export async function research(text: string, signal: AbortSignal, prior?: string): Promise<Answer> {
+  const request = requestFor(text, prior);
+  if (!request)
     return {
       answer:
-        'Try “Which products is Notion currently using?” or ask about Sandbox isolation, feature flags, Next.js deployment, AI SDK tools or rollbacks.',
+        'Which public company or Vercel product should I research? Try “What does Notion use?” or “How should I isolate agent code?”',
     };
-  const context = contextFor(text);
-  const request = company ? { company } : { product: topic?.product, focus, context };
+  const company = request.company;
+  const topic = topicNamed(request.product);
+  const focus = request.focus ?? 'general';
+  const context = request.context;
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
@@ -140,8 +137,14 @@ export async function research(text: string, signal: AbortSignal): Promise<Answe
       docs,
     };
   }
-  const confirmed = data.reports.filter((r) => r.finding);
-  const products = [...new Set(confirmed.flatMap((r) => r.products))];
+  const target = request.target;
+  const reports = data.reports
+    .filter((row) => row.organization === company && (!target || row.products.includes(target)))
+    .slice(0, 6);
+  const confirmed = reports.filter((r) => r.finding);
+  const products = [...new Set(confirmed.flatMap((r) => r.products))].filter(
+    (name) => !target || name === target,
+  );
   return {
     answer:
       note +
@@ -150,9 +153,9 @@ export async function research(text: string, signal: AbortSignal): Promise<Answe
           ' has publicly reported use of ' +
           products.join(', ') +
           '. Current use is unconfirmed.'
-        : `I found no reviewed public evidence of product use by ${company}.`),
+        : `I found no reviewed public evidence of ${target ?? 'product'} use by ${company}.`),
     revision: data.revision,
-    reports: data.reports.slice(0, 6),
+    reports,
     matched: data.matched,
   };
 }
@@ -177,9 +180,19 @@ export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answe
             {row.published ? `Published ${row.published}` : `Found ${row.observed}`}
             {matched.includes(row.source) ? ' · Matched this search' : ''}
           </small>
-          <a className="source" href={row.source} target="_blank" rel="noreferrer">
-            {new URL(row.source).hostname} ↗
-          </a>
+          {!!row.captionTimes?.length && (
+            <p>
+              Caption matches for review · {row.captionTimes.join(', ')}. Speaker and use
+              unverified.
+            </p>
+          )}
+          {row.finding ? (
+            <a className="source" href={row.source} target="_blank" rel="noreferrer">
+              {new URL(row.source).hostname} ↗
+            </a>
+          ) : (
+            <div className="source">{row.source}</div>
+          )}
         </div>
       ))}
     </>

@@ -307,6 +307,7 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false) {
           const result = await research(
             question,
             AbortSignal.any([controller.signal, AbortSignal.timeout(65000)]),
+            messages.at(-1)?.question,
           ).catch(() => ({
             answer: 'Research could not finish. Check your connection and try again.',
           }));

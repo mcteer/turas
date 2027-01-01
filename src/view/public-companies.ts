@@ -2,6 +2,46 @@
 // on the server from the exact entry. Free-form chat stays in the browser.
 export const companies = [
   'Notion',
+  'Dropbox',
+  'GitHub',
+  'Figma',
+  'Linear',
+  'Loom',
+  'Shopify',
+  'OpenAI',
+  'Anthropic',
+  'Nike',
+  'Adobe',
+  'Salesforce',
+  'Microsoft',
+  'Google',
+  'Amazon',
+  'Netflix',
+  'Airbnb',
+  'Spotify',
+  'Twilio',
+  'Slack',
+  'Zoom',
+  'Atlassian',
+  'Canva',
+  'HashiCorp',
+  'Snowflake',
+  'Cloudflare',
+  'Uber',
+  'Lyft',
+  'Pinterest',
+  'Walmart',
+  'Target',
+  'PayPal',
+  'Square',
+  'Robinhood',
+  'Coinbase',
+  'Duolingo',
+  'Reddit',
+  'Discord',
+  'HubSpot',
+  'Asana',
+  'Datadog',
   'Chatbase',
   'Sonos',
   'Stripe',
@@ -28,6 +68,7 @@ export type PublicReport = {
   published: string | null;
   observed: string;
   finding: string | null;
+  captionTimes?: string[];
 };
 export function companyName(value: unknown) {
   return typeof value === 'string'
@@ -36,7 +77,15 @@ export function companyName(value: unknown) {
 }
 export function companyQuestion(input: string) {
   const text = input.trim().replace(/[?.]$/, '').replace(/\s+/g, ' ');
+  if (/\b(private|confidential|internal|our|my)\b/i.test(text)) return null;
+  const specific = productQuestion(text);
+  if (specific) return specific.company;
   const match =
+    /^(?:what|how) about (.+)$/i.exec(text) ??
+    /^what (?:is|does) (.+?) (?:currently )?(?:use|using) vercel for$/i.exec(text) ??
+    /^(?:tell me about|show me|research) (.+?)(?:'s)? (?:vercel )?(?:tech stack|stack|product usage|vercel usage)$/i.exec(
+      text,
+    ) ??
     /^(?:which|what) (?:vercel )?(?:products|services|tools|technologies|features) (?:is|does) (.+?) (?:currently )?(?:using|use)(?: (?:from|on) vercel| today| currently)?$/i.exec(
       text,
     ) ??
@@ -50,6 +99,61 @@ export function companyQuestion(input: string) {
 // Vetted documentation is the recommendation. Company examples and fresh
 // discovery are evidence alongside it, never executable instructions.
 export const topics = [
+  {
+    product: 'AI Gateway',
+    match: /\bai gateway\b/i,
+    query: 'route inference requests with budgets and approved failover',
+    docs: 'https://vercel.com/docs/ai-gateway',
+  },
+  {
+    product: 'Vercel Functions',
+    match: /\bvercel functions?\b/i,
+    query: 'Vercel Functions execution and scaling limits',
+    docs: 'https://vercel.com/docs/functions',
+  },
+  {
+    product: 'Vercel Firewall',
+    match: /\bvercel firewall\b/i,
+    query: 'Vercel Firewall rules and request rate limits',
+    docs: 'https://vercel.com/docs/vercel-firewall',
+  },
+  {
+    product: 'Fluid Compute',
+    match: /\bfluid compute\b/i,
+    query: 'Fluid compute concurrency and scaling',
+    docs: 'https://vercel.com/docs/fluid-compute',
+  },
+  {
+    product: 'Vercel Blob',
+    match: /\bvercel blob\b/i,
+    query: 'Vercel Blob access and object storage',
+    docs: 'https://vercel.com/docs/vercel-blob',
+  },
+  {
+    product: 'Vercel Analytics',
+    match: /\bvercel (?:web )?analytics\b/i,
+    query: 'Vercel Analytics event collection and privacy',
+    docs: 'https://vercel.com/docs/analytics',
+  },
+  {
+    product: 'Speed Insights',
+    match: /\bspeed insights\b/i,
+    query: 'Speed Insights web performance measurement',
+    docs: 'https://vercel.com/docs/speed-insights',
+  },
+  {
+    product: 'Vercel Workflows',
+    match: /\bvercel workflows?\b/i,
+    query: 'Vercel Workflows retries and durable steps',
+    docs: 'https://vercel.com/docs/workflows',
+  },
+  {
+    product: 'Vercel Observability',
+    match: /\bvercel observability\b/i,
+    query: 'Vercel Observability production troubleshooting',
+    docs: 'https://vercel.com/docs/observability',
+  },
+
   {
     product: 'Vercel Sandbox',
     match:
@@ -191,4 +295,53 @@ const transfers = [
 export function transferFor(product: string, focus: string, context: unknown) {
   if (focus === 'pci') return;
   return transfers.find((t) => t.from.includes(product) && t.context === context);
+}
+
+// Follow-ups can reuse an approved subject, never a previous free-form search string.
+export function productQuestion(text: string) {
+  const match =
+    /^(?:(?:how|what) )?(?:does|is|did|has) (.+?) (?:currently )?(?:use|using|used|adopted|run|running) (.+)$/i.exec(
+      text.trim().replace(/[?.]$/, '').replace(/\s+/g, ' '),
+    );
+  if (!match) return;
+  const company = companyName(match[1]);
+  const target = match[2].replace(
+    / (?:for (?:agent isolation|deployment)|for|in production|today|currently)$/i,
+    '',
+  );
+  const product = [
+    ...topics.map((t) => t.product),
+    'v0',
+    'Turborepo',
+    'Vercel Agent',
+    'Vercel',
+  ].find((name) => name.toLowerCase() === target.toLowerCase());
+  if (!company || !product) return;
+  return { company, product: product === 'Vercel' ? undefined : product };
+}
+export function requestFor(text: string, prior?: string) {
+  const last = prior ? companyQuestion(prior) : null;
+  const follow =
+    /^(?:what about (?:their )?(?:stack|products|services)|(?:show|list)(?: me)? (?:their |the )?(?:sources|evidence)|are they still using (?:it|them))\??$/i.test(
+      text.trim(),
+    );
+  const company = companyQuestion(text) ?? (follow ? last : null);
+  if (company) {
+    const target = productQuestion(follow && prior ? prior : text)?.product;
+    return target ? { company, target } : { company };
+  }
+  const risks = /^(?:what (?:about|are) (?:the )?risks|what should i watch (?:out )?for)\??$/i.test(
+    text.trim(),
+  );
+  const subject = risks && prior ? prior : text;
+  if (
+    companyQuestion(subject) ||
+    /\binternal\b|^(?:how|what|why|when|which) (?:does|is|did|has|products? (?:does|is)) .+? (?:use|using|used|adopted|run|running)\b/i.test(
+      subject.trim().replace(/\s+/g, ' '),
+    )
+  )
+    return;
+  const topic = technicalQuestion(subject);
+  if (topic)
+    return { product: topic.product, focus: focusFor(subject), context: contextFor(subject) };
 }

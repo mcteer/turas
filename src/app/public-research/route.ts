@@ -4,7 +4,7 @@ import pg from 'pg';
 import { configuration, cookieName, validSession } from '../../access';
 import { topicNamed } from '../../view/public-companies';
 import { anonymous, retrieve } from './retrieve';
-import { boundedJson, discover, requestSchema, verifyPci } from './search';
+import { boundedJson, discover, requestSchema, verifyPci, videoRequest } from './search';
 
 export const maxDuration = 75;
 const host = 'www.turas.dev';
@@ -70,6 +70,7 @@ async function handle(request: NextRequest) {
     : null;
   if (post && !parsed?.success) return deny(400);
   const body = parsed?.data;
+  const target = body && 'target' in body ? body.target : undefined;
   const company = body && 'company' in body ? body.company : null;
   const topic = body && 'product' in body ? topicNamed(body.product) : undefined;
   const focus = body && 'focus' in body ? body.focus : 'general';
@@ -101,6 +102,7 @@ async function handle(request: NextRequest) {
     const revision = await currentRevision();
     if (!(await allowed())) return deny(401);
     if (revisionOnly) return Response.json({ revision }, { headers });
+    const hints = new Map<string, string[]>();
     let matched = new Set<string>();
     let complete = false;
     const subject = company ?? topic;
@@ -115,6 +117,28 @@ async function handle(request: NextRequest) {
       try {
         matched = await discover(subject, signal, {
           allowed: async () => !disconnected && (await allowed()),
+          hints,
+          target,
+          readVideo: async (source) => {
+            const active = await client.query(
+              'SELECT 1 FROM public_research.evidence WHERE organization=$1 AND source=$2',
+              [company, source],
+            );
+            if (!active.rowCount || !(await allowed())) throw Error('source unavailable');
+            const res = await fetch('https://api.context.dev/v1/web/scrape', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${api}`, 'Content-Type': 'application/json' },
+              cache: 'no-store',
+              redirect: 'error',
+              signal: AbortSignal.any([signal, AbortSignal.timeout(14000)]),
+              body: JSON.stringify(videoRequest(source)),
+            });
+            if (!res.ok) {
+              await res.body?.cancel();
+              throw Error('captions unavailable');
+            }
+            return boundedJson(res.body, 524288, signal);
+          },
           search: async (query) => {
             const res = await fetch('https://api.context.dev/v1/search', {
               method: 'POST',
@@ -159,7 +183,7 @@ async function handle(request: NextRequest) {
       }
     }
     if (!(await allowed())) return deny(401);
-    const query = topic?.query ?? `${company} reported Vercel product deployments`;
+    const query = topic?.query ?? `${company} reported ${target ?? 'Vercel product'} deployments`;
     if (focus === 'pci' && (!complete || !(await verifyPci(signal)))) return deny(503);
     const result = topic
       ? await anonymous(
@@ -171,13 +195,14 @@ async function handle(request: NextRequest) {
           signal,
           allowed,
         )
-      : await retrieve(client, company, null, complete ? query : null, signal, allowed);
+      : await retrieve(client, company, target ?? null, complete ? query : null, signal, allowed);
     if (!(await allowed())) return deny(401);
     if (revision !== (await currentRevision()) || !(await allowed())) return deny(409);
     const visible = result.reports
       .filter((row) => matched.has(row.source))
       .map((row) => row.source);
-    return Response.json({ ...result, revision, complete, matched: visible }, { headers });
+    const reports = result.reports.map((row) => ({ ...row, captionTimes: hints.get(row.source) }));
+    return Response.json({ ...result, reports, revision, complete, matched: visible }, { headers });
   } finally {
     await client.end();
   }
