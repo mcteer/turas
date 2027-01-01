@@ -422,7 +422,16 @@ const status = one('complete');
 const failed = fields({
   status: one('invalid', 'unavailable', 'needs_detail', 'blocked', 'conflict', 'pending'),
 });
-const directory = arrayOf(fields({ selection: id, group: id, label: text, customer: text }));
+const identity = { selection: id, group: id, label: text, customer: text };
+const tile = fields(identity);
+const assessedTile = fields({
+  ...identity,
+  stage: nullable((v: unknown): v is number => count(v) && v >= 1 && v <= 7),
+});
+const directory = arrayOf(
+  (value: unknown): value is import('../view/contracts.ts').Tile =>
+    tile(value) || assessedTile(value),
+);
 const listShape = fields({ status, engagements: arrayOf(fields(summary)) });
 function list(value: unknown): value is { status: 'complete'; engagements: EngagementSummary[] } {
   return (
@@ -440,6 +449,14 @@ function timestamp(value: unknown): value is string {
   );
 }
 const profileShape = fields({
+  account: nullable(
+    fields({
+      lifecycle: one('active', 'inactive', 'prospect'),
+      footprint: one('greenfield', 'web', 'agent-gateway', 'mixed'),
+      entryMotion: one('agent-first', 'citizen-first', 'gateway-first', 'web-first', 'ADLC-first'),
+      effectiveFrom: timestamp,
+    }),
+  ),
   label: text,
   track: one('business', 'engineering'),
   revision: id,
@@ -470,8 +487,31 @@ const profileShape = fields({
     }),
   ),
   handoffs: arrayOf(fields({ progress: text, test: text, accepted: timestamp, independent: flag })),
-  timeline: arrayOf(fields({ kind: text, date: timestamp, text, historicalRule: nullable(text) })),
-  products: arrayOf(fields({ revision: id, name: text, kind: text, version: nullable(text) })),
+  timeline: arrayOf(
+    fields({
+      kind: text,
+      date: timestamp,
+      text,
+      historicalRule: nullable(text),
+      owner: nullable(text),
+      status: nullable(text),
+      due: nullable(timestamp),
+    }),
+  ),
+  products: arrayOf(
+    fields({
+      revision: id,
+      name: text,
+      kind: one('interest', 'proposal', 'entitlement', 'observed-use'),
+      version: nullable(text),
+      feature: nullable(text),
+      vendor: nullable(text),
+      environment: nullable(text),
+      entitlement: nullable(text),
+      from: timestamp,
+      to: nullable(timestamp),
+    }),
+  ),
 });
 
 function posture(value: unknown) {

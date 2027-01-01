@@ -254,6 +254,7 @@ test('the isolated posture tool uses the current session once, rechecks before r
   } as const;
   const brief = { revision: turn, observed: '2026-02-02', answer: 'Customer verification pending' };
   const profile = {
+    account: null,
     label: 'Alder',
     track: 'business' as const,
     revision: turn,

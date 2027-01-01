@@ -6,7 +6,9 @@ import type { Navigation } from '../../src/view/sidebar';
 import { ContextManagement, useManager } from './context-management';
 import { useProgress } from './run-client';
 
-export function Shell() {
+// Match the hosted composition root but deliberately ignore all hosted identity
+// and research props. The rehearsal receives only its isolated adapters.
+export function Shell(_props: React.ComponentProps<typeof SharedShell>) {
   const { manager, set } = useManager();
   const { read, controls } = useProgress();
   const [ready, markReady] = useState(false);

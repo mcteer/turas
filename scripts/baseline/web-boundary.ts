@@ -35,7 +35,7 @@ const homeGraph = {
   'src/app/page.tsx': 'b6f0f3d68ba358a4e10e76410f2fa732ee9f4cc2c4a970483ad087d05a25fd96',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'a54e3b9783e866ab0af3225537a097765471bfde3f48296fdb0d4cb2f9cf3047',
-  'src/view/contracts.ts': '08d9770173e00e0650cfab94c8482c51758173b98c6310d6d0289dc5748c199d',
+  'src/view/contracts.ts': '60456813291ffb49bbdc817a12bbd2fc23468473fe8609c404a2cf0e78147b4d',
   'src/view/shell.tsx': 'f5fd6e12f522b249a67ffbd62e5c6666d19e825d9e62c0232ea22361b6dca416',
   'src/view/sidebar.tsx': 'e3720e65a97ff657328148b2b4bb16c0b77178e9a7f0f9871718641113d09ef4',
   'src/app/profile.css': 'a618f71347d123e3f11972d00e8f8a26a6fc218182f3d210bd7aacac4177c416',
@@ -43,7 +43,7 @@ const homeGraph = {
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/profile.tsx': '5315d8b3140e45f84932e38db8a29bb3b3c1ab279c8ab9b52a2fdc63e5965f86',
+  'src/view/profile.tsx': '729b3725deea191835340753a8491b86c3d52b2af14c87b0e7eeeb1c0f081811',
   'src/view/milestones.tsx': 'bd42ba055a90e124837534ebfbb5ad529c05f76518f71432eb7228598fe1417c',
   'src/view/conversation.tsx': 'a132d340ce762d5174d6c2f150bbaffffe898e4ba3d4452822de68a7c0fff323',
 };

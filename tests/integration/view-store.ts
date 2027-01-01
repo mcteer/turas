@@ -6,7 +6,7 @@ import {
 import { validateRequest } from '../../src/server/data-policy.ts';
 import { deliverySkill, type RunMessage } from '../../src/server/run-session.ts';
 import { type Access, directory, subjectOf } from '../../src/server/view-directory.ts';
-import { projectProfile } from '../../src/server/view-profile.ts';
+import { directoryStage, projectProfile } from '../../src/server/view-profile.ts';
 import { scriptedTurns } from '../../src/server/view-turn.ts';
 import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
 import type { sessionFor } from './run-postgres.ts';
@@ -84,7 +84,47 @@ export function viewStore(
         audience: 'delivery',
         projection: 'detail',
       };
-      if (validateRequest(query))
+      const internal = access.subjects.filter((s) => !s.deliveryOnly);
+      // A stage is released only under the current assessment lock for that
+      // account. Never request an internal posture for delivery-only work.
+      if (
+        access.audience === 'internal' &&
+        internal.length &&
+        access.subjects.every((s) => s.customerId === internal[0].customerId)
+      ) {
+        await card.readPosture(
+          handle,
+          {
+            version: 1,
+            action: 'readPosture',
+            mode: 'current',
+            period,
+            subjects: internal.map(subjectOf),
+            audience: 'internal',
+            projection: 'detail',
+          },
+          (result) => {
+            const page = list.page(access, request.cursor);
+            const items = result.items;
+            if (
+              !page ||
+              !Array.isArray(items) ||
+              items.length !== internal.length ||
+              !['complete', 'partial'].includes(result.status)
+            )
+              return release({ status: 'unavailable' });
+            release({
+              ...page,
+              items: page.items.map((tile) => {
+                const scope = list.resolve(access, tile.selection);
+                if (!scope || scope.deliveryOnly) return tile;
+                const stage = directoryStage(result, scope, period);
+                return stage === undefined ? tile : { ...tile, stage };
+              }),
+            });
+          },
+        );
+      } else if (validateRequest(query))
         await lockDirectory(query, () =>
           release(list.page(access, request.cursor) ?? { status: 'unavailable' }),
         );
