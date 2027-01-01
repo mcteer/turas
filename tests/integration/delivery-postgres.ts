@@ -67,7 +67,7 @@ export async function inspectDelivery(client: Client, run: DataRun) {
 }
 
 import type { Issuer, Writer } from '../../src/server/data-command.ts';
-import { decideEntry, entryCommand } from '../../src/server/delivery-command.ts';
+import { calendarDay, decideEntry, entryCommand } from '../../src/server/delivery-command.ts';
 import { engagementList, type ListCandidate } from '../../src/server/delivery-list.ts';
 import {
   completion,
@@ -1759,6 +1759,7 @@ export async function exerciseOutcomes(
   ensure(
     'preview' in trial &&
       trial.preview.summary.includes(frame.due) &&
+      trial.preview.summary.includes('Observed 2026-03-05 · Verified 2026-03-05') &&
       trial.preview.summary.includes(proof),
   );
   const cancel = await run({
@@ -1791,6 +1792,15 @@ export async function exerciseOutcomes(
   const scope = { ...latest, workspace: reviewer.workspace, customer, workload };
   const counts = await population(reviewer);
   ensure(counts && counts.eligible === 3 && counts.overdue === 2 && counts.independent === 0);
+  // Reopen the detail projection after the lost chat acknowledgement.
+  // The due day identifies the window in both channels, not the proof date.
+  const reopened = await transaction(reviewer, (client) =>
+    reviewDatesFor(client, customer, engagement, workload),
+  );
+  const matches = reopened?.filter((item) => item.due === frame.due);
+  ensure(
+    matches?.length === 1 && matches[0].state === 'reviewed' && matches[0].outcome === 'corrective',
+  );
   const link = reviewedOutcome(authority(scope), scope, Date.now());
   ensure(
     link?.decision === corrected.effect &&
@@ -1803,6 +1813,8 @@ export async function exerciseOutcomes(
 }
 
 type OutcomeBasis = Parameters<typeof reviewedOutcome>[1] & {
+  observedDay: string;
+  verifiedDay: string;
   title: string;
   role: 'Admin' | 'User';
   prior: Parameters<typeof recordOutcome>[4];
@@ -1862,6 +1874,11 @@ function outcomeReader(person: Issuer, workload: string) {
         basis.due !== due ||
         basis.reviewer !== person.actor ||
         basis.epoch !== person.access ||
+        !calendarDay(basis.observedDay) ||
+        !calendarDay(basis.verifiedDay) ||
+        basis.observedDay < due ||
+        basis.verifiedDay < basis.observedDay ||
+        basis.verifiedDay > basis.today ||
         basis.proof !== evidence
       )
         return null;
@@ -1922,6 +1939,7 @@ function outcomeReader(person: Issuer, workload: string) {
         const summary = [
           locked.title + ' · Delivery audience · Review due ' + due,
           'Baseline ' + locked.baseline + ' · Evidence ' + evidence,
+          'Observed ' + locked.observedDay + ' · Verified ' + locked.verifiedDay,
           'Use ' +
             m.usage +
             ' · Quality ' +

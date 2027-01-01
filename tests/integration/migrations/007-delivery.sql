@@ -1331,6 +1331,8 @@ BEGIN
     SELECT w.engagement_id AS engagement, e.title AS title, w.owner_id AS owner, w.due_event AS receipt,
       (w.due_at AT TIME ZONE e.zone)::date AS due, (clock_timestamp() AT TIME ZONE e.zone)::date AS today,
       (t.replaced_at AT TIME ZONE e.zone)::date AS replaced, b.id AS baseline, b.review_targets AS targets,
+      (er.observed_at AT TIME ZONE e.zone)::date AS "observedDay",
+      (er.verified_at AT TIME ZONE e.zone)::date AS "verifiedDay",
       er.id AS proof, er.excerpt AS observation INTO row_data
     FROM engagement_window w
     JOIN engagement e ON (e.workspace_id,e.customer_id,e.id)=(w.workspace_id,w.customer_id,w.engagement_id)
