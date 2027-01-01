@@ -559,7 +559,7 @@ class Instance:
         record(self.out / (name + '.intent.json'), {'grant': sha(raw), 'nonce': nonce})
         # Bound the entire multi-session exercise, not individual attempts. Neither
         # the grant nor the worker/transaction deadlines get extended by this budget.
-        timeout = min(150 if operation == 'exercise' else 60, (grant['expires'] - now()) / 1000)
+        timeout = min(180 if operation == 'exercise' else 60, (grant['expires'] - now()) / 1000)
         require(timeout > 0, 'stage expired')
         if operation in ('fresh', 'rollback'):
             self.pending = True
