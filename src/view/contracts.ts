@@ -134,13 +134,21 @@ export type CoverageInput = {
   day: string;
   commitment: string;
 };
+export type OutcomeInput = {
+  key: string;
+  due: string;
+  evidence: string;
+  followUp: { day: string; action: string } | null;
+};
 export type EntryReview =
   | { chat: string; action: 'prepare' }
   | { chat: string; action: 'confirm' | 'cancel'; token: string };
 export type ViewRequest = { version: 1 } & (
   | { action: 'engagements' }
+  | { action: 'reviewTarget'; customer: string; title: string; due: string }
   | { action: 'rememberList'; selection: string; state: ListPosition }
   | { action: 'engagement'; selection: string }
+  | { action: 'outcome'; selection: string; outcome: OutcomeInput; review: EntryReview }
   | { action: 'coverage'; selection: string; coverage: CoverageInput; review: EntryReview }
   | { action: 'report'; selection: string; report: ReportInput; review: EntryReview }
   | { action: 'saveEntry'; selection: string; entry: EntryInput; review?: EntryReview }
@@ -173,6 +181,7 @@ export type Tile = {
   customer: string;
 };
 export type ViewResult =
+  | { status: 'complete'; reviewTarget: string }
   | { status: 'complete'; preview: { token: string; summary: string; expires: number } }
   | { status: 'complete'; brief: { revision: string; observed: string; answer: string } }
   | {

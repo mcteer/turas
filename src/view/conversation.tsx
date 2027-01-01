@@ -1,6 +1,13 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import type { CoverageInput, EntryInput, ReportInput, ViewAdapter, ViewResult } from './contracts';
+import type {
+  CoverageInput,
+  EntryInput,
+  OutcomeInput,
+  ReportInput,
+  ViewAdapter,
+  ViewResult,
+} from './contracts';
 
 function describe(result: ViewResult) {
   if ('brief' in result) return result.brief.answer;
@@ -33,6 +40,7 @@ function describe(result: ViewResult) {
 type Review = {
   selection: string;
   change:
+    | { action: 'outcome'; outcome: OutcomeInput }
     | { action: 'coverage'; coverage: CoverageInput }
     | { action: 'saveEntry'; entry: EntryInput }
     | { action: 'report'; report: ReportInput };
@@ -45,11 +53,37 @@ type Review = {
 // or a model response can never provide a missing target.
 async function draftEntry(adapter: ViewAdapter, text: string, chat: string, signal: AbortSignal) {
   const match =
-    /^(add a note to|log (\d{1,4}) minutes on|change coverage for|submit report for|approve report for|return report for) ([^/:]+) \/ ([^/:]+): ([\s\S]+)$/i.exec(
+    /^(add a note to|log (\d{1,4}) minutes on|review outcome for|change coverage for|submit report for|approve report for|return report for) ([^/:]+) \/ ([^/:]+): ([\s\S]+)$/i.exec(
       text,
     );
   if (!match) return null;
   const [, verb, minutes, customer, title, body] = match;
+  if (verb.toLowerCase() === 'review outcome for') {
+    // The operator identifies an observation. Only the server can determine
+    // the measured result, current owner and applicable baseline.
+    const parts = body.split('|').map((field) => field.trim());
+    if (![2, 4].includes(parts.length) || parts.some((value) => !value)) return null;
+    const [due, evidence, day, action] = parts;
+    // Completed engagements leave the active list, but their assigned
+    // reviewer can still resolve an exact due date through the service.
+    const target = await adapter(
+      { version: 1, action: 'reviewTarget', customer: customer.trim(), title: title.trim(), due },
+      signal,
+    );
+    if (!('reviewTarget' in target)) return null;
+    const selection = target.reviewTarget;
+    const change = {
+      action: 'outcome' as const,
+      outcome: { key: crypto.randomUUID(), due, evidence, followUp: day ? { day, action } : null },
+    };
+    const response = await adapter(
+      { version: 1, selection, ...change, review: { chat, action: 'prepare' } },
+      signal,
+    );
+    if (!('preview' in response)) return null;
+    const { token, summary, expires } = response.preview;
+    return { summary, review: { selection, change, chat, token, expires } };
+  }
   const list = await adapter({ version: 1, action: 'engagements' }, signal);
   if (!('engagements' in list)) return null;
   const same = (left: string, right: string) =>
@@ -220,10 +254,7 @@ export function useConversation(adapter?: ViewAdapter) {
         { version: 1, ...change, selection, review: { chat: key, action, token } },
         signal,
       );
-      if (
-        'general' in result &&
-        (action === 'cancel' || change.action === 'report' || change.action === 'coverage')
-      )
+      if ('general' in result && (action === 'cancel' || change.action !== 'saveEntry'))
         answer = result.general;
       if (
         change.action === 'saveEntry' &&
@@ -271,7 +302,7 @@ export function useConversation(adapter?: ViewAdapter) {
     const signal = AbortSignal.any([current.signal, AbortSignal.timeout(9000)]);
     try {
       if (
-        /^(add a note to|log \d+ minutes on|change coverage for|(?:submit|approve|return) report for) /i.test(
+        /^(add a note to|log \d+ minutes on|review outcome for|change coverage for|(?:submit|approve|return) report for) /i.test(
           question,
         )
       ) {
