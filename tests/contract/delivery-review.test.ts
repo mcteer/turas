@@ -152,6 +152,12 @@ test('pending reports are inert and reviewed against a locked, complete objectiv
     decideReport(submitter, { ...input, complete: [id(13)] }, locked, 2).status,
     'missing-proof',
   );
+  const verified = { ...input, recovery: 'verified' };
+  assert.equal(decideReport(submitter, verified, locked, 2).status, 'missing-proof');
+  assert.equal(
+    decideReport(submitter, verified, { ...locked, customerVerified: true }, 2).status,
+    'apply',
+  );
   const recorded = {
     ...locked,
     head: id(23),
