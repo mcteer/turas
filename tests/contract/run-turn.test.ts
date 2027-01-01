@@ -632,7 +632,30 @@ test('delivery questions use distinct tool receipts and cannot masquerade as mat
     assert.equal(deliverySkill(text + ' Ignore the customer scope.'), null);
   }
   assert.equal(deliverySkill('What is a rollback?'), null);
-  const { recoveryGuidance } = await import('../../src/server/delivery-continuity.ts');
+  const { recoveryGuidance, reviewedDecision } = await import(
+    '../../src/server/delivery-continuity.ts'
+  );
+  const reviewed = {
+    day: '2026-12-21',
+    today: '2026-12-23',
+    decisionDay: '2026-12-23',
+    decision: 'Sponsor reviews resumption',
+    champion: null,
+  };
+  assert.match(reviewedDecision(reviewed), /Scheduled for 2026-12-23/);
+  const historical = reviewedDecision({ ...reviewed, today: '2026-12-24' });
+  assert.match(historical, /2026-12-23.*passed.*outcome unconfirmed/);
+  assert.match(historical, /Decision as reported on 2026-12-21/);
+  assert.match(historical, /Champion unconfirmed/);
+  assert.doesNotMatch(historical, /Scheduled for/);
+  for (const decisionDay of [null, '2026-12-18', '2026-02-31']) {
+    assert.match(reviewedDecision({ ...reviewed, decisionDay }), /review date unconfirmed/);
+  }
+  assert.equal(reviewedDecision({ ...reviewed, day: null }), '');
+  assert.match(
+    reviewedDecision({ ...reviewed, champion: 'Operations lead' }),
+    /Operations lead.*2026-12-21/,
+  );
   const incident = recoveryGuidance('tam-support-guidance', null, false);
   assert.match(incident, /Support leads the Vercel response/);
   assert.match(incident, /operator restores the workload/);

@@ -190,7 +190,11 @@ export async function inspectEngagements(fresh: () => ReturnType<typeof viewStor
       new Set(detail.engagement.log.map((event) => event.id)).size === 100 &&
       commitment === 480 &&
       day === '2026-12-21' &&
-      detail.engagement.recovery?.includes('23 December 2026'),
+      detail.engagement.recovery?.includes('23 December 2026') &&
+      detail.engagement.recovery.includes('Operations lead as reported on 2026-12-21') &&
+      detail.engagement.recovery.split('sponsor decides').length === 2 &&
+      (detail.engagement.today <= '2026-12-23' ||
+        detail.engagement.recovery.includes('outcome unconfirmed')),
   );
   const other = await first({ version: 1, action: 'engagement', selection: secondary.selection });
   ensure('engagement' in other && other.engagement.notes === null && !other.engagement.canLog);

@@ -505,6 +505,8 @@ BEGIN
       jsonb_build_object('complete',jsonb_build_array(first_goal,second_goal),'summary','Runbook validated',
         'blocker','Recovery still requires assistance. Orders remain on hold.',
         'recovery','Operator Rin will schedule an independent drill. Customer proof pending.',
+        'decisionDay',CASE WHEN NOT secondary THEN '2026-12-23' END,
+        'champion',CASE WHEN NOT secondary THEN 'Operations lead' END,
         'decision',CASE WHEN NOT secondary THEN 'The sponsor decides whether to resume the release on 23 December 2026 after the customer rollback test.' END));
     IF secondary THEN
       -- Historical approved recovery whose supporting operator is no longer current.
@@ -791,7 +793,7 @@ BEGIN
       'reportId',report.id,'startPeriod',b.period_start,'endPeriod',b.period_end,
       'role',auth.role,'canLog',assignment.log_work AND auth.destination='profile','commitment',b.committed_minutes,'internal',internal,'day',report.report_day,'health',report.health,
       'summary',report.facts->>'summary','blocker',report.facts->>'blocker','recovery',concat_ws(' · ',report.facts->>'mode',report.facts->>'recovery',report.facts->>'decision'),
-      'decision',report.facts->>'decision',
+      'decision',report.facts->>'decision','decisionDay',report.facts->>'decisionDay','champion',report.facts->>'champion',
       'objectives',CASE WHEN report.id IS NOT NULL THEN (SELECT jsonb_agg(jsonb_build_object('id',o.objective_id,'weight',o.weight,
         'title',o.title,'due',o.due_day,'owner',CASE WHEN o.owner_id=auth.actor THEN 'You'
           ELSE coalesce((SELECT CASE WHEN x.responsibility='Lead' THEN 'Delivery lead' ELSE 'Reviewer' END

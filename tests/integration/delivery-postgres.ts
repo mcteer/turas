@@ -105,6 +105,8 @@ type Frame = ReviewedBasis &
     history: EngagementDetail['history'] | null;
     coverage: EngagementDetail['coverage'] | null;
     decision: string | null;
+    decisionDay: string | null;
+    champion: string | null;
     internal: boolean;
     canLog: boolean;
     commitment: number | null;
@@ -126,6 +128,10 @@ type Frame = ReviewedBasis &
       | null;
     prior: { key: string; digest: string; effect: string } | null;
   };
+function reviewedRecovery(frame: Frame) {
+  if (!frame.day || !frame.recovery) return null;
+  return [frame.recovery, reviewedDecision(frame)].filter(Boolean).join(' · ');
+}
 function reviewedEffort(frame: Frame) {
   const { startPeriod: from, endPeriod, day } = frame;
   if (!day || !frame.reportId) return null;
@@ -673,7 +679,7 @@ export function deliveryReader(
             ? `Recovery test · ${context.test}. ${context.verified ? 'Customer verified.' : 'Independent recovery unverified.'}`
             : null,
           source.blocker,
-          source.recovery,
+          reviewedRecovery(source),
           source.goal,
           recoveryGuidance(request.skill, source.decision, context?.verified === true),
         ]
@@ -709,7 +715,8 @@ export function deliveryReader(
           ? await reviewDatesFor(client, a.customerId, engagement, workload)
           : null;
       guard();
-      const { head, start, target, today, goal, day, blocker, recovery } = frame;
+      const { head, start, target, today, goal, day, blocker } = frame;
+      const recovery = reviewedRecovery(frame);
       const { summary, report } = describe(frame, selection, tile);
       const log: EngagementDetail['log'] = [];
       const notes: NonNullable<EngagementDetail['notes']> = [];
@@ -1154,6 +1161,7 @@ import {
   confirmCoverage,
   prepareCoverage,
   recoveryGuidance,
+  reviewedDecision,
 } from '../../src/server/delivery-continuity.ts';
 
 async function coverageBasis(

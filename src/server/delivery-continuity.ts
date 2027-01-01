@@ -225,3 +225,27 @@ export function recoveryGuidance(
     );
   return advice.join(' ');
 }
+
+/** Approved attribution is historical. Coverage changes cannot turn a planned
+ * review into a decision, renew a designation, or imply that a sponsor agreed. */
+export function reviewedDecision(frame: {
+  day: string | null;
+  today: string;
+  decision: string | null;
+  decisionDay: string | null;
+  champion: string | null;
+}) {
+  const { day, today, decision, decisionDay, champion } = frame;
+  if (!calendarDay(day) || !calendarDay(today) || day > today) return '';
+  const attribution = champion?.trim()
+    ? `Champion · ${champion.trim()} as reported on ${day}.`
+    : 'Champion unconfirmed.';
+  if (!decision?.trim()) return attribution;
+  const timing =
+    !calendarDay(decisionDay) || decisionDay < day
+      ? 'Next review date unconfirmed.'
+      : decisionDay < today
+        ? `The ${decisionDay} review date has passed, outcome unconfirmed.`
+        : `Scheduled for ${decisionDay}.`;
+  return `${attribution} Decision as reported on ${day}. ${timing}`;
+}
