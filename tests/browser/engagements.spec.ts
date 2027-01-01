@@ -1,14 +1,9 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import type { Page } from 'playwright-core';
 
 export async function engagements(page: Page, step: (id: string) => void) {
-  // The earlier service-only package has no delivery procedures. Once the
-  // group lands, compare the released answer across four navigation contexts.
-  const routing = existsSync('agent/skills/execution-explanation/SKILL.md');
   let firstBrief: string | undefined;
   async function checkBrief(home = false) {
-    if (!routing) return;
     if (!home) await page.getByRole('button', { name: 'Open Turi' }).click();
     const editor = page.getByRole('textbox', { name: 'Message Turi' });
     await editor.fill('What changed for Alder Release readiness?');
@@ -43,6 +38,23 @@ export async function engagements(page: Page, step: (id: string) => void) {
   // The reviewer reopens the other author's submission in a fresh chat.
   // Coverage changes only after that decision has been acknowledged.
   const editor = page.getByRole('textbox', { name: 'Message Turi' });
+  for (const [question, expected] of [
+    [
+      'Who owns recovery for Alder Release readiness?',
+      /workaround does not establish a lasting fix/,
+    ],
+    [
+      'What are the incident roles for Alder Release readiness?',
+      /Support leads the Vercel response.*No escalation was sent/,
+    ],
+  ] as const) {
+    await editor.fill(question);
+    await editor.press('Enter');
+    const answer = await page.getByRole('log').getByText(expected).innerText();
+    assert.match(answer, /Orders remain on hold/);
+    assert.match(answer, /Rin will schedule/);
+    assert.doesNotMatch(answer, /Private verification|Supplier onboarding/);
+  }
   step('del-approve');
   await editor.fill(
     'Approve report for Alder / Supplier onboarding: Maintain the workaround pending verification',
