@@ -4674,9 +4674,6 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     actor,
     accountTransaction,
   );
-  await stage(157, () =>
-    exerciseReports(engagement[0], f.procurement.workloadId, admin, actor, accountTransaction),
-  );
   // An independent engineering rollback can establish recovery. It cannot
   // be reused to close the purchasing workflow above.
   const recoveryEngagement = await fixtureCall(run, (write) =>
@@ -4696,16 +4693,24 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       return String(rows[0].id);
     }),
   );
-  await stage(154, () =>
-    exerciseReports(
-      recoveryEngagement,
-      f.engineering.workloadId,
-      actor,
-      admin,
-      accountTransaction,
-      true,
+  // The drills use separate engagements, proofs, request keys and connections.
+  // Wait for both reviewer races to settle before the successor reads either history.
+  const drills = await Promise.allSettled([
+    stage(157, () =>
+      exerciseReports(engagement[0], f.procurement.workloadId, admin, actor, accountTransaction),
     ),
-  );
+    stage(154, () =>
+      exerciseReports(
+        recoveryEngagement,
+        f.engineering.workloadId,
+        actor,
+        admin,
+        accountTransaction,
+        true,
+      ),
+    ),
+  ]);
+  for (const result of drills) if (result.status === 'rejected') throw result.reason;
   // Read as a third person. Neither the outgoing lead nor the approver
   // can supply the reconstruction. A newer pending draft is not history.
   const receiver = { ...admin, ...tenants[0].reviewer, access: 1 };
