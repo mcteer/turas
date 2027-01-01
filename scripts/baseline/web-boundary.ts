@@ -28,7 +28,7 @@ const homeGraph = {
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/profile.tsx': '735a84b18bcb5b56a5fda3199a896baaeae8e2b2f255f2c712e72c5af25531e5',
+  'src/view/profile.tsx': 'b16b05bcfb3180c4bc570c89f213155664dd1cf4d5e22248c3ee5f16b8d2214f',
   'src/view/milestones.tsx': '0a63a1488cca62c872d91abbacf865b488f18e2e0934161217725917b34f5660',
   'src/view/conversation.tsx': 'a89cbe06cc22eb3e7def3e1539a8f7c8be51c0624239c93fd07f26c7310be462',
 };

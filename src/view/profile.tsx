@@ -9,7 +9,7 @@ import {
   type ViewAdapter,
   type ViewResult,
 } from './contracts';
-import { ReviewDates, Status as EngagementStatus, day as engagementDay } from './engagements';
+import { Status as EngagementStatus, day as engagementDay, ReviewDates } from './engagements';
 import { Milestones, stages } from './milestones';
 import { Icon } from './sidebar';
 
