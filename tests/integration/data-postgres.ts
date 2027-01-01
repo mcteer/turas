@@ -2108,24 +2108,37 @@ async function exerciseRecords(run: DataRun) {
   const accounts: PortfolioScope[] = [];
   const t = tenants[0];
   const auth = { ...issuer(run), customerId: t.alder, access: 3 };
-  for (const [tenant, customerId, footprint] of [
-    [tenants[1], tenants[1].alder, 'web'],
-    [tenants[1], tenants[1].birch, 'greenfield'],
-    [t, t.birch, 'agent-gateway'],
-  ] as const) {
-    await connect(run, 'fixture', (client) =>
-      seedRecords(
+  // Keep each workspace's writes ordered. The two workspaces have
+  // separate issuers and connections, and neither reads the other.
+  const [other, primary] = await Promise.allSettled([
+    connect(run, 'fixture', async (client) => {
+      const tenant = tenants[1];
+      for (const [customerId, footprint] of [
+        [tenant.alder, 'web'],
+        [tenant.birch, 'greenfield'],
+      ] as const)
+        await seedRecords(
+          recordWriter(client, run),
+          { ...auth, ...tenant.admin, customerId, access: 1 },
+          footprint,
+          false,
+        );
+    }),
+    connect(run, 'fixture', async (client) => {
+      const customerId = t.birch;
+      await seedRecords(
         recordWriter(client, run),
-        { ...auth, ...tenant.admin, customerId, access: tenant === t ? auth.access : 1 },
-        footprint,
+        { ...auth, customerId },
+        'agent-gateway',
         false,
-        tenant === t ? (pair, proof) => accounts.push({ customerId, pair, proof }) : undefined,
-      ),
-    );
-  }
-  const fixture = await connect(run, 'fixture', (client) =>
-    seedRecords(recordWriter(client, run), auth, 'mixed', true),
-  );
+        (pair, proof) => accounts.push({ customerId, pair, proof }),
+      );
+      return seedRecords(recordWriter(client, run), auth, 'mixed', true);
+    }),
+  ]);
+  if (other.status === 'rejected') throw other.reason;
+  if (primary.status === 'rejected') throw primary.reason;
+  const fixture = primary.value;
   ensure(fixture);
   accounts.push({
     customerId: t.alder,

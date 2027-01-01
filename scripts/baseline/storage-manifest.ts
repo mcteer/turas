@@ -39,12 +39,13 @@ const roots = [
   'tsconfig.json',
 ];
 
-// Cache only the pure parser result, never file identity, bytes for hashing,
-// approved digests or permissions. Resolve every edge against the live tree.
-const parsed = new Map<string, { source: string; paths: ReadonlySet<string> }>();
-function dependencies(file: string, source: string) {
+// Compare an isolated copy of the parser input against freshly read bytes.
+// Avoid repeated UTF-8 conversion, but never reuse a hash or filesystem decision.
+const parsed = new Map<string, { input: Buffer; paths: ReadonlySet<string> }>();
+function dependencies(file: string, input: Buffer) {
   const previous = parsed.get(file);
-  if (previous?.source === source) return previous.paths;
+  if (previous?.input.equals(input)) return previous.paths;
+  const source = input.toString('utf8');
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const paths = new Set<string>();
   const unknown = () => {
@@ -94,7 +95,7 @@ function dependencies(file: string, source: string) {
   }
   visit(tree);
   if (parsed.size >= 128) parsed.clear();
-  if (source.length <= 256 * 1024) parsed.set(file, { source, paths });
+  if (input.length <= 256 * 1024) parsed.set(file, { input: Buffer.from(input), paths });
   return paths;
 }
 
@@ -151,8 +152,7 @@ function snapshot(
     if (file === migration?.path && !bytes.equals(migration.bytes))
       throw Error('migration differs from reviewed input');
     entries.set(file, live?.hashes.get(file) ?? createHash('sha256').update(bytes).digest('hex'));
-    if (file.endsWith('.ts'))
-      for (const child of dependencies(file, bytes.toString('utf8'))) include(child);
+    if (file.endsWith('.ts')) for (const child of dependencies(file, bytes)) include(child);
     if (file === 'package.json') {
       const cfg = JSON.parse(bytes.toString('utf8'));
       if (
@@ -245,7 +245,7 @@ function snapshot(
   return { version: 1, digest: createHash('sha256').update(JSON.stringify(tools)).digest('hex') };
 }
 // One read-only tree observation per grant check, including fresh installed
-// tool versions. No file stats, byte buffers or digests survive this call.
+// tool versions. Only the pure parser retains a copy of its input.
 export function livePackage(root = process.cwd()) {
   const files = new Map<string, Buffer>();
   const entries = sourceEntries(root, true, files);
