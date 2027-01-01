@@ -199,7 +199,7 @@ export function parseRequest(raw: unknown): ViewRequest | null {
     }
     case 'directory':
       if (value.assessed === true) {
-        if (shape(value, [...common, 'assessed']))
+        if (!Object.hasOwn(value, 'cursor') && shape(value, [...common, 'assessed']))
           return { version: 1, action: 'directory', assessed: true };
         if (shape(value, [...common, 'assessed', 'cursor']) && validId(value.cursor))
           return { version: 1, action: 'directory', assessed: true, cursor: value.cursor };
