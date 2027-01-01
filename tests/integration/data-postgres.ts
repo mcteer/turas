@@ -4697,6 +4697,48 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     ensure(approval === initial.approvedRevision);
     return { handoffs, sales, approval };
   };
+  // The approved scope covers both teams. The reviewer has only the
+  // purchasing assignment and must not see even a partial denominator.
+  const combined = await fixtureCall(run, async (write) => {
+    const pair = await issueScope(write, admin, [f.procurement, f.engineering], 91);
+    const proof = await recordFixture(write, admin).admit(
+      randomUUID(),
+      reportFor(pair, 'combined-delivery', 'Both teams approved the operating baseline.', '1'),
+    );
+    return write(async (client) => {
+      const { rows } = await client.query(
+        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,other_workload=>$7) AS id',
+        [
+          actor.workspace,
+          actor.customerId,
+          f.procurement.workloadId,
+          actor.actor,
+          admin.actor,
+          proof.accepted.revision,
+          f.engineering.workloadId,
+        ],
+      );
+      return String(rows[0].id);
+    });
+  });
+  for (const person of [actor, admin])
+    await accountTransaction(person, async (client) => {
+      const { rows } = await client.query(
+        'SELECT customer_data.delivery_frame($1,$2,$3,NULL) AS frame',
+        [person.customerId, combined, f.procurement.workloadId],
+      );
+      const frame = rows[0].frame;
+      if (person === admin) return ensure(frame === null);
+      ensure(
+        frame &&
+          !frame.internal &&
+          frame.objectives.length === 5 &&
+          frame.objectives.filter((item: { complete: boolean }) => item.complete).length === 2 &&
+          frame.objectives
+            .filter((item: { complete: boolean }) => item.complete)
+            .reduce((n: number, item: { weight: number }) => n + item.weight, 0) === 45,
+      );
+    });
   const untouched = await independentState();
   const observed = '2026-03-05T18:00:00Z';
   const reviewProof = await fixtureCall(run, (write) =>
