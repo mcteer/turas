@@ -21,7 +21,7 @@ export async function inspectRoles(expand = false) {
   if (expand) assert.equal(staged.length, 2);
   const sessionId = randomUUID();
   const signal = AbortSignal.timeout(15000);
-  let budget = openBudget(staged.length ? 'research' : 'account', Date.now());
+  const parentTurn = { budget: openBudget('research', Date.now()) };
   const grant = {
     root: randomUUID(),
     workspace: randomUUID(),
@@ -31,17 +31,17 @@ export async function inspectRoles(expand = false) {
     purpose: 'fixture',
     audience: 'internal',
     generation: 1,
-    expires: budget.started + 15000,
+    expires: parentTurn.budget.started + 15000,
   } as const;
   const current = () => !signal.aborted;
-  const exercise = researchExercise(current);
+  const exercise = researchExercise(current, false, parentTurn);
   function charge(id: string, phase: 'reserve' | 'settle' | 'unknown') {
     const next =
       phase === 'reserve'
-        ? reserve(budget, id, [1], 0, Date.now())
-        : settle(budget, id, 1, phase === 'unknown' ? 'unknown' : 0);
+        ? reserve(parentTurn.budget, id, [1], 0, Date.now())
+        : settle(parentTurn.budget, id, 1, phase === 'unknown' ? 'unknown' : 0);
     if (!next) return false;
-    budget = next;
+    parentTurn.budget = next;
     return true;
   }
   const dispatch = coordinate(
@@ -129,11 +129,15 @@ export async function inspectRoles(expand = false) {
     );
     assert.deepEqual(requested, expand ? ['product-expansion', 'coordinate'] : ['coordinate']);
     assert.equal(exercise.checked.size, 2 + staged.length);
+    const { budget } = parentTurn;
+    assert.equal(budget.research, 2);
     assert.deepEqual(
       budget.attempts.map((a) => a.step).sort(),
       [
         'customer-recon',
         'product-capabilities',
+        'lookup-1',
+        'lookup-2',
         'root-1',
         'root-2',
         ...staged,

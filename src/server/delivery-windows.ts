@@ -258,6 +258,7 @@ export function recordOutcome(
     !shape(raw, ['expected', 'baseline', 'evidence', 'observed', 'corrective']) ||
     !validId(raw.expected) ||
     raw.evidence !== proof ||
+    evaluateOutcome(basis.targets, basis.measured) === 'unknown' ||
     !isDeepStrictEqual(raw.observed, basis.measured) ||
     raw.baseline !== baseline
   )
@@ -276,7 +277,14 @@ export function recordOutcome(
       'assistance',
     ]) ||
     (action !== null &&
-      (!shape(action, ['owner', 'day', 'action']) || typeof action.action !== 'string'))
+      (!shape(action, ['owner', 'day', 'action']) ||
+        typeof action.action !== 'string' ||
+        !action.action.trim() ||
+        action.action.length > 750 ||
+        !action.action.isWellFormed() ||
+        action.action.includes('\0') ||
+        !calendarDay(action.day) ||
+        !validId(action.owner)))
   )
     return { status: 'unavailable' } as const;
   const fields = [
@@ -319,10 +327,12 @@ export function recordOutcome(
   if (raw.expected !== basis.head) return { status: 'conflict' } as const;
   const decision = windowDecision(basis, raw);
   if (!decision) return { status: 'unavailable' } as const;
+  const reassessment = { window, due, evidence: proof, baseline };
   return {
     status: 'apply',
     decision,
     digest,
-    reassessment: { window, due, evidence: proof, baseline },
+    reassessment,
+    command: { action: 'outcome', key, expected: basis.head, ...reassessment, decision },
   } as const;
 }

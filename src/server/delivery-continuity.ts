@@ -156,8 +156,19 @@ import { expansionDecision } from './run-binding.ts';
 export async function deliveryAdvice(
   focus: Parameters<typeof solutionCoverage>[0],
   trial: unknown,
-  sources: Parameters<typeof solutionCoverage>[1],
+  sources: Parameters<typeof solutionCoverage>[1] & {
+    accepted: { need: string; eligibility: string };
+  },
 ) {
+  const { need, eligibility } = sources.accepted;
+  if (
+    !validId(need) ||
+    !validId(eligibility) ||
+    need === eligibility ||
+    !sources.current(need) ||
+    !sources.current(eligibility)
+  )
+    return null;
   const fresh = new Set<string>();
   const coverage = await solutionCoverage(focus, {
     current: sources.current,
@@ -174,7 +185,13 @@ export async function deliveryAdvice(
     !validateEnvelope(trial) ||
     !trial ||
     typeof trial !== 'object' ||
+    !('need' in trial) ||
+    trial.need !== need ||
+    !('eligibility' in trial) ||
+    trial.eligibility !== eligibility ||
     !('risk' in trial) ||
+    trial.risk === need ||
+    trial.risk === eligibility ||
     !validId(trial.risk) ||
     !fresh.has(trial.risk)
   )
@@ -183,4 +200,52 @@ export async function deliveryAdvice(
   if (!decision || !sources.current() || ![...fresh].every((rev) => sources.current(rev)))
     return null;
   return { ...decision, issues: coverage.issues };
+}
+
+/** Add role guidance to an authorized report. Never infer a named contact or
+ * a decision from coverage, restoration, or a proposed corrective action. */
+export function recoveryGuidance(
+  skill: NonNullable<ReturnType<typeof import('./run-session.ts').deliverySkill>>,
+  decision: string | null,
+  verified: boolean,
+) {
+  const advice: string[] = [];
+  if (!decision?.trim())
+    advice.push(
+      'Sponsor authority and next review date are unconfirmed. The reviewed report provides neither.',
+    );
+  if (skill === 'engagement-health-and-risk' && !verified)
+    advice.push(
+      'A workaround does not establish a lasting fix. Check independent customer evidence against the agreed recovery test before declaring resolution.',
+    );
+  if (skill === 'tam-support-guidance')
+    advice.push(
+      'Support leads the Vercel response. The operator restores the workload. The TAM coordinates communication and review. The partner lead owns partner corrections with partner engineering support.',
+      'After restoration, review the impact and assign each corrective action an owner and a verification date. No escalation was sent.',
+    );
+  return advice.join(' ');
+}
+
+/** Approved attribution is historical. Coverage changes cannot turn a planned
+ * review into a decision, renew a designation, or imply that a sponsor agreed. */
+export function reviewedDecision(frame: {
+  day: string | null;
+  today: string;
+  decision: string | null;
+  decisionDay: string | null;
+  champion: string | null;
+}) {
+  const { day, today, decision, decisionDay, champion } = frame;
+  if (!calendarDay(day) || !calendarDay(today) || day > today) return '';
+  const attribution = champion?.trim()
+    ? `Champion · ${champion.trim()} as reported on ${day}.`
+    : 'Champion unconfirmed.';
+  if (!decision?.trim()) return attribution;
+  const timing =
+    !calendarDay(decisionDay) || decisionDay < day
+      ? 'Next review date unconfirmed.'
+      : decisionDay < today
+        ? `The ${decisionDay} review date has passed, outcome unconfirmed.`
+        : `Scheduled for ${decisionDay}.`;
+  return `${attribution} Decision as reported on ${day}. ${timing}`;
 }

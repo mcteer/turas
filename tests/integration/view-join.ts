@@ -25,6 +25,7 @@ export async function joinBrowser(
   read: ReturnType<typeof viewStore>,
   phase: 'before' | 'after',
   runtime: ReturnType<typeof viewStore>,
+  procurement: import('./knowledge-session.ts').Procurement,
 ) {
   const intent = '/private/view-run';
   if (!existsSync(intent)) return;
@@ -141,14 +142,16 @@ export async function joinBrowser(
   );
   const secret = readFileSync(ticketPath, 'utf8');
   ensure(/^[a-f0-9]{32}$/.test(secret));
-  await management((manager, author) =>
-    withViewHost(
-      async () => {},
-      () => withViewHost(read, exercise, page, 3000, read.run, author),
-      page,
-      { ticket: secret },
-      undefined,
-      manager,
-    ),
+  await management(
+    (manager, author) =>
+      withViewHost(
+        async () => {},
+        () => withViewHost(read, exercise, page, 3000, read.run, author),
+        page,
+        { ticket: secret },
+        undefined,
+        manager,
+      ),
+    procurement,
   );
 }

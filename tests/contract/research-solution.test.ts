@@ -223,6 +223,7 @@ test('delivery advice checks fresh risks on follow-up and withholds an unsupport
   let authorized = true;
   const events: string[] = [];
   const sources = {
+    accepted: { need: expansion.need, eligibility: expansion.eligibility },
     current: () => authorized,
     previous: async () => {
       events.push('prior');
@@ -250,6 +251,12 @@ test('delivery advice checks fresh risks on follow-up and withholds an unsupport
     await deliveryAdvice(first, basis, { ...sources, discover: async () => false }),
     null,
   );
+  for (const patch of [
+    { need: basis.eligibility, eligibility: basis.need },
+    { eligibility: id(82) },
+    { need: id(83) },
+  ])
+    assert.equal(await deliveryAdvice(first, { ...basis, ...patch }, sources), null);
   authorized = false;
   assert.equal(await deliveryAdvice(first, basis, sources), null);
 });

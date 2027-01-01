@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
 import { deliveryAdvice } from '../../src/server/delivery-continuity.ts';
+import { openBudget } from '../../src/server/run-budget.ts';
 import type { Order } from '../../src/server/run-children.ts';
 import { specialistResult } from '../../src/server/run-result.ts';
 import { researchOwners } from '../../src/server/run-session.ts';
@@ -25,17 +27,92 @@ import { claim, scope } from './research-oracle.ts';
 import { entitlement, history, trials, workflow } from './research-product.ts';
 import { rehearse } from './research-transport.ts';
 
+type ExpansionSession = {
+  identity: Pick<
+    import('../../src/server/research-policy.ts').ResearchScope,
+    | 'workspace'
+    | 'principal'
+    | 'actor'
+    | 'role'
+    | 'subject'
+    | 'access'
+    | 'policy'
+    | 'workload'
+    | 'turn'
+    | 'revision'
+    | 'projection'
+    | 'investigation'
+  >;
+  team: string;
+  signal: AbortSignal;
+  profile: () => Promise<import('../../src/view/contracts.ts').Profile | null>;
+};
+
+// Only compare the two authorized observations for the same population
+// and reporting window. The ten cases are a proposed trial size.
+function measurements(profile: import('../../src/view/contracts.ts').Profile | null) {
+  if (!profile || profile.label !== 'Alder Procurement' || profile.track !== 'business')
+    return null;
+  const select = (name: string, unit: string) =>
+    profile.measures.filter(
+      (item) =>
+        item.definition === name &&
+        item.unit === unit &&
+        item.population === 'All completed requests',
+    );
+  const elapsed = select('Elapsed per approval', 'days');
+  const effort = select('Reviewer effort', 'minutes');
+  if (elapsed.length !== 1 || effort.length !== 1) return null;
+  const [a] = elapsed,
+    [b] = effort;
+  if (
+    a.from !== b.from ||
+    a.to !== b.to ||
+    a.revision === b.revision ||
+    ![a.baseline, a.observed, b.baseline, b.observed].every((n) => /^(0|[1-9]\d*)$/.test(n))
+  )
+    return null;
+  return {
+    need: a.revision,
+    effort: b.revision,
+    assessment: profile.revision,
+    days: [Number(a.baseline), Number(a.observed)],
+    minutes: [Number(b.baseline), Number(b.observed)],
+  };
+}
+const exampleScope = scope;
+const exampleClaim = claim;
+
 /** Use real deterministic services behind isolated eve orders. Only a
  * verified status leaves the binding. All source material is synthetic. */
-export function researchExercise(current: () => boolean, interrupted = false) {
+export function researchExercise(
+  current: (revision?: string) => boolean,
+  interrupted = false,
+  parent = { budget: openBudget('research', Date.now()) },
+  route: 'primary' | 'backup' = 'primary',
+  session?: ExpansionSession,
+  measured?: NonNullable<ReturnType<typeof measurements>>,
+) {
+  const scope = { ...exampleScope, ...session?.identity };
+  const claim = { ...exampleClaim, investigation: scope.investigation };
   const now = Date.parse('2026-12-10T00:00:00Z');
   const checked = new Set<string>();
+  const accepted = new Map<string, string>();
+  const live = () =>
+    !session?.signal.aborted &&
+    (!session ||
+      (!!measured &&
+        current(measured.need) &&
+        current(measured.effort) &&
+        current(measured.assessment))) &&
+    current() &&
+    [...accepted.values()].every((revision) => current(revision));
   let verified: Awaited<ReturnType<typeof deliveryAdvice>> = null;
   // Only release the trial derived from the risk revision this turn recorded.
-  const advice = () => (current() && checked.has('solution-builder') ? verified : null);
+  const advice = () => (live() && checked.has('solution-builder') ? verified : null);
   const judgments = new Map<string, string>();
   const summaries = () =>
-    current()
+    live()
       ? ['customer-recon', 'product-capabilities', 'best-practices', 'solution-builder'].flatMap(
           (k) => judgments.get(k) ?? [],
         )
@@ -78,11 +155,13 @@ export function researchExercise(current: () => boolean, interrupted = false) {
       () => now,
     );
     if (!result || result.summary !== summary) return false;
+    if (!current(ref.revision)) return false;
+    accepted.set(owner, ref.revision);
     judgments.set(owner, summary);
     return true;
   }
   async function execute(owner: string) {
-    if (!current() || checked.has(owner)) return false;
+    if (!live() || checked.has(owner)) return false;
     switch (owner) {
       case 'customer-recon': {
         const grant = {
@@ -101,19 +180,25 @@ export function researchExercise(current: () => boolean, interrupted = false) {
           expires: 160,
         };
         const { group: _group, ...base } = claim;
-        const trial = rehearse(grant, fact, ['gap', 'sufficient'], {
-          ...grant,
-          primary: 'supported-gap',
-          intent: {
-            ...base,
-            action: 'evidence_gap',
-            impact: 'stage',
-            receipt: id(70),
-            missing: id(71),
+        const trial = rehearse(
+          grant,
+          fact,
+          ['gap', 'sufficient'],
+          {
+            ...grant,
+            primary: 'supported-gap',
+            intent: {
+              ...base,
+              action: 'evidence_gap',
+              impact: 'stage',
+              receipt: id(70),
+              missing: id(71),
+            },
           },
-        });
-        if ((await trial.request('primary')) !== 'verified' || trial.calls.length !== 2)
-          return false;
+          parent,
+          session && { signal: session.signal, current: live },
+        );
+        if ((await trial.request(route)) !== 'verified' || trial.calls.length !== 2) return false;
         const subject = { ...scope, expires: now + 100 };
         const result = reconcileAdoption(
           { scope: subject, claim },
@@ -144,7 +229,7 @@ export function researchExercise(current: () => boolean, interrupted = false) {
         const report = assembleCapabilityReport(
           id(103),
           history,
-          entitlement,
+          session ? { ...entitlement, team: session.team } : entitlement,
           new Date(now).toISOString(),
           current,
         );
@@ -223,12 +308,23 @@ export function researchExercise(current: () => boolean, interrupted = false) {
           )
         )
           return false;
+        const need = measured?.need ?? expansion.need;
+        const eligibility = accepted.get('product-capabilities');
+        if (!need || !eligibility) return false;
         const receipts = new Set<string>();
         const focus = { turn: scope.turn, scope: scope.projection, version: entitlement.version };
         const result = await deliveryAdvice(
           focus,
-          { ...expansion, risk: id(44) },
           {
+            ...expansion,
+            days: measured?.days ?? expansion.days,
+            minutes: measured?.minutes ?? expansion.minutes,
+            need,
+            eligibility,
+            risk: id(44),
+          },
+          {
+            accepted: { need, eligibility },
             current,
             previous: async () => [{ issue: id(43), version: focus.version }],
             discover: async (emit) => {
@@ -262,10 +358,20 @@ export async function trialExpansion(
   read: () => Promise<string | null>,
   current: () => boolean,
   interrupted = false,
+  session?: ExpansionSession,
 ) {
   const route = researchOwners('expansion');
   if (!route?.fresh || !current()) return null;
-  const job = researchExercise(current, interrupted);
+  const measured = session ? measurements(await session.profile()) : null;
+  if (session && (!measured || !current() || session.signal.aborted)) return null;
+  const job = researchExercise(
+    current,
+    interrupted,
+    undefined,
+    'primary',
+    session,
+    measured ?? undefined,
+  );
   const evaluate = async () => {
     for (const wave of route.waves) {
       if (!(await Promise.all(wave.map((owner) => job.execute(owner)))).every(Boolean))
@@ -280,10 +386,16 @@ export async function trialExpansion(
     decision?.recommendation !== 'test-enablement' ||
     !current() ||
     prior !== (await read()) ||
-    !current()
+    (session && !isDeepStrictEqual(measured, measurements(await session.profile()))) ||
+    job.advice() !== decision
   )
     return null;
-  return `Alder Procurement · Trial only. Compare enablement with no change. ${decision.receiver} receives ${decision.cases} cases over ${decision.windowDays} days. Target 1 day from 2 days. Reviewer time stays at 20 minutes. No labor savings or maturity gain verified. Stop on duplicate approval or missing reconciliation.`;
+  const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
+  const [from, to] = decision.days;
+  const [before, after] = decision.minutes;
+  const effort =
+    before === after ? `stays at ${before} minutes` : `changes from ${before} to ${after} minutes`;
+  return `Alder Procurement · Trial only. Compare enablement with no change. ${decision.receiver} receives ${decision.cases} cases over ${decision.windowDays} days. Target ${days(to)} from ${days(from)}. Reviewer time ${effort}. No labor savings or maturity gain verified. Stop on ${decision.stop.toLowerCase()}.`;
 }
 
 import { releaseWorkloads } from '../../src/server/knowledge-delivery.ts';

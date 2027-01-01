@@ -105,6 +105,8 @@ type Frame = ReviewedBasis &
     history: EngagementDetail['history'] | null;
     coverage: EngagementDetail['coverage'] | null;
     decision: string | null;
+    decisionDay: string | null;
+    champion: string | null;
     internal: boolean;
     canLog: boolean;
     commitment: number | null;
@@ -126,6 +128,10 @@ type Frame = ReviewedBasis &
       | null;
     prior: { key: string; digest: string; effect: string } | null;
   };
+function reviewedRecovery(frame: Frame) {
+  if (!frame.day || !frame.recovery) return null;
+  return [frame.recovery, reviewedDecision(frame)].filter(Boolean).join(' · ');
+}
 function reviewedEffort(frame: Frame) {
   const { startPeriod: from, endPeriod, day } = frame;
   if (!day || !frame.reportId) return null;
@@ -673,17 +679,9 @@ export function deliveryReader(
             ? `Recovery test · ${context.test}. ${context.verified ? 'Customer verified.' : 'Independent recovery unverified.'}`
             : null,
           source.blocker,
-          source.recovery,
+          reviewedRecovery(source),
           source.goal,
-          source.decision
-            ? null
-            : 'Decision authority and next review date are unconfirmed. The reviewed report provides neither.',
-          request.skill === 'engagement-health-and-risk'
-            ? 'Check for independent customer evidence against the agreed recovery test before declaring resolution.'
-            : null,
-          request.skill === 'tam-support-guidance'
-            ? 'Support leads the Vercel response. The operator restores the workload. The TAM coordinates communication and review. The partner lead owns partner corrections with partner engineering support. No escalation was sent.'
-            : null,
+          recoveryGuidance(request.skill, source.decision, context?.verified === true),
         ]
           .filter(Boolean)
           .join('\n');
@@ -717,7 +715,8 @@ export function deliveryReader(
           ? await reviewDatesFor(client, a.customerId, engagement, workload)
           : null;
       guard();
-      const { head, start, target, today, goal, day, blocker, recovery } = frame;
+      const { head, start, target, today, goal, day, blocker } = frame;
+      const recovery = reviewedRecovery(frame);
       const { summary, report } = describe(frame, selection, tile);
       const log: EngagementDetail['log'] = [];
       const notes: NonNullable<EngagementDetail['notes']> = [];
@@ -877,15 +876,46 @@ export async function inspectReports(
       [a.status, b.status].sort().join(',') === 'committed,conflict',
   );
   if (basis.customerVerified) return;
-  // A second revision stays pending for the separately authenticated browser reviewer.
-  const second = await transact(false, {
+  // The reviewer disputes an exception. Neither the submission nor the
+  // return can replace the approved workaround, even on a lost response.
+  const disputed = await transact(false, {
     ...proposal,
     key: randomUUID(),
     expected: winner.head,
+    recovery: 'exception',
+    summary: 'Requested deferral of independent verification',
+    day: '2026-12-20',
+  });
+  ensure(disputed.status === 'committed' && disputed.published === winner.published);
+  const correction = {
+    ...review,
+    key: randomUUID(),
+    revision: disputed.effect,
+    expected: disputed.head,
+    decision: 'return',
+    reason: 'Record who owns fallback before requesting an exception.',
+    day: '2026-12-21',
+  };
+  const returned = await transact(true, correction);
+  ensure(returned.status === 'committed' && returned.published === winner.published);
+  // A corrected submission stays pending for the separately authenticated browser reviewer.
+  const second = await transact(false, {
+    ...proposal,
+    key: randomUUID(),
+    expected: returned.head,
     summary: 'Fallback remains available',
     day: '2026-12-22',
   });
   ensure(second.status === 'committed' && second.published === winner.published);
+  const historical = await transact(true, correction);
+  ensure(
+    historical.status === 'committed' &&
+      historical.effect === returned.effect &&
+      historical.head === second.head &&
+      historical.published === winner.published,
+  );
+  const stale = await transact(true, { ...correction, key: randomUUID(), decision: 'approve' });
+  ensure(stale.status === 'conflict' && stale.head === second.head);
 }
 
 import { decideReport, reportCommand, type Submission } from '../../src/server/delivery-review.ts';
@@ -1127,7 +1157,12 @@ export async function exerciseReports(
     });
 }
 
-import { confirmCoverage, prepareCoverage } from '../../src/server/delivery-continuity.ts';
+import {
+  confirmCoverage,
+  prepareCoverage,
+  recoveryGuidance,
+  reviewedDecision,
+} from '../../src/server/delivery-continuity.ts';
 
 async function coverageBasis(
   client: Client,
@@ -1474,13 +1509,47 @@ export async function exerciseOutcomes(
       audiences: ['delivery'] as const,
     };
   }
-  async function commit(k: string, input: typeof request) {
-    return transaction(reviewer, async (client) => {
+  async function commit(
+    k: string,
+    input: typeof request,
+    answer: 'confirm' | 'cancel' = 'confirm',
+  ) {
+    const chat = randomUUID();
+    const binding = {
+      workspace: reviewer.workspace,
+      customer,
+      engagement,
+      workload,
+      actor: reviewer.actor,
+      epoch: reviewer.access,
+      chat,
+      action: 'outcome' as const,
+      audience: 'delivery' as const,
+    };
+    const resolve = async (client: Client) => {
       const basis = await load(client, proof, k);
       ensure(basis);
       const locked = { ...basis, workspace: reviewer.workspace, customer, workload };
-      const result = recordOutcome(authority(locked), locked, k, input, basis.prior, Date.now());
+      const grant = authority(locked);
+      return { grant, result: recordOutcome(grant, locked, k, input, basis.prior, Date.now()) };
+    };
+    const prepared = await transaction(reviewer, resolve);
+    if (prepared.result.status !== 'apply') return prepared.result;
+    const review = prepareDeliveryReview(prepared.grant, binding, prepared.result, Date.now());
+    ensure(review && review.preview.command.key === k && review.preview.engagement === engagement);
+    // The synthetic reviewer answers the exact preview. Reopen current
+    // evidence and authority after the decision, before any database write.
+    return transaction(reviewer, async (client) => {
+      const { grant, result } = await resolve(client);
       if (result.status !== 'apply') return result;
+      const status = review.consume(
+        grant,
+        binding,
+        { action: answer, token: review.preview.token },
+        result,
+        Date.now(),
+      );
+      if (status !== 'confirmed') return { status } as const;
       ensure(result.decision.outcome === 'corrective' && result.reassessment.due === frame?.due);
       const persist = async (decision: unknown) =>
         (
@@ -1519,6 +1588,7 @@ export async function exerciseOutcomes(
     observed: { ...request.observed, assistance: 0, independent: true },
   };
   ensure((await commit(randomUUID(), contradiction)).status === 'unavailable');
+  ensure((await commit(key, request, 'cancel')).status === 'cancelled');
   const original = await commit(key, request);
   ensure(original.status === 'committed');
   const replay = await commit(key, request);
@@ -1532,6 +1602,8 @@ export async function exerciseOutcomes(
       { action: { internal: true } },
       { extra: true },
       { day: 'infinity' },
+      { day: '2027-02-29' },
+      { action: ' '.repeat(750) + 'a' },
     ]) {
       const decision = {
         outcome: 'corrective',

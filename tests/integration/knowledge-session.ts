@@ -13,6 +13,14 @@ import { type KnowledgeTurn, knowledgeTurn } from './knowledge-turn.ts';
 import { broadTrial, trialExpansion } from './research-turn.ts';
 import { requireCondition as ensure } from './run.ts';
 
+export type Procurement = {
+  pair: import('./data-fixtures.ts').Pair;
+  read: (
+    grant: KnowledgeGrant,
+    signal: AbortSignal,
+  ) => Promise<import('../../src/view/contracts.ts').Profile | null>;
+};
+
 /** A short rollback-only UI fixture with a supervisor-selected reviewer.
  * No browser credentials, run identifiers or client-selected identities. */
 export async function managementSession(
@@ -21,6 +29,7 @@ export async function managementSession(
   contributor: string,
   expires: number,
   work: (manager: KnowledgeTurn, author: KnowledgeTurn) => Promise<void>,
+  procurement: Procurement,
 ) {
   const t = tenants[0];
   await client.query('BEGIN');
@@ -87,24 +96,30 @@ export async function managementSession(
               ? JSON.stringify(rows)
               : null;
           };
+          const { actor, workspace, principal, role, subject, policy, access } = grant;
+          const identity = { actor, workspace, principal, role, subject, policy, access };
           if (broad) {
             const pinned = await read();
             if (!pinned || !current())
               return { status: 'complete', general: 'Current support required.' };
-            const { actor, workspace, principal, role, subject, policy, access } = grant;
-            const result = await broadTrial(current, false, {
-              actor,
-              workspace,
-              principal,
-              role,
-              subject,
-              policy,
-              access,
-            }).request('primary');
+            const result = await broadTrial(current, false, identity).request('primary');
             if (!result || (await read()) !== pinned || !current()) return blocked;
             return { status: 'complete', general: result };
           }
-          const trial = await trialExpansion(read, current, interrupted);
+          const { pair } = procurement;
+          const trial = await trialExpansion(read, current, interrupted, {
+            identity: {
+              ...identity,
+              turn: input.turn,
+              workload: pair.workloadId,
+              revision: pair.workloadRevisionId,
+              projection: pair.scopeRevisionId,
+              investigation: randomUUID(),
+            },
+            team: pair.teamId,
+            signal,
+            profile: () => procurement.read(grant, signal),
+          });
           if (!current()) return blocked;
           return {
             status: 'complete',

@@ -138,7 +138,7 @@ import {
   matchingEvidence,
   partnerReplay,
 } from './view-scope.ts';
-import { viewStore } from './view-store.ts';
+import { period as viewPeriod, viewStore } from './view-store.ts';
 
 type Facts = {
   host: string;
@@ -2249,21 +2249,28 @@ async function settleRecords(run: DataRun) {
     refused = error instanceof Error && error.message.includes('invalid lease');
   }
   ensure(refused);
-  for (const recipient of ['posture-refresh', 'draft-refresh'] as const)
-    await connect(run, 'consumer', async (client) => {
-      const consume: Writer = (work, guard) =>
-        transaction(client, run, 'consumer', () => work(client), guard);
-      for (;;) {
-        const leases = await leaseDue(
-          consume,
-          recipient,
-          Math.min(run.expires, Date.now() + 25000),
-        );
-        if (!leases.length) break;
-        for (const lease of leases)
-          ensure(['applied', 'suppressed'].includes(await deliverLocal(consume, lease)));
-      }
-    });
+  // Each recipient has its own cursor and leases. Preserve ordered delivery
+  // within a cursor and drain both connections before propagating a failure.
+  const recipients = ['posture-refresh', 'draft-refresh'] as const;
+  const drained = await Promise.allSettled(
+    recipients.map((recipient) =>
+      connect(run, 'consumer', async (client) => {
+        const consume: Writer = (work, guard) =>
+          transaction(client, run, 'consumer', () => work(client), guard);
+        for (;;) {
+          const leases = await leaseDue(
+            consume,
+            recipient,
+            Math.min(run.expires, Date.now() + 25000),
+          );
+          if (!leases.length) break;
+          for (const lease of leases)
+            ensure(['applied', 'suppressed'].includes(await deliverLocal(consume, lease)));
+        }
+      }),
+    ),
+  );
+  for (const result of drained) if (result.status === 'rejected') throw result.reason;
 }
 
 const codesFor = (track: Track) =>
@@ -5006,7 +5013,42 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     const [posture, views, web] = await Promise.allSettled([
       stage(128, () => comparePosture(run, actor, f)),
       inspectViews(reader(), false, accepted),
-      joinBrowser(run, browser, accepted ? 'after' : 'before', reader()),
+      joinBrowser(run, browser, accepted ? 'after' : 'before', reader(), {
+        pair: f.procurement,
+        async read(grant, signal) {
+          if (
+            signal.aborted ||
+            grant.workspace !== actor.workspace ||
+            grant.subject !== actor.customerId ||
+            grant.actor !== actor.actor ||
+            grant.principal !== actor.principal ||
+            grant.access !== actor.access ||
+            grant.policy !== actor.policy
+          )
+            return null;
+          const view = reader();
+          const replies: import('../../src/view/contracts.ts').ViewResult[] = [];
+          await view({ version: 1, action: 'directory' }, (r) => replies.push(r), signal);
+          const directory = replies[0];
+          if (replies.length !== 1 || !directory || !('items' in directory) || directory.cursor)
+            return null;
+          const rows = directory.items.filter((item) => item.label === 'Alder Procurement');
+          if (rows.length !== 1) return null;
+          await view(
+            {
+              version: 1,
+              action: 'profile',
+              selection: rows[0].selection,
+              tab: 'Maturity',
+              period: viewPeriod,
+            },
+            (r) => replies.push(r),
+            signal,
+          );
+          const profile = replies[1];
+          return !signal.aborted && profile && 'profile' in profile ? profile.profile : null;
+        },
+      }),
     ]);
     if (posture.status === 'rejected') throw posture.reason;
     if (views.status === 'rejected') throw views.reason;
