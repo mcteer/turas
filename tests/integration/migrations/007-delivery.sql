@@ -406,7 +406,7 @@ CREATE POLICY owned ON customer_data.engagement_operation FOR ALL TO turas_migra
 
 -- Build a reviewed synthetic starting position using existing customer identities.
 -- This fixture has no callers in the hosted application.
-CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean,former uuid DEFAULT NULL,original_contact uuid DEFAULT NULL,next_contact uuid DEFAULT NULL,drill boolean DEFAULT false,slot integer DEFAULT NULL)
+CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean,former uuid DEFAULT NULL,original_contact uuid DEFAULT NULL,next_contact uuid DEFAULT NULL,drill boolean DEFAULT false,slot integer DEFAULT NULL,receiver uuid DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
 DECLARE e uuid; b uuid; first_goal uuid:=gen_random_uuid(); second_goal uuid:=gen_random_uuid();
 BEGIN
@@ -429,6 +429,12 @@ BEGIN
     END IF;
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
       VALUES(w,c,e,l,r,CASE WHEN secondary THEN 'Lead' ELSE 'Reviewer' END,'2026-01-01');
+    IF receiver IS NOT NULL THEN
+      IF receiver IN (a,r) OR NOT EXISTS (SELECT FROM membership WHERE (workspace_id,id,run_id)=(w,receiver,current_run())
+         AND state='active' AND role='User' FOR SHARE) THEN RAISE EXCEPTION 'invalid successor'; END IF;
+      INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
+        VALUES(w,c,e,l,receiver,'Receiving operator','2026-01-01');
+    END IF;
     IF drill THEN
       INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
         initial_value,target_value,unit,period_start,period_end,rule)

@@ -4557,7 +4557,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
     write(async (client) =>
       (
         await client.query(
-          'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,secondary,$7,$8,$9) AS id FROM (VALUES(true),(false)) items(secondary) ORDER BY secondary DESC',
+          'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,secondary,$7,$8,$9,receiver=>CASE WHEN secondary THEN $10::uuid END) AS id FROM (VALUES(true),(false)) items(secondary) ORDER BY secondary DESC',
           [
             actor.workspace,
             actor.customerId,
@@ -4568,6 +4568,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
             fx.contributor.actor,
             f.owner,
             f.successor,
+            tenants[0].reviewer.actor,
           ],
         )
       ).rows.map((row) => String(row.id)),
@@ -4667,7 +4668,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   const recovery = await fixtureCall(run, (write) =>
     write(async (client) => {
       const { rows } = await client.query(
-        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,drill=>true) AS id',
+        'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false,drill=>true,receiver=>$7) AS id',
         [
           actor.workspace,
           actor.customerId,
@@ -4675,6 +4676,7 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
           actor.actor,
           admin.actor,
           f.rollback.accepted.revision,
+          tenants[0].reviewer.actor,
         ],
       );
       return String(rows[0].id);
@@ -4683,6 +4685,53 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   await stage(154, () =>
     exerciseReports(recovery, f.engineering.workloadId, actor, admin, accountTransaction, true),
   );
+  // Read as a third person. Neither the outgoing lead nor the approver
+  // can supply the reconstruction. A newer pending draft is not history.
+  const receiver = { ...admin, ...tenants[0].reviewer, access: 1 };
+  for (const [target, workload, impact, owner, decision, missing, next] of [
+    [
+      engagement[0],
+      f.procurement.workloadId,
+      'Orders still on hold',
+      'Rin',
+      'Sponsor retained the hold',
+      'independent fallback evidence',
+      '2026-03-05',
+    ],
+    [
+      recovery,
+      f.engineering.workloadId,
+      'Release restored after interruption',
+      'Kai',
+      'Sponsor deferred rollout',
+      'repeat observation',
+      '2026-03-04',
+    ],
+  ] as const) {
+    await stage(157, () =>
+      accountTransaction(receiver, async (client) => {
+        const { rows } = await client.query(
+          'SELECT customer_data.delivery_frame($1,$2,$3,NULL) AS frame',
+          [receiver.customerId, target, workload],
+        );
+        const frame = rows[0].frame;
+        ensure(
+          frame &&
+            !frame.internal &&
+            !frame.canLog &&
+            frame.coverage === null &&
+            frame.history.filter((r: { current: boolean }) => r.current).length === 1 &&
+            frame.history.some(
+              (r: { revision: string; current: boolean }) =>
+                r.current && r.revision === frame.reportId,
+            ) &&
+            frame.blocker === impact &&
+            [owner, decision, missing, next].every((value) => frame.recovery.includes(value)) &&
+            !JSON.stringify(frame).includes('Fallback remains available'),
+        );
+      }),
+    );
+  }
   const verifyFormer = await stage(151, () =>
     coverageReplay(
       customerCallers(run, fx.contributor, undefined, f, engagement).views(

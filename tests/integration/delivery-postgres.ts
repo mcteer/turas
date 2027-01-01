@@ -811,8 +811,12 @@ export async function inspectReports(
     summary: basis.customerVerified ? 'Operator demonstrated rollback' : 'Approval drill pending',
     health: basis.customerVerified ? 'On Track' : 'Blocked',
     recovery: basis.customerVerified ? 'verified' : 'workaround',
-    blocker: basis.customerVerified ? 'No open blocker' : 'Orders still on hold',
-    next: basis.customerVerified ? 'Review ongoing operation' : 'Rin to verify',
+    blocker: basis.customerVerified
+      ? 'Release restored after interruption'
+      : 'Orders still on hold',
+    next: basis.customerVerified
+      ? 'Kai owns rollback. Sponsor deferred rollout pending a repeat observation on 2026-03-04.'
+      : 'Rin to verify reconciliation. Sponsor retained the hold pending independent fallback evidence on 2026-03-05.',
   };
   const submitted = await reportStage(153, () => transact(false, proposal));
   ensure(
