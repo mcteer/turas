@@ -49,6 +49,16 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
     requestAnimationFrame(() => opener.current?.focus());
   }
   const overflow = Array.from(draft.trim()).length > 2000;
+  // The screen can only prepare visible text. Sending and confirming remain
+  // separate user actions and the server resolves the target again.
+  const prepareReview =
+    adapter && !busy && !draft && !conversation.review
+      ? (text: string) => {
+          setDraft(text);
+          toggle(true);
+          requestAnimationFrame(() => editor.current?.focus());
+        }
+      : undefined;
   function send() {
     const question = draft.trim();
     if (!question || overflow || busy) return;
@@ -206,9 +216,17 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
       {profiles && (
         <div className="profileViewport" inert={menu}>
           {delivery ? (
-            <Engagements detail={path === '/engagement-details'} adapter={adapter} />
+            <Engagements
+              detail={path === '/engagement-details'}
+              adapter={adapter}
+              prepareReview={prepareReview}
+            />
           ) : (
-            <Profiles detail={path === '/customer-profile-details'} adapter={adapter} />
+            <Profiles
+              detail={path === '/customer-profile-details'}
+              adapter={adapter}
+              prepareReview={prepareReview}
+            />
           )}
         </div>
       )}

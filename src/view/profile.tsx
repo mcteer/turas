@@ -303,7 +303,15 @@ function Content({ profile: p, tab }: { profile: Profile; tab: Tab }) {
   }
 }
 
-export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: boolean }) {
+export function Profiles({
+  adapter,
+  detail,
+  prepareReview,
+}: {
+  adapter?: ViewAdapter;
+  detail: boolean;
+  prepareReview?: (text: string) => void;
+}) {
   const [screen, set] = useState<Screen | null>();
 
   const [currentTab, changeTab] = useState<Tab>();
@@ -472,7 +480,12 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
                 result.followUps?.map((group) => (
                   <article key={group.title}>
                     <h3>{group.title} · Post-transfer reviews</h3>
-                    <ReviewDates reviews={group.reviews} />
+                    <ReviewDates
+                      reviews={group.reviews}
+                      customer={selected.customer}
+                      title={group.title}
+                      prepareReview={prepareReview}
+                    />
                   </article>
                 ))}
             </section>

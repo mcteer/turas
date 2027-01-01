@@ -32,7 +32,27 @@ export function ShortDate({ value }: { value: string | null }) {
     <>Unavailable</>
   );
 }
-export function ReviewDates({ reviews }: { reviews: NonNullable<EngagementDetail['reviews']> }) {
+type Draft = (text: string) => void;
+
+function reviewSubject(customer: string, title: string) {
+  // Do not let customer text supply separators in the explicit command syntax.
+  if ([customer, title].some((value) => !value.trim() || /[/:|\r\n]/u.test(value))) return null;
+  const subject = customer.trim() + ' / ' + title.trim();
+  return subject.length <= 1500 ? subject : null;
+}
+
+export function ReviewDates({
+  reviews,
+  customer,
+  title,
+  prepareReview,
+}: {
+  reviews: NonNullable<EngagementDetail['reviews']>;
+  customer: string;
+  title: string;
+  prepareReview?: Draft;
+}) {
+  const subject = reviewSubject(customer, title);
   return (
     <ol>
       {reviews.map((review) => (
@@ -45,6 +65,23 @@ export function ReviewDates({ reviews }: { reviews: NonNullable<EngagementDetail
               : review.outcome === 'unknown'
                 ? ' · Evidence incomplete'
                 : null}
+          {subject && (review.state === 'due' || review.state === 'overdue') && (
+            <div>
+              <button
+                type="button"
+                className="ceButton"
+                disabled={!prepareReview}
+                onClick={() =>
+                  prepareReview?.('Review outcome for ' + subject + ': ' + review.due + ' | ')
+                }
+              >
+                Review day {review.days} in Turi
+              </button>
+              <small>
+                Enter the evidence revision. For corrective action, append | due date | action.
+              </small>
+            </div>
+          )}
         </li>
       ))}
     </ol>
@@ -352,9 +389,11 @@ function List({
   );
 }
 function Detail({
+  prepareReview,
   item,
   save,
 }: {
+  prepareReview?: Draft;
   item: EngagementDetail;
   save: (
     entry: EntryInput,
@@ -436,6 +475,7 @@ function Detail({
       announce('The engagement changed. Reload before editing.');
     }
   }
+  const subject = reviewSubject(item.customer, item.title);
   const notes = mode === 'note';
   return (
     <>
@@ -560,7 +600,12 @@ function Detail({
               <details>
                 <summary>Post-transfer reviews</summary>
                 {item.reviews.length ? (
-                  <ReviewDates reviews={item.reviews} />
+                  <ReviewDates
+                    reviews={item.reviews}
+                    customer={item.customer}
+                    title={item.title}
+                    prepareReview={prepareReview}
+                  />
                 ) : (
                   <p>No review dates scheduled.</p>
                 )}
@@ -641,6 +686,31 @@ function Detail({
                       ? 'Customer verified'
                       : 'Independent recovery unverified'}
                   </p>
+                  {!item.context.verified && (
+                    <p>Verify independent recovery before transferring responsibility.</p>
+                  )}
+                  {item.context.verified && item.reporting?.action === 'submit' && subject && (
+                    <button
+                      className="ceButton"
+                      type="button"
+                      disabled={stale || !prepareReview}
+                      onClick={() =>
+                        prepareReview?.(
+                          'Transfer responsibility for ' + subject + ': accepted handoff',
+                        )
+                      }
+                    >
+                      Review transfer in Turi
+                    </button>
+                  )}
+                  <a
+                    href={
+                      '/customer-profile-details?' +
+                      new URLSearchParams({ selection: item.profile, tab: 'Maturity' })
+                    }
+                  >
+                    Review workload maturity
+                  </a>
                 </details>
               )}
             </div>
@@ -878,7 +948,15 @@ function formReset(dialog: HTMLDialogElement | null) {
   dialog?.querySelector('form')?.reset();
   dialog?.close();
 }
-export function Engagements({ adapter, detail }: { adapter?: ViewAdapter; detail: boolean }) {
+export function Engagements({
+  adapter,
+  detail,
+  prepareReview,
+}: {
+  adapter?: ViewAdapter;
+  detail: boolean;
+  prepareReview?: Draft;
+}) {
   const [data, set] = useState<EngagementSummary[] | EngagementDetail | null>();
   const prior = useRef<ReturnState | undefined>(undefined);
   const lifetime = useRef<AbortController | null>(null);
@@ -941,6 +1019,7 @@ export function Engagements({ adapter, detail }: { adapter?: ViewAdapter; detail
           <List items={data} saved={prior.current} adapter={adapter} />
         ) : (
           <Detail
+            prepareReview={prepareReview}
             item={data}
             save={async (entry) => {
               const controller = lifetime.current;
