@@ -287,11 +287,23 @@ const coverage = fields({
   own: flag,
   commitments: arrayOf(fields({ day, action: text })),
 });
+const schedule = arrayOf(
+  fields({
+    days: (v: unknown): v is 30 | 90 => v === 30 || v === 90,
+    due: day,
+    state: one('scheduled', 'due', 'overdue', 'reviewed'),
+    outcome: nullable(one('independent', 'corrective', 'unknown')),
+  }),
+);
 function selected(raw: unknown, selection: string) {
   if (!raw || typeof raw !== 'object') return false;
-  const { reporting: review, coverage: contact, ...rest } = raw as Record<string, unknown>;
+  const { reporting: review, coverage: contact, reviews, ...rest } = raw as Record<string, unknown>;
   return (
     (review === undefined || reporting(review)) &&
+    (reviews === undefined ||
+      (schedule(reviews) &&
+        reviews.length <= 100 &&
+        reviews.every((r) => (r.state === 'reviewed') === (r.outcome !== null)))) &&
     (contact === undefined ||
       (coverage(contact) &&
         contact.commitments.length >= 1 &&

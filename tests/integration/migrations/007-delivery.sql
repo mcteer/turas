@@ -1225,7 +1225,7 @@ BEGIN
       AND (a.valid_to IS NULL OR a.valid_to>clock_timestamp()) FOR SHARE OF engagement,a;
     IF NOT FOUND THEN RETURN NULL; END IF;
     FOR item IN
-      SELECT w.id, (w.due_at AT TIME ZONE tz)::date AS due,
+      SELECT w.id,w.days, (w.due_at AT TIME ZONE tz)::date AS due,
         (t.replaced_at AT TIME ZONE tz)::date AS replaced, d.evidence_id
       FROM engagement_window w JOIN engagement_transfer t ON
         (t.workspace_id,t.customer_id,t.engagement_id,t.workload_id,t.id)=(auth.workspace,c,e,l,w.transfer_id)
@@ -1240,7 +1240,7 @@ BEGIN
       IF jsonb_array_length(windows)>=100 THEN RETURN NULL; END IF;
       reviewed:=CASE WHEN item.evidence_id IS NOT NULL THEN
         window_basis(c,l,item.id,NULL,item.evidence_id)->'current'->>'outcome' END;
-      windows:=windows||jsonb_build_array(jsonb_build_object('due',item.due,'replaced',item.replaced,
+      windows:=windows||jsonb_build_array(jsonb_build_object('days',item.days,'due',item.due,'replaced',item.replaced,
         'reviewed',reviewed IS NOT NULL,'outcome',reviewed));
     END LOOP;
     RETURN jsonb_build_object('today',(clock_timestamp() AT TIME ZONE tz)::date,'windows',windows);

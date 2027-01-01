@@ -697,6 +697,11 @@ export function deliveryReader(
           ? await currentReport(client, a.customerId, engagement, workload, randomUUID())
           : null;
       guard();
+      const reviews =
+        reporting?.action === 'review'
+          ? await reviewDatesFor(client, a.customerId, engagement, workload)
+          : null;
+      guard();
       const { head, start, target, today, goal, day, blocker, recovery } = frame;
       const { summary, report } = describe(frame, selection, tile);
       const log: EngagementDetail['log'] = [];
@@ -740,6 +745,7 @@ export function deliveryReader(
           minutes: effort(log, start, today)?.lifetime ?? null,
           reportDay: day,
           history: frame.history ?? [],
+          ...(reviews ? { reviews } : {}),
           ...(frame.coverage && audience === 'internal' ? { coverage: frame.coverage } : {}),
           ...(reporting ? { reporting: reportView(reporting) } : {}),
           reviewedEffort: reviewedEffort(frame),
@@ -1243,9 +1249,42 @@ export async function exerciseCoverage(
 
 import {
   eligibleOutcomes,
+  windowState,
   recordOutcome,
   reviewedOutcome,
 } from '../../src/server/delivery-windows.ts';
+
+async function reviewDatesFor(
+  client: Client,
+  customer: string,
+  engagement: string,
+  workload: string,
+) {
+  const { rows } = await client.query<{
+    schedule: {
+      today: string;
+      windows: (Parameters<typeof eligibleOutcomes>[0][number] & { days: 30 | 90 })[];
+    } | null;
+  }>('SELECT customer_data.review_schedule($1,$2,$3) AS schedule', [
+    customer,
+    engagement,
+    workload,
+  ]);
+  const schedule = rows[0].schedule;
+  if (!schedule) return null;
+  const result: NonNullable<EngagementDetail['reviews']> = [];
+  for (const item of schedule.windows) {
+    const state = windowState(item.due, schedule.today, item.replaced, item.reviewed);
+    if (state !== 'superseded')
+      result.push({
+        days: item.days,
+        due: item.due,
+        state,
+        outcome: state === 'reviewed' ? item.outcome : null,
+      });
+  }
+  return result;
+}
 
 /** Use a reviewed post-transfer observation. An earlier handoff or a due
  * notification alone cannot demonstrate continued independent operation. */
@@ -1304,6 +1343,21 @@ export async function exerciseOutcomes(
     });
   ensure((await population(owner)) === null);
   ensure((await population(reviewer, randomUUID())) === null);
+  const dates = await transaction(reviewer, (client) =>
+    reviewDatesFor(client, customer, engagement, workload),
+  );
+  ensure(
+    dates?.length === 3 &&
+      dates.every((item) => item.state === 'overdue' && item.outcome === null) &&
+      dates.map((row) => row.days).join(',') === '30,30,90' &&
+      dates[0].due === '2026-03-04',
+  );
+  ensure(
+    await transaction(
+      owner,
+      async (client) => (await reviewDatesFor(client, customer, engagement, workload)) === null,
+    ),
+  );
   const initial = await population(reviewer);
   ensure(initial && initial.eligible === 3 && initial.overdue === 3 && initial.independent === 0);
   const request = {
