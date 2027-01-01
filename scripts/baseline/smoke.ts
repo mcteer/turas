@@ -8,7 +8,11 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { cookieName, lifetime, provision, startSession } from '../../src/access.ts';
-import { assertHomePage, smokePort as port } from '../../tests/browser/smoke.spec.ts';
+import {
+  assertHomePage,
+  smokePort as port,
+  signedInResearch,
+} from '../../tests/browser/smoke.spec.ts';
 import { type Exit, report } from './command.ts';
 import { inspectAsset } from './security.ts';
 
@@ -48,7 +52,7 @@ async function idle(signal: AbortSignal) {
   }
 }
 
-async function checkServer(shutdown: AbortSignal) {
+async function checkServer(shutdown: AbortSignal, research = false) {
   const started = performance.now();
   const deadline = AbortSignal.any([shutdown, AbortSignal.timeout(60_000)]);
   const accounts = ['first', 'second', 'third'].map((name) => ({ name, password: randomUUID() }));
@@ -60,6 +64,7 @@ async function checkServer(shutdown: AbortSignal) {
     {
       env: {
         ...process.env,
+        ...(research ? { CONTEXT_API_KEY: 'synthetic', TURAS_RESEARCH_PASSWORD: 'synthetic' } : {}),
         TURAS_BUILD_ACCESS: config,
         TURAS_SESSION_KEY: secret,
       },
@@ -116,7 +121,8 @@ async function checkServer(shutdown: AbortSignal) {
       )
         throw Error('expired engagement session');
     }
-    await assertHomePage(inspectAsset, undefined, undefined, accounts);
+    if (research) await signedInResearch(accounts[0]);
+    else await assertHomePage(inspectAsset, undefined, undefined, accounts);
     if (server.exitCode !== null || server.signalCode !== null) throw Error('server exited');
   } finally {
     shutdown.removeEventListener('abort', stop);
@@ -158,6 +164,9 @@ async function smoke() {
     controller.signal.throwIfAborted();
     remedy = 'maintainer: check server startup, WebKit assertions and cleanup';
     await checkServer(controller.signal);
+    controller.signal.throwIfAborted();
+    remedy = 'maintainer: signed-in public research journey';
+    await checkServer(controller.signal, true);
     controller.signal.throwIfAborted();
     code = 0;
   } catch {

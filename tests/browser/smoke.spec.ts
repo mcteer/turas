@@ -417,3 +417,119 @@ if (import.meta.main) {
     await probe[Symbol.asyncDispose]();
   });
 }
+
+// No arbitrary origin or credential input. The caller owns the guarded loopback
+// listener. Only public discovery is simulated, never the session or page.
+export async function signedInResearch(account: { name: string; password: string }) {
+  const { webkit } = await import('playwright');
+  const browser = await webkit.launch({ headless: true });
+  try {
+    const page = await browser.newPage({
+      serviceWorkers: 'block',
+      viewport: { width: 1440, height: 940 },
+    });
+    page.setDefaultTimeout(7500);
+    const errors: string[] = [];
+    const requests: string[] = [];
+    page.on('pageerror', () => errors.push('client'));
+    await page.route('**/*', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (url.origin !== localOrigin) {
+        errors.push('egress');
+        return route.abort();
+      }
+      if (url.pathname !== '/public-research') return route.continue();
+      const headers = req.headers();
+      const mode = headers['x-turas-research'];
+      if (
+        url.search ||
+        !['GET', 'POST'].includes(req.method()) ||
+        !(await page.context().cookies(url.href)).some(
+          (cookie) => cookie.name === 'turas-session' && cookie.httpOnly,
+        )
+      ) {
+        errors.push('invalid research request');
+        return route.abort();
+      }
+      if (req.method() === 'GET' && mode === 'revision')
+        return route.fulfill({ json: { revision: '1' } });
+      if (
+        mode !== '1' ||
+        (req.method() === 'POST' &&
+          (headers['content-type'] !== 'application/json' || headers.origin !== localOrigin))
+      ) {
+        errors.push('bad research headers');
+        return route.abort();
+      }
+      const reports = [
+        {
+          organization: 'Notion',
+          products: ['Next.js'],
+          published: null,
+          observed: '2026-12-01',
+          source: 'https://example.com/public',
+          finding: 'Synthetic reviewed example',
+        },
+      ];
+      if (req.method() === 'POST') {
+        const data = req.postDataJSON();
+        if (
+          !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(data.id) ||
+          data.company !== 'Notion' ||
+          Object.keys(data).sort().join() !== 'company,id'
+        )
+          errors.push('noncanonical');
+        requests.push(data.company);
+      }
+      return route.fulfill({
+        json: { reports, revision: '1', complete: true, indexed: true, matched: [] },
+      });
+    });
+    await page.goto(localOrigin + '/');
+    await page.getByLabel('Username').fill(account.name);
+    await page.locator('input[name=password]').fill(account.password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const input = page.getByRole('textbox', { name: 'Message Turi' });
+    await input.fill('Which products is Notion currently using?');
+    await input.press('Enter');
+    await page.getByRole('log').getByText('Synthetic reviewed example').waitFor();
+    assert.deepEqual(requests, ['Notion']);
+    await page.getByRole('button', { name: 'Customer Profiles', exact: true }).click();
+    await page.locator('.cpTile a').click();
+    await page.locator('.overview').waitFor();
+    const brief = page.getByRole('button', { name: 'Account Brief' });
+    await brief.click();
+    assert.equal(
+      await page.locator('dialog[open] .source').getAttribute('href'),
+      'https://example.com/public',
+    );
+    await page.keyboard.press('Escape');
+    await page.locator('button:focus').filter({ hasText: 'Account Brief' }).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const name of ['Products', 'Engagements', 'Sentiment', 'Timeline', 'Maturity']) {
+      await page.getByRole('button', { name, exact: true }).click();
+      await page.locator('nav [aria-current=page]').filter({ hasText: name }).waitFor();
+      assert.ok(await page.locator('#accounts').evaluate((el) => el.scrollWidth <= el.clientWidth));
+    }
+    await page.getByRole('button', { name: /Production Confidence/ }).click();
+    await page.getByRole('dialog', { name: 'Production Confidence' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.ceBack').click();
+    await page.locator('.cpTile a:focus').waitFor();
+    await page.getByRole('button', { name: 'Open Menu' }).click();
+    await page.locator('#chatAccount').click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.waitForURL(localOrigin + '/login');
+    assert.equal(
+      (
+        await page.context().request.get(localOrigin + '/customer-profiles', { maxRedirects: 0 })
+      ).status(),
+      303,
+    );
+    assert.deepEqual(requests, ['Notion']);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
