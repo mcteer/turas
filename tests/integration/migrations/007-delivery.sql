@@ -644,7 +644,7 @@ BEGIN
     IF NOT FOUND THEN RETURN NULL; END IF;
     IF command->>'action'='submit' THEN
       IF jsonb_typeof(command->'complete') IS DISTINCT FROM 'array'
-        OR NOT (basis->'objectives' @> command->'complete')
+        OR NOT ((basis->'objectives') @> (command->'complete'))
         OR command->>'recovery' NOT IN ('verified','open','workaround','exception') THEN RETURN NULL; END IF;
       INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,id,baseline_id,author_id,report_day,health,state,facts)
         VALUES(auth.workspace,c,e,effect,b,auth.actor,d,command->>'health','pending',
