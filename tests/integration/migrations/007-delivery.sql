@@ -2,7 +2,15 @@
 DO $guard$
 BEGIN
     IF current_database() NOT IN ('turas_a','turas_b','turas_rollback')
-       OR current_user <> 'turas_migrator' OR current_setting('server_version_num')::integer / 10000 <> 18 THEN
+       OR current_user <> 'turas_migrator' OR session_user <> current_user
+       OR current_setting('server_version_num')::integer / 10000 <> 18
+       OR NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname=current_user
+              AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication))
+       OR NOT EXISTS (SELECT FROM pg_catalog.pg_namespace WHERE nspname='customer_data'
+              AND nspowner=current_user::regrole)
+       OR NOT EXISTS (SELECT FROM customer_data.probe
+              WHERE run_id='00000000-0000-0000-0000-000000000000' AND kind='control')
+       OR EXISTS (SELECT FROM customer_data.probe WHERE kind='exercise') THEN
         RAISE EXCEPTION 'rehearsal only' USING ERRCODE='42501';
     END IF;
     PERFORM request_key FROM knowledge.research_attempt LIMIT 0;
