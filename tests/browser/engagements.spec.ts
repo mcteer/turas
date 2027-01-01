@@ -139,6 +139,15 @@ export async function engagements(page: Page, step: (id: string) => void) {
   );
   await page.getByLabel('Minutes').fill('20');
   await page.getByLabel('Work performed').fill('Rehearse the rollback');
+  // Preserve a reviewed scheduling correction as information only. A
+  // target exception cannot reserve a person or change hard availability.
+  const correction =
+    'Corrected start 2026-12-22 09:00 UTC. 36 h demand against 34 h available. 2 h short despite the 32 h target exception. No booking.';
+  await page.locator('textarea[name="diagnosis"]').fill('Rollback failed during verification.');
+  await page
+    .locator('textarea[name="solution"]')
+    .fill('Manual workaround. Upstream fix unverified.');
+  await page.locator('textarea[name="result"]').fill(correction);
   // Lose only the acknowledgement after the real service commits. The
   // retry must reconcile the identical intent, including its original key.
   let sent: unknown;
@@ -180,6 +189,11 @@ export async function engagements(page: Page, step: (id: string) => void) {
   await page.getByText(note, { exact: true }).waitFor();
   assert.equal(await page.locator('[data-probe]').count(), 0);
   assert.equal(await page.getByText('Rehearse the rollback', { exact: true }).count(), 1);
+  await page.getByText('Rehearse the rollback', { exact: true }).click();
+  await page
+    .getByText('Solution · Manual workaround. Upstream fix unverified.', { exact: true })
+    .waitFor();
+  await page.getByText('Result · ' + correction, { exact: true }).waitFor();
   step('del-profile');
   await page.getByRole('link', { name: 'Open Customer Profile' }).click();
   await page.getByRole('link', { name: 'Supplier onboarding', exact: true }).click();

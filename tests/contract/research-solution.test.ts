@@ -260,3 +260,25 @@ test('delivery advice checks fresh risks on follow-up and withholds an unsupport
   authorized = false;
   assert.equal(await deliveryAdvice(first, basis, sources), null);
 });
+
+test('an inaccessible duplicate cannot turn a partner workaround into an upstream fix', async () => {
+  const hidden = id(86);
+  const receipts: string[] = [];
+  const result = await solutionCoverage(first, {
+    current: (key) => key !== hidden,
+    previous: async () => [prior],
+    discover: async (emit) => {
+      await emit({ ...finding, status: 'mitigated' });
+      await emit({ ...finding, revision: hidden, status: 'fixed' });
+      return true;
+    },
+    record: async (row) => {
+      receipts.push(row.status);
+      return true;
+    },
+  });
+  assert.deepEqual(receipts, ['mitigated']);
+  assert.equal(result?.complete, false);
+  assert.deepEqual(result?.issues, [prior.issue]);
+  assert.ok(!JSON.stringify(result).includes(hidden));
+});
