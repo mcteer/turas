@@ -134,11 +134,12 @@ export async function boundedJson(
   const stop = () => {
     void reader.cancel().catch(() => undefined);
   };
-  signal?.throwIfAborted();
-  signal?.addEventListener('abort', stop, { once: true });
+
   const bytes = Buffer.alloc(limit);
   let total = 0;
   try {
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort', stop, { once: true });
     for (;;) {
       const { done, value } = await reader.read();
       signal?.throwIfAborted();
@@ -153,6 +154,7 @@ export async function boundedJson(
   } finally {
     signal?.removeEventListener('abort', stop);
     stop();
+    reader.releaseLock();
   }
 }
 

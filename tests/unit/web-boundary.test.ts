@@ -361,5 +361,14 @@ test('research requests reject extra fields, mixed identities and stalled upload
   const reading = boundedJson(new ReadableStream(), 256, controller.signal);
   controller.abort();
   await assert.rejects(reading);
+  let cancelled = false;
+  const aborted = new ReadableStream<Uint8Array>({
+    cancel() {
+      cancelled = true;
+    },
+  });
+  await assert.rejects(boundedJson(aborted, 256, controller.signal));
+  assert.equal(aborted.locked, false);
+  assert.ok(cancelled);
   await assert.rejects(boundedJson(new Response(' '.repeat(257)).body, 256));
 });
