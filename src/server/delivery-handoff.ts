@@ -20,6 +20,19 @@ type Readiness = {
   accessVerified: boolean;
   evidence: string | null;
   controlsVerified: boolean;
+  track: 'engineering' | 'business';
+  // Resolved from the same authorized observation as the operator's exercise.
+  drill: {
+    source: string;
+    repeatedChange: boolean;
+    interruption: boolean;
+    denial: boolean;
+    restored: boolean;
+    assistance: number;
+    rollback?: boolean;
+    reconciliation?: boolean;
+    manualFallback?: boolean;
+  } | null;
   risksReviewed: boolean;
   operatorAcknowledged: boolean;
   owner: string | null;
@@ -64,6 +77,20 @@ export function handoffGap(exercise: unknown, f: Readiness) {
     return 'independent demonstration';
   if (!validId(f.evidence) || record.proof?.evidenceRevisionId !== f.evidence)
     return 'current evidence';
+  const drill = f.drill;
+  if (
+    !drill ||
+    drill.source !== f.evidence ||
+    drill.assistance !== 0 ||
+    drill.repeatedChange !== true ||
+    drill.interruption !== true ||
+    drill.denial !== true ||
+    drill.restored !== true ||
+    (f.track === 'engineering'
+      ? drill.rollback !== true
+      : f.track !== 'business' || drill.manualFallback !== true || drill.reconciliation !== true)
+  )
+    return 'recovery drill';
   if (
     f.exceptions.some(
       (e) =>
@@ -98,6 +125,7 @@ type HandoffState = Omit<DeliveryRequest, 'actor' | 'action' | 'audience'> & {
   scope: string;
   team: string;
   acceptanceTest: string;
+  track: Readiness['track'];
   baseline: string;
   zone: string;
   proof: string | null;
@@ -131,6 +159,7 @@ export function advanceHandoff(
     !validId(current.receiver) ||
     !validId(current.reviewer) ||
     !validId(current.transferLead) ||
+    facts.track !== current.track ||
     facts.scope !== current.scope ||
     facts.team !== current.team ||
     facts.test !== current.acceptanceTest ||

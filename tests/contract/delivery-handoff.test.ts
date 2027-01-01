@@ -42,6 +42,17 @@ const facts = {
   accessVerified: true,
   evidence: id(5),
   controlsVerified: true,
+  track: 'business' as const,
+  drill: {
+    source: id(5),
+    repeatedChange: true,
+    interruption: true,
+    denial: true,
+    restored: true,
+    assistance: 0,
+    reconciliation: true,
+    manualFallback: true,
+  },
   risksReviewed: true,
   operatorAcknowledged: true,
   owner: id(9),
@@ -109,6 +120,7 @@ test('transfer needs a separately verified demonstration, exact head and a curre
     scope: facts.scope,
     team: facts.team,
     acceptanceTest: facts.test,
+    track: facts.track,
     receiver: id(17),
     reviewer: id(16),
     transferLead: actor,
@@ -168,5 +180,32 @@ test('transfer needs a separately verified demonstration, exact head and a curre
       evidence: null,
     }).status,
     'gap',
+  );
+});
+
+test('business fallback and engineering rollback require independent, current proof', () => {
+  for (const change of [
+    { repeatedChange: false },
+    { interruption: false },
+    { restored: false },
+    { denial: false },
+    { assistance: 1 },
+    { manualFallback: false },
+    { reconciliation: false },
+    { source: id(31) },
+  ]) {
+    assert.equal(
+      handoffGap(exercise, { ...facts, drill: { ...facts.drill, ...change } }),
+      'recovery drill',
+    );
+  }
+  const release = { ...exercise, acceptanceTest: 'Restore the last stable release' };
+  const engineering = { ...facts, test: release.acceptanceTest, track: 'engineering' as const };
+  assert.equal(handoffGap(release, engineering), 'recovery drill');
+  const drill = { ...facts.drill, rollback: true };
+  assert.equal(handoffGap(release, { ...engineering, drill }), null);
+  assert.equal(
+    handoffGap({ ...release, fdeIntervention: true }, { ...engineering, drill }),
+    'independent demonstration',
   );
 });
