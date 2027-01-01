@@ -4,7 +4,12 @@ import type { Client } from 'pg';
 import { boundPosture, withPosture } from '../../src/server/run-binding.ts';
 import type { Meter } from '../../src/server/run-inference.ts';
 import { checkedResult } from '../../src/server/run-result.ts';
-import { generalAnswer, question, type RunMessage } from '../../src/server/run-session.ts';
+import {
+  deliverySkill,
+  generalAnswer,
+  question,
+  type RunMessage,
+} from '../../src/server/run-session.ts';
 import { admitTurn, chargeTurn, turnStore } from '../../src/server/run-store.ts';
 import { usablePosture } from '../../src/server/view-contract.ts';
 import type { Access, directory } from '../../src/server/view-directory.ts';
@@ -76,6 +81,9 @@ export function runtimeReader(
           signal,
           read,
           async () => {
+            // Delivery answers already come from the scoped, reviewed report.
+            // Verify that same read without sending a question to a model.
+            if (deliverySkill(intent.phrase)) return (await boundPosture(session)) === 'verified';
             const result = await askSkill(
               3002,
               intent.phrase,

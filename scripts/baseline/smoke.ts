@@ -8,12 +8,11 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { cookieName, lifetime, provision, startSession } from '../../src/access.ts';
-import { assertHomePage } from '../../tests/browser/smoke.spec.ts';
+import { assertHomePage, smokePort as port } from '../../tests/browser/smoke.spec.ts';
 import { type Exit, report } from './command.ts';
 import { inspectAsset } from './security.ts';
 
 const host = '127.0.0.1';
-const port = 3000;
 const next = 'node_modules/next/dist/bin/next';
 const worker = 'src/worker/main.ts';
 
@@ -138,7 +137,7 @@ async function smoke() {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   let code: Exit = 2;
-  let remedy = 'runner: free 127.0.0.1:3000 and use a clean offline build with WebKit';
+  let remedy = `runner: free 127.0.0.1:${port} and use a clean offline build with WebKit`;
   try {
     const probe = createServer((socket) => socket.destroy());
     await once(probe.listen(port, host), 'listening');
