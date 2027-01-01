@@ -1119,6 +1119,7 @@ fieldset.bands {
     color: var(--muted);
   }
   .ceCompactOrder select {
+    appearance: none;
     min-height: 36px;
     max-width: 54%;
     padding: 5px 8px;
@@ -1732,5 +1733,32 @@ fieldset.bands {
   }
   #portfolio .ceWrap {
     margin-bottom: 96px;
+  }
+}
+
+/* Keep Turi available without covering the progress figures in compact rows. */
+@media (max-width: 760px) {
+  header:has(.ceCrumb) {
+    padding-right: 60px;
+    gap: 8px;
+  }
+  header:has(.ceCrumb) .ceCrumb {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  header:has(.ceCrumb) ~ .bubble {
+    top: 11px;
+    right: 14px;
+    bottom: auto;
+    width: 36px;
+    height: 36px;
+    font-size: 20px;
+  }
+  header:has(.ceCrumb) ~ #turi.floating {
+    top: 58px;
+    bottom: auto;
+    max-height: calc(100dvh - 74px);
   }
 }
