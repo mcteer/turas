@@ -51,29 +51,45 @@ export async function profiles(
     .locator('nav button[aria-current="page"]:focus')
     .filter({ hasText: 'Maturity' })
     .waitFor();
-  step('tabs');
-  for (const name of ['Products', 'Engagements', 'Sentiment', 'Timeline', 'Overview', 'Maturity']) {
-    const button = page.getByRole('button', { name, exact: true });
-    await button.click();
-    await page
-      .locator('button[aria-current=page]')
-      .getByText(name, { exact: true })
-      .or(page.locator('button[aria-current=page]').filter({ hasText: name }))
-      .first()
-      .waitFor();
+  // Read the same assessment in both tabs before any delivery writes.
+  // Capture the URL before the first reader starts switching tabs.
+  const assessment = page.url();
+  async function checkTabs() {
+    step('tabs');
+    for (const name of [
+      'Products',
+      'Engagements',
+      'Sentiment',
+      'Timeline',
+      'Overview',
+      'Maturity',
+    ]) {
+      const button = page.getByRole('button', { name, exact: true });
+      await button.click();
+      await page
+        .locator('button[aria-current=page]')
+        .getByText(name, { exact: true })
+        .or(page.locator('button[aria-current=page]').filter({ hasText: name }))
+        .first()
+        .waitFor();
+    }
+    await page.reload();
+    await page.getByRole('heading', { name: 'Workload Maturity' }).waitFor();
+    step('milestone');
+    await milestones(page, false);
   }
-  await page.reload();
-  await page.getByRole('heading', { name: 'Workload Maturity' }).waitFor();
-  step('milestone');
-  await milestones(page, false);
   const second = await page.context().newPage();
   second.setDefaultTimeout(5000);
   try {
-    step('second');
-    await second.goto(page.url());
-    await milestones(second, false);
-    step('chat');
-    await converse(second, false, step);
+    async function checkSecond() {
+      step('second');
+      await second.goto(assessment);
+      await milestones(second, false);
+      step('chat');
+      await converse(second, false, step);
+    }
+    const readers = await Promise.allSettled([checkTabs(), checkSecond()]);
+    for (const reader of readers) if (reader.status === 'rejected') throw reader.reason;
     await deliveryChanges(second, step);
     await review();
     step('reload');

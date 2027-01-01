@@ -23,9 +23,9 @@ export async function inspectViews(
     ensure(replies.length === 1);
     return replies[0];
   };
-  const page = await call({ version: 1, action: 'directory' });
+  const page = await call({ version: 1, action: 'directory', assessed: true });
   ensure('items' in page && page.items.length === 2 && !page.cursor);
-  for (const { label, selection } of page.items) {
+  for (const { label, selection, stage } of page.items) {
     const result = await call({
       version: 1,
       action: 'profile',
@@ -35,6 +35,7 @@ export async function inspectViews(
     });
     ensure(result.status === 'complete');
     const engineering = label === 'Alder Engineering';
+    if (delivery || engineering) ensure(stage === undefined);
     const chat = randomUUID();
     const ask = (text: string) =>
       call({ version: 1, action: 'turn', turn: randomUUID(), text, chat });
@@ -57,6 +58,7 @@ export async function inspectViews(
     }
     ensure('profile' in result && result.profile);
     const profile = result.profile;
+    ensure(stage === profile.stage);
     ensure(profile.operators.includes('Rin') && profile.dimensions.length === 7);
     const recovery = profile.milestones.find((m) => m.code === 'S2.recovery');
     const monitor = profile.milestones.find((m) => m.code === 'S2.monitor');
