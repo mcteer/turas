@@ -65,11 +65,23 @@ export function handoffGap(exercise: unknown, f: Readiness) {
     scopeRevisionId: string;
     acceptanceTest: string;
     exercisedAt: string;
+    deliveryState: string;
+    exerciseKind: string;
+    acceptedAt: string | null;
+    acceptedBy: string | null;
     proof: { evidenceRevisionId: string } | null;
   };
   if (
     (record.deliveryMode !== 'customer-led' &&
       record.deliveryLeadId.toLowerCase() === operator.revisionId.toLowerCase()) ||
+    // Match the recovery evidence required by the transfer repository.
+    // The operator's drill acknowledgement never approves the transfer itself.
+    record.deliveryState !== 'complete' ||
+    record.exerciseKind !== 'recovery' ||
+    record.acceptedBy !== operator.revisionId ||
+    !record.acceptedAt ||
+    Date.parse(record.acceptedAt) < Date.parse(record.exercisedAt) ||
+    Date.parse(record.acceptedAt) > at ||
     record.scopeRevisionId !== f.scope ||
     record.acceptanceTest !== f.test ||
     Date.parse(record.exercisedAt) > at
@@ -167,6 +179,18 @@ export function advanceHandoff(
     (action === 'transfer' && current.acceptedBy !== current.receiver) ||
     facts.baseline !== current.baseline ||
     current.operator !== facts.operator.revisionId
+  )
+    return { status: 'conflict' } as const;
+  // A verifier cannot record or accept their own demonstration, even
+  // if one membership has been assigned multiple duties.
+  const roles = [current.recorder, current.reviewer, current.receiver];
+  if (new Set(roles.map((id) => id.toLowerCase())).size !== roles.length)
+    return { status: 'unavailable' } as const;
+  if (
+    (current.stage === 'proposed' &&
+      (current.proof !== null || current.demonstrator !== null || current.verifier !== null)) ||
+    ((current.stage === 'proposed' || current.stage === 'demonstrated') &&
+      current.acceptedBy !== null)
   )
     return { status: 'conflict' } as const;
   const next =

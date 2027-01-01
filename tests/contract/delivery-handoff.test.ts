@@ -154,6 +154,18 @@ test('transfer needs a separately verified demonstration, exact head and a curre
       .status,
     'unavailable',
   );
+  assert.equal(
+    transition({ ...initial, reviewer: initial.receiver }, 'demonstrate').status,
+    'unavailable',
+  );
+  assert.equal(
+    transition({ ...initial, reviewer: initial.recorder }, 'demonstrate').status,
+    'unavailable',
+  );
+  assert.equal(
+    transition({ ...initial, verifier: initial.reviewer }, 'demonstrate').status,
+    'conflict',
+  );
   const shown = transition(initial, 'demonstrate');
   assert.ok(shown.status === 'recorded');
   assert.equal(transition(shown.state, 'verify', actor).status, 'unavailable');
@@ -169,6 +181,11 @@ test('transfer needs a separately verified demonstration, exact head and a curre
   );
   assert.equal(
     transition({ ...verified.state, receiver: actor }, 'accept', actor).status,
+    'unavailable',
+  );
+  assert.equal(
+    transition({ ...verified.state, receiver: initial.reviewer }, 'accept', initial.reviewer)
+      .status,
     'unavailable',
   );
   const accepted = transition(verified.state, 'accept', id(17));
@@ -240,4 +257,18 @@ test('business fallback and engineering rollback require independent, current pr
     handoffGap({ ...release, fdeIntervention: true }, { ...engineering, drill }),
     'independent demonstration',
   );
+});
+
+test('only completed recovery accepted by its operator after the drill counts at review time', () => {
+  for (const patch of [
+    { deliveryState: 'active' },
+    { exerciseKind: 'change' },
+    { acceptedAt: null, acceptedBy: null },
+    { acceptedBy: exercise.deliveryLeadId },
+    { acceptedAt: '2026-12-01T09:59:59Z' },
+    { acceptedAt: '2026-12-02T10:00:01Z' },
+  ]) {
+    assert.equal(handoffGap({ ...exercise, ...patch }, facts), 'independent demonstration');
+  }
+  assert.equal(handoffGap({ ...exercise, acceptedAt: facts.asOf }, facts), null);
 });
