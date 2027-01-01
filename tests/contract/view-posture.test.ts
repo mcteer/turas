@@ -264,6 +264,10 @@ test('missing assessment withholds maturity and claims even if other data is pre
   });
   assert.ok('profile' in unknown && unknown.profile);
   assert.equal(unknown.profile.healthHistory, undefined);
+  // A rejected chart must not reappear as an unqualified measurement in chat.
+  assert.deepEqual(unknown.profile.measures, []);
+  assert.doesNotMatch(workloadBrief(unknown.profile), /Reported measurement|94 percent/);
+  assert.deepEqual(late.profile.measures, []);
   assert.equal(unknown.profile.products[0].adoption, undefined);
   const item = {
     selection: randomUUID(),

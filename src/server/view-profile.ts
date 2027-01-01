@@ -87,7 +87,15 @@ function internal(row: Internal, subject: Scope, period: Profile['period']): Pro
     return null;
   const measures: Profile['measures'] = [];
   for (const m of row.measures) {
-    if (m.scope_revision_id !== subject.scope.revisionId) continue;
+    // Dedicated indicators must pass chart validation. The generic before/after
+    // list would otherwise expose superseded or out-of-period readings in chat.
+    if (
+      m.scope_revision_id !== subject.scope.revisionId ||
+      m.currentHead === false ||
+      m.outcome === 'profile.health.v1' ||
+      m.outcome.startsWith('product.adoption.v1/')
+    )
+      continue;
     for (const c of m.comparisons) {
       if (c.status !== 'comparable' || c.baseline === null || c.observed === null) continue;
       const left = m.points[c.baseline],
