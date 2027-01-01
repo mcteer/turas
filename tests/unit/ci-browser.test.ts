@@ -14,6 +14,9 @@ function fixture() {
     install: () => {
       events.push('install');
     },
+    signedIn: async () => {
+      events.push('signed-in');
+    },
     launch: async (origin: string) => {
       events.push(origin);
     },
@@ -24,7 +27,16 @@ function fixture() {
 test('native task installs then tests the exact Preview and returns only its bound result', async () => {
   const { events, inputs } = fixture();
   assert.equal(await runPreview(inputs), `TURAS_WEBKIT_V1 passed ${projection}`);
-  assert.deepEqual(events, ['install', `https://${host}`]);
+  assert.deepEqual(events, ['install', `https://${host}`, 'signed-in']);
+  await assert.rejects(
+    runPreview({
+      ...inputs,
+      signedIn: async () => {
+        throw Error('authenticated journey');
+      },
+    }),
+    /authenticated journey/,
+  );
 });
 test('absent or ambiguous deployment maps fail before setup', async () => {
   const { events, inputs } = fixture();

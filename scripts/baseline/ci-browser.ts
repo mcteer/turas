@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { invoke } from './check.ts';
 import { sourceForCi } from './ci-changes.ts';
-import { inventoryForCi } from './ci-setup.ts';
+import { checkInstall, inventoryForCi, stageApplication, stageVerifiedNpm } from './ci-setup.ts';
 import { previewOrigin, productionOrigin, testPreview } from './ci-webkit.ts';
-import { fingerprint } from './evidence.ts';
+import { digest, fingerprint } from './evidence.ts';
+import { sourceEntries } from './prepare.ts';
 
 /** Vercel schedules this task after checks and the same-commit deployment.
  * Never accept an alternate origin, a local server or a caller-supplied result. */
@@ -13,12 +18,14 @@ export async function runPreview(task: {
   projection(): string;
   install(): void;
   launch(origin: string): Promise<void>;
+  signedIn(): Promise<void>;
 }) {
   const origin = previewOrigin(task.urls, task.targets);
   const projection = task.projection();
   assert.ok(fingerprint(projection));
   task.install();
   await task.launch(origin);
+  await task.signedIn();
   assert.equal(task.projection(), projection);
   return `TURAS_WEBKIT_V1 passed ${projection}`;
 }
@@ -68,6 +75,76 @@ if (import.meta.main) {
             };
             if (setup.status !== 0) stage = failures[setup.status ?? -1] ?? stage;
             assert.equal(setup.status, 0);
+          },
+          async signedIn() {
+            // The PR never receives a deployed account or an evaluation key.
+            // Build the admitted tree separately and discard the whole checkout.
+            const root = process.cwd();
+            const temp = mkdtempSync(join(tmpdir(), 'signed-in-'));
+            const app = join(temp, 'app');
+            try {
+              stage = 'WebKit staging';
+              stageApplication(root, app, inventory);
+              await checkInstall(app, root, inventory.input, stageVerifiedNpm(root, temp));
+              stage = 'WebKit build';
+              const build = await invoke(
+                app,
+                ['node_modules/next/dist/bin/next', 'build'],
+                120000,
+                'clean-browser',
+              );
+              assert.equal(build.code, 0);
+              assert.equal(digest(sourceEntries(app, true)), inventory.input);
+              stage = 'WebKit signed-in';
+              const smoke = await invoke(
+                app,
+                ['scripts/baseline/smoke.ts'],
+                120000,
+                'clean-browser',
+              );
+              // Only forward a known phase. Browser logs can contain credentials.
+              const phase = smoke.output
+                .split('\n')
+                .filter((line) => line.startsWith('browser step '))
+                .at(-1)
+                ?.slice(13);
+              if (
+                phase &&
+                [
+                  'preflight',
+                  'executable',
+                  'assets',
+                  'worker',
+                  'startup',
+                  'connection',
+                  'expired',
+                  'launch',
+                  'context',
+                  'anonymous sign-in',
+                  'excluded routes',
+                  'login',
+                  'navigation',
+                  'document',
+                  'research startup',
+                  'research launch',
+                  'form',
+                  'submit',
+                  'profiles',
+                  'mobile',
+                  'back',
+                  'account',
+                ].includes(phase)
+              )
+                stage += ' ' + phase;
+              assert.equal(smoke.code, 0);
+              stage = 'WebKit smoke receipt';
+              const receipt = JSON.parse(smoke.output.trim().split('\n').at(-1) ?? '');
+              assert.equal(receipt.command, 'smoke');
+              assert.equal(receipt.status, 'pass');
+              assert.equal(digest(sourceEntries(app, true)), inventory.input);
+            } finally {
+              rmSync(temp, { recursive: true, force: true });
+            }
           },
           async launch(origin) {
             stage = 'WebKit';

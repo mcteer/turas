@@ -221,12 +221,21 @@ export async function invoke(
   cwd: string,
   args: string[],
   limit = 120_000,
-  executable?: '/bin/bash' | '/bin/chmod' | 'clean-node',
+  executable?: '/bin/bash' | '/bin/chmod' | 'clean-node' | 'clean-browser',
 ) {
-  const clean = executable === 'clean-node';
+  const clean = executable === 'clean-node' || executable === 'clean-browser';
+  const browser =
+    executable === 'clean-browser'
+      ? [
+          'PATH=/usr/bin:/bin',
+          'NEXT_TELEMETRY_DISABLED=1',
+          `HOME=${cwd}/..`,
+          `PLAYWRIGHT_BROWSERS_PATH=${join(process.cwd(), 'node_modules/playwright-core/.local-browsers')}`,
+        ]
+      : [];
   // Node can propagate coverage settings even with an explicit empty env.
   const binary = clean ? '/usr/bin/env' : (executable ?? process.execPath);
-  const child = spawn(binary, clean ? ['-i', process.execPath, ...args] : args, {
+  const child = spawn(binary, clean ? ['-i', ...browser, process.execPath, ...args] : args, {
     env: clean ? emptyEnvironment() : undefined,
     cwd,
     stdio: ['ignore', 'pipe', 'ignore'],
