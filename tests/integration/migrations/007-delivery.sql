@@ -510,6 +510,8 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
    JOIN scope_member sm ON (sm.workspace_id,sm.customer_id,sm.scope_revision_id,sm.workload_id)=(w,c,h.scope_revision_id,l)
    JOIN relationship_revision r ON (r.workspace_id,r.customer_id,r.id,r.team_id)=(w,c,h.operator_id,sm.team_id)
    JOIN relationship link ON (link.workspace_id,link.customer_id,link.head_revision_id)=(w,c,r.id)
+   JOIN relationship_revision lead_role ON (lead_role.workspace_id,lead_role.customer_id,lead_role.id)=(w,c,h.delivery_lead_id)
+   JOIN relationship lead_link ON (lead_link.workspace_id,lead_link.customer_id,lead_link.head_revision_id)=(w,c,lead_role.id)
    WHERE (base.workspace_id,base.customer_id,base.engagement_id,base.id)=(w,c,e,b)
     AND base.superseded_at IS NULL AND base.accepted_at<=h.exercised_at
     AND base.run_id=current_run() AND h.delivery_state='complete'
@@ -519,10 +521,13 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
          ORDER BY s.generation DESC LIMIT 1)='admitted'
     AND h.exercise_kind='recovery' AND h.result='passed' AND h.fde_intervention IS FALSE
     AND r.role='operator' AND r.valid_from<=h.exercised_at AND (r.valid_to IS NULL OR r.valid_to>clock_timestamp())
+    AND lead_role.valid_from<=h.exercised_at AND (lead_role.valid_to IS NULL OR lead_role.valid_to>clock_timestamp())
+    AND (h.delivery_mode='customer-led' OR (lead_role.role='delivery-lead'
+      AND lead_role.parent_id<>r.parent_id AND lead_role.party_ref<>r.party_ref))
     AND h.operator_id=h.performer_id AND h.operator_id=h.accepted_by
     AND h.exercised_at<=h.accepted_at AND h.accepted_at<=clock_timestamp()
     AND (as_of IS NULL OR (h.accepted_at AT TIME ZONE delivery.zone)::date<=as_of)
-    FOR SHARE OF p,cs,link,ev
+    FOR SHARE OF p,cs,link,lead_link,ev
  )
 $$;
 REVOKE ALL ON FUNCTION customer_data.verified_recovery FROM PUBLIC;
@@ -794,11 +799,12 @@ END $$;
 REVOKE ALL ON FUNCTION customer_data.publish_window FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.publish_window TO turas_consumer;
 
--- Synthetic transfer replay uses the pre-existing independent engineering
+-- Synthetic transfer replay checks independent engineering or business
 -- recovery. No access to this setup routine is available to service callers.
-CREATE FUNCTION customer_data.rehearse_windows(w uuid,c uuid,l uuid,a uuid,proof uuid,reviewer uuid,contact uuid)
+CREATE FUNCTION customer_data.rehearse_windows(w uuid,c uuid,l uuid,a uuid,proof uuid,reviewer uuid,contact uuid,business boolean DEFAULT false)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE e uuid; b uuid; h uuid; t uuid; leased record; reclaimed record; members integer; started timestamptz:='2026-02-02T18:00:00Z';
+DECLARE criterion text:=CASE WHEN business THEN 'Manual fallback, reconciliation and restoration' ELSE 'Rollback' END;
+    e uuid; b uuid; h uuid; t uuid; leased record; reclaimed record; members integer; started timestamptz:='2026-02-02T18:00:00Z';
 BEGIN
     IF session_user<>'turas_fixture' OR current_database() NOT IN ('turas_a','turas_b')
        OR current_run() IS NULL OR a=reviewer OR NOT EXISTS (
@@ -813,16 +819,18 @@ BEGIN
       JOIN scope_member sm ON (sm.workspace_id,sm.customer_id,sm.scope_revision_id,sm.workload_id)=
         (w,c,r.scope_revision_id,l)
       WHERE (r.run_id,r.workspace_id,r.customer_id,r.evidence_revision_id)=(current_run(),w,c,proof)
-        AND r.exercise_kind='recovery' AND r.acceptance_test='Rollback' AND r.accepted_at<=started
+        AND r.exercise_kind='recovery' AND r.acceptance_test=criterion AND r.accepted_at<=started
         AND r.accepted_by=r.operator_id AND r.performer_id=r.operator_id AND r.fde_intervention IS FALSE
         AND r.result='passed' AND r.delivery_state='complete' FOR SHARE OF p;
     IF NOT FOUND THEN RETURN false; END IF;
     INSERT INTO engagement(workspace_id,customer_id,external_ref,title,kind,starts,zone,commercial,delivery)
-      VALUES(w,c,'handoff','Engineering recovery','FDE','2026-01-01','America/New_York','sold','complete') RETURNING id INTO e;
+      VALUES(w,c,CASE WHEN business THEN 'approval-handoff' ELSE 'handoff' END,
+        CASE WHEN business THEN 'Approval recovery' ELSE 'Engineering recovery' END,
+        CASE WHEN business THEN 'Partner' ELSE 'FDE' END,'2026-01-01','America/New_York','sold','complete') RETURNING id INTO e;
     INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
     INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
       initial_value,target_value,unit,period_start,period_end,rule,review_targets)
-      VALUES(w,c,e,'2026-01-01',proof,'Recover independently','Rollback',1,0,'interventions','2026-01-01','2026-06-30','equal',
+      VALUES(w,c,e,'2026-01-01',proof,'Recover independently',criterion,1,0,'interventions','2026-01-01','2026-06-30','equal',
         jsonb_build_object('usage',3,'quality',98,'minutes',60,'costCents',1000))
       RETURNING id INTO b;
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)

@@ -4402,6 +4402,72 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   const ticks = await Promise.all([tick(), tick()]);
   ensure(ticks.every((row) => row.published === 1 && row.held === 0));
   ensure((await tick()).published === 0);
+  // Keep the failed approval drill in the blocked engagement intact.
+  // A separate business rehearsal must reconcile and restore without assistance.
+  await stage(155, () =>
+    fixtureCall(run, (write) =>
+      write(async (client) => {
+        await client.query('SAVEPOINT business_recovery');
+        const operations = recordFixture(async (work, guard) => {
+          run.check();
+          const result = await work(client);
+          guard?.();
+          return result;
+        }, admin);
+        const workload = f.procurement;
+        const acceptanceTest = 'Manual fallback, reconciliation and restoration';
+        const rehearse = async (proof: string) =>
+          (
+            await client.query(
+              'SELECT customer_data.rehearse_windows($1,$2,$3,$4,$5,$6,$7,true) AS ready',
+              [
+                actor.workspace,
+                actor.customerId,
+                workload.workloadId,
+                actor.actor,
+                proof,
+                admin.actor,
+                f.successor,
+              ],
+            )
+          ).rows[0].ready;
+        ensure((await rehearse(f.opposing.accepted.revision)) === false);
+        const proof = await operations.admit(
+          randomUUID(),
+          reportFor(
+            workload,
+            'approval-recovery',
+            'Operator repeated the approval change, verified denial, resumed after interruption through manual fallback, reconciled once and restored without assistance.',
+            '1',
+            { kind: 'recovery', performerId: workload.operator, acceptanceTest, result: 'passed' },
+          ),
+        );
+        const at = proof.report.observedAt;
+        await operations.commit(writeRecord, randomUUID(), {
+          type: 'handoff',
+          scopeRevisionId: workload.scopeRevisionId,
+          deliveryMode: 'partner-assisted',
+          deliveryLeadId: f.lead,
+          operatorId: workload.operator,
+          acceptanceTest,
+          deliveryState: 'complete',
+          acceptedAt: at,
+          acceptedBy: workload.operator,
+          exerciseKind: 'recovery',
+          performerId: workload.operator,
+          exercisedAt: at,
+          result: 'passed',
+          fdeIntervention: false,
+          riskNotes: null,
+          nextReviewAt: '2026-03-04T12:00:00Z',
+          proof: { evidenceRevisionId: proof.accepted.revision, locator: proof.report.locator },
+        });
+        await client.query('SET CONSTRAINTS ALL IMMEDIATE');
+        ensure((await rehearse(proof.accepted.revision)) === true);
+        await client.query('ROLLBACK TO SAVEPOINT business_recovery');
+      }),
+    ),
+  );
   const engagement = await fixtureCall(run, (write) =>
     write(async (client) =>
       (

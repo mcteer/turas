@@ -561,6 +561,7 @@ export async function seedRecords(write: Writer, auth: Issuer, footprint: string
   return {
     procurement,
     engineering,
+    lead,
     owner,
     successor,
     logged,
