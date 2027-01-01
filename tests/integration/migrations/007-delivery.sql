@@ -546,7 +546,7 @@ GRANT EXECUTE ON FUNCTION customer_data.retire_delivery TO turas_cleanup,turas_v
 -- Scope and lock before selecting any report, reading an intent or releasing a note.
 -- Resolve the exact agreed test through the current scope, operator and handoff.
 -- Called only after authorizing the baseline evidence for this workload.
-CREATE FUNCTION customer_data.workload_recovery(w uuid,c uuid,e uuid,l uuid,b uuid,as_of date DEFAULT NULL,exact_handoff uuid DEFAULT NULL)
+CREATE FUNCTION customer_data.workload_recovery(w uuid,c uuid,e uuid,l uuid,b uuid,as_of date DEFAULT NULL,exact_handoff uuid DEFAULT NULL,internal_proof boolean DEFAULT false)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
  SELECT EXISTS (
    SELECT FROM engagement_baseline base JOIN engagement delivery ON
@@ -582,12 +582,12 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
     AND base.run_id=current_run() AND h.delivery_state='complete'
     AND (basis.expires_at IS NULL OR basis.expires_at>clock_timestamp())
     AND NOT EXISTS (SELECT FROM evidence_tombstone x WHERE (x.workspace_id,x.customer_id,x.revision_id)=(w,c,basis.id))
-    AND (SELECT s.state FROM evidence_state s WHERE (s.workspace_id,s.customer_id,s.revision_id)=(w,c,basis.id)
-         ORDER BY s.generation DESC LIMIT 1)='admitted'
+    AND (SELECT s.state='admitted' AND (internal_proof OR s.approved_audience='delivery') FROM evidence_state s WHERE (s.workspace_id,s.customer_id,s.revision_id)=(w,c,basis.id)
+         ORDER BY s.generation DESC LIMIT 1)
     AND (er.expires_at IS NULL OR er.expires_at>clock_timestamp())
     AND NOT EXISTS (SELECT FROM evidence_tombstone x WHERE (x.workspace_id,x.customer_id,x.revision_id)=(w,c,er.id))
-    AND (SELECT s.state FROM evidence_state s WHERE (s.workspace_id,s.customer_id,s.revision_id)=(w,c,er.id)
-         ORDER BY s.generation DESC LIMIT 1)='admitted'
+    AND (SELECT s.state='admitted' AND (internal_proof OR s.approved_audience='delivery') FROM evidence_state s WHERE (s.workspace_id,s.customer_id,s.revision_id)=(w,c,er.id)
+         ORDER BY s.generation DESC LIMIT 1)
     AND h.exercise_kind='recovery' AND h.result='passed' AND h.fde_intervention IS FALSE
     AND r.role='operator' AND r.valid_from<=h.exercised_at AND (r.valid_to IS NULL OR r.valid_to>clock_timestamp())
     AND lead_role.valid_from<=h.exercised_at AND (lead_role.valid_to IS NULL OR lead_role.valid_to>clock_timestamp())
@@ -602,12 +602,12 @@ $$;
 REVOKE ALL ON FUNCTION customer_data.workload_recovery FROM PUBLIC;
 
 -- A single successful demonstration cannot close the other workloads.
-CREATE FUNCTION customer_data.verified_recovery(w uuid,c uuid,e uuid,l uuid,b uuid,as_of date DEFAULT NULL,exact_handoff uuid DEFAULT NULL)
+CREATE FUNCTION customer_data.verified_recovery(w uuid,c uuid,e uuid,l uuid,b uuid,as_of date DEFAULT NULL,exact_handoff uuid DEFAULT NULL,internal_proof boolean DEFAULT false)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
- SELECT workload_recovery(w,c,e,l,b,as_of,exact_handoff) AND NOT EXISTS (
+ SELECT workload_recovery(w,c,e,l,b,as_of,exact_handoff,internal_proof) AND NOT EXISTS (
    SELECT FROM engagement_workload x
    WHERE (x.workspace_id,x.customer_id,x.engagement_id)=(w,c,e) AND x.workload_id<>l
-     AND NOT workload_recovery(w,c,e,x.workload_id,b,as_of)
+     AND NOT workload_recovery(w,c,e,x.workload_id,b,as_of,NULL,internal_proof)
  )
 $$;
 REVOKE ALL ON FUNCTION customer_data.verified_recovery FROM PUBLIC;
@@ -718,7 +718,7 @@ BEGIN
     SELECT * INTO report FROM engagement_report WHERE (workspace_id,customer_id,engagement_id,baseline_id)=
       (auth.workspace,c,e,b.id) AND state='approved' AND report_day<=today
       ORDER BY report_day DESC,recorded_at DESC,id DESC LIMIT 1;
-    IF report.facts->>'mode'='verified' AND NOT verified_recovery(auth.workspace,c,e,l,b.id,report.report_day) THEN
+    IF report.facts->>'mode'='verified' AND NOT verified_recovery(auth.workspace,c,e,l,b.id,report.report_day,internal_proof=>auth.audience='internal' AND auth.role IN ('Admin','User')) THEN
       -- Do not silently restore an older report when a later decision loses support.
       report:=NULL;
     END IF;
@@ -758,7 +758,7 @@ BEGIN
           SELECT r.id,r.report_day,r.health,r.facts,r.recorded_at FROM engagement_report r
           WHERE (r.workspace_id,r.customer_id,r.engagement_id,r.baseline_id)=(auth.workspace,c,e,b.id)
             AND r.state='approved' AND r.report_day<=today AND
-              (r.facts->>'mode' IS DISTINCT FROM 'verified' OR verified_recovery(auth.workspace,c,e,l,b.id,r.report_day))
+              (r.facts->>'mode' IS DISTINCT FROM 'verified' OR verified_recovery(auth.workspace,c,e,l,b.id,r.report_day,internal_proof=>auth.audience='internal' AND auth.role IN ('Admin','User')))
           ORDER BY r.report_day DESC,r.recorded_at DESC,r.id DESC LIMIT 20
         ) recent) END,
       'reportId',report.id,'startPeriod',b.period_start,'endPeriod',b.period_end,
@@ -864,7 +864,7 @@ BEGIN
       JOIN membership m ON (m.workspace_id,m.id)=(h.workspace_id,NEW.followup_owner)
       WHERE (h.workspace_id,h.customer_id,h.id)=(NEW.workspace_id,NEW.customer_id,NEW.handoff_id)
         AND h.result='passed' AND h.fde_intervention IS FALSE AND h.performer_id=h.operator_id
-        AND h.exercise_kind='recovery' AND h.acceptance_test=b.recovery_test AND h.evidence_revision_id=b.evidence_id
+        AND h.exercise_kind='recovery' AND h.acceptance_test=b.recovery_test
         AND h.accepted_by=h.operator_id AND h.exercised_at<=h.accepted_at AND h.exercised_at<=NEW.transferred_at
         AND h.accepted_at<=NEW.transferred_at AND h.delivery_state='complete'
         AND b.accepted_at<=NEW.transferred_at AND b.superseded_at IS NULL
@@ -1266,8 +1266,8 @@ BEGIN
       (auth.workspace,c,er.scope_id,er.scope_revision_id)
     JOIN scope_member sm ON (sm.workspace_id,sm.customer_id,sm.scope_revision_id,sm.workload_id)=
       (auth.workspace,c,er.scope_revision_id,l)
-    JOIN handoff_revision hr ON (hr.workspace_id,hr.customer_id,hr.id,hr.operator_id,hr.evidence_revision_id)=
-      (auth.workspace,c,t.handoff_id,er.observer_id,b.evidence_id)
+    JOIN handoff_revision hr ON (hr.workspace_id,hr.customer_id,hr.id,hr.operator_id)=
+      (auth.workspace,c,t.handoff_id,er.observer_id)
     JOIN handoff hp ON (hp.workspace_id,hp.customer_id,hp.head_revision_id)=(auth.workspace,c,hr.id)
     JOIN evidence_revision base ON (base.workspace_id,base.customer_id,base.id)=(auth.workspace,c,b.evidence_id)
     JOIN evidence parent ON (parent.workspace_id,parent.customer_id,parent.head_revision_id)=(auth.workspace,c,base.id)
