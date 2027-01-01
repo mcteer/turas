@@ -23,7 +23,7 @@ export async function inspectViews(
     ensure(replies.length === 1);
     return replies[0];
   };
-  const page = await call({ version: 1, action: 'directory' });
+  const page = await call({ version: 1, action: 'directory', assessed: true });
   ensure('items' in page && page.items.length === 2 && !page.cursor);
   for (const { label, selection, stage } of page.items) {
     const result = await call({

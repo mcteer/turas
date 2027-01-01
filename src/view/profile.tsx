@@ -43,7 +43,12 @@ async function read(
   let cursor: string | undefined;
   do {
     const result = await adapter(
-      { version: 1, action: 'directory', ...(cursor ? { cursor } : {}) },
+      {
+        version: 1,
+        action: 'directory',
+        ...(!detail ? { assessed: true as const } : {}),
+        ...(cursor ? { cursor } : {}),
+      },
       signal,
     );
     if (

@@ -158,7 +158,7 @@ export type ViewRequest = { version: 1 } & (
   | { action: 'coverage'; selection: string; coverage: CoverageInput; review: EntryReview }
   | { action: 'report'; selection: string; report: ReportInput; review: EntryReview }
   | { action: 'saveEntry'; selection: string; entry: EntryInput; review?: EntryReview }
-  | { action: 'directory'; cursor?: string }
+  | { action: 'directory'; assessed?: true; cursor?: string }
   | {
       action: 'profile';
       selection: string;

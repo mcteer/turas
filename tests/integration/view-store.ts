@@ -88,6 +88,7 @@ export function viewStore(
       // A stage is released only under the current assessment lock for that
       // account. Never request an internal posture for delivery-only work.
       if (
+        request.assessed &&
         access.audience === 'internal' &&
         internal.length &&
         access.subjects.every((s) => s.customerId === internal[0].customerId)
