@@ -154,7 +154,16 @@ test('engagement responses reject hidden fields and mismatched actions before re
       });
     },
     async (origin) => {
-      for (const request of [{ action: 'engagements' }, { action: 'engagement', selection }]) {
+      for (const request of [
+        { action: 'engagements' },
+        { action: 'engagement', selection },
+        {
+          action: 'profile',
+          tab: 'Engagements',
+          selection: '00000000-0000-4000-8000-000000000002',
+          period: { from: '2026-01-01T00:00:00Z', to: '2026-04-01T00:00:00Z' },
+        },
+      ]) {
         const result = await fetch(origin + '/view', {
           method: 'POST',
           headers: { Origin: origin, 'Content-Type': 'application/json' },

@@ -296,8 +296,13 @@ const cancelled = z.strictObject({ status, general: z.literal('Change cancelled.
 export function allowedViewResult(request: ViewRequest, result: unknown): boolean {
   if (failed.safeParse(result).success) return true;
   switch (request.action) {
-    case 'profile':
-      return request.tab !== 'Engagements' || list.safeParse(result).success;
+    case 'profile': {
+      if (request.tab !== 'Engagements') return true;
+      const parsed = list.safeParse(result);
+      return (
+        parsed.success && parsed.data.engagements.every((row) => row.profile === request.selection)
+      );
+    }
     case 'rememberList':
     case 'engagements': {
       if (!shape(result, ['status', 'engagements', 'position']))
@@ -306,20 +311,26 @@ export function allowedViewResult(request: ViewRequest, result: unknown): boolea
       if (!shape(position, ['search', 'tab', 'team', 'key', 'direction', 'scroll', 'selection']))
         return false;
       const { selection, ...state } = position;
+      const parsed = list.safeParse(rest);
       return (
         !!parseRequest({ version: 1, action: 'rememberList', selection, state }) &&
-        list.safeParse(rest).success
+        parsed.success &&
+        parsed.data.engagements.some((row) => row.selection === selection)
       );
     }
-    case 'engagement':
-      return single.safeParse(result).success;
+    case 'engagement': {
+      const parsed = single.safeParse(result);
+      return parsed.success && parsed.data.engagement.selection === request.selection;
+    }
     case 'saveEntry':
     case 'coverage':
     case 'report':
       if (request.review?.action === 'prepare') return preview.safeParse(result).success;
       if (request.review?.action === 'cancel') return cancelled.safeParse(result).success;
-      if (request.action === 'saveEntry')
-        return single.extend({ receipt: z.literal(request.entry.key) }).safeParse(result).success;
+      if (request.action === 'saveEntry') {
+        const parsed = single.extend({ receipt: z.literal(request.entry.key) }).safeParse(result);
+        return parsed.success && parsed.data.engagement.selection === request.selection;
+      }
       return z
         .strictObject({
           status,
