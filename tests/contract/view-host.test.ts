@@ -175,3 +175,55 @@ test('engagement responses reject hidden fields and mismatched actions before re
     },
   );
 });
+
+test('review schedules require reviewer scope and cannot claim operation before review', async () => {
+  const { allowedViewResult } = await import('../../src/server/view-contract.ts');
+  const selection = '00000000-0000-4000-8000-000000000001';
+  const request = { version: 1, action: 'engagement', selection } as const;
+  const today = '2026-03-04';
+  const row = {
+    selection,
+    profile: selection,
+    customer: 'Example',
+    title: 'Release',
+    team: 'FDE',
+    lead: 'Lead',
+    health: null,
+    percent: null,
+    day: null,
+    summary: 'Unknown',
+    assigned: true,
+    head: selection,
+    start: today,
+    target: null,
+    today,
+    goal: 'Release',
+    report: 'No approved report.',
+    reportDay: null,
+    history: [],
+    context: null,
+    reviewedEffort: null,
+    minutes: null,
+    commitment: null,
+    blocker: null,
+    recovery: null,
+    objectives: null,
+    log: [],
+    notes: null,
+    canNote: false,
+    canLog: false,
+  };
+  const allowed = (fields: object) =>
+    allowedViewResult(request, { status: 'complete', engagement: { ...row, ...fields } });
+  const reporting = { baseline: selection, evidence: selection, action: 'review', pending: null };
+  const due = { days: 30, due: today, state: 'due', outcome: null };
+  assert.ok(allowed({ reporting, reviews: [due] }));
+  assert.ok(!allowed({ reviews: [due] }));
+  assert.ok(!allowed({ reporting: { ...reporting, action: 'submit' }, reviews: [due] }));
+  assert.ok(!allowed({ reporting, reviews: [{ ...due, outcome: 'independent' }] }));
+  assert.ok(!allowed({ reporting, reviews: [{ ...due, privateNotes: 'Restricted' }] }));
+  assert.ok(!allowed({ reporting, reviews: [due, due] }));
+  assert.ok(
+    allowed({ reporting, reviews: [{ ...due, state: 'reviewed', outcome: 'corrective' }] }),
+  );
+});

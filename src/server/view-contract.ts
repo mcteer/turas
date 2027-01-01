@@ -301,7 +301,10 @@ function selected(raw: unknown, selection: string) {
   return (
     (review === undefined || reporting(review)) &&
     (reviews === undefined ||
-      (schedule(reviews) &&
+      (reporting(review) &&
+        review.action === 'review' &&
+        schedule(reviews) &&
+        new Set(reviews.map((r) => r.days + '-' + r.due)).size === reviews.length &&
         reviews.length <= 100 &&
         reviews.every((r) => (r.state === 'reviewed') === (r.outcome !== null)))) &&
     (contact === undefined ||

@@ -1249,9 +1249,9 @@ export async function exerciseCoverage(
 
 import {
   eligibleOutcomes,
-  windowState,
   recordOutcome,
   reviewedOutcome,
+  windowState,
 } from '../../src/server/delivery-windows.ts';
 
 async function reviewDatesFor(
@@ -1400,23 +1400,34 @@ export async function exerciseOutcomes(
       const result = recordOutcome(authority(locked), locked, k, input, basis.prior, Date.now());
       if (result.status !== 'apply') return result;
       ensure(result.decision.outcome === 'corrective' && result.reassessment.due === frame?.due);
-      const effect = (
-        await client.query(
-          'SELECT customer_data.record_outcome($1,$2,$3,$4,$5,$6,$7,$8,$9) AS id',
-          [
-            customer,
-            workload,
-            window,
-            k,
-            input.expected,
-            proof,
-            input.baseline,
-            result.decision,
-            result.digest,
-          ],
-        )
-      ).rows[0].id;
+      const persist = async (decision: unknown) =>
+        (
+          await client.query(
+            'SELECT customer_data.record_outcome($1,$2,$3,$4,$5,$6,$7,$8,$9) AS id',
+            [
+              customer,
+              workload,
+              window,
+              k,
+              input.expected,
+              proof,
+              input.baseline,
+              decision,
+              result.digest,
+            ],
+          )
+        ).rows[0].id;
+      const effect = await persist(result.decision);
       ensure(typeof effect === 'string');
+      // Bypass the application replay path. The identical SQL receipt is
+      // reusable, but copying its digest cannot authorize changed content.
+      ensure((await persist(result.decision)) === effect);
+      ensure(
+        (await persist({
+          ...result.decision,
+          corrective: { ...input.corrective, action: 'Different action' },
+        })) === null,
+      );
       return { status: 'committed', effect } as const;
     });
   }
