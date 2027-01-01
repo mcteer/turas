@@ -23,6 +23,24 @@ export function day(value: string | null) {
       }).format(new Date(value))
     : 'Unavailable';
 }
+export function ReviewDates({ reviews }: { reviews: NonNullable<EngagementDetail['reviews']> }) {
+  return (
+    <ol>
+      {reviews.map((review) => (
+        <li key={`${review.days}-${review.due}`}>
+          Day {review.days} · <time dateTime={review.due}>{day(review.due)}</time> · {review.state}
+          {review.outcome === 'corrective'
+            ? ' · Corrective action required'
+            : review.outcome === 'independent'
+              ? ' · Independent operation verified'
+              : review.outcome === 'unknown'
+                ? ' · Evidence incomplete'
+                : null}
+        </li>
+      ))}
+    </ol>
+  );
+}
 function Avatar({ name }: { name: string }) {
   const initials = name
     .trim()
@@ -178,21 +196,24 @@ function List({
       </div>
       <div className="ceCompactOrder">
         <small>{latest ? 'As of ' + day(latest) : 'Date unknown'}</small>
-        <select
-          aria-label="Sort engagements"
-          value={order.key + ':' + order.direction}
-          onChange={(event) => {
-            const [key, direction] = event.target.value.split(':');
-            sort({ key: Number(key), direction: direction === '1' ? 1 : -1 });
-          }}
-        >
-          {columns.map((label, index) => (
-            <optgroup key={label} label={label}>
-              <option value={index + ':1'}>{index === 3 ? 'Oldest first' : label + ' ↑'}</option>
-              <option value={index + ':-1'}>{index === 3 ? 'Newest first' : label + ' ↓'}</option>
-            </optgroup>
-          ))}
-        </select>
+        <div className="ceSortChoice">
+          <select
+            aria-label="Sort engagements"
+            value={order.key + ':' + order.direction}
+            onChange={(event) => {
+              const [key, direction] = event.target.value.split(':');
+              sort({ key: Number(key), direction: direction === '1' ? 1 : -1 });
+            }}
+          >
+            {columns.map((label, index) => (
+              <optgroup key={label} label={label}>
+                <option value={index + ':1'}>{index === 3 ? 'Oldest first' : label + ' ↑'}</option>
+                <option value={index + ':-1'}>{index === 3 ? 'Newest first' : label + ' ↓'}</option>
+              </optgroup>
+            ))}
+          </select>
+          <Icon name="down" />
+        </div>
       </div>
       <div id="ceResult" role="status">
         {rows.length} {rows.length === 1 ? 'engagement' : 'engagements'}
@@ -333,6 +354,10 @@ function Detail({
   const dialog = useRef<HTMLDialogElement>(null);
   const [mode, edit] = useState<'note' | 'activity'>('note');
   const [stale, blockEdits] = useState(false);
+  const reload = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (stale) reload.current?.focus();
+  }, [stale]);
   const [notice, announce] = useState('');
   const [problem, warn] = useState('');
   const [busy, wait] = useState(false);
@@ -444,7 +469,7 @@ function Detail({
       </div>
       <div role="status">{notice}</div>
       {stale && (
-        <button className="ceButton" type="button" onClick={() => location.reload()}>
+        <button ref={reload} className="ceButton" type="button" onClick={() => location.reload()}>
           Reload engagement
         </button>
       )}
@@ -524,21 +549,7 @@ function Detail({
               <details>
                 <summary>Post-transfer reviews</summary>
                 {item.reviews.length ? (
-                  <ol>
-                    {item.reviews.map((review) => (
-                      <li key={`${review.days}-${review.due}`}>
-                        Day {review.days} · <time dateTime={review.due}>{day(review.due)}</time> ·{' '}
-                        {review.state}
-                        {review.outcome === 'corrective'
-                          ? ' · Corrective action required'
-                          : review.outcome === 'independent'
-                            ? ' · Independent operation verified'
-                            : review.outcome === 'unknown'
-                              ? ' · Evidence incomplete'
-                              : null}
-                      </li>
-                    ))}
-                  </ol>
+                  <ReviewDates reviews={item.reviews} />
                 ) : (
                   <p>No review dates scheduled.</p>
                 )}
@@ -809,6 +820,7 @@ function Detail({
                   </span>
                   <textarea
                     placeholder="What did you verify? Include any blockers or follow-up."
+                    onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest' })}
                     name="result"
                     maxLength={3000}
                   />
