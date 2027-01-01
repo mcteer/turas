@@ -1118,11 +1118,21 @@ fieldset.bands {
     margin: 0 0 12px;
     color: var(--muted);
   }
-  .ceCompactOrder select {
-    appearance: auto;
-    min-height: 36px;
+  .ceSortChoice {
+    position: relative;
     max-width: 54%;
-    padding: 5px 8px;
+  }
+  .ceSortChoice svg {
+    position: absolute;
+    top: calc(50% - 9px);
+    right: 7px;
+    pointer-events: none;
+  }
+  .ceCompactOrder select {
+    appearance: none;
+    height: 38px;
+    max-width: 100%;
+    padding: 5px 28px 5px 8px;
     color: var(--fg);
     font-size: 0.81rem;
     background: var(--ce-card);
@@ -1777,4 +1787,12 @@ fieldset.bands {
 }
 #portfolio .ceSearch svg {
   flex: none;
+}
+
+#portfolio .ceButton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+#portfolio .ceButton:focus-visible {
+  scroll-margin-block: 96px;
 }

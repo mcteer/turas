@@ -9,7 +9,7 @@ import {
   type ViewAdapter,
   type ViewResult,
 } from './contracts';
-import { Status as EngagementStatus, day as engagementDay } from './engagements';
+import { ReviewDates, Status as EngagementStatus, day as engagementDay } from './engagements';
 import { Milestones, stages } from './milestones';
 import { Icon } from './sidebar';
 
@@ -66,6 +66,7 @@ async function read(
     if (
       result.status !== 'complete' ||
       result.position ||
+      result.followUps?.some((group) => group.profile !== selected.selection) ||
       result.engagements.some((row) => row.profile !== selected.selection) ||
       new Set(result.engagements.map((row) => row.selection)).size !== result.engagements.length
     )
@@ -434,6 +435,13 @@ export function Profiles({ adapter, detail }: { adapter?: ViewAdapter; detail: b
                     : 'Current engagements unavailable.'}
                 </p>
               )}
+              {'engagements' in result &&
+                result.followUps?.map((group) => (
+                  <article key={group.title}>
+                    <h3>{group.title} · Post-transfer reviews</h3>
+                    <ReviewDates reviews={group.reviews} />
+                  </article>
+                ))}
             </section>
           )}
           {'engagements' in result ? null : 'delivery' in result && result.delivery.length ? (

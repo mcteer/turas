@@ -148,6 +148,12 @@ export type ViewRequest = { version: 1 } & (
   | { action: 'reviewTarget'; customer: string; title: string; due: string }
   | { action: 'rememberList'; selection: string; state: ListPosition }
   | { action: 'engagement'; selection: string }
+  | {
+      action: 'transfer';
+      selection: string;
+      transfer: { key: string; expected: string };
+      review: EntryReview;
+    }
   | { action: 'outcome'; selection: string; outcome: OutcomeInput; review: EntryReview }
   | { action: 'coverage'; selection: string; coverage: CoverageInput; review: EntryReview }
   | { action: 'report'; selection: string; report: ReportInput; review: EntryReview }
@@ -187,6 +193,11 @@ export type ViewResult =
   | {
       status: 'complete';
       engagements: EngagementSummary[];
+      followUps?: {
+        profile: string;
+        title: string;
+        reviews: NonNullable<EngagementDetail['reviews']>;
+      }[];
       position?: ListPosition & { selection: string };
     }
   | { status: 'complete'; engagement: EngagementDetail; receipt?: string }

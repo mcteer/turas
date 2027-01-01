@@ -257,7 +257,9 @@ export async function engagements(page: Page, step: (id: string) => void) {
   await page.getByText(/The engagement changed/).waitFor();
   assert.ok(await page.getByRole('button', { name: 'Add Note' }).isDisabled());
   assert.ok(await page.getByRole('button', { name: 'Log Activity' }).isDisabled());
-  await page.getByRole('button', { name: 'Reload engagement' }).click();
+  const reload = page.getByRole('button', { name: 'Reload engagement' });
+  await page.locator('#portfolio button:focus').filter({ hasText: 'Reload engagement' }).waitFor();
+  await reload.press('Enter');
   await page.getByRole('button', { name: 'Add Note' }).click();
   await page.getByLabel('Note', { exact: true }).fill('Do not persist');
   let denied = false;
