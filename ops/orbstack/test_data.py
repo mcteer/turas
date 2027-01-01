@@ -766,7 +766,7 @@ class DataSupervisor(unittest.TestCase):
         self.assertEqual([json.loads(x['descriptor']) for x in oracle['records']], self.grants)
         self.assertEqual([t['alias'] for t in oracle['expected']['targets']], ['rollback', 'a', 'b'])
         self.assertEqual(self.engine.launch_timeouts,
-                         [(op, 150 if op == 'exercise' else 60) for _, op in sequence])
+                         [(op, 180 if op == 'exercise' else 60) for _, op in sequence])
         for item in oracle['records']:
             result = item['result']
             if result['operation'] in ('exercise', 'verify'):
