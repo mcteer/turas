@@ -670,11 +670,13 @@ BEGIN
       JOIN membership m ON (m.workspace_id,m.id)=(h.workspace_id,NEW.followup_owner)
       WHERE (h.workspace_id,h.customer_id,h.id)=(NEW.workspace_id,NEW.customer_id,NEW.handoff_id)
         AND h.result='passed' AND h.fde_intervention IS FALSE AND h.performer_id=h.operator_id
-        AND h.accepted_by=h.operator_id AND h.exercised_at<=NEW.transferred_at
+        AND h.exercise_kind='recovery' AND h.acceptance_test=b.recovery_test AND h.evidence_revision_id=b.evidence_id
+        AND h.accepted_by=h.operator_id AND h.exercised_at<=h.accepted_at AND h.exercised_at<=NEW.transferred_at
         AND h.accepted_at<=NEW.transferred_at AND h.delivery_state='complete'
         AND b.accepted_at<=NEW.transferred_at AND b.superseded_at IS NULL
         AND m.state='active' FOR SHARE OF p,b,m;
-    IF NOT FOUND OR NOT coverage_live(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.followup_owner)
+    IF NOT FOUND OR NOT verified_recovery(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.baseline_id)
+      OR NOT coverage_live(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.followup_owner)
       THEN RAISE EXCEPTION 'handoff unavailable'; END IF;
     INSERT INTO engagement_window(workspace_id,customer_id,engagement_id,workload_id,transfer_id,days,due_at,owner_id)
       SELECT NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.id,offset_days,
@@ -745,14 +747,25 @@ BEGIN
       AND id IN (a,reviewer) AND state='active' AND role IN ('Admin','User') FOR SHARE;
     GET DIAGNOSTICS members = ROW_COUNT;
     IF members<>2 THEN RETURN false; END IF;
+    PERFORM 1 FROM relationship_revision rr JOIN relationship rel
+      ON (rel.workspace_id,rel.customer_id,rel.head_revision_id)=(w,c,rr.id)
+      WHERE (rr.workspace_id,rr.customer_id,rr.id)=(w,c,contact)
+        AND rr.role IN ('TAM','strategic-owner') AND rr.valid_from<=clock_timestamp()
+        AND (rr.valid_to IS NULL OR rr.valid_to>clock_timestamp()) FOR SHARE OF rel;
+    IF NOT FOUND THEN RETURN false; END IF;
     SELECT r.id INTO h FROM handoff_revision r JOIN handoff p
       ON (p.workspace_id,p.customer_id,p.head_revision_id)=(r.workspace_id,r.customer_id,r.id)
       JOIN scope_member sm ON (sm.workspace_id,sm.customer_id,sm.scope_revision_id,sm.workload_id)=
         (w,c,r.scope_revision_id,l)
+      JOIN evidence_revision er ON (er.workspace_id,er.customer_id,er.scope_revision_id,er.id)=
+        (w,c,r.scope_revision_id,proof)
+      JOIN evidence ev ON (ev.workspace_id,ev.customer_id,ev.head_revision_id)=(w,c,er.id)
       WHERE (r.run_id,r.workspace_id,r.customer_id,r.evidence_revision_id)=(current_run(),w,c,proof)
+        AND er.observed_at<=r.exercised_at AND er.verified_at BETWEEN er.observed_at AND started
+        AND (er.expires_at IS NULL OR er.expires_at>clock_timestamp())
         AND r.exercise_kind='recovery' AND r.acceptance_test='Rollback' AND r.accepted_at<=started
         AND r.accepted_by=r.operator_id AND r.performer_id=r.operator_id AND r.fde_intervention IS FALSE
-        AND r.result='passed' AND r.delivery_state='complete' FOR SHARE OF p;
+        AND r.result='passed' AND r.delivery_state='complete' FOR SHARE OF p,ev;
     IF NOT FOUND THEN RETURN false; END IF;
     INSERT INTO engagement(workspace_id,customer_id,external_ref,title,kind,starts,zone,commercial,delivery)
       VALUES(w,c,'handoff','Engineering recovery','FDE','2026-01-01','America/New_York','sold','complete') RETURNING id INTO e;

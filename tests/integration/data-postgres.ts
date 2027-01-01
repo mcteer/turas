@@ -4324,23 +4324,27 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
           (error) => ensure(error.code === '23503'),
         );
       await client.query('ROLLBACK TO SAVEPOINT foreign_delivery');
-      const rehearse = async (reviewer: string, workload: string) => {
+      const rehearse = async (
+        reviewer: string,
+        workload: string,
+        evidence = f.rollback.accepted.revision,
+        contact = f.owner,
+      ) => {
         const { rows } = await client.query(
           'SELECT customer_data.rehearse_windows($1,$2,$3,$4,$5,$6,$7) AS ready',
-          [
-            actor.workspace,
-            actor.customerId,
-            workload,
-            actor.actor,
-            f.rollback.accepted.revision,
-            reviewer,
-            f.owner,
-          ],
+          [actor.workspace, actor.customerId, workload, actor.actor, evidence, reviewer, contact],
         );
         return rows[0].ready;
       };
       ensure((await rehearse(actor.actor, f.engineering.workloadId)) === false);
       ensure((await rehearse(admin.actor, f.procurement.workloadId)) === false);
+      ensure(
+        (await rehearse(admin.actor, f.engineering.workloadId, f.logged.accepted.revision)) ===
+          false,
+      );
+      ensure(
+        (await rehearse(admin.actor, f.engineering.workloadId, undefined, randomUUID())) === false,
+      );
       ensure((await rehearse(admin.actor, f.engineering.workloadId)) === true);
     }),
   );
