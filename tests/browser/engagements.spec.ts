@@ -2,14 +2,25 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright-core';
 
 export async function engagements(page: Page, step: (id: string) => void) {
+  // Wait for this turn to render, even when two questions share report text.
+  async function askReport(question: string) {
+    const editor = page.getByRole('textbox', { name: 'Message Turi' });
+    await editor.fill(question);
+    await editor.press('Enter');
+    await page.waitForFunction(
+      (text) => document.querySelector('[role="log"] article:last-child p')?.textContent === text,
+      question,
+    );
+    const answer = page.getByRole('log').getByRole('article').last().locator('p').last();
+    assert.ok(await answer.isVisible());
+    return answer.innerText();
+  }
   let firstBrief: string | undefined;
   async function checkBrief(home = false) {
     if (!home) await page.getByRole('button', { name: 'Open Turi' }).click();
-    const editor = page.getByRole('textbox', { name: 'Message Turi' });
-    await editor.fill('What changed for Alder Release readiness?');
-    await editor.press('Enter');
-    const reply = page.getByRole('log').getByText(/45% complete/);
-    const text = await reply.innerText();
+    step('subject');
+    const text = await askReport('What changed for Alder Release readiness?');
+    assert.match(text, /45% complete/);
     assert.match(text, /Reviewed 2026-12-21/);
     assert.match(text, /2 completed, 3 remaining/);
     assert.match(text, /45% complete under the weighted rule/);
@@ -48,9 +59,8 @@ export async function engagements(page: Page, step: (id: string) => void) {
       /Support leads the Vercel response.*No escalation was sent/,
     ],
   ] as const) {
-    await editor.fill(question);
-    await editor.press('Enter');
-    const answer = await page.getByRole('log').getByText(expected).innerText();
+    const answer = await askReport(question);
+    assert.match(answer, expected);
     assert.match(answer, /Orders remain on hold/);
     assert.match(answer, /Rin will schedule/);
     assert.doesNotMatch(answer, /Private verification|Supplier onboarding/);
