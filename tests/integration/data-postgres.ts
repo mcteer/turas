@@ -4326,14 +4326,18 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
       await client.query('ROLLBACK TO SAVEPOINT foreign_delivery');
       ensure(
         (
-          await client.query('SELECT customer_data.rehearse_windows($1,$2,$3,$4,$5,$6) AS ready', [
-            actor.workspace,
-            actor.customerId,
-            f.engineering.workloadId,
-            actor.actor,
-            f.rollback.accepted.revision,
-            admin.actor,
-          ])
+          await client.query(
+            'SELECT customer_data.rehearse_windows($1,$2,$3,$4,$5,$6,$7) AS ready',
+            [
+              actor.workspace,
+              actor.customerId,
+              f.engineering.workloadId,
+              actor.actor,
+              f.rollback.accepted.revision,
+              admin.actor,
+              f.owner,
+            ],
+          )
         ).rows[0].ready === true,
       );
     }),

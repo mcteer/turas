@@ -467,10 +467,7 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
      AND r.role IN ('TAM','strategic-owner') AND r.valid_from<=clock_timestamp()
      AND (r.valid_to IS NULL OR r.valid_to>clock_timestamp())
      FOR SHARE OF a,roster,p,m
- ) OR (NOT EXISTS (SELECT FROM engagement_assignment a WHERE
-          (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id)=(w,c,e,l) AND a.responsibility='Coverage')
-       AND EXISTS (SELECT FROM engagement_transfer t WHERE
-          (t.workspace_id,t.customer_id,t.engagement_id,t.workload_id,t.followup_owner)=(w,c,e,l,member)))
+ )
 $$;
 REVOKE ALL ON FUNCTION customer_data.coverage_live FROM PUBLIC;
 
@@ -610,7 +607,8 @@ BEGIN
         AND h.accepted_at<=NEW.transferred_at AND h.delivery_state='complete'
         AND b.accepted_at<=NEW.transferred_at AND b.superseded_at IS NULL
         AND m.state='active' FOR SHARE OF p,b,m;
-    IF NOT FOUND THEN RAISE EXCEPTION 'handoff unavailable'; END IF;
+    IF NOT FOUND OR NOT coverage_live(NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.followup_owner)
+      THEN RAISE EXCEPTION 'handoff unavailable'; END IF;
     INSERT INTO engagement_window(workspace_id,customer_id,engagement_id,workload_id,transfer_id,days,due_at,owner_id)
       SELECT NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.id,offset_days,
         (((NEW.transferred_at AT TIME ZONE tz)::date+offset_days)::timestamp AT TIME ZONE tz),NEW.followup_owner
@@ -668,9 +666,9 @@ GRANT EXECUTE ON FUNCTION customer_data.publish_window TO turas_consumer;
 
 -- Synthetic transfer replay uses the pre-existing independent engineering
 -- recovery. No access to this setup routine is available to service callers.
-CREATE FUNCTION customer_data.rehearse_windows(w uuid,c uuid,l uuid,a uuid,proof uuid,reviewer uuid)
+CREATE FUNCTION customer_data.rehearse_windows(w uuid,c uuid,l uuid,a uuid,proof uuid,reviewer uuid,contact uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
-DECLARE e uuid; b uuid; h uuid; t uuid; started timestamptz:='2026-02-02T18:00:00Z';
+DECLARE e uuid; b uuid; h uuid; t uuid; leased record; started timestamptz:='2026-02-02T18:00:00Z';
 BEGIN
     SELECT r.id INTO STRICT h FROM handoff_revision r JOIN handoff p
       ON (p.workspace_id,p.customer_id,p.head_revision_id)=(r.workspace_id,r.customer_id,r.id)
@@ -685,6 +683,9 @@ BEGIN
       RETURNING id INTO b;
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
       VALUES(w,c,e,l,reviewer,'Reviewer','2026-01-01');
+    INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,contact_id)
+      VALUES(w,c,e,l,a,'Coverage','2026-01-01',contact),
+            (w,c,e,l,a,'Eligible contact','2026-01-01',contact);
     INSERT INTO engagement_transfer(workspace_id,customer_id,engagement_id,workload_id,baseline_id,handoff_id,followup_owner,transferred_at)
       VALUES(w,c,e,l,b,h,a,started) RETURNING id INTO t;
     IF (SELECT array_agg(due_at::timestamptz ORDER BY days) FROM engagement_window WHERE transfer_id=t)
@@ -698,6 +699,18 @@ BEGIN
     -- The old day 30 remains independently due alongside both new dates.
     INSERT INTO engagement_transfer(workspace_id,customer_id,engagement_id,workload_id,baseline_id,handoff_id,followup_owner,transferred_at)
       VALUES(w,c,e,l,b,h,a,'2026-03-19T18:00:00Z');
+    -- Expire the current assignment between claim and publish. Undo only
+    -- this simulation so the competing workers can recover the same dates.
+    BEGIN
+      SELECT * INTO STRICT leased FROM claim_windows(1);
+      UPDATE engagement_assignment SET valid_to=clock_timestamp()
+        WHERE (workspace_id,customer_id,engagement_id,workload_id,member_id)=(w,c,e,l,a)
+          AND responsibility='Coverage' AND valid_to IS NULL;
+      IF NOT FOUND OR publish_window(leased.window_id,leased.lease_generation) IS NOT NULL
+        OR EXISTS (SELECT FROM claim_windows(3)) THEN RETURN false; END IF;
+      RAISE EXCEPTION USING ERRCODE='Z9001';
+    EXCEPTION WHEN SQLSTATE 'Z9001' THEN NULL;
+    END;
     RETURN (SELECT array_agg(due_at::timestamptz ORDER BY due_at) FROM engagement_window
       WHERE (workspace_id,customer_id,engagement_id,workload_id)=(w,c,e,l) AND NOT superseded)
       = ARRAY['2026-03-04T05:00:00Z'::timestamptz,'2026-04-18T04:00:00Z'::timestamptz,'2026-06-17T04:00:00Z'::timestamptz];
