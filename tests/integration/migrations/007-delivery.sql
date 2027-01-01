@@ -436,7 +436,7 @@ BEGIN
       IF receiver IN (a,r) OR NOT EXISTS (SELECT FROM membership WHERE (workspace_id,id,run_id)=(w,receiver,current_run())
          AND state='active' AND role='User' FOR SHARE) THEN RAISE EXCEPTION 'invalid successor'; END IF;
       INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
-        VALUES(w,c,e,l,receiver,'Receiving operator','2026-01-01');
+        VALUES(w,c,e,l,receiver,CASE WHEN other_workload IS NULL THEN 'Receiving operator' ELSE 'Reviewer' END,'2026-01-01');
     END IF;
     IF drill THEN
       INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,recovery_test,
@@ -1266,6 +1266,23 @@ END $$;
 REVOKE ALL ON FUNCTION customer_data.change_coverage FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.change_coverage TO turas_service;
 
+-- A shared recovery decision depends on all linked workloads. Lock the
+-- assignments before returning even an empty schedule to a reviewer.
+CREATE FUNCTION customer_data.reviews_scope(w uuid,c uuid,e uuid,member uuid)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data,pg_temp AS $$
+  SELECT NOT EXISTS (
+    SELECT FROM engagement_workload part
+    WHERE (part.workspace_id,part.customer_id,part.engagement_id)=(w,c,e)
+      AND NOT EXISTS (
+        SELECT FROM engagement_assignment a
+        WHERE (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id,a.member_id)=(w,c,e,part.workload_id,member)
+          AND a.responsibility='Reviewer' AND a.valid_from<=clock_timestamp()
+          AND (a.valid_to IS NULL OR a.valid_to>clock_timestamp()) FOR SHARE OF a
+      )
+  )
+$$;
+REVOKE ALL ON FUNCTION customer_data.reviews_scope FROM PUBLIC;
+
 -- A due receipt authorizes no reader. Resolve the current reviewer and
 -- evidence separately, including when reconciling an earlier decision.
 CREATE FUNCTION customer_data.window_basis(c uuid,l uuid,win uuid,k uuid,source_id uuid)
@@ -1305,6 +1322,7 @@ BEGIN
         ORDER BY s.generation DESC LIMIT 1)='admitted'
       AND a.responsibility='Reviewer' AND a.valid_from<=clock_timestamp()
       AND (a.valid_to IS NULL OR a.valid_to>clock_timestamp()) AND m.state='active'
+      AND reviews_scope(auth.workspace,c,e.id,auth.actor)
       AND w.owner_id<>auth.actor AND coverage_live(auth.workspace,c,e.id,l,w.owner_id)
       AND w.due_event IS NOT NULL AND NOT w.superseded AND w.due_at<=clock_timestamp()
       AND b.review_targets IS NOT NULL AND b.superseded_at IS NULL
@@ -1425,7 +1443,7 @@ BEGIN
       WHERE (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id,a.member_id)=(auth.workspace,c,e,l,auth.actor)
       AND a.responsibility='Reviewer' AND a.valid_from<=clock_timestamp()
       AND (a.valid_to IS NULL OR a.valid_to>clock_timestamp()) FOR SHARE OF engagement,a;
-    IF NOT FOUND THEN RETURN NULL; END IF;
+    IF NOT FOUND OR NOT reviews_scope(auth.workspace,c,e,auth.actor) THEN RETURN NULL; END IF;
     FOR item IN
       SELECT w.id,w.days, (w.due_at AT TIME ZONE tz)::date AS due,
         (t.replaced_at AT TIME ZONE tz)::date AS replaced, d.evidence_id
