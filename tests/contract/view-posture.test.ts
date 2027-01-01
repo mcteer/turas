@@ -192,6 +192,34 @@ test('missing assessment withholds maturity and claims even if other data is pre
   assert.equal(projected.profile.products.length, 1);
   assert.equal(projected.profile.products[0].feature, 'Preview');
   assert.equal(projected.profile.products[0].adoption, undefined);
+  const ordinary = metric('duration', '95');
+  const current = read({ ...sample, measures: [ordinary] });
+  assert.ok('profile' in current && current.profile);
+  assert.match(workloadBrief(current.profile), /95 percent/);
+  const unknownHead = { ...ordinary };
+  delete unknownHead.currentHead;
+  for (const candidate of [
+    unknownHead,
+    { ...ordinary, currentHead: false },
+    { ...ordinary, scope_revision_id: randomUUID() },
+    { ...ordinary, points: ordinary.points.map((point) => ({ ...point, locator: null })) },
+    {
+      ...ordinary,
+      points: ordinary.points.map((point) => ({ ...point, evidence_revision_id: null })),
+    },
+  ]) {
+    const hidden = read({ ...sample, measures: [candidate] });
+    assert.ok('profile' in hidden && hidden.profile);
+    assert.deepEqual(hidden.profile.measures, []);
+    assert.doesNotMatch(workloadBrief(hidden.profile), /95 percent/);
+  }
+  const narrower = read({
+    ...sample,
+    measures: [ordinary],
+    assessment: { ...assessment, period: { ...period, from: '2026-02-02T00:00:00Z' } },
+  });
+  assert.ok('profile' in narrower && narrower.profile);
+  assert.deepEqual(narrower.profile.measures, []);
   const health = metric('profile.health.v1', '0');
   const adoption = metric('product.adoption.v1/' + sample.products[0].id, '76.5');
   const measured = read({ ...sample, measures: [health, adoption] });
