@@ -616,7 +616,10 @@ class Instance:
             if 'delivery_sql' in self.proof:
                 samples = docker('exec', '-u', '1001:1001', self.cid, 'sh', '-c', PLANS,
                                  'portfolio', nonce + '-portfolio')
-                record(self.out / (name + '.portfolio.json'), portfolio_report(samples, nonce, sha(raw)))
+                timings = portfolio_report(samples, nonce, sha(raw))
+                self.live()
+                require(now() < grant['expires'], 'stage expired')
+                record(self.out / (name + '.portfolio.json'), timings)
         elif operation == 'verify':
             require(now() < grant['expires'], 'stage expired')
             raw_plans = docker('exec', '-u', '1001:1001', self.cid, 'sh', '-c', PLANS, 'plans', nonce + '-plans')
