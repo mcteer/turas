@@ -97,6 +97,11 @@ test('lost reply reconciles before stale head check and never after revocation',
     status: 'committed',
     effect: id(9),
   });
+  // A later grant cannot inherit a confirmation issued before revocation.
+  assert.equal(
+    decideEntry({ ...grant, epoch: 9 }, { ...request, epoch: 9 }, 2, replay, id(8), receipt).status,
+    'conflict',
+  );
   assert.equal(decideEntry(grant, request, 2, command, id(8), null).status, 'conflict');
   assert.equal(decideEntry(grant, request, 20, command, id(8), receipt).status, 'unavailable');
   const changed = parse({ ...raw, work: 'Changed' });

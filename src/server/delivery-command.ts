@@ -104,7 +104,7 @@ export function decideEntry(
   if (prior === undefined) return { status: 'pending' } as const;
   const digest = createHash('sha256')
     .update(
-      JSON.stringify([r.workspace, r.customer, r.engagement, r.workload, r.actor, r.audience, c]),
+      JSON.stringify([r.workspace, r.customer, r.engagement, r.workload, r.actor, r.epoch, r.audience, c]),
     )
     .digest('hex');
   if (prior !== null) {
