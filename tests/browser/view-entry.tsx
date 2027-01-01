@@ -23,11 +23,19 @@ export function Shell() {
       <SharedShell
         adapter={read}
         navigation={{
-          items: manager ? ['Context Management', 'Staffing'] : ['Customer Profiles', 'Staffing'],
+          items: manager
+            ? ['Context Management', 'Staffing']
+            : ['Current Engagements', 'Customer Profiles', 'Staffing'],
           pendingContext: manager?.pending,
-          active: path.startsWith('/customer-profile') ? 'Customer Profiles' : active,
+          active:
+            path === '/current-engagements' || path === '/engagement-details'
+              ? 'Current Engagements'
+              : path.startsWith('/customer-profile')
+                ? 'Customer Profiles'
+                : active,
           select: (item) => {
-            if (item === 'Customer Profiles') location.assign('/customer-profiles');
+            if (item === 'Current Engagements') location.assign('/current-engagements');
+            else if (item === 'Customer Profiles') location.assign('/customer-profiles');
             else setActive(item);
           },
           account: manager

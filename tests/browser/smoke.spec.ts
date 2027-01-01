@@ -78,7 +78,13 @@ export async function assertHomePage(
     const local = origin === localOrigin;
     assert.equal(localCredentials.length, local ? 3 : 0);
     report?.('anonymous sign-in');
-    for (const path of ['/', '/customer-profiles', '/customer-profile-details']) {
+    for (const path of [
+      '/',
+      '/customer-profiles',
+      '/customer-profile-details',
+      '/current-engagements',
+      '/engagement-details',
+    ]) {
       const reply = await context.request.get(origin + path, { maxRedirects: 0, timeout: 10000 });
       assert.equal(reply.status(), 303);
       assert.equal(new URL(reply.headers().location, origin).href, origin + '/login');
@@ -255,7 +261,12 @@ export async function assertHomePage(
     await interact(page);
     await assertNoUnexpectedContent(page);
     const nonces = new Set([firstNonce, secondNonce]);
-    for (const path of ['/customer-profiles', '/customer-profile-details']) {
+    for (const path of [
+      '/customer-profiles',
+      '/customer-profile-details',
+      '/current-engagements',
+      '/engagement-details',
+    ]) {
       documentPath = path;
       const profile = await page.goto(origin + path);
       assert.equal(profile?.status(), 200);
@@ -274,7 +285,9 @@ export async function assertHomePage(
       assert.equal(await main.count(), 1);
       assert.equal(
         (await main.textContent())?.replace(/\s/g, ''),
-        'TurasNewChatCustomerProfilesCustomerProfilesunavailable.ChatHome✦',
+        path.startsWith('/customer-')
+          ? 'TurasNewChatCustomerProfilesCustomerProfilesunavailable.ChatHome✦'
+          : 'TurasNewChatCurrentEngagementsCurrentEngagementsunavailable.ChatHome✦',
       );
       assert.equal(await main.locator('a').count(), 1);
       assert.equal(await main.getByRole('link', { name: 'Chat Home' }).getAttribute('href'), '/');

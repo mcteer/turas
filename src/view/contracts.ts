@@ -6,7 +6,73 @@ export const tabs = [
   'Sentiment',
   'Timeline',
 ] as const;
+export type WorkEntry = {
+  action: 'activity';
+  day: string;
+  hours: number;
+  minutes: number;
+  work: string;
+  diagnosis: string;
+  solution: string;
+  result: string;
+};
+export type EntryInput = ({ action: 'note'; text: string } | WorkEntry) & {
+  key: string;
+  expected: string;
+};
+export type EngagementSummary = {
+  profile: string;
+  selection: string;
+  customer: string;
+  title: string;
+  team: 'FDE' | 'Partner';
+  lead: string;
+  health: 'On Track' | 'At Risk' | 'Blocked' | null;
+  percent: number | null;
+  day: string | null;
+  summary: string;
+  assigned: boolean;
+};
+export type EngagementDetail = EngagementSummary & {
+  head: string;
+  start: string;
+  target: string | null;
+  today: string;
+  goal: string;
+  report: string;
+  reportDay: string | null;
+  minutes: number | null;
+  commitment: number | null;
+  blocker: string | null;
+  recovery: string | null;
+  objectives: { id: string; title: string; owner: string; due: string; complete: boolean }[] | null;
+  log: {
+    id: string;
+    day: string;
+    author: string;
+    minutes: number;
+    work: string;
+    diagnosis: string;
+    solution: string;
+    result: string;
+  }[];
+  notes: { id: string; day: string; author: string; text: string }[] | null;
+  canNote: boolean;
+  canLog: boolean;
+};
+export type ListPosition = {
+  search: string;
+  team: 'All' | 'Partner' | 'FDE';
+  tab: 'All' | 'On Track' | 'At Risk' | 'Blocked' | 'My Engagements';
+  key: number;
+  direction: 1 | -1;
+  scroll: number;
+};
 export type ViewRequest = { version: 1 } & (
+  | { action: 'engagements' }
+  | { action: 'rememberList'; selection: string; state: ListPosition }
+  | { action: 'engagement'; selection: string }
+  | { action: 'saveEntry'; selection: string; entry: EntryInput }
   | { action: 'directory'; cursor?: string }
   | {
       action: 'profile';
@@ -36,6 +102,14 @@ export type Tile = {
   customer: string;
 };
 export type ViewResult =
+  | { status: 'complete'; brief: { revision: string; observed: string; answer: string } }
+  | {
+      status: 'complete';
+      engagements: EngagementSummary[];
+      position?: ListPosition & { selection: string };
+    }
+  | { status: 'complete'; engagement: EngagementDetail; receipt?: string }
+  | { status: 'conflict' | 'pending' }
   | { status: 'invalid' | 'unavailable' | 'needs_detail' | 'blocked' }
   | {
       status: 'complete' | 'partial';

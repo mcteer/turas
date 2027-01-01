@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ViewAdapter, ViewResult } from './contracts';
 
 function describe(result: ViewResult) {
+  if ('brief' in result) return result.brief.answer;
   if ('general' in result) return result.general;
   if ('delivery' in result)
     return (

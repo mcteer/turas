@@ -35,6 +35,8 @@ test('the isolated browser forwards only application pages and flat compiled chu
   const { fixtureTarget } = await import('../integration/view-join.ts');
   for (const path of [
     '/',
+    '/current-engagements',
+    '/engagement-details?selection=example',
     '/customer-profiles',
     '/customer-profile-details?id=example',
     '/_next/static/chunks/a-0.js',

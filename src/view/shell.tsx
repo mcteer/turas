@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Appearance } from './appearance';
 import type { ViewAdapter } from './contracts';
 import { useConversation } from './conversation';
+import { Engagements } from './engagements';
 import { Profiles } from './profile';
 import { Icon, type Navigation, Sidebar } from './sidebar';
 
@@ -17,7 +18,10 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
     window.addEventListener('pageshow', restored);
     return () => window.removeEventListener('pageshow', restored);
   }, []);
-  const profiles = path === '/customer-profiles' || path === '/customer-profile-details';
+  const delivery = path === '/current-engagements' || path === '/engagement-details';
+  const pageName = delivery ? 'Current Engagements' : 'Customer Profiles';
+  const profiles =
+    delivery || path === '/customer-profiles' || path === '/customer-profile-details';
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState(false);
   const [draft, setDraft] = useState('');
@@ -163,10 +167,10 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
         <span>
           {profiles && navigation ? (
             <>
-              Delivery / <strong>Customer Profiles</strong>
+              Delivery / <strong>{pageName}</strong>
             </>
           ) : profiles ? (
-            'Customer Profiles'
+            pageName
           ) : (
             'New Chat'
           )}
@@ -200,7 +204,11 @@ export function Shell({ navigation, adapter }: { navigation?: Navigation; adapte
       </header>
       {profiles && (
         <div className="profileViewport" inert={menu}>
-          <Profiles detail={path === '/customer-profile-details'} adapter={adapter} />
+          {delivery ? (
+            <Engagements detail={path === '/engagement-details'} adapter={adapter} />
+          ) : (
+            <Profiles detail={path === '/customer-profile-details'} adapter={adapter} />
+          )}
         </div>
       )}
       {profiles && (

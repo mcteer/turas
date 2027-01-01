@@ -1,0 +1,687 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import type {
+  EngagementDetail,
+  EngagementSummary,
+  EntryInput,
+  ListPosition,
+  ViewAdapter,
+} from './contracts';
+
+const statuses = ['All', 'On Track', 'At Risk', 'Blocked', 'My Engagements'] as const;
+const columns = ['Customer', 'Status', 'Progress', 'Latest Engineer Update'] as const;
+const tones = ['', 'ceGood', 'ceCaution', 'ceBlocked', 'ceMine'];
+function day(value: string | null) {
+  return value
+    ? new Intl.DateTimeFormat('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }).format(new Date(value))
+    : 'Unavailable';
+}
+function Status({ health }: { health: EngagementSummary['health'] }) {
+  return (
+    <span className={`ceFlag ${health ? tones[statuses.indexOf(health)] : ''}`}>
+      <i />
+      {health ?? 'Unknown'}
+    </span>
+  );
+}
+function Meter({ value }: { value: number | null }) {
+  if (value === null) return <>Unavailable</>;
+  return (
+    <div className="ceProgress">
+      <progress aria-label="Completion" max="100" value={value} />
+      <span>{value}%</span>
+    </div>
+  );
+}
+type ReturnState = ListPosition & { selection: string };
+function List({
+  items,
+  saved,
+  adapter,
+}: {
+  items: EngagementSummary[];
+  saved?: ReturnState;
+  adapter: ViewAdapter;
+}) {
+  const prior = items.some((row) => row.selection === saved?.selection) ? saved : undefined;
+  const searchInput = useRef<HTMLInputElement>(null);
+  const target = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (!prior || !target.current) return;
+    target.current.focus({ preventScroll: true });
+    target.current.closest('#portfolio')?.scrollTo(0, prior.scroll);
+  }, [prior]);
+  const [search, query] = useState(prior?.search ?? '');
+  const [team, choose] = useState<ListPosition['team']>(prior?.team ?? 'All');
+  const [tab, select] = useState<(typeof statuses)[number]>(prior?.tab ?? 'All');
+  const [order, sort] = useState<Pick<ListPosition, 'key' | 'direction'>>({
+    key: prior?.key ?? 3,
+    direction: prior?.direction ?? -1,
+  });
+  const base = items.filter(
+    (row) =>
+      (team === 'All' || row.team === team) &&
+      [row.customer, row.title, row.lead, row.team]
+        .join(' ')
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
+  );
+  const matches = (row: EngagementSummary, filter: typeof tab) =>
+    filter === 'All' || filter === row.health || (filter === 'My Engagements' && row.assigned);
+  const value = (row: EngagementSummary) =>
+    [row.customer, row.health ? statuses.indexOf(row.health) : null, row.percent, row.day][
+      order.key
+    ];
+  const rows = base
+    .filter((row) => matches(row, tab))
+    .sort((a, b) => {
+      const x = value(a),
+        y = value(b);
+      if (x === null && y !== null) return 1;
+      if (y === null && x !== null) return -1;
+      const diff =
+        typeof x === 'string' && typeof y === 'string'
+          ? x.localeCompare(y, 'en')
+          : typeof x === 'number' && typeof y === 'number'
+            ? x - y
+            : 0;
+      return diff * order.direction || a.selection.localeCompare(b.selection, 'en');
+    });
+  const latest = items
+    .map((r) => r.day)
+    .filter((d): d is string => !!d)
+    .sort()
+    .at(-1);
+  return (
+    <>
+      <div className="ceHeading">
+        <h1>Current Engagements</h1>
+        <span className="ceAsOf">{latest && `As of ${day(latest)}`}</span>
+      </div>
+      <div className="ceTools">
+        <fieldset id="ceTabs" aria-label="Engagement Filters">
+          {statuses.map((name, i) => (
+            <button
+              type="button"
+              className={tones[i]}
+              key={name}
+              onClick={() => select(name)}
+              aria-pressed={tab === name}
+            >
+              {i > 0 && i < 4 && <i />}
+              {name}
+              <span>{base.filter((r) => matches(r, name)).length}</span>
+            </button>
+          ))}
+        </fieldset>
+        <div className="ceFilters">
+          <label className="ceSearch">
+            <input
+              type="search"
+              ref={searchInput}
+              autoComplete="off"
+              aria-label="Search Engagements"
+              maxLength={180}
+              placeholder="Search"
+              value={search}
+              onChange={(e) => query(e.target.value)}
+            />
+          </label>
+          <div className="cePick">
+            <select
+              aria-label="Delivery Team"
+              value={team}
+              onChange={(e) =>
+                choose(
+                  e.target.value === 'Partner'
+                    ? 'Partner'
+                    : e.target.value === 'FDE'
+                      ? 'FDE'
+                      : 'All',
+                )
+              }
+            >
+              <option value="All">All Teams</option>
+              <option>FDE</option>
+              <option>Partner</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div id="ceResult" role="status">
+        {rows.length} {rows.length === 1 ? 'engagement' : 'engagements'}
+      </div>
+      <div className="cePanel" id="ceBody">
+        {rows.length ? (
+          <table className="ceTable" aria-label="Active Engagements">
+            <thead>
+              <tr>
+                {columns.map((label, i) => (
+                  <th
+                    key={label}
+                    scope="col"
+                    aria-sort={
+                      order.key === i
+                        ? order.direction === 1
+                          ? 'ascending'
+                          : 'descending'
+                        : undefined
+                    }
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        sort({
+                          key: i,
+                          direction:
+                            i === order.key ? (order.direction === 1 ? -1 : 1) : i === 3 ? -1 : 1,
+                        })
+                      }
+                    >
+                      {label} {order.key === i ? (order.direction === 1 ? '↑' : '↓') : '↕'}
+                    </button>
+                  </th>
+                ))}
+                <th aria-label="Details" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.selection}>
+                  <td>
+                    <a
+                      className="ceCustomer"
+                      ref={row.selection === prior?.selection ? target : undefined}
+                      onClick={async (event) => {
+                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                          return;
+                        event.preventDefault();
+                        const anchor = event.currentTarget;
+                        const scroll = Math.max(
+                          0,
+                          Math.round(anchor.closest('#portfolio')?.scrollTop ?? 0),
+                        );
+                        const state = {
+                          search,
+                          team,
+                          tab,
+                          key: order.key,
+                          direction: order.direction,
+                          scroll,
+                        };
+                        try {
+                          await adapter(
+                            { version: 1, action: 'rememberList', selection: row.selection, state },
+                            AbortSignal.timeout(3000),
+                          );
+                        } catch {
+                          // Navigation still reauthorizes the detail when position could not be saved.
+                        } finally {
+                          if (anchor.isConnected) location.assign(anchor.href);
+                        }
+                      }}
+                      aria-label={`${row.customer} · ${row.title}`}
+                      href={`/engagement-details?selection=${encodeURIComponent(row.selection)}`}
+                    >
+                      <span>
+                        <strong>{row.customer}</strong>
+                        <small>{row.title}</small>
+                      </span>
+                    </a>
+                  </td>
+                  <td>
+                    <Status health={row.health} />
+                  </td>
+                  <td>
+                    <Meter value={row.percent} />
+                  </td>
+                  <td>
+                    <div className="ceSummary">{row.summary}</div>
+                    <div className="ceBy">
+                      {row.lead} · {day(row.day)}
+                    </div>
+                  </td>
+                  <td aria-hidden="true">→</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <div className="ceEmpty">
+            <h2>No Matching Engagements</h2>
+            <button
+              type="button"
+              onClick={() => {
+                query('');
+                searchInput.current?.focus();
+                choose('All');
+                select('All');
+                sort({ key: 3, direction: -1 });
+              }}
+            >
+              Clear Filters
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+function Detail({
+  item,
+  save,
+}: {
+  item: EngagementDetail;
+  save: (
+    entry: EntryInput,
+  ) => Promise<'saved' | 'conflict' | 'pending' | 'invalid' | 'unavailable'>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [mode, edit] = useState<'note' | 'activity'>('note');
+  const [notice, announce] = useState('');
+  const [problem, warn] = useState('');
+  const [busy, wait] = useState(false);
+  const pending = useRef<EntryInput | null>(null);
+  function open(kind: typeof mode) {
+    edit(kind);
+    warn('');
+    announce('');
+    requestAnimationFrame(() => {
+      dialog.current?.showModal();
+      dialog.current?.querySelector('textarea')?.focus();
+    });
+  }
+  async function submit(form: HTMLFormElement) {
+    if (busy) return;
+    const data = new FormData(form);
+    const text = (key: string) => String(data.get(key) ?? '').trim();
+    const hours = Number(text('hours')),
+      minutes = Number(text('minutes'));
+    if (!pending.current) {
+      if (
+        mode === 'activity' &&
+        (!text('work') || hours * 60 + minutes < 1 || hours * 60 + minutes > 1440)
+      )
+        return warn('Enter the work and a duration between one minute and 24 hours.');
+      if (mode === 'note' && !text('text')) return warn('Enter a note.');
+      const key = crypto.randomUUID(),
+        expected = item.head;
+      pending.current =
+        mode === 'note'
+          ? { action: 'note', key, expected, text: text('text') }
+          : {
+              action: 'activity',
+              key,
+              expected,
+              day: text('day'),
+              hours,
+              minutes,
+              work: text('work'),
+              diagnosis: text('diagnosis'),
+              solution: text('solution'),
+              result: text('result'),
+            };
+    }
+    wait(true);
+    const status = await save(pending.current);
+    wait(false);
+    if (status === 'pending') return warn('Save unconfirmed. Retry to check the original entry.');
+    pending.current = null;
+    if (status === 'invalid') return warn('Check the entry and try again.');
+    dialog.current?.close();
+    if (status === 'saved') {
+      form.reset();
+      announce(mode === 'note' ? 'Note saved.' : 'Activity saved.');
+    } else if (status === 'conflict') announce('The engagement changed. Reload before editing.');
+  }
+  const notes = mode === 'note';
+  return (
+    <>
+      <a className="ceBack" href="/current-engagements">
+        Current Engagements
+      </a>
+      <div className="ceBetween">
+        <div className="ceTitle">
+          <div>
+            <div className="ceTitleLine">
+              <h1>{item.customer}</h1>
+              <Status health={item.health} />
+            </div>
+            <p>{item.title}</p>
+            <a
+              href={
+                '/customer-profile-details?' +
+                new URLSearchParams({ selection: item.profile, tab: 'Engagements' })
+              }
+            >
+              Open Customer Profile
+            </a>
+          </div>
+        </div>
+        {item.canLog && (
+          <button type="button" className="ceButton ceSave" onClick={() => open('activity')}>
+            Log Activity
+          </button>
+        )}
+      </div>
+      <div role="status">{notice}</div>
+      <section className="ceBand cePanel" aria-label="Engagement Details">
+        <div>
+          <span>Completion</span>
+          <Meter value={item.percent} />
+        </div>
+        {[
+          ['Lead Engineer', item.lead],
+          ['Delivery Team', item.team],
+          ['Start Date', day(item.start)],
+          ['Target Date', day(item.target)],
+        ].map(([label, v]) => (
+          <div key={label}>
+            <span>{label}</span>
+            <strong>{v}</strong>
+          </div>
+        ))}
+      </section>
+      <div className="ceDetailGrid">
+        <div className="ceStack">
+          <section className="cePanel ceBox">
+            <div className="ceBetween">
+              <h2>Latest Status Report</h2>
+              <small>{day(item.reportDay)}</small>
+            </div>
+            <p className="ceLead">{item.report}</p>
+            <p>
+              Effort · {item.minutes ?? 'Unknown'} min logged · {item.commitment ?? 'Unknown'} min
+              committed
+            </p>
+            {item.blocker && (
+              <div className="ceRisk ceBlocked">
+                <strong>Blocker</strong>
+                <p>{item.blocker}</p>
+                <p>{item.recovery}</p>
+              </div>
+            )}
+          </section>
+          <section className="cePanel ceBox">
+            <h2>Engagement Objectives</h2>
+            {item.objectives ? (
+              <>
+                <small>
+                  {item.objectives.filter((o) => o.complete).length} of {item.objectives.length}{' '}
+                  complete
+                </small>
+                <ul className="ceWork">
+                  {item.objectives.map((o) => (
+                    <li key={o.id}>
+                      <span
+                        role="img"
+                        aria-label={o.complete ? 'Complete' : 'Open'}
+                        className={o.complete ? 'ceObjective ceDone' : 'ceObjective ceOpen'}
+                      >
+                        {o.complete ? '✓' : ''}
+                      </span>
+                      <div>
+                        {o.title}
+                        <small>
+                          {o.owner} · {day(o.due)}
+                        </small>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p>Unavailable</p>
+            )}
+            <div className="ceGoal">
+              <strong>Target Outcome</strong>
+              <p>{item.goal}</p>
+            </div>
+          </section>
+        </div>
+        <div className="ceStack">
+          <section className="cePanel ceBox">
+            <h2>Activity Log</h2>
+            {item.log.map((a, i) => (
+              <details className="ceHistory" key={a.id} open={i === 0}>
+                <summary>
+                  <span>{a.work}</span>
+                  <small>
+                    {a.author} · {day(a.day)} · {a.minutes} min
+                  </small>
+                </summary>
+                {[a.diagnosis, a.solution, a.result].map(
+                  (t, i) =>
+                    t && (
+                      <p key={['Diagnosis', 'Solution', 'Result'][i]}>
+                        {['Diagnosis', 'Solution', 'Result'][i]} · {t}
+                      </p>
+                    ),
+                )}
+              </details>
+            ))}
+          </section>
+          {item.notes && (
+            <section className="cePanel ceBox">
+              <div className="ceBetween">
+                <h2>Team Notes</h2>
+                {item.canNote && (
+                  <button type="button" className="ceButton" onClick={() => open('note')}>
+                    Add Note
+                  </button>
+                )}
+              </div>
+              {item.notes.map((n) => (
+                <article className="ceComment" key={n.id}>
+                  <small>
+                    {n.author} · {day(n.day)}
+                  </small>
+                  <p>{n.text}</p>
+                </article>
+              ))}
+            </section>
+          )}
+        </div>
+      </div>
+      <dialog
+        ref={dialog}
+        aria-labelledby="entryTitle"
+        onCancel={(e) => {
+          if (busy || pending.current) e.preventDefault();
+          else e.currentTarget.querySelector('form')?.reset();
+        }}
+      >
+        <form
+          key={mode}
+          autoComplete="off"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit(e.currentTarget);
+          }}
+        >
+          <h2 id="entryTitle">{notes ? 'Add Note' : 'Log Activity'}</h2>
+          <p>
+            {item.customer} · {item.title}
+          </p>
+          <fieldset disabled={busy || !!pending.current}>
+            {notes ? (
+              <label>
+                Note
+                <textarea name="text" required maxLength={2000} />
+              </label>
+            ) : (
+              <>
+                <div className="ceWhen">
+                  <label>
+                    Work date
+                    <input
+                      type="date"
+                      name="day"
+                      required
+                      min={item.start}
+                      max={item.today}
+                      defaultValue={item.today}
+                    />
+                  </label>
+                  <label>
+                    Hours
+                    <input type="number" name="hours" min="0" max="24" required defaultValue="0" />
+                  </label>
+                  <label>
+                    Minutes
+                    <input
+                      type="number"
+                      name="minutes"
+                      min="0"
+                      max="59"
+                      required
+                      defaultValue="0"
+                    />
+                  </label>
+                </div>
+                <label>
+                  Work performed
+                  <textarea name="work" required maxLength={750} />
+                </label>
+                <label>
+                  Diagnosis
+                  <textarea name="diagnosis" maxLength={3000} />
+                </label>
+                <label>
+                  Solution
+                  <textarea name="solution" maxLength={3000} />
+                </label>
+                <label>
+                  Result
+                  <textarea name="result" maxLength={3000} />
+                </label>
+              </>
+            )}
+          </fieldset>
+          <p role="alert">{problem}</p>
+          <div className="ceBetween">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (pending.current) {
+                  location.reload();
+                  return;
+                }
+                formReset(dialog.current);
+              }}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="ceButton ceSave" disabled={busy}>
+              {problem && pending.current ? 'Check save' : notes ? 'Save Note' : 'Save Activity'}
+            </button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  );
+}
+function formReset(dialog: HTMLDialogElement | null) {
+  dialog?.querySelector('form')?.reset();
+  dialog?.close();
+}
+export function Engagements({ adapter, detail }: { adapter?: ViewAdapter; detail: boolean }) {
+  const [data, set] = useState<EngagementSummary[] | EngagementDetail | null>();
+  const prior = useRef<ReturnState | undefined>(undefined);
+  const lifetime = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!adapter) return;
+    const controller = new AbortController();
+    lifetime.current = controller;
+    const selection = new URLSearchParams(location.search).get('selection') ?? '';
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(9000)]);
+    adapter(
+      detail
+        ? { version: 1, action: 'engagement', selection }
+        : { version: 1, action: 'engagements' },
+      signal,
+    ).then(
+      (r) => {
+        if (controller.signal.aborted) return;
+        prior.current = 'engagements' in r ? r.position : undefined;
+        set(
+          signal.aborted
+            ? null
+            : detail
+              ? 'engagement' in r && r.engagement.selection === selection
+                ? r.engagement
+                : null
+              : 'engagements' in r
+                ? r.engagements
+                : null,
+        );
+      },
+      () => set(null),
+    );
+    function clear() {
+      controller.abort();
+      set(null);
+    }
+    window.addEventListener('pagehide', clear);
+    return () => {
+      controller.abort();
+      window.removeEventListener('pagehide', clear);
+    };
+  }, [adapter, detail]);
+  if (!adapter || data === null)
+    return (
+      <section className="profiles">
+        <p>Current Engagements unavailable.</p>
+        <a href="/">Chat Home</a>
+      </section>
+    );
+  if (!data) return <p role="status">Loading engagements…</p>;
+  return (
+    <div id="portfolio">
+      <div className="ceWrap">
+        {Array.isArray(data) ? (
+          <List items={data} saved={prior.current} adapter={adapter} />
+        ) : (
+          <Detail
+            item={data}
+            save={async (entry) => {
+              const controller = lifetime.current;
+              if (!controller || controller.signal.aborted) return 'unavailable';
+              try {
+                const result = await adapter(
+                  { version: 1, action: 'saveEntry', selection: data.selection, entry },
+                  AbortSignal.any([controller.signal, AbortSignal.timeout(9000)]),
+                );
+                if (controller.signal.aborted) return 'unavailable';
+                if (
+                  'engagement' in result &&
+                  result.engagement.selection === data.selection &&
+                  result.receipt === entry.key
+                ) {
+                  set(result.engagement);
+                  return 'saved';
+                }
+                if (
+                  result.status === 'conflict' ||
+                  result.status === 'pending' ||
+                  result.status === 'invalid'
+                )
+                  return result.status;
+                set(null);
+                return 'unavailable';
+              } catch {
+                return 'pending';
+              }
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}

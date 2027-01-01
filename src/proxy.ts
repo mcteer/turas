@@ -24,5 +24,12 @@ export function proxy(request: NextRequest) {
   return response;
 }
 export const config = {
-  matcher: ['/login', '/', '/customer-profiles', '/customer-profile-details'],
+  matcher: [
+    '/login',
+    '/',
+    '/current-engagements',
+    '/engagement-details',
+    '/customer-profiles',
+    '/customer-profile-details',
+  ],
 };
