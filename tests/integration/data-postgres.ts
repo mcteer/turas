@@ -4991,6 +4991,8 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
             !frame.internal &&
             !frame.canLog &&
             frame.coverage === null &&
+            frame.priorActions === null &&
+            frame.returnedDay === null &&
             frame.history.filter((r: { current: boolean }) => r.current).length === 1 &&
             frame.history.some(
               (r: { revision: string; current: boolean }) =>

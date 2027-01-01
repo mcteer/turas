@@ -107,6 +107,9 @@ type Frame = ReviewedBasis &
     decision: string | null;
     decisionDay: string | null;
     champion: string | null;
+    previous: Parameters<typeof reviewedDecision>[0]['previous'];
+    returnedDay: string | null;
+    priorActions: { day: string; action: string }[] | null;
     internal: boolean;
     canLog: boolean;
     commitment: number | null;
@@ -130,7 +133,17 @@ type Frame = ReviewedBasis &
   };
 function reviewedRecovery(frame: Frame) {
   if (!frame.day || !frame.recovery) return null;
-  return [frame.recovery, reviewedDecision(frame)].filter(Boolean).join(' · ');
+  return [
+    frame.recovery,
+    reviewedDecision(frame),
+    frame.returnedDay &&
+      `Report returned for correction on ${frame.returnedDay}. Approval still pending.`,
+    ...(frame.priorActions ?? []).map(
+      ({ day, action }) => `Prior coverage · ${day} · ${action}. Completion unconfirmed.`,
+    ),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 function reviewedEffort(frame: Frame) {
   const { startPeriod: from, endPeriod, day } = frame;
@@ -1404,6 +1417,12 @@ export async function exerciseCoverage(
         frame.blocker === 'Orders still on hold' &&
         frame.recovery.includes('Rin to verify') &&
         frame.decision === null &&
+        reviewedRecovery(frame)?.includes('Procurement lead as reported on 2026-02-02') &&
+        reviewedRecovery(frame)?.includes(
+          'Prior coverage · 2026-02-04 · Check the approval backlog',
+        ) &&
+        reviewedRecovery(frame)?.includes('returned for correction on 2026-12-21') &&
+        !reviewedRecovery(frame)?.includes('Record who owns fallback') &&
         !frame.verified &&
         frame.summary === 'Approval drill pending' &&
         !frame.internal,
