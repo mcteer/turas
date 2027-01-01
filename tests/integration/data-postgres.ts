@@ -99,7 +99,7 @@ import {
 } from './data-proof.ts';
 import { consumeAdmission, controlledCallers, type DataRun, RehearsalFailure } from './data-run.ts';
 import { type CrashJob, interrupt } from './data-worker.ts';
-import { inspectDelivery } from './delivery-postgres.ts';
+import { deliveryReader, inspectDelivery } from './delivery-postgres.ts';
 import { installKnowledge, recordUpgrade } from './knowledge-postgres.ts';
 import { inspectRisk } from './knowledge-risk.ts';
 import { inspectIntake } from './knowledge-turn.ts';
@@ -122,7 +122,13 @@ import { inspectRetrieval } from './run-retrieval.ts';
 import { inspectRecovery, inspectReview } from './run-review.ts';
 import { verifyMaturity } from './run-turn.ts';
 import { joinBrowser } from './view-join.ts';
-import { inspectDenied, inspectViews, matchingEvidence, partnerReplay } from './view-scope.ts';
+import {
+  inspectDenied,
+  inspectEngagements,
+  inspectViews,
+  matchingEvidence,
+  partnerReplay,
+} from './view-scope.ts';
 import { viewStore } from './view-store.ts';
 
 type Facts = {
@@ -184,8 +190,8 @@ const privileges = `SELECT current_database() AS database, current_user AS "user
     WHERE f.pronamespace=to_regnamespace('customer_data') AND a.grantee=0)
   AND ($1 = 'migrator' OR NOT EXISTS (SELECT FROM pg_proc f WHERE f.pronamespace=to_regnamespace('customer_data')
     AND (has_function_privilege(f.oid,'EXECUTE WITH GRANT OPTION') OR has_function_privilege(f.oid,'EXECUTE') <>
-      (f.proname='current_run' OR ($1='verifier' AND f.proname IN ('probe_keys','probe_proposal')) OR
-       ($1='fixture' AND f.proname IN ('fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('lease_due','recover_uncertain','apply_delivery','destination'))))))
+      (f.proname='current_run' OR ($1 IN ('verifier','cleanup') AND f.proname='retire_delivery') OR ($1='verifier' AND f.proname IN ('probe_keys','probe_proposal')) OR
+       ($1='fixture' AND f.proname IN ('rehearse_windows','seed_delivery','fixture_change_assignment','apply_assignment','record_denial','authorized_receipt','issuer_state','current_issuer','current_contributor','ingest_report','write_record','decide_evidence','install_rubric','qualify','reviewer_live','lock_issue','assessment_current','issue_assessment','lock_review','commit_review')) OR ($1='service' AND f.proname IN ('delivery_frame','append_delivery','account_bindings','internal_account','record_expiry','submit_proposal','review_basis','lock_review','commit_review','caller_state','caller_target','caller_receipt','delivery_page','record_page','assessment_snapshot')) OR ($1='consumer' AND f.proname IN ('claim_windows','publish_window','lease_due','recover_uncertain','apply_delivery','destination'))))))
   AND ($1 = 'migrator' OR NOT EXISTS (
     SELECT FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(priv)
     WHERE c.relnamespace = to_regnamespace('customer_data') AND c.relkind = 'r' AND (
@@ -990,6 +996,13 @@ export async function executeData(run: DataRun) {
       ensure(await installed(client));
       if (operation === 'cleanup' || operation === 'cleaned') {
         if (operation === 'cleanup') await client.query('SET CONSTRAINTS ALL DEFERRED');
+        ensure(
+          (
+            await client.query('SELECT customer_data.retire_delivery($1) AS empty', [
+              operation === 'cleanup',
+            ])
+          ).rows[0].empty,
+        );
         for (const table of [
           'review_decision',
           'proposal_revision',
@@ -2899,6 +2912,7 @@ export function customerCallers(
   a: Issuer | Reviewer,
   hold?: { payloads: number; revoke?: boolean; status?: string; loseAck?: boolean },
   fixture?: Fixture,
+  engagement?: readonly string[],
 ) {
   const handle = Object.freeze({});
   const executed = new WeakSet<object>();
@@ -3085,6 +3099,35 @@ export function customerCallers(
           });
         },
         sessionFor(run),
+        engagement && fixture
+          ? deliveryReader(
+              engagement,
+              fixture.procurement.workloadId,
+              fixture.procurement.scopeId,
+              a,
+              audience,
+              (destination) => (work, guard) =>
+                serviceCall(run, (write) =>
+                  write(async (client) => {
+                    await setAccountContext(
+                      client,
+                      {
+                        workspace,
+                        actor,
+                        principal,
+                        access,
+                        policy,
+                        destination,
+                        customers: [a.customerId],
+                        allowedAudience: audience,
+                      },
+                      audience,
+                    );
+                    return work(client);
+                  }, guard),
+                ),
+            )
+          : undefined,
       );
     },
   };
@@ -4253,8 +4296,78 @@ async function exerciseReview(run: DataRun, f: Fixture, admin: Issuer): Promise<
   const main = await stage(121, () => fx.start('main', 1));
   const denied = await stage(123, () => deniedReviews(run, fx, main));
   const actor = main.actor;
+  await fixtureCall(run, (write) =>
+    write(async (client) => {
+      // A real exercise marker now exists. Verify cross-customer parents fail
+      // independently of the pre-exercise RLS denial in inspectDelivery.
+      await client.query('SAVEPOINT foreign_delivery');
+      await client
+        .query('SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,false)', [
+          actor.workspace,
+          randomUUID(),
+          f.procurement.workloadId,
+          actor.actor,
+          admin.actor,
+          f.logged.accepted.revision,
+        ])
+        .then(
+          () => {
+            throw Error('foreign customer accepted');
+          },
+          (error) => ensure(error.code === '23503'),
+        );
+      await client.query('ROLLBACK TO SAVEPOINT foreign_delivery');
+      ensure(
+        (
+          await client.query('SELECT customer_data.rehearse_windows($1,$2,$3,$4,$5) AS ready', [
+            actor.workspace,
+            actor.customerId,
+            f.engineering.workloadId,
+            actor.actor,
+            f.rollback.accepted.revision,
+          ])
+        ).rows[0].ready === true,
+      );
+    }),
+  );
+  await consumerCall(run, (write) =>
+    write(async (client) => {
+      const claim = async () =>
+        (await client.query('SELECT * FROM customer_data.claim_windows(2)')).rows;
+      const rows = await claim();
+      ensure(rows.length === 1 && rows[0].lease_generation === 3);
+      const publish = async (epoch: number) =>
+        (
+          await client.query('SELECT customer_data.publish_window($1,$2) AS id', [
+            rows[0].window_id,
+            epoch,
+          ])
+        ).rows[0].id;
+      ensure((await claim()).length === 0 && (await publish(2)) === null);
+      const receipt = await publish(3);
+      ensure(!!receipt && receipt === (await publish(3)) && (await claim()).length === 0);
+    }),
+  );
+  const engagement = await fixtureCall(run, (write) =>
+    write(async (client) =>
+      (
+        await client.query(
+          'SELECT customer_data.seed_delivery($1,$2,$3,$4,$5,$6,secondary) AS id FROM (VALUES(true),(false)) items(secondary)',
+          [
+            actor.workspace,
+            actor.customerId,
+            f.procurement.workloadId,
+            actor.actor,
+            admin.actor,
+            f.logged.accepted.revision,
+          ],
+        )
+      ).rows.map((row) => String(row.id)),
+    ),
+  );
   const reader = () =>
-    customerCallers(run, actor, undefined, f).views(viewScopes(actor, f), 'internal');
+    customerCallers(run, actor, undefined, f, engagement).views(viewScopes(actor, f), 'internal');
+  await inspectEngagements(reader);
   const browser = reader();
   async function inspect(accepted: boolean) {
     // Each reader owns its selections and chats. Drain every check in the

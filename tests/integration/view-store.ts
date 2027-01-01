@@ -4,7 +4,7 @@ import {
   customerService,
 } from '../../src/server/data-customer.ts';
 import { validateRequest } from '../../src/server/data-policy.ts';
-import type { RunMessage } from '../../src/server/run-session.ts';
+import { deliverySkill, type RunMessage } from '../../src/server/run-session.ts';
 import { type Access, directory, subjectOf } from '../../src/server/view-directory.ts';
 import { projectProfile } from '../../src/server/view-profile.ts';
 import { scriptedTurns } from '../../src/server/view-turn.ts';
@@ -24,6 +24,7 @@ export function viewStore(
   conversation: CustomerStore,
   lockDirectory: (q: CustomerRequest, send: () => void) => Promise<void>,
   bind?: ReturnType<typeof sessionFor>,
+  delivery?: ReturnType<typeof import('./delivery-postgres.ts').deliveryReader>,
 ) {
   const access = structuredClone(identity);
   const list = directory();
@@ -45,6 +46,16 @@ export function viewStore(
       send(result);
     }
     if (signal.aborted) return;
+    if (
+      delivery &&
+      (request.action === 'engagements' ||
+        request.action === 'engagement' ||
+        request.action === 'saveEntry' ||
+        request.action === 'rememberList')
+    ) {
+      const tiles = list.page(access)?.items;
+      if (tiles) await delivery(request, tiles, (id) => list.resolve(access, id), release, signal);
+    }
     if (request.action === 'directory') {
       const query = {
         version: 1,
@@ -64,6 +75,18 @@ export function viewStore(
     async function posture(selection: string, sendResult: Release) {
       const scope = list.resolve(access, selection);
       if (!scope) return sendResult({ status: 'unavailable' });
+      const skill = request.action === 'start' ? deliverySkill(request.text) : null;
+      if (skill) {
+        const tiles = list.page(access)?.items;
+        if (!tiles || !delivery) return sendResult({ status: 'unavailable' });
+        return delivery(
+          { action: 'explain', skill, profile: selection },
+          tiles,
+          (id) => list.resolve(access, id),
+          sendResult,
+          signal,
+        );
+      }
       const audience = scope.deliveryOnly ? 'delivery' : access.audience;
       const isChat = request.action === 'turn' || request.action === 'start';
       const range = request.action === 'profile' ? request.period : period;

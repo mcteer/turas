@@ -79,3 +79,70 @@ test('exceptions cannot excuse failed recovery or silently outlive authority', (
     );
   }
 });
+
+test('transfer needs a separately verified demonstration, exact head and a current contact', async () => {
+  const { advanceHandoff } = await import('../../src/server/delivery-handoff.ts');
+  const binding = {
+    workspace: id(11),
+    customer: id(12),
+    workload: id(13),
+    engagement: id(14),
+    epoch: 1,
+  };
+  const actor = id(15);
+  const grant = {
+    ...binding,
+    actor,
+    role: 'User',
+    active: true,
+    assigned: true,
+    from: 1,
+    until: Date.parse(facts.asOf) + 10000,
+    actions: ['demonstrate', 'verify', 'accept', 'transfer'],
+    audiences: ['delivery'],
+  } as const;
+  const initial = {
+    ...binding,
+    head: id(20),
+    stage: 'proposed',
+    operator: operator.revisionId,
+    baseline: facts.baseline,
+    zone: 'Europe/Madrid',
+    proof: null,
+    demonstrator: null,
+    verifier: null,
+  } as const;
+  const transition = (
+    state: Parameters<typeof advanceHandoff>[1],
+    action: 'demonstrate' | 'verify' | 'accept' | 'transfer',
+    who = actor,
+    expected = state.head,
+  ) => advanceHandoff({ ...grant, actor: who }, state, action, expected, exercise, facts);
+  assert.equal(transition(initial, 'transfer').status, 'conflict');
+  const shown = transition(initial, 'demonstrate');
+  assert.ok(shown.status === 'recorded');
+  assert.equal(transition(shown.state, 'verify', actor).status, 'unavailable');
+  const verified = transition(shown.state, 'verify', id(16));
+  assert.ok(verified.status === 'recorded');
+  assert.equal(transition(verified.state, 'accept', id(17), initial.head).status, 'conflict');
+  const accepted = transition(verified.state, 'accept', id(17));
+  assert.ok(accepted.status === 'recorded');
+  const done = transition(accepted.state, 'transfer');
+  assert.ok(done.status === 'recorded');
+  assert.deepEqual(done.dates, ['2027-01-01', '2027-03-02']);
+  assert.equal(transition(done.state, 'transfer').status, 'conflict');
+  assert.equal(
+    advanceHandoff(grant, accepted.state, 'transfer', accepted.state.head, exercise, {
+      ...facts,
+      owner: null,
+    }).status,
+    'gap',
+  );
+  assert.equal(
+    advanceHandoff(grant, accepted.state, 'transfer', accepted.state.head, exercise, {
+      ...facts,
+      evidence: null,
+    }).status,
+    'gap',
+  );
+});

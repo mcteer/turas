@@ -189,7 +189,29 @@ export const questions = [
     'customer',
     'Alder Procurement',
   ],
+  ['What changed for Alder Release readiness?', 'customer', 'Alder Procurement'],
+  ['Who owns recovery for Alder Release readiness?', 'customer', 'Alder Procurement'],
+  ['What are the incident roles for Alder Release readiness?', 'customer', 'Alder Procurement'],
 ] as const;
+
+export const deliverySkills = [
+  'execution-explanation',
+  'engagement-health-and-risk',
+  'tam-support-guidance',
+] as const;
+/** Only the isolated, explicitly approved synthetic questions can select a delivery skill. */
+export function deliverySkill(text: string) {
+  switch (question(text)?.phrase) {
+    case 'What changed for Alder Release readiness?':
+      return deliverySkills[0];
+    case 'Who owns recovery for Alder Release readiness?':
+      return deliverySkills[1];
+    case 'What are the incident roles for Alder Release readiness?':
+      return deliverySkills[2];
+    default:
+      return null;
+  }
+}
 export function question(text: string) {
   const key = text.toLowerCase().replace(/[?.]$/, '');
   const entry = questions.find(([phrase]) => phrase.slice(0, -1).toLowerCase() === key);

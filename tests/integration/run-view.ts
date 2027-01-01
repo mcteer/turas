@@ -69,7 +69,8 @@ export function runtimeReader(
           allowed =
             answer.status === 'complete' &&
             (('profile' in answer && !!answer.profile) ||
-              ('delivery' in answer && answer.delivery.length > 0));
+              ('delivery' in answer && answer.delivery.length > 0) ||
+              ('brief' in answer && !!answer.brief.revision && !!answer.brief.answer));
         });
         if (!allowed || signal.aborted) return;
         let verified: ViewResult | undefined;

@@ -55,6 +55,7 @@ CREATE TABLE customer_data.engagement_assignment (
     FOREIGN KEY (workspace_id,customer_id,engagement_id,workload_id) REFERENCES customer_data.engagement_workload(workspace_id,customer_id,engagement_id,workload_id),
     PRIMARY KEY (workspace_id,customer_id,engagement_id,workload_id,id),
     member_id uuid NOT NULL, responsibility customer_data.passage NOT NULL,
+    log_work boolean NOT NULL DEFAULT false, team_notes boolean NOT NULL DEFAULT false,
     valid_from customer_data.instant NOT NULL, valid_to customer_data.instant,
     CHECK(valid_to>valid_from),
     FOREIGN KEY(workspace_id,member_id) REFERENCES customer_data.membership(workspace_id,id)
@@ -197,6 +198,7 @@ CREATE TABLE customer_data.engagement_window (
     FOREIGN KEY (workspace_id,customer_id,engagement_id,workload_id) REFERENCES customer_data.engagement_workload(workspace_id,customer_id,engagement_id,workload_id),
     PRIMARY KEY (workspace_id,customer_id,engagement_id,workload_id,id),
     transfer_id uuid NOT NULL, days integer NOT NULL CHECK(days IN (30,90)),
+    UNIQUE(run_id,id),
     due_at customer_data.instant NOT NULL, owner_id uuid, generation customer_data.counter NOT NULL DEFAULT 1,
     lease_until customer_data.instant, due_event uuid UNIQUE, superseded boolean NOT NULL DEFAULT false,
     CHECK(NOT superseded OR due_event IS NULL),
@@ -269,7 +271,283 @@ BEGIN
         EXECUTE format('ALTER TABLE customer_data.%I ENABLE ROW LEVEL SECURITY',rel);
         EXECUTE format('ALTER TABLE customer_data.%I FORCE ROW LEVEL SECURITY',rel);
         EXECUTE format('CREATE POLICY owned ON customer_data.%I TO turas_migrator
-            USING (run_id=customer_data.current_run()) WITH CHECK (run_id=customer_data.current_run())',rel);
+            USING (run_id=customer_data.current_run() AND EXISTS
+              (SELECT FROM customer_data.probe p WHERE p.run_id=customer_data.current_run() AND p.kind=''exercise''))
+            WITH CHECK (run_id=customer_data.current_run() AND EXISTS
+              (SELECT FROM customer_data.probe p WHERE p.run_id=customer_data.current_run() AND p.kind=''exercise''))',rel);
     END LOOP;
 END
 $security$;
+
+-- Build a reviewed synthetic starting position using existing customer identities.
+-- This fixture has no callers in the hosted application.
+CREATE FUNCTION customer_data.seed_delivery(w uuid,c uuid,l uuid,a uuid,r uuid,proof uuid,secondary boolean)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+DECLARE e uuid; b uuid; first_goal uuid:=gen_random_uuid(); second_goal uuid:=gen_random_uuid();
+BEGIN
+    IF current_database() NOT IN ('turas_a','turas_b') OR a=r THEN RAISE EXCEPTION 'fixture denied'; END IF;
+    INSERT INTO engagement(workspace_id,customer_id,external_ref,title,kind,starts,target,zone,commercial,delivery)
+      VALUES(w,c,CASE WHEN secondary THEN 'supplier' ELSE 'release' END,
+      CASE WHEN secondary THEN 'Supplier onboarding' ELSE 'Release readiness' END,
+      CASE WHEN secondary THEN 'Partner' ELSE 'FDE' END,'2026-01-01','2027-03-31','UTC','sold','active') RETURNING id INTO e;
+    INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
+    INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,log_work,team_notes)
+      VALUES(w,c,e,l,a,'Lead','2026-01-01',NOT secondary,NOT secondary);
+    INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,
+      initial_value,target_value,unit,period_start,period_end,rule,denominator,committed_minutes)
+      VALUES(w,c,e,'2026-01-01',proof,'Recover stalled purchase approvals independently',60,15,'minutes','2026-01-01','2027-03-31','weighted',100,60)
+      RETURNING id INTO b;
+    INSERT INTO engagement_objective(workspace_id,customer_id,engagement_id,workload_id,baseline_id,objective_id,title,owner_id,due_day,weight)
+      VALUES(w,c,e,l,b,first_goal,'Document the approval process',a,'2026-01-15',20),
+            (w,c,e,l,b,second_goal,'Validate the runbook',a,'2026-02-01',25),
+            (w,c,e,l,b,gen_random_uuid(),'Verify escalation',a,'2027-01-15',15),
+            (w,c,e,l,b,gen_random_uuid(),'Reconcile outstanding approvals',a,'2027-02-15',20),
+            (w,c,e,l,b,gen_random_uuid(),'Verify unassisted recovery',a,'2027-03-31',20);
+    INSERT INTO engagement_report(workspace_id,customer_id,engagement_id,baseline_id,author_id,reviewer_id,
+      report_day,health,state,facts) VALUES(w,c,e,b,a,r,'2026-02-02','Blocked','approved',
+      jsonb_build_object('complete',jsonb_build_array(first_goal,second_goal),'summary','Runbook validated',
+        'blocker','Recovery still requires assistance. Orders remain on hold.','recovery','Rin will schedule an independent drill. Customer proof pending.'));
+    WITH activity AS (
+      INSERT INTO engagement_entry(workspace_id,customer_id,engagement_id,workload_id,author_id,work_day,kind,body)
+      VALUES(w,c,e,l,a,'2026-02-01','activity','Validate the approval runbook') RETURNING id
+    ) INSERT INTO engagement_effort(workspace_id,customer_id,engagement_id,workload_id,id,minutes)
+      SELECT w,c,e,l,id,60 FROM activity;
+    RETURN e;
+END $$;
+REVOKE ALL ON FUNCTION customer_data.seed_delivery FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.seed_delivery TO turas_fixture;
+
+-- Cleanup runs before the parent workload and evidence rows are removed.
+CREATE FUNCTION customer_data.retire_delivery(clean boolean)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+DECLARE rel text; remains boolean;
+BEGIN
+    IF current_database() NOT IN ('turas_a','turas_b') OR current_run() IS NULL THEN RETURN false; END IF;
+    IF clean AND session_user<>'turas_cleanup' THEN RETURN false; END IF;
+    FOREACH rel IN ARRAY ARRAY['engagement_operation','engagement_decision','engagement_window','engagement_transfer',
+      'engagement_effort','engagement_entry','engagement_report','engagement_objective','engagement_baseline',
+      'engagement_assignment','engagement_workload','engagement'] LOOP
+        IF clean THEN EXECUTE format('DELETE FROM customer_data.%I WHERE run_id=customer_data.current_run()',rel); END IF;
+        EXECUTE format('SELECT EXISTS(SELECT FROM customer_data.%I WHERE run_id=customer_data.current_run())',rel) INTO remains;
+        IF remains THEN RETURN false; END IF;
+    END LOOP;
+    RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION customer_data.retire_delivery FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.retire_delivery TO turas_cleanup,turas_verifier;
+
+-- Scope and lock before selecting any report, reading an intent or releasing a note.
+CREATE FUNCTION customer_data.delivery_frame(c uuid,e uuid,l uuid,k uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+DECLARE auth record; item engagement%ROWTYPE; b engagement_baseline%ROWTYPE;
+    report engagement_report%ROWTYPE; internal boolean; today date; assignment engagement_assignment%ROWTYPE;
+BEGIN
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND OR auth.destination NOT IN ('profile','conversation') THEN RETURN NULL; END IF;
+    internal:=auth.audience='internal' AND auth.role IN ('Admin','User');
+    SELECT * INTO item FROM engagement WHERE (workspace_id,customer_id,id)=(auth.workspace,c,e)
+        AND delivery='active' FOR UPDATE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    SELECT * INTO assignment FROM engagement_assignment WHERE (workspace_id,customer_id,engagement_id,workload_id,member_id)=
+      (auth.workspace,c,e,l,auth.actor) AND valid_from<=clock_timestamp()
+      AND (valid_to IS NULL OR valid_to>clock_timestamp()) ORDER BY valid_from DESC,id DESC LIMIT 1 FOR SHARE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    today:=(clock_timestamp() AT TIME ZONE item.zone)::date;
+    SELECT * INTO b FROM engagement_baseline WHERE (workspace_id,customer_id,engagement_id)=(auth.workspace,c,e)
+      AND accepted_at<=clock_timestamp() AND superseded_at IS NULL FOR SHARE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    PERFORM 1 FROM evidence_revision er
+      JOIN evidence ev ON (ev.workspace_id,ev.customer_id,ev.head_revision_id)=(er.workspace_id,er.customer_id,er.id)
+      JOIN capability_scope cs ON (cs.workspace_id,cs.customer_id,cs.id,cs.head_revision_id)=
+          (er.workspace_id,er.customer_id,er.scope_id,er.scope_revision_id)
+      JOIN scope_member sm ON (sm.workspace_id,sm.customer_id,sm.scope_revision_id,sm.workload_id)=
+          (er.workspace_id,er.customer_id,er.scope_revision_id,l)
+      WHERE (er.workspace_id,er.customer_id,er.id)=(auth.workspace,c,b.evidence_id)
+        AND (er.expires_at IS NULL OR er.expires_at>clock_timestamp())
+        AND NOT EXISTS (SELECT FROM evidence_tombstone t WHERE
+          (t.workspace_id,t.customer_id,t.revision_id)=(auth.workspace,c,er.id)) FOR SHARE OF ev,cs;
+    IF NOT FOUND OR NOT EXISTS (SELECT FROM evidence_state s WHERE
+      (s.workspace_id,s.customer_id,s.revision_id)=(auth.workspace,c,b.evidence_id)
+      AND s.state='admitted' AND (internal OR s.approved_audience='delivery')
+      AND NOT EXISTS (SELECT FROM evidence_state n WHERE
+        (n.workspace_id,n.customer_id,n.revision_id)=(s.workspace_id,s.customer_id,s.revision_id)
+        AND n.generation>s.generation)) THEN RETURN NULL; END IF;
+    -- Evidence follows the authorized audience. Notes additionally require a profile grant.
+    internal:=internal AND assignment.team_notes AND auth.destination='profile';
+    -- The current display projects one workload. Never divide by a partial baseline.
+    IF EXISTS (SELECT FROM engagement_objective WHERE (workspace_id,customer_id,engagement_id,baseline_id)=
+        (auth.workspace,c,e,b.id) AND workload_id<>l) THEN RETURN NULL; END IF;
+    SELECT * INTO report FROM engagement_report WHERE (workspace_id,customer_id,engagement_id,baseline_id)=
+      (auth.workspace,c,e,b.id) AND state='approved' AND report_day<=today
+      ORDER BY report_day DESC,recorded_at DESC,id DESC LIMIT 1;
+    RETURN jsonb_build_object('head',item.head,'title',item.title,'team',item.kind,'start',item.starts,
+      'target',item.target,'today',today,'goal',b.outcome,'rule',b.rule,'denominator',b.denominator,
+      'reportId',report.id,'startPeriod',b.period_start,'endPeriod',b.period_end,
+      'role',auth.role,'canLog',assignment.log_work AND auth.destination='profile','commitment',b.committed_minutes,'internal',internal,'day',report.report_day,'health',report.health,
+      'summary',report.facts->>'summary','blocker',report.facts->>'blocker','recovery',report.facts->>'recovery',
+      'objectives',(SELECT jsonb_agg(jsonb_build_object('id',o.objective_id,'weight',o.weight,
+        'title',o.title,'due',o.due_day,'complete',(report.facts->'complete') ? o.objective_id::text)
+        ORDER BY o.due_day,o.id) FROM engagement_objective o WHERE
+        (o.workspace_id,o.customer_id,o.engagement_id,o.workload_id,o.baseline_id)=(auth.workspace,c,e,l,b.id)),
+      'entries',(SELECT jsonb_agg(jsonb_build_object('id',x.id,'day',x.work_day,'kind',x.kind,'work',x.body,
+        'diagnosis',x.diagnosis,'solution',x.solution,'result',x.result,'minutes',t.minutes,'own',x.author_id=auth.actor)
+        ORDER BY x.work_day DESC,x.recorded_at DESC,x.id DESC)
+        FROM engagement_entry x LEFT JOIN engagement_effort t USING(workspace_id,customer_id,engagement_id,workload_id,id)
+        WHERE (x.workspace_id,x.customer_id,x.engagement_id,x.workload_id)=(auth.workspace,c,e,l)
+          AND (internal OR x.kind='activity')),
+      'prior',(SELECT jsonb_build_object('key',intent_key,'digest',command_hash,'effect',effect_id)
+        FROM engagement_operation op WHERE (op.workspace_id,op.customer_id,op.engagement_id,op.actor_id,op.intent_key)=
+          (auth.workspace,c,e,auth.actor,k) AND (internal OR op.action='activity')
+          AND EXISTS (SELECT FROM engagement_entry x WHERE (x.workspace_id,x.customer_id,x.engagement_id,x.workload_id,x.id)=
+            (auth.workspace,c,e,l,op.effect_id))));
+END $$;
+REVOKE ALL ON FUNCTION customer_data.delivery_frame FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.delivery_frame TO turas_service;
+
+CREATE FUNCTION customer_data.append_delivery(c uuid,e uuid,l uuid,k uuid,prior uuid,h customer_data.digest,
+    category text,d date,body_text text,minutes_spent integer,diagnosis_text text,solution_text text,result_text text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+DECLARE auth record; frame jsonb; effect uuid:=gen_random_uuid(); successor uuid:=gen_random_uuid();
+BEGIN
+    frame:=delivery_frame(c,e,l,k);
+    IF current_setting('turas.destination',true) IS DISTINCT FROM 'profile' OR frame IS NULL OR (frame->>'head')::uuid IS DISTINCT FROM prior OR frame->>'prior' IS NOT NULL
+       OR d IS NULL OR d NOT BETWEEN (frame->>'start')::date AND (frame->>'today')::date
+       OR category NOT IN ('note','activity') OR category IS NULL
+       OR (category='note' AND (frame->>'internal'<>'true' OR minutes_spent IS NOT NULL))
+       OR (category='activity' AND (minutes_spent IS NULL OR frame->>'canLog'<>'true')) THEN RETURN false; END IF;
+    SELECT * INTO auth FROM account_bindings(ARRAY[c],NULL);
+    IF NOT FOUND THEN RETURN false; END IF;
+    INSERT INTO engagement_entry(workspace_id,customer_id,engagement_id,workload_id,id,author_id,work_day,
+      kind,body,diagnosis,solution,result)
+      VALUES(auth.workspace,c,e,l,effect,auth.actor,d,category,body_text,diagnosis_text,solution_text,result_text);
+    IF category='activity' THEN
+      INSERT INTO engagement_effort(workspace_id,customer_id,engagement_id,workload_id,id,minutes)
+        VALUES(auth.workspace,c,e,l,effect,minutes_spent);
+    END IF;
+    INSERT INTO engagement_operation(workspace_id,customer_id,engagement_id,actor_id,intent_key,command_hash,
+        epoch,action,prior_head,next_head,effect_id)
+      VALUES(auth.workspace,c,e,auth.actor,k,h,auth.access,category,prior,successor,effect);
+    UPDATE engagement SET head=successor WHERE (workspace_id,customer_id,id,head)=(auth.workspace,c,e,prior);
+    IF NOT FOUND THEN RAISE EXCEPTION 'stale delivery'; END IF;
+    RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION customer_data.append_delivery FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.append_delivery TO turas_service;
+
+-- One confirmed transfer creates exactly two obligations. Reassignment never
+-- changes the original calendar and replacement cannot erase overdue work.
+CREATE FUNCTION customer_data.schedule_transfer() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+DECLARE tz text;
+BEGIN
+    IF TG_OP='UPDATE' THEN
+        IF OLD.replaced_at IS NOT NULL OR NEW.replaced_at IS NULL
+           OR (to_jsonb(OLD)-'replaced_at')<>(to_jsonb(NEW)-'replaced_at') THEN
+            RAISE EXCEPTION 'immutable transfer';
+        END IF;
+        UPDATE engagement_window SET generation=generation+1,lease_until=NULL,
+          superseded=due_at>NEW.replaced_at
+        WHERE (workspace_id,customer_id,engagement_id,workload_id,transfer_id)=
+          (NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.id)
+          AND due_event IS NULL;
+        RETURN NEW;
+    END IF;
+    SELECT zone INTO STRICT tz FROM engagement WHERE (workspace_id,customer_id,id)=
+      (NEW.workspace_id,NEW.customer_id,NEW.engagement_id) FOR SHARE;
+    IF NEW.replaced_at IS NOT NULL OR NEW.transferred_at>clock_timestamp() THEN
+        RAISE EXCEPTION 'invalid transfer date';
+    END IF;
+    PERFORM 1 FROM handoff_revision h
+      JOIN handoff p ON (p.workspace_id,p.customer_id,p.head_revision_id)=(h.workspace_id,h.customer_id,h.id)
+      JOIN scope_member sm ON (sm.workspace_id,sm.customer_id,sm.scope_revision_id,sm.workload_id)=
+        (h.workspace_id,h.customer_id,h.scope_revision_id,NEW.workload_id)
+      JOIN engagement_baseline b ON (b.workspace_id,b.customer_id,b.engagement_id,b.id)=
+        (h.workspace_id,h.customer_id,NEW.engagement_id,NEW.baseline_id)
+      JOIN membership m ON (m.workspace_id,m.id)=(h.workspace_id,NEW.followup_owner)
+      WHERE (h.workspace_id,h.customer_id,h.id)=(NEW.workspace_id,NEW.customer_id,NEW.handoff_id)
+        AND h.result='passed' AND h.fde_intervention IS FALSE AND h.performer_id=h.operator_id
+        AND h.accepted_by=h.operator_id AND h.exercised_at<=NEW.transferred_at
+        AND h.accepted_at<=NEW.transferred_at AND h.delivery_state='complete'
+        AND b.accepted_at<=NEW.transferred_at AND b.superseded_at IS NULL
+        AND m.state='active' FOR SHARE OF p,b,m;
+    IF NOT FOUND THEN RAISE EXCEPTION 'handoff unavailable'; END IF;
+    INSERT INTO engagement_window(workspace_id,customer_id,engagement_id,workload_id,transfer_id,days,due_at,owner_id)
+      SELECT NEW.workspace_id,NEW.customer_id,NEW.engagement_id,NEW.workload_id,NEW.id,offset_days,
+        (((NEW.transferred_at AT TIME ZONE tz)::date+offset_days)::timestamp AT TIME ZONE tz),NEW.followup_owner
+        FROM (VALUES(30),(90)) offsets(offset_days);
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION customer_data.schedule_transfer FROM PUBLIC;
+CREATE TRIGGER delivery_schedule AFTER INSERT OR UPDATE ON customer_data.engagement_transfer
+  FOR EACH ROW EXECUTE FUNCTION customer_data.schedule_transfer();
+
+-- The job learns opaque work identifiers only. No account content or
+-- sensitive destination is copied to the dispatch receipt.
+CREATE FUNCTION customer_data.claim_windows(batch integer)
+RETURNS TABLE(window_id uuid,lease_generation integer)
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+    WITH due AS (
+      SELECT w.workspace_id,w.customer_id,w.engagement_id,w.workload_id,w.id FROM engagement_window w
+        JOIN membership m ON (m.workspace_id,m.id)=(w.workspace_id,w.owner_id)
+        JOIN engagement_transfer t ON (t.workspace_id,t.customer_id,t.engagement_id,t.workload_id,t.id)=
+          (w.workspace_id,w.customer_id,w.engagement_id,w.workload_id,w.transfer_id)
+      WHERE w.run_id=current_run() AND m.state='active' AND w.due_event IS NULL AND NOT w.superseded
+        AND w.due_at<=statement_timestamp() AND (t.replaced_at IS NULL OR t.replaced_at>=w.due_at)
+        AND (w.lease_until IS NULL OR w.lease_until<=statement_timestamp())
+      ORDER BY w.due_at,w.id LIMIT CASE WHEN batch BETWEEN 1 AND 20 THEN batch ELSE 0 END
+      FOR UPDATE OF w SKIP LOCKED
+    )
+    UPDATE engagement_window w SET generation=w.generation+1,lease_until=clock_timestamp()+interval '10 seconds'
+    FROM due d WHERE (w.workspace_id,w.customer_id,w.engagement_id,w.workload_id,w.id)=
+      (d.workspace_id,d.customer_id,d.engagement_id,d.workload_id,d.id) RETURNING w.id,w.generation
+$$;
+REVOKE ALL ON FUNCTION customer_data.claim_windows FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.claim_windows TO turas_consumer;
+
+CREATE FUNCTION customer_data.publish_window(key_id uuid,epoch integer)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+DECLARE entry engagement_window%ROWTYPE; receipt uuid;
+BEGIN
+    SELECT * INTO entry FROM engagement_window WHERE id=key_id AND run_id=current_run()
+      AND generation=epoch AND NOT superseded AND due_at<=clock_timestamp() FOR UPDATE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    PERFORM 1 FROM membership WHERE (workspace_id,id)=(entry.workspace_id,entry.owner_id)
+      AND state='active' FOR SHARE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    IF entry.due_event IS NOT NULL THEN RETURN entry.due_event; END IF;
+    UPDATE engagement_window SET due_event=gen_random_uuid(),lease_until=NULL
+      WHERE id=key_id AND run_id=current_run() AND generation=epoch
+        AND lease_until>clock_timestamp() RETURNING due_event INTO receipt;
+    RETURN receipt;
+END $$;
+REVOKE ALL ON FUNCTION customer_data.publish_window FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.publish_window TO turas_consumer;
+
+-- Synthetic transfer replay uses the pre-existing independent engineering
+-- recovery. No access to this setup routine is available to service callers.
+CREATE FUNCTION customer_data.rehearse_windows(w uuid,c uuid,l uuid,a uuid,proof uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+DECLARE e uuid; b uuid; h uuid; t uuid; started timestamptz:='2026-02-02T18:00:00Z';
+BEGIN
+    SELECT r.id INTO STRICT h FROM handoff_revision r JOIN handoff p
+      ON (p.workspace_id,p.customer_id,p.head_revision_id)=(r.workspace_id,r.customer_id,r.id)
+      WHERE (r.workspace_id,r.customer_id,r.evidence_revision_id)=(w,c,proof);
+    INSERT INTO engagement(workspace_id,customer_id,external_ref,title,kind,starts,zone,commercial,delivery)
+      VALUES(w,c,'handoff','Engineering recovery','FDE','2026-01-01','America/New_York','sold','complete') RETURNING id INTO e;
+    INSERT INTO engagement_workload(workspace_id,customer_id,engagement_id,workload_id) VALUES(w,c,e,l);
+    INSERT INTO engagement_baseline(workspace_id,customer_id,engagement_id,accepted_at,evidence_id,outcome,
+      initial_value,target_value,unit,period_start,period_end,rule)
+      VALUES(w,c,e,'2026-01-01',proof,'Recover independently',1,0,'interventions','2026-01-01','2026-06-30','equal')
+      RETURNING id INTO b;
+    INSERT INTO engagement_transfer(workspace_id,customer_id,engagement_id,workload_id,baseline_id,handoff_id,followup_owner,transferred_at)
+      VALUES(w,c,e,l,b,h,a,started) RETURNING id INTO t;
+    IF (SELECT array_agg(due_at::timestamptz ORDER BY days) FROM engagement_window WHERE transfer_id=t)
+      IS DISTINCT FROM ARRAY['2026-03-04T05:00:00Z'::timestamptz,'2026-05-03T04:00:00Z'::timestamptz]
+      THEN RETURN false; END IF;
+    UPDATE engagement_window SET lease_until=clock_timestamp()-interval '1 second' WHERE transfer_id=t;
+    UPDATE engagement_transfer SET replaced_at='2026-03-19T18:00:00Z' WHERE id=t;
+    RETURN (SELECT count(*)=2 AND bool_and(superseded=(days=90) AND generation=2 AND lease_until IS NULL)
+        FROM engagement_window WHERE transfer_id=t);
+END $$;
+REVOKE ALL ON FUNCTION customer_data.rehearse_windows FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.rehearse_windows TO turas_fixture;
