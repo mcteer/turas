@@ -542,8 +542,8 @@ function Detail({
             void submit(e.currentTarget);
           }}
         >
-          <div className="ceBetween">
-            <h2 id="entryTitle">{notes ? 'Add Note' : 'Log Activity'}</h2>
+          <div className="ceBetween ceDialogContext">
+            <span>Current Engagements / Sample Data</span>
             <button
               type="button"
               aria-label="Close dialog"
@@ -553,8 +553,9 @@ function Detail({
               ×
             </button>
           </div>
-          <p>
-            {item.customer} · {item.title}
+          <h2 id="entryTitle">{notes ? 'Add Note' : 'Log Activity'}</h2>
+          <p className="ceEntrySubject">
+            <strong>{item.customer}</strong> · {item.title}
           </p>
           <fieldset disabled={busy || !!pending.current}>
             {notes ? (
@@ -571,8 +572,9 @@ function Detail({
               <>
                 <div className="ceWhen">
                   <label>
-                    Work date
+                    Activity Date
                     <input
+                      aria-label="Activity Date (Work date)"
                       type="date"
                       name="day"
                       required
@@ -581,24 +583,40 @@ function Detail({
                       defaultValue={item.today}
                     />
                   </label>
-                  <label>
-                    Hours
-                    <input type="number" name="hours" min="0" max="24" required defaultValue="0" />
-                  </label>
-                  <label>
-                    Minutes
-                    <input
-                      type="number"
-                      name="minutes"
-                      min="0"
-                      max="59"
-                      required
-                      defaultValue="0"
-                    />
-                  </label>
+                  <fieldset>
+                    <legend>Time Spent</legend>
+                    <div className="ceDuration">
+                      <label>
+                        <input
+                          aria-label="Hours"
+                          inputMode="numeric"
+                          type="number"
+                          name="hours"
+                          min="0"
+                          max="24"
+                          required
+                          defaultValue="0"
+                        />
+                        hr
+                      </label>
+                      <label>
+                        <input
+                          aria-label="Minutes"
+                          inputMode="numeric"
+                          type="number"
+                          name="minutes"
+                          min="0"
+                          max="59"
+                          required
+                          defaultValue="0"
+                        />
+                        min
+                      </label>
+                    </div>
+                  </fieldset>
                 </div>
                 <label>
-                  Work performed
+                  Work Performed
                   <textarea
                     placeholder="What did you work on and why?"
                     name="work"
