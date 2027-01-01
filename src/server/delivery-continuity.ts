@@ -88,6 +88,9 @@ function resolve(grant: DeliveryGrant | null, state: Coverage, raw: unknown, now
   return { command, digest };
 }
 
+// Session objects are server-owned and never reconstructed from the wire.
+const pendingCoverage = new WeakSet<object>();
+
 /** Keep the proposal in the authenticated session. Only the opaque token comes back from the client. */
 export function prepareCoverage(
   grant: DeliveryGrant | null,
@@ -104,7 +107,9 @@ export function prepareCoverage(
     state.today !== result.command.day
   )
     return null;
-  return { ...result, token: randomUUID(), until: now + 300000 };
+  const prepared = Object.freeze({ ...result, token: randomUUID(), until: now + 300000 });
+  pendingCoverage.add(prepared);
+  return prepared;
 }
 
 /** Re-read coverage and receipts under the same lock as the assignment change. */
@@ -115,7 +120,11 @@ export function confirmCoverage(
   token: string | null,
   now: number,
 ) {
-  if (token === null) return { status: 'cancelled' } as const;
+  if (!pendingCoverage.has(prepared)) return { status: 'unavailable' } as const;
+  if (token === null) {
+    pendingCoverage.delete(prepared);
+    return { status: 'cancelled' } as const;
+  }
   const result = resolve(grant, state, prepared.command, now);
   if (
     !result ||

@@ -127,7 +127,7 @@ test('coverage confirmation binds the exact contact, lead, account, commitments 
     eligible: [{ revision: id(12), kind: 'TAM' as const }],
     prior: null,
   };
-  const prepared = prepareCoverage(lead, state, proposal, 2);
+  let prepared = prepareCoverage(lead, state, proposal, 2);
   assert.ok(prepared);
   assert.equal(prepareCoverage(lead, state, { ...proposal, actor: id(50) }, 2), null);
   assert.equal(prepareCoverage(lead, state, { ...proposal, commitments: [] }, 2), null);
@@ -143,6 +143,11 @@ test('coverage confirmation binds the exact contact, lead, account, commitments 
       'unavailable',
     );
   assert.equal(confirmCoverage(lead, state, prepared, null, 3).status, 'cancelled');
+  assert.equal(confirmCoverage(lead, state, prepared, prepared.token, 4).status, 'unavailable');
+  const cancelled = prepared.token;
+  prepared = prepareCoverage(lead, state, proposal, 3);
+  assert.ok(prepared);
+  assert.notEqual(prepared.token, cancelled);
   assert.equal(confirmCoverage(lead, state, prepared, prepared.token, 20).status, 'unavailable');
   assert.equal(
     confirmCoverage(

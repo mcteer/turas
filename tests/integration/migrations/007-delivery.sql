@@ -321,6 +321,7 @@ BEGIN
     IF secondary AND former IS NOT NULL THEN
       INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from,contact_id)
         VALUES(w,c,e,l,former,'Coverage','2026-01-01',original_contact),
+              (w,c,e,l,former,'Eligible contact','2026-01-01',original_contact),
               (w,c,e,l,r,'Eligible contact','2026-01-01',next_contact);
     END IF;
     INSERT INTO engagement_assignment(workspace_id,customer_id,engagement_id,workload_id,member_id,responsibility,valid_from)
@@ -393,6 +394,35 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalo
 $$;
 REVOKE ALL ON FUNCTION customer_data.verified_recovery FROM PUBLIC;
 
+-- A contact change never grants membership. Once coverage is managed, a lapse
+-- must hold routing, including prior leases. A historical transfer without a
+-- contact rotation still uses its independently accepted follow-up owner.
+CREATE FUNCTION customer_data.coverage_live(w uuid,c uuid,e uuid,l uuid,member uuid)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+ SELECT EXISTS (
+   SELECT FROM engagement_assignment a
+   JOIN engagement_assignment roster ON
+     (roster.workspace_id,roster.customer_id,roster.engagement_id,roster.workload_id,roster.member_id,roster.contact_id)=
+     (w,c,e,l,member,a.contact_id)
+   JOIN relationship_revision r ON (r.workspace_id,r.customer_id,r.id)=(w,c,a.contact_id)
+   JOIN relationship p ON (p.workspace_id,p.customer_id,p.head_revision_id)=(w,c,r.id)
+   JOIN membership m ON (m.workspace_id,m.id)=(w,member)
+   WHERE (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id,a.member_id)=(w,c,e,l,member)
+     AND a.responsibility='Coverage' AND a.valid_from<=clock_timestamp()
+     AND (a.valid_to IS NULL OR a.valid_to>clock_timestamp())
+     AND roster.responsibility='Eligible contact' AND roster.valid_from<=clock_timestamp()
+     AND (roster.valid_to IS NULL OR roster.valid_to>clock_timestamp())
+     AND m.state='active' AND m.role IN ('Admin','User')
+     AND r.role IN ('TAM','strategic-owner') AND r.valid_from<=clock_timestamp()
+     AND (r.valid_to IS NULL OR r.valid_to>clock_timestamp())
+     FOR SHARE OF a,roster,p,m
+ ) OR (NOT EXISTS (SELECT FROM engagement_assignment a WHERE
+          (a.workspace_id,a.customer_id,a.engagement_id,a.workload_id)=(w,c,e,l) AND a.responsibility='Coverage')
+       AND EXISTS (SELECT FROM engagement_transfer t WHERE
+          (t.workspace_id,t.customer_id,t.engagement_id,t.workload_id,t.followup_owner)=(w,c,e,l,member)))
+$$;
+REVOKE ALL ON FUNCTION customer_data.coverage_live FROM PUBLIC;
+
 CREATE FUNCTION customer_data.delivery_frame(c uuid,e uuid,l uuid,k uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
 DECLARE auth record; item engagement%ROWTYPE; b engagement_baseline%ROWTYPE;
@@ -405,7 +435,8 @@ BEGIN
         AND delivery='active' FOR UPDATE;
     IF NOT FOUND THEN RETURN NULL; END IF;
     SELECT * INTO assignment FROM engagement_assignment WHERE (workspace_id,customer_id,engagement_id,workload_id,member_id)=
-      (auth.workspace,c,e,l,auth.actor) AND responsibility<>'Eligible contact' AND valid_from<=clock_timestamp()
+      (auth.workspace,c,e,l,auth.actor) AND responsibility<>'Eligible contact'
+      AND (responsibility<>'Coverage' OR coverage_live(auth.workspace,c,e,l,auth.actor)) AND valid_from<=clock_timestamp()
       AND (valid_to IS NULL OR valid_to>clock_timestamp()) ORDER BY valid_from DESC,id DESC LIMIT 1 FOR SHARE;
     IF NOT FOUND THEN RETURN NULL; END IF;
     today:=(clock_timestamp() AT TIME ZONE item.zone)::date;
@@ -548,7 +579,8 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data 
         JOIN membership m ON (m.workspace_id,m.id)=(w.workspace_id,w.owner_id)
         JOIN engagement_transfer t ON (t.workspace_id,t.customer_id,t.engagement_id,t.workload_id,t.id)=
           (w.workspace_id,w.customer_id,w.engagement_id,w.workload_id,w.transfer_id)
-      WHERE w.run_id=current_run() AND m.state='active' AND w.due_event IS NULL AND NOT w.superseded
+      WHERE w.run_id=current_run() AND m.state='active'
+        AND coverage_live(w.workspace_id,w.customer_id,w.engagement_id,w.workload_id,w.owner_id) AND w.due_event IS NULL AND NOT w.superseded
         AND w.due_at<=statement_timestamp() AND (t.replaced_at IS NULL OR t.replaced_at>=w.due_at)
         AND (w.lease_until IS NULL OR w.lease_until<=statement_timestamp())
       ORDER BY w.due_at,w.id LIMIT CASE WHEN batch BETWEEN 1 AND 20 THEN batch ELSE 0 END
@@ -571,6 +603,8 @@ BEGIN
     PERFORM 1 FROM membership WHERE (workspace_id,id)=(entry.workspace_id,entry.owner_id)
       AND state='active' FOR SHARE;
     IF NOT FOUND THEN RETURN NULL; END IF;
+    IF NOT coverage_live(entry.workspace_id,entry.customer_id,entry.engagement_id,entry.workload_id,entry.owner_id)
+      THEN RETURN NULL; END IF;
     IF entry.due_event IS NOT NULL THEN RETURN entry.due_event; END IF;
     UPDATE engagement_window SET due_event=gen_random_uuid(),lease_until=NULL
       WHERE id=key_id AND run_id=current_run() AND generation=epoch

@@ -634,7 +634,12 @@ export async function exerciseCoverage(
     ensure(
       planned && confirmCoverage(grant, state, planned, null, Date.now()).status === 'cancelled',
     );
-    return planned;
+    ensure(
+      confirmCoverage(grant, state, planned, planned.token, Date.now()).status === 'unavailable',
+    );
+    const fresh = prepareCoverage(grant, state, planned.command, Date.now());
+    ensure(fresh && fresh.token !== planned.token);
+    return fresh;
   });
   const apply = () =>
     transaction(lead, async (client) => {
