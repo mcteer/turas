@@ -110,6 +110,7 @@ test('transfer needs a separately verified demonstration, exact head and a curre
     team: facts.team,
     acceptanceTest: facts.test,
     receiver: id(17),
+    reviewer: id(16),
     transferLead: actor,
     acceptedBy: null,
     baseline: facts.baseline,
@@ -128,6 +129,7 @@ test('transfer needs a separately verified demonstration, exact head and a curre
   const shown = transition(initial, 'demonstrate');
   assert.ok(shown.status === 'recorded');
   assert.equal(transition(shown.state, 'verify', actor).status, 'unavailable');
+  assert.equal(transition(shown.state, 'verify', id(22)).status, 'unavailable');
   const verified = transition(shown.state, 'verify', id(16));
   assert.ok(verified.status === 'recorded');
   assert.equal(transition(verified.state, 'accept', id(17), initial.head).status, 'conflict');
@@ -137,10 +139,18 @@ test('transfer needs a separately verified demonstration, exact head and a curre
     transition({ ...verified.state, scope: id(42) }, 'accept', id(17)).status,
     'conflict',
   );
+  assert.equal(
+    transition({ ...verified.state, receiver: actor }, 'accept', actor).status,
+    'unavailable',
+  );
   const accepted = transition(verified.state, 'accept', id(17));
   assert.ok(accepted.status === 'recorded');
   assert.equal(transition(accepted.state, 'transfer', id(17)).status, 'unavailable');
   assert.equal(transition({ ...accepted.state, acceptedBy: null }, 'transfer').status, 'conflict');
+  assert.equal(
+    transition({ ...accepted.state, receiver: actor, acceptedBy: actor }, 'transfer').status,
+    'unavailable',
+  );
   const done = transition(accepted.state, 'transfer');
   assert.ok(done.status === 'recorded');
   assert.deepEqual(done.dates, ['2027-01-01', '2027-03-02']);

@@ -92,6 +92,7 @@ type HandoffState = Omit<DeliveryRequest, 'actor' | 'action' | 'audience'> & {
   // Relationship revisions identify the operator. These membership IDs
   // independently bind who may acknowledge and transfer the workload.
   receiver: string;
+  reviewer: string;
   transferLead: string;
   acceptedBy: string | null;
   scope: string;
@@ -128,6 +129,7 @@ export function advanceHandoff(
     !validId(expected) ||
     current.head !== expected ||
     !validId(current.receiver) ||
+    !validId(current.reviewer) ||
     !validId(current.transferLead) ||
     facts.scope !== current.scope ||
     facts.team !== current.team ||
@@ -149,6 +151,10 @@ export function advanceHandoff(
           : null;
   if (action !== next) return { status: 'conflict' } as const;
   if (
+    (action === 'verify' && grant.actor !== current.reviewer) ||
+    ((action === 'accept' || action === 'transfer') &&
+      (current.verifier !== current.reviewer ||
+        current.receiver.toLowerCase() === current.demonstrator?.toLowerCase())) ||
     (action === 'accept' && grant.actor !== current.receiver) ||
     (action === 'transfer' && grant.actor !== current.transferLead)
   )
