@@ -40,6 +40,34 @@ export async function engagements(page: Page, step: (id: string) => void) {
     }
   }
   await checkBrief(true);
+  // The account lead changes coverage in a separate chat after the
+  // reviewer has confirmed the report on the profile.
+  const editor = page.getByRole('textbox', { name: 'Message Turi' });
+  const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  step('del-contact');
+  const reassignment =
+    'Change coverage for Alder / Supplier onboarding: Ari | ' +
+    day +
+    ' | Verify the manual fallback';
+  for (const action of ['Cancel change', 'Confirm change']) {
+    await editor.fill(reassignment);
+    await editor.press('Enter');
+    const proposed = page.getByRole('log').getByText(/Replace current coverage with Ari/);
+    assert.ok((await proposed.innerText()).includes(day + ' · Verify the manual fallback'));
+    await page.getByRole('button', { name: action }).click();
+    await page
+      .getByText(action === 'Cancel change' ? 'Change cancelled.' : 'Coverage updated.', {
+        exact: true,
+      })
+      .waitFor();
+  }
+  await editor.fill(reassignment);
+  await editor.press('Enter');
+  await page
+    .getByRole('log')
+    .getByText(/No change prepared/)
+    .waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Confirm change' }).count(), 0);
   step('del-list');
   await page.goto('http://127.0.0.1:3000/customer-profiles');
   await page.getByRole('heading', { name: 'Customer Profiles', exact: true }).waitFor();
@@ -249,29 +277,4 @@ export async function deliveryChanges(page: Page, step: (id: string) => void) {
   );
   await page.getByRole('button', { name: 'Confirm change' }).click();
   await page.getByText('Report approved.', { exact: true }).waitFor();
-  const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
-  step('del-contact');
-  const reassignment =
-    'Change coverage for Alder / Supplier onboarding: Ari | ' +
-    day +
-    ' | Verify the manual fallback';
-  for (const action of ['Cancel change', 'Confirm change']) {
-    await editor.fill(reassignment);
-    await editor.press('Enter');
-    const proposed = page.getByRole('log').getByText(/Replace current coverage with Ari/);
-    assert.ok((await proposed.innerText()).includes(day + ' · Verify the manual fallback'));
-    await page.getByRole('button', { name: action }).click();
-    await page
-      .getByText(action === 'Cancel change' ? 'Change cancelled.' : 'Coverage updated.', {
-        exact: true,
-      })
-      .waitFor();
-  }
-  await editor.fill(reassignment);
-  await editor.press('Enter');
-  await page
-    .getByRole('log')
-    .getByText(/No change prepared/)
-    .waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Confirm change' }).count(), 0);
 }
