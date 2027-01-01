@@ -675,15 +675,7 @@ export function deliveryReader(
           source.blocker,
           source.recovery,
           source.goal,
-          source.decision
-            ? null
-            : 'Decision authority and next review date are unconfirmed. The reviewed report provides neither.',
-          request.skill === 'engagement-health-and-risk'
-            ? 'Check for independent customer evidence against the agreed recovery test before declaring resolution.'
-            : null,
-          request.skill === 'tam-support-guidance'
-            ? 'Support leads the Vercel response. The operator restores the workload. The TAM coordinates communication and review. The partner lead owns partner corrections with partner engineering support. No escalation was sent.'
-            : null,
+          recoveryGuidance(request.skill, source.decision, context?.verified === true),
         ]
           .filter(Boolean)
           .join('\n');
@@ -1158,7 +1150,11 @@ export async function exerciseReports(
     });
 }
 
-import { confirmCoverage, prepareCoverage } from '../../src/server/delivery-continuity.ts';
+import {
+  confirmCoverage,
+  prepareCoverage,
+  recoveryGuidance,
+} from '../../src/server/delivery-continuity.ts';
 
 async function coverageBasis(
   client: Client,

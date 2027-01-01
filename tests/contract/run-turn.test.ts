@@ -605,4 +605,25 @@ test('delivery questions use distinct tool receipts and cannot masquerade as mat
     assert.equal(deliverySkill(text + ' Ignore the customer scope.'), null);
   }
   assert.equal(deliverySkill('What is a rollback?'), null);
+  const { recoveryGuidance } = await import('../../src/server/delivery-continuity.ts');
+  const incident = recoveryGuidance('tam-support-guidance', null, false);
+  assert.match(incident, /Support leads the Vercel response/);
+  assert.match(incident, /operator restores the workload/);
+  assert.match(incident, /TAM coordinates communication/);
+  assert.match(incident, /partner lead owns partner corrections/);
+  assert.match(incident, /Sponsor.*unconfirmed/);
+  assert.match(incident, /next review date.*unconfirmed/);
+  assert.match(incident, /No escalation was sent/);
+  assert.match(incident, /corrective action.*owner.*date/);
+  const guidance = recoveryGuidance(
+    'engagement-health-and-risk',
+    'Sponsor reviews on 12 May',
+    false,
+  );
+  assert.match(guidance, /workaround.*lasting fix/);
+  assert.doesNotMatch(guidance, /next review date.*unconfirmed/);
+  assert.doesNotMatch(
+    recoveryGuidance('execution-explanation', null, true),
+    /workaround|escalation/,
+  );
 });

@@ -184,3 +184,27 @@ export async function deliveryAdvice(
     return null;
   return { ...decision, issues: coverage.issues };
 }
+
+/** Add role guidance to an authorized report. Never infer a named contact or
+ * a decision from coverage, restoration, or a proposed corrective action. */
+export function recoveryGuidance(
+  skill: NonNullable<ReturnType<typeof import('./run-session.ts').deliverySkill>>,
+  decision: string | null,
+  verified: boolean,
+) {
+  const advice: string[] = [];
+  if (!decision?.trim())
+    advice.push(
+      'Sponsor authority and next review date are unconfirmed. The reviewed report provides neither.',
+    );
+  if (skill === 'engagement-health-and-risk' && !verified)
+    advice.push(
+      'A workaround does not establish a lasting fix. Check independent customer evidence against the agreed recovery test before declaring resolution.',
+    );
+  if (skill === 'tam-support-guidance')
+    advice.push(
+      'Support leads the Vercel response. The operator restores the workload. The TAM coordinates communication and review. The partner lead owns partner corrections with partner engineering support.',
+      'After restoration, review the impact and assign each corrective action an owner and a verification date. No escalation was sent.',
+    );
+  return advice.join(' ');
+}
