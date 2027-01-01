@@ -4,7 +4,7 @@ import pg from 'pg';
 import { configuration, cookieName, validSession } from '../../access';
 import { topicNamed } from '../../view/public-companies';
 import { anonymous, retrieve } from './retrieve';
-import { boundedJson, discover, requestSchema } from './search';
+import { boundedJson, discover, requestSchema, verifyPci } from './search';
 
 export const maxDuration = 75;
 const host = 'www.turas.dev';
@@ -13,12 +13,14 @@ const deny = (status: number) => new Response(null, { status, headers });
 
 async function handle(request: NextRequest) {
   const post = request.method === 'POST';
+  const revisionOnly =
+    request.method === 'GET' && request.headers.get('x-turas-research') === 'revision';
   if (!post && request.method !== 'GET') return deny(405);
   if (
     request.nextUrl.pathname !== '/public-research' ||
     request.nextUrl.search ||
     request.headers.get('host') !== host ||
-    request.headers.get('x-turas-research') !== '1' ||
+    (!revisionOnly && request.headers.get('x-turas-research') !== '1') ||
     (post && request.headers.get('origin') !== `https://${host}`)
   )
     return deny(403);
@@ -34,6 +36,7 @@ async function handle(request: NextRequest) {
     CONTEXT_API_KEY: api,
   } = process.env;
   if (
+    process.env.NODE_ENV !== 'production' ||
     process.env.VERCEL_ENV !== 'production' ||
     process.env.VERCEL_PROJECT_ID !== 'prj_QA7qjF0H4M9rwVb4sPJlgsK7IQc0' ||
     process.env.VERCEL !== '1' ||
@@ -46,9 +49,11 @@ async function handle(request: NextRequest) {
   )
     return deny(503);
 
+  // Shared fixed buckets across the three build sessions. A client cannot
+  // select a fresh key. Only the search bucket permits paid work.
   const limit = await checkRateLimit('turas-public-research', {
     headers: { host },
-    rateLimitKey: post ? 'search' : 'profiles',
+    rateLimitKey: post ? 'search' : revisionOnly ? 'revision' : 'profiles',
     timeout: 2000,
   });
   if (limit.error !== undefined || typeof limit.rateLimited !== 'boolean') return deny(503);
@@ -87,6 +92,15 @@ async function handle(request: NextRequest) {
   });
   try {
     await client.connect();
+    const currentRevision = async () => {
+      await client.query('SELECT public_research.purge_expired()');
+      const { rows } = await client.query('SELECT version::text FROM public_research.revision');
+      if (rows.length !== 1 || !/^\d+$/.test(rows[0].version)) throw Error('Missing revision');
+      return rows[0].version as string;
+    };
+    const revision = await currentRevision();
+    if (!(await allowed())) return deny(401);
+    if (revisionOnly) return Response.json({ revision }, { headers });
     let matched = new Set<string>();
     let complete = false;
     const subject = company ?? topic;
@@ -95,7 +109,7 @@ async function handle(request: NextRequest) {
       if (!(await allowed())) return deny(401);
       const start = await client.query(
         'INSERT INTO public_research.lookups(request,organization) VALUES ($1,$2) ON CONFLICT DO NOTHING',
-        [requestId, company ?? 'Technical'],
+        [requestId, 'Research'],
       );
       if (start.rowCount !== 1) return deny(409);
       try {
@@ -146,18 +160,24 @@ async function handle(request: NextRequest) {
     }
     if (!(await allowed())) return deny(401);
     const query = topic?.query ?? `${company} reported Vercel product deployments`;
+    if (focus === 'pci' && (!complete || !(await verifyPci(signal)))) return deny(503);
     const result = topic
       ? await anonymous(
           client,
           topic.product,
           focus,
+          body && 'context' in body ? body.context : undefined,
           complete ? `${focus} ${query} ${[...matched].join(' ')}` : null,
           signal,
           allowed,
         )
       : await retrieve(client, company, null, complete ? query : null, signal, allowed);
     if (!(await allowed())) return deny(401);
-    return Response.json({ ...result, complete, matched: topic ? [] : [...matched] }, { headers });
+    if (revision !== (await currentRevision()) || !(await allowed())) return deny(409);
+    const visible = result.reports
+      .filter((row) => matched.has(row.source))
+      .map((row) => row.source);
+    return Response.json({ ...result, revision, complete, matched: visible }, { headers });
   } finally {
     await client.end();
   }

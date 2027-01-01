@@ -8,7 +8,7 @@ import type {
   ViewAdapter,
   ViewResult,
 } from './contracts';
-import { type Answer, research } from './public-reports';
+import { type Answer, research, useResearchLease } from './public-reports';
 
 function describe(result: ViewResult) {
   if ('brief' in result) return result.brief.answer;
@@ -208,6 +208,9 @@ async function draftEntry(adapter: ViewAdapter, text: string, chat: string, sign
 
 export function useConversation(adapter?: ViewAdapter, publicResearch = false) {
   const [messages, show] = useState<(Answer & { id: number; question: string })[]>([]);
+  useResearchLease(messages.find((m) => m.revision)?.revision, () =>
+    show((items) => items.filter((item) => !item.revision)),
+  );
   // The list holds only session-local routing data. A reopened brief must be read again.
   const [threads, list] = useState<{ id: string; title: string; archived: boolean }[]>([]);
   const [selected, select] = useState<string>();
@@ -308,7 +311,10 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false) {
             answer: 'Research could not finish. Check your connection and try again.',
           }));
           if (pending.current === controller)
-            show((items) => [...items.slice(-19), { id, question, ...result }]);
+            show((items) => [
+              ...items.filter((item) => !item.revision).slice(-19),
+              { id, question, ...result },
+            ]);
         } finally {
           if (pending.current === controller) {
             pending.current = null;

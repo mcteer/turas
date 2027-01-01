@@ -8,17 +8,15 @@ import ts from 'typescript';
 const homeGraph = {
   'src/app/public-research/embedding.ts':
     '78a9da68ebfa5a0463f78f0f3b61000eb032b96f4db18374549416ab901d87e4',
-  'src/app/public-research/patterns.ts':
-    'a13dbaa65292dcdabeb6e04e189fdcc6762dee986f601cf5e1af8f4e36640d59',
   'src/app/public-research/retrieve.ts':
-    '5afdc1fd7c8aa820348f34385f6f326bb3d87f3faeca89d22719683e19832abd',
+    '2cb3033f0850b8124242ff9ac9c476ee3748d5eb773ec4aa1badfbef3e9dd814',
   'src/app/public-research/route.ts':
-    '9681a75a40738507d315342511b8f5fae3f2463aec16d384ed0f1626a0a8e180',
+    'b534127fc1e7e5a3b39cb523f82d50728042e93a42fe4349b86aca6dc2cad2dd',
   'src/app/public-research/search.ts':
-    '5859099109fc302fbfce258aba198a838066f20d1f066d4b65f1e9929ad60be9',
+    '3e542377407bc31846e715818f763759b5ac1044b2f1ce33d5f6ab55a6a3a421',
   'src/view/public-companies.ts':
-    '8e2f5237466fa66c9c7fd0649343bb9305294393cfec29297cf16ee65553985f',
-  'src/view/public-reports.tsx': 'ff541bc3c15f69c970faf8c8370672d6dcffca3212430b2952ef248711724347',
+    '8114474032914d6f7ee26fc848c2553235c84dab3b8af7962c4c46d8a1adaf23',
+  'src/view/public-reports.tsx': '8c499ad846f104e9ea3654ccbd7da1bf7fe8bf7478b8c6e45abc42d9ccbcbde4',
 
   'src/app/current-engagements/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
@@ -44,7 +42,7 @@ const homeGraph = {
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/view/profile.tsx': 'c73b5d83d6c166e2df1de4fe2e427a615caf5ee1d54891c993ad3eda81f30677',
   'src/view/milestones.tsx': '0a63a1488cca62c872d91abbacf865b488f18e2e0934161217725917b34f5660',
-  'src/view/conversation.tsx': 'deef1ae32f0f2d817b05c926bd14294ac43f790f746843071295054a8c3b4c69',
+  'src/view/conversation.tsx': '5be4a1fca44f1a59a2ec114f06cf496673f22dcca8fa22183883206ecdd7b9d9',
 };
 
 function verifyHome(root: string, fail: () => never) {

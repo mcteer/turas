@@ -1,11 +1,18 @@
 import { z } from 'zod';
-import { type Company, companies, type PublicReport, topics } from '../../view/public-companies.ts';
+import {
+  type Company,
+  companies,
+  contexts,
+  type PublicReport,
+  topics,
+} from '../../view/public-companies.ts';
 
 export const requestSchema = z.union([
   z.strictObject({ id: z.uuidv4(), company: z.enum(companies) }),
   z.strictObject({
     id: z.uuidv4(),
     product: z.enum(topics.map((topic) => topic.product)),
+    context: z.enum(contexts).optional(),
     focus: z.enum(['general', 'banking', 'pci']),
   }),
 ]);
@@ -225,4 +232,64 @@ export async function discover(
     signal.throwIfAborted();
   }
   return seen;
+}
+
+// This is a fixed public reference check. No user input, credentials,
+// redirects or third-party search snippets participate in the decision.
+export async function verifyPci(
+  parent: AbortSignal,
+  read: (url: string, options: RequestInit) => Promise<Response> = fetch,
+) {
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(6000)]);
+  const checks = [
+    [
+      'https://www.pcisecuritystandards.org/faqs/1333/',
+      ['assessor could not complete a PCI DSS assessment', 'until the environment is in use'],
+    ],
+    [
+      'https://www.pcisecuritystandards.org/faqs/1135/',
+      ['Qualified Security Assessor', 'scoping your cardholder data environment'],
+    ],
+  ] as const;
+  try {
+    signal.throwIfAborted();
+    const results = await Promise.all(
+      checks.map(async ([url, phrases]) => {
+        const response = await read(url, {
+          signal,
+          credentials: 'omit',
+          cache: 'no-store',
+          redirect: 'error',
+        });
+        if (
+          !response.ok ||
+          !response.headers.get('content-type')?.startsWith('text/html') ||
+          !response.body
+        ) {
+          await response.body?.cancel();
+          return false;
+        }
+        const reader = response.body.getReader();
+        const bytes = Buffer.alloc(1048576);
+        let offset = 0;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (offset + value.length > bytes.length) return false;
+            bytes.set(value, offset);
+            offset += value.length;
+          }
+          const page = bytes.toString('utf8', 0, offset).replace(/\s+/g, ' ');
+          return phrases.every((p) => page.includes(p));
+        } finally {
+          await reader.cancel();
+          reader.releaseLock();
+        }
+      }),
+    );
+    return !signal.aborted && results.every(Boolean);
+  } catch {
+    return false;
+  }
 }

@@ -99,6 +99,11 @@ export function technicalQuestion(input: string) {
   )
     return;
   const matches = topics.filter((t) => t.match.test(input));
+  if (matches.length > 1) {
+    const named = matches.filter((t) => input.toLowerCase().includes(t.product.toLowerCase()));
+    if (named.length === 1 && transferFor(named[0].product, focusFor(input), contextFor(input)))
+      return named[0];
+  }
   if (matches.length !== 1) return;
   if (
     matches[0].product === 'Vercel Sandbox' &&
@@ -117,9 +122,73 @@ export function focusFor(input: string) {
       : 'general';
 }
 export type PublicResult = {
+  revision: string;
   patterns?: string[];
+  related?: string;
+  decisions?: {
+    product: string;
+    edition: number;
+    prior_design: string;
+    next_design: string;
+    outcome: string;
+  }[];
   reports: PublicReport[];
   complete: boolean;
   indexed: boolean;
   matched: string[];
 };
+
+export const contexts = ['rollout', 'tools', 'execution', 'recovery'] as const;
+export function contextFor(text: string) {
+  if (/\b(gradual\w*|canary|rollout|roll out|progressive\w*|phased|cohorts?)\b/i.test(text))
+    return 'rollout';
+  if (/\b(tools?|actions?|permissions?|side effects?)\b/i.test(text)) return 'tools';
+  if (/\b(generated code|untrusted code|code execution|execute code)\b/i.test(text))
+    return 'execution';
+  if (/\b(failed deploy\w*|recovery|regressions?|revert\w*)\b/i.test(text)) return 'recovery';
+}
+
+const transfers = [
+  {
+    from: ['Next.js', 'Instant Rollback'],
+    context: 'rollout',
+    product: 'Edge Config',
+    purpose: 'experimentation',
+    constraint:
+      'Limit exposure during a gradual release by controlling feature rollout for small cohorts.',
+    check:
+      'A feature switch cannot undo a database change. Test the disabled path and monitor one cohort before expanding.',
+  },
+  {
+    from: ['Vercel Sandbox'],
+    context: 'tools',
+    product: 'AI SDK',
+    purpose: 'tools',
+    constraint: 'Require approval for sensitive tool calls made by an isolated agent.',
+    check:
+      'Isolation limits code execution, but a tool can still change external state. Verify that a denied action leaves the target unchanged.',
+  },
+  {
+    from: ['AI SDK'],
+    context: 'execution',
+    product: 'Vercel Sandbox',
+    purpose: 'isolation',
+    constraint:
+      'Isolate generated code execution from secrets and restrict network access for each agent task.',
+    check:
+      'Tool approval alone does not isolate a process. Test that generated code cannot read a credential or contact an unapproved host.',
+  },
+  {
+    from: ['Next.js', 'Edge Config'],
+    context: 'recovery',
+    product: 'Instant Rollback',
+    purpose: 'recovery',
+    constraint: 'Recover a working deployment while preserving database schema compatibility.',
+    check:
+      'Switching builds cannot repair stored data. Rehearse reading new records from the previous release before switching traffic.',
+  },
+];
+export function transferFor(product: string, focus: string, context: unknown) {
+  if (focus === 'pci') return;
+  return transfers.find((t) => t.from.includes(product) && t.context === context);
+}
