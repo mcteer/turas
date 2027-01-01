@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import type { EntryInput, ReportInput, ViewAdapter, ViewResult } from './contracts';
+import type { CoverageInput, EntryInput, ReportInput, ViewAdapter, ViewResult } from './contracts';
 
 function describe(result: ViewResult) {
   if ('brief' in result) return result.brief.answer;
@@ -32,7 +32,10 @@ function describe(result: ViewResult) {
 
 type Review = {
   selection: string;
-  change: { action: 'saveEntry'; entry: EntryInput } | { action: 'report'; report: ReportInput };
+  change:
+    | { action: 'coverage'; coverage: CoverageInput }
+    | { action: 'saveEntry'; entry: EntryInput }
+    | { action: 'report'; report: ReportInput };
   token: string;
   chat: string;
   expires: number;
@@ -42,7 +45,7 @@ type Review = {
 // or a model response can never provide a missing target.
 async function draftEntry(adapter: ViewAdapter, text: string, chat: string, signal: AbortSignal) {
   const match =
-    /^(add a note to|log (\d{1,4}) minutes on|submit report for|approve report for|return report for) ([^/:]+) \/ ([^/:]+): ([\s\S]+)$/i.exec(
+    /^(add a note to|log (\d{1,4}) minutes on|change coverage for|submit report for|approve report for|return report for) ([^/:]+) \/ ([^/:]+): ([\s\S]+)$/i.exec(
       text,
     );
   if (!match) return null;
@@ -62,6 +65,19 @@ async function draftEntry(adapter: ViewAdapter, text: string, chat: string, sign
   if (item.selection !== selection || !same(item.customer, customer) || !same(item.title, title))
     return null;
   const base = { key: crypto.randomUUID(), expected: item.head };
+  if (verb.toLowerCase() === 'change coverage for') {
+    const parts = body.split('|').map((field) => field.trim());
+    if (parts.length !== 3 || parts.some((v) => !v)) return null;
+    const [contact, day, commitment] = parts;
+    const change = { action: 'coverage' as const, coverage: { ...base, contact, day, commitment } };
+    const response = await adapter(
+      { version: 1, selection, ...change, review: { chat, action: 'prepare' } },
+      signal,
+    );
+    if (!('preview' in response)) return null;
+    const { token, summary, expires } = response.preview;
+    return { summary, review: { selection, change, chat, token, expires } };
+  }
   if (verb.toLowerCase().endsWith('report for')) {
     const reporting = item.reporting;
     if (!reporting) return null;
@@ -204,7 +220,10 @@ export function useConversation(adapter?: ViewAdapter) {
         { version: 1, ...change, selection, review: { chat: key, action, token } },
         signal,
       );
-      if ('general' in result && (action === 'cancel' || change.action === 'report'))
+      if (
+        'general' in result &&
+        (action === 'cancel' || change.action === 'report' || change.action === 'coverage')
+      )
         answer = result.general;
       if (
         change.action === 'saveEntry' &&
@@ -252,7 +271,9 @@ export function useConversation(adapter?: ViewAdapter) {
     const signal = AbortSignal.any([current.signal, AbortSignal.timeout(9000)]);
     try {
       if (
-        /^(add a note to|log \d+ minutes on|(?:submit|approve|return) report for) /i.test(question)
+        /^(add a note to|log \d+ minutes on|change coverage for|(?:submit|approve|return) report for) /i.test(
+          question,
+        )
       ) {
         const draft = await draftEntry(adapter, question, chat.current, signal);
         if (signal.aborted) return;

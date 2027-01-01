@@ -116,6 +116,13 @@ export type ReportInput = {
     }
   | { action: 'review'; revision: string; decision: 'approve' | 'return'; reason: string }
 );
+export type CoverageInput = {
+  key: string;
+  expected: string;
+  contact: string;
+  day: string;
+  commitment: string;
+};
 export type EntryReview =
   | { chat: string; action: 'prepare' }
   | { chat: string; action: 'confirm' | 'cancel'; token: string };
@@ -123,6 +130,7 @@ export type ViewRequest = { version: 1 } & (
   | { action: 'engagements' }
   | { action: 'rememberList'; selection: string; state: ListPosition }
   | { action: 'engagement'; selection: string }
+  | { action: 'coverage'; selection: string; coverage: CoverageInput; review: EntryReview }
   | { action: 'report'; selection: string; report: ReportInput; review: EntryReview }
   | { action: 'saveEntry'; selection: string; entry: EntryInput; review?: EntryReview }
   | { action: 'directory'; cursor?: string }

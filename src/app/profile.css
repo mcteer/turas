@@ -1311,6 +1311,22 @@ fieldset.bands {
   min-width: 0;
   width: 100%;
   accent-color: var(--ce-bar);
+  appearance: none;
+  background: var(--ce-stroke);
+  border: none;
+  border-radius: 10px;
+  overflow: hidden;
+}
+#portfolio progress::-webkit-progress-bar {
+  background: var(--ce-stroke);
+}
+#portfolio progress::-webkit-progress-value {
+  background: var(--ce-bar);
+  border-radius: 10px;
+}
+#portfolio progress::-moz-progress-bar {
+  background: var(--ce-bar);
+  border-radius: 10px;
 }
 #portfolio dialog {
   color: inherit;
@@ -1637,4 +1653,55 @@ fieldset.bands {
 }
 .ceProfile article small {
   color: var(--muted);
+}
+
+#portfolio .cePerson {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--ce-bar) 22%, var(--ce-card));
+}
+#portfolio .ceLogo .cePerson {
+  width: 100%;
+  height: 100%;
+  font-size: 0.83rem;
+  border-radius: 24%;
+}
+#portfolio .ceEntrySubject {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#portfolio .ceEntrySubject span,
+#portfolio .ceTitle h1,
+#portfolio .ceBand strong {
+  overflow-wrap: anywhere;
+}
+#portfolio .ceTitle,
+#portfolio .ceTitle > div,
+#portfolio .ceCustomer > span {
+  min-width: 0;
+}
+@container (max-width: 535px) {
+  #portfolio .ceReportHeading {
+    position: relative;
+    align-items: flex-start;
+  }
+  #portfolio .ceReportHeading .ceTitle {
+    width: 100%;
+    align-items: flex-start;
+  }
+  #portfolio .ceReportHeading:has(.ceSave) .ceTitleLine {
+    padding-right: 110px;
+    min-height: 36px;
+  }
+  #portfolio .ceReportHeading .ceSave {
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: 34px;
+    font-size: 0.78rem;
+    padding-inline: 8px;
+  }
+  #portfolio .ceWrap {
+    margin-bottom: 96px;
+  }
 }

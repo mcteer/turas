@@ -242,6 +242,9 @@ function List({
                       aria-label={`${row.customer} · ${row.title}`}
                       href={`/engagement-details?selection=${encodeURIComponent(row.selection)}`}
                     >
+                      <span className="ceLogo">
+                        <Avatar name={row.customer} />
+                      </span>
                       <span>
                         <strong>{row.customer}</strong>
                         <small>{row.title}</small>
@@ -373,8 +376,11 @@ function Detail({
       <a className="ceBack" href="/current-engagements">
         <span aria-hidden="true">←</span> Current Engagements
       </a>
-      <div className="ceBetween">
+      <div className="ceBetween ceReportHeading">
         <div className="ceTitle">
+          <span className="ceLogo">
+            <Avatar name={item.customer} />
+          </span>
           <div>
             <div className="ceTitleLine">
               <h1>
@@ -413,7 +419,10 @@ function Detail({
         ].map(([label, v]) => (
           <div key={label}>
             <span>{label}</span>
-            <strong>{v}</strong>
+            <strong>
+              {label === 'Lead Engineer' && <Avatar name={item.lead} />}
+              {v}
+            </strong>
           </div>
         ))}
       </section>
@@ -421,7 +430,22 @@ function Detail({
         <div className="ceStack">
           <section className="cePanel ceBox">
             <div className="ceBetween">
-              <h2>Latest Engineer Update</h2>
+              <h2>
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2 12h5l3-9 4 18 3-9h5" />
+                </svg>
+                Latest Engineer Update
+              </h2>
               <small>{day(item.reportDay)}</small>
             </div>
             <p className="ceLead">{item.report}</p>
@@ -595,7 +619,12 @@ function Detail({
           </div>
           <h2 id="entryTitle">{notes ? 'Add Note' : 'Log Activity'}</h2>
           <p className="ceEntrySubject">
-            <strong>{item.customer}</strong> · {item.title}
+            <span className="ceLogo">
+              <Avatar name={item.customer} />
+            </span>
+            <span>
+              <strong>{item.customer}</strong> · {item.title}
+            </span>
           </p>
           <fieldset disabled={busy || !!pending.current}>
             {notes ? (
