@@ -166,12 +166,21 @@ test('transfer needs a separately verified demonstration, exact head and a curre
       exercise,
       facts,
       Date.parse(facts.asOf),
+      id(91),
     );
   assert.equal(transition(initial, 'transfer').status, 'conflict');
   assert.equal(transition(initial, 'demonstrate', id(18)).status, 'unavailable');
   assert.equal(
-    advanceHandoff(grant, initial, 'demonstrate', initial.head, exercise, facts, grant.until)
-      .status,
+    advanceHandoff(
+      grant,
+      initial,
+      'demonstrate',
+      initial.head,
+      exercise,
+      facts,
+      grant.until,
+      id(91),
+    ).status,
     'unavailable',
   );
   assert.equal(
@@ -187,11 +196,11 @@ test('transfer needs a separately verified demonstration, exact head and a curre
     'conflict',
   );
   const shown = transition(initial, 'demonstrate');
-  assert.ok(shown.status === 'recorded');
+  assert.ok(shown.status === 'apply');
   assert.equal(transition(shown.state, 'verify', actor).status, 'unavailable');
   assert.equal(transition(shown.state, 'verify', id(22)).status, 'unavailable');
   const verified = transition(shown.state, 'verify', id(16));
-  assert.ok(verified.status === 'recorded');
+  assert.ok(verified.status === 'apply');
   assert.equal(transition(verified.state, 'accept', id(17), initial.head).status, 'conflict');
   assert.equal(transition(verified.state, 'accept', actor).status, 'unavailable');
   assert.equal(transition(verified.state, 'accept', id(16)).status, 'unavailable');
@@ -209,7 +218,7 @@ test('transfer needs a separately verified demonstration, exact head and a curre
     'unavailable',
   );
   const accepted = transition(verified.state, 'accept', id(17));
-  assert.ok(accepted.status === 'recorded');
+  assert.ok(accepted.status === 'apply');
   assert.equal(transition(accepted.state, 'transfer', id(17)).status, 'unavailable');
   assert.equal(transition({ ...accepted.state, acceptedBy: null }, 'transfer').status, 'conflict');
   assert.equal(
@@ -217,8 +226,39 @@ test('transfer needs a separately verified demonstration, exact head and a curre
     'unavailable',
   );
   const done = transition(accepted.state, 'transfer');
-  assert.ok(done.status === 'recorded');
+  assert.ok(done.status === 'apply');
   assert.deepEqual(done.dates, ['2027-01-01', '2027-03-02']);
+  const { prepareDeliveryReview } = await import('../../src/server/delivery-command.ts');
+  const context = {
+    ...binding,
+    actor,
+    action: 'transfer',
+    audience: 'delivery',
+    chat: id(90),
+  } as const;
+  const now = Date.parse(facts.asOf);
+  const review = prepareDeliveryReview(grant, context, done, now);
+  assert.ok(review);
+  const answer = { action: 'confirm', token: review.preview.token };
+  assert.deepEqual(done.command.dates, done.dates);
+  assert.equal(done.command.evidence, facts.evidence);
+  assert.equal(done.command.exercisedAt, when);
+  const reassigned = advanceHandoff(
+    grant,
+    accepted.state,
+    'transfer',
+    accepted.state.head,
+    exercise,
+    { ...facts, owner: id(92) },
+    now,
+    id(91),
+  );
+  assert.ok(reassigned.status === 'apply');
+  assert.equal(review.consume(grant, context, answer, reassigned, now), 'unavailable');
+  const locked = transition(accepted.state, 'transfer');
+  assert.ok(locked.status === 'apply');
+  assert.equal(review.consume(grant, context, answer, locked, now), 'confirmed');
+  assert.equal(review.consume(grant, context, answer, locked, now), 'unavailable');
   assert.equal(transition(done.state, 'transfer').status, 'conflict');
   assert.equal(
     advanceHandoff(
@@ -232,6 +272,7 @@ test('transfer needs a separately verified demonstration, exact head and a curre
         owner: null,
       },
       Date.parse(facts.asOf),
+      id(91),
     ).status,
     'gap',
   );
@@ -247,6 +288,7 @@ test('transfer needs a separately verified demonstration, exact head and a curre
         evidence: null,
       },
       Date.parse(facts.asOf),
+      id(91),
     ).status,
     'gap',
   );
