@@ -165,3 +165,73 @@ test('bounded review dispatch fences expired claims and stops on uncertain publi
   );
   assert.deepEqual(attempted, [first.window_id]);
 });
+
+test('a window correction links only current proof and keeps the original due day', async () => {
+  const { recordOutcome } = await import('../../src/server/delivery-windows.ts');
+  const id = (n: number) => `20000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const grant = {
+    workspace: id(1),
+    customer: id(2),
+    workload: id(3),
+    engagement: id(4),
+    actor: id(5),
+    epoch: 1,
+    role: 'User',
+    active: true,
+    assigned: true,
+    from: 1,
+    until: 20,
+    actions: ['outcome'],
+    audiences: ['delivery'],
+  } as const;
+  const targets = { usage: 3, quality: 98, minutes: 60, costCents: 1000 };
+  const basis = {
+    ...grant,
+    due: '2026-03-04',
+    today: '2026-06-18',
+    replaced: '2026-03-19',
+    window: id(6),
+    reviewer: grant.actor,
+    owner: id(7),
+    head: id(8),
+    proof: id(9),
+    baseline: id(10),
+    targets,
+  };
+  const raw = {
+    expected: basis.head,
+    baseline: basis.baseline,
+    evidence: basis.proof,
+    observed: { ...targets, independent: true, fallback: false, assistance: 0 },
+    corrective: null,
+  };
+  const effect = recordOutcome(grant, basis, id(11), raw, null, 3);
+  assert.equal(effect.status, 'apply');
+  if (effect.status !== 'apply') return;
+  assert.deepEqual(effect.reassessment, {
+    window: basis.window,
+    due: basis.due,
+    evidence: basis.proof,
+    baseline: basis.baseline,
+  });
+  const prior = { key: id(11), digest: effect.digest, effect: id(12) };
+  const updated = { ...basis, head: id(12) };
+  assert.deepEqual(recordOutcome(grant, updated, id(11), raw, prior, 4), {
+    status: 'committed',
+    effect: id(12),
+  });
+  assert.equal(
+    recordOutcome(grant, { ...updated, proof: null }, id(11), raw, prior, 4).status,
+    'unavailable',
+  );
+  assert.equal(
+    recordOutcome(grant, updated, id(11), { ...raw, expected: id(12) }, prior, 4).status,
+    'conflict',
+  );
+  assert.equal(recordOutcome(grant, updated, id(11), raw, prior, 20).status, 'unavailable');
+  assert.equal(
+    recordOutcome(grant, { ...basis, customer: id(13) }, id(11), raw, null, 4).status,
+    'unavailable',
+  );
+  assert.equal(recordOutcome(grant, basis, id(11), raw, undefined, 4).status, 'pending');
+});
