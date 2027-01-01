@@ -496,6 +496,30 @@ function Detail({
                 </ul>
               </details>
             )}
+            {item.reviews && (
+              <details>
+                <summary>Post-transfer reviews</summary>
+                {item.reviews.length ? (
+                  <ol>
+                    {item.reviews.map((review) => (
+                      <li key={`${review.days}-${review.due}`}>
+                        Day {review.days} · <time dateTime={review.due}>{day(review.due)}</time> ·{' '}
+                        {review.state}
+                        {review.outcome === 'corrective'
+                          ? ' · Corrective action required'
+                          : review.outcome === 'independent'
+                            ? ' · Independent operation verified'
+                            : review.outcome === 'unknown'
+                              ? ' · Evidence incomplete'
+                              : null}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p>No review dates scheduled.</p>
+                )}
+              </details>
+            )}
             {item.reporting?.pending && (
               <details>
                 <summary>Pending review · {day(item.reporting.pending.day)}</summary>
