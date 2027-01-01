@@ -54,7 +54,8 @@ export function authorizeDelivery(
   for (const field of ['workspace', 'customer', 'engagement', 'workload', 'actor'] as const) {
     if (!validId(g[field]) || g[field] !== r[field]) return false;
   }
-  if (r.action === 'activity' && !g.assigned) return false;
+  // A retained role or receipt cannot authorize a write after reassignment.
+  if (r.action !== 'read' && g.assigned !== true) return false;
   if (g.role === 'Partner')
     return (
       g.assigned &&
