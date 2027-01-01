@@ -95,6 +95,8 @@ def reconcile(out, proof):
                 jobs = ('command', 'consumer', 'review', 'review-posture', 'review-draft',
                         'run-start', 'run-resume')
                 check(read(name + '.jobs') == dict(nonce=nonce, jobs=dict.fromkeys(jobs, sha(raw.encode()))))
+                if 'delivery_sql' in proof:
+                    data.portfolio_report(json.dumps(read(name + '.portfolio')), nonce, sha(raw.encode()))
             nonces.add(nonce)
             records.append(observation)
     knowledge_inventory(out)
