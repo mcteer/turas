@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { type Tile, tabs } from './contracts';
 import { Milestones } from './milestones';
 import { Directory, HealthPanel, ProductPanel, ProfileHeader } from './profile';
+import { estimates, reportedProducts } from './provisional';
 import {
   type Answer,
   citationAddress,
@@ -107,7 +108,7 @@ export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answe
       {docs.map((link) => (
         <Citation key={link} source={link} doc />
       ))}
-      {reports.map((row) => (
+      {reports.map((row, index) => (
         <div className="report" key={row.source}>
           {row.story && <p>Vercel customer story · Customer relationship reported by Vercel</p>}
           <strong>
@@ -117,6 +118,7 @@ export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answe
           </strong>
           <div>{row.finding ?? 'A search match alone does not establish product use.'}</div>
           <small>
+            Source {index + 1} ·{' '}
             {row.published ? `Published ${row.published}` : `Found ${row.observed}`}
             {matched.includes(row.source) ? ' · Matched this search' : ''}
           </small>
@@ -125,13 +127,25 @@ export function Sources({ reports = [], docs = [], matched = [] }: Partial<Answe
               Additional matches awaiting review · {row.additional.join(', ')} · {row.latest}
             </p>
           )}
-          {!!row.captionTimes?.length && (
+          {row.clip && (
+            <>
+              <p>
+                {row.clip.reported
+                  ? 'Provisional product use'
+                  : 'Technical example · Customer attribution unconfirmed'}{' '}
+                · {row.clip.product} · {row.clip.time}
+              </p>
+              {row.clip.excerpt && <blockquote>{row.clip.excerpt}</blockquote>}
+              <small>Speaker and implementation awaiting verification.</small>
+            </>
+          )}
+          {!row.clip && !!row.captionTimes?.length && (
             <p>
               Caption matches for review · {row.captionTimes.join(', ')}. Speaker and use
               unverified.
             </p>
           )}
-          {row.finding || row.story ? (
+          {row.finding || row.story || row.clip ? (
             <Citation source={row.source} />
           ) : (
             <div className="source">{row.source}</div>
@@ -232,9 +246,10 @@ export function PublicProfiles({
   const reports = rows
     .filter((row) => row.organization === company)
     .sort((a, b) => (b.published ?? b.observed).localeCompare(a.published ?? a.observed));
-  const products = [
-    ...new Set(reports.filter((row) => row.finding).flatMap((row) => row.products)),
-  ];
+  const products = reportedProducts(reports);
+  const suggestions = estimates(reports);
+  const provisional = (item: Tile) =>
+    estimates(groups.get(item.customer as PublicReport['organization']) ?? [])[0]?.label;
   const latest = (detail ? reports : rows)
     .map((row) => row.latest ?? row.observed)
     .sort()
@@ -256,7 +271,7 @@ export function PublicProfiles({
   };
   const adoption = (
     <ProductPanel
-      products={products.map((name) => ({ name }))}
+      products={products.map((name) => ({ name, provisional: true }))}
       open={tab === 'Overview' ? () => go('Products') : undefined}
     />
   );
@@ -314,12 +329,16 @@ export function PublicProfiles({
                     {['Product Adoption', 'Sentiment', 'Milestones'].map((metric) => (
                       <div key={metric}>
                         <dt>{metric}</dt>
-                        <dd>Unknown</dd>
+                        <dd>
+                          {metric === 'Product Adoption' && products.length
+                            ? 'Provisional'
+                            : 'Unknown'}
+                        </dd>
                       </div>
                     ))}
                   </dl>
                 </HealthPanel>
-                <Milestones assess={() => go('Maturity')} />
+                <Milestones suggestions={suggestions} assess={() => go('Maturity')} />
                 {adoption}
                 {engagements}
                 {sentiment}
@@ -338,7 +357,25 @@ export function PublicProfiles({
                 </section>
               </>
             )}
-            {tab === 'Maturity' && <Milestones />}
+            {tab === 'Maturity' && (
+              <>
+                <Milestones suggestions={suggestions} />
+                {suggestions.map(({ label, next, report, evidence }) => (
+                  <section key={report.source}>
+                    <h2>{label}</h2>
+                    <p>{evidence}</p>
+                    <small>
+                      {report.published
+                        ? 'Published ' + report.published
+                        : 'Observed ' + report.observed}
+                      {report.clip?.reported ? ' · ' + report.clip.time : ''} · Limited confidence
+                    </small>
+                    <Citation source={report.source} />
+                    <p>{next}</p>
+                  </section>
+                ))}
+              </>
+            )}
             {tab === 'Engagements' && engagements}
             {tab === 'Sentiment' && sentiment}
             {tab === 'Timeline' && (
@@ -350,7 +387,7 @@ export function PublicProfiles({
           </>
         ) : (
           <>
-            <Directory items={items} href={href} date={latest} />
+            <Directory provisional={provisional} items={items} href={href} date={latest} />
             <p>Public research · Current deployments and customer status are unconfirmed.</p>
           </>
         )}

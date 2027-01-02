@@ -485,8 +485,14 @@ export async function signedInResearch(
           products: ['Next.js'],
           published: null,
           observed: '2026-12-01',
-          source: 'https://vercel.com/public',
-          finding: 'Synthetic reviewed example',
+          source: 'https://www.youtube.com/watch?v=abcdefghijk',
+          finding: 'Notion reported using Next.js.',
+          clip: {
+            time: '01:04',
+            reported: true,
+            product: 'Next.js',
+            excerpt: 'Notion uses Next.js to cache requests to reduce latency.',
+          },
         },
         {
           organization: 'Notion',
@@ -553,7 +559,11 @@ export async function signedInResearch(
       input.press('Enter'),
     ]);
     step?.('answer');
-    await page.getByRole('log').getByText('Synthetic reviewed example').waitFor();
+    await page.getByRole('log').getByText('Notion reported using Next.js.').waitFor();
+    await page
+      .getByRole('log')
+      .getByText(/Provisional · Stage 1/)
+      .waitFor();
     assert.deepEqual(requests, ['Notion']);
     step?.('profiles');
     await page.getByRole('button', { name: 'Customer Profiles', exact: true }).click();
@@ -565,7 +575,7 @@ export async function signedInResearch(
     await brief.click();
     assert.equal(
       await page.locator('dialog[open] a.source').getAttribute('href'),
-      'https://vercel.com/public',
+      'https://www.youtube.com/watch?v=abcdefghijk',
     );
     assert.equal(
       await page.locator('dialog[open] div.source').innerText(),
@@ -591,6 +601,8 @@ export async function signedInResearch(
       await page.locator('nav [aria-current=page]').filter({ hasText: name }).waitFor();
       assert.ok(await page.locator('#accounts').evaluate((el) => el.scrollWidth <= el.clientWidth));
     }
+    await page.getByRole('button', { name: /First Value · Provisional/ }).waitFor();
+    assert.equal(await page.locator('.journey [data-verified=true]').count(), 0);
     await page.getByRole('button', { name: /Production Confidence/ }).click();
     await page.getByRole('dialog', { name: 'Production Confidence' }).waitFor();
     await page.keyboard.press('Escape');

@@ -6,20 +6,21 @@ import ts from 'typescript';
 // A new client entry or change to its dependencies requires review of the
 // complete web graph. Keep the inert BASE02 graph for rollback qualification.
 const homeGraph = {
+  'src/view/provisional.ts': '5410f261bdbb80a571a3cc70a8f07a38d3277713e37f221596c153c4572417a6',
   'src/app/public-research/embedding.ts':
     '78a9da68ebfa5a0463f78f0f3b61000eb032b96f4db18374549416ab901d87e4',
   'src/app/public-research/retrieve.ts':
-    '25c141cf9772fc7798bb5afc392dc419f68681f992a7cd3533a958078358f5b4',
+    '32bea94dd3bcc9e5a18a45967d8f87614cd5afb156688e0ac36526968993e947',
   'src/app/public-research/history.ts':
     'fe53799e45a4b1f14cdf713515abd02592400a8e336b093381d8d713f74ff852',
   'src/view/manage-chat.tsx': '8990c7df8870f30b87c4c51b5b7d001af81f8b65ec04cd89b2da84ad1c5a0af7',
   'src/app/public-research/route.ts':
-    '077ad51d505e79ca30751a72e767e92f61da9f5b712aa921cd94d8a66e016f13',
+    '3ba8536c2a5fdf260dc176c32d34d398b10021c0a34192821f5a3333a2ea5672',
   'src/app/public-research/search.ts':
-    '1244e5020acdb9cf9c3fecfe2ed36ab6eee1e8483fea72c56c008a5748661e7f',
+    'a7655b1b1f6d9faacc13cc8bb6a6925b4d05e1a0bdb49fa367548f8800a33cba',
   'src/view/public-companies.ts':
-    '4a61462f484242395f2435a256d9d3c8c5e69bb6166f644049219d82060298a6',
-  'src/view/public-reports.tsx': 'c0893097f8b1672d27e0c6421a75ec46c849df2a57424bad9fed6a8be49f8718',
+    'e06e8eb959030b64a4e4e07d4d2d20965c75360297f0d7e0c62495b6b67a32ef',
+  'src/view/public-reports.tsx': '6258256cdeca119fb1af99f7569c1540322e6bd00c3846a4f98506a9a9662869',
 
   'src/app/current-engagements/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
@@ -43,8 +44,8 @@ const homeGraph = {
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/profile.tsx': 'aeb469a8cc0348c360c9e8f6226f0cc9a00e1a30be31234ad198eef8fd102ce3',
-  'src/view/milestones.tsx': 'bd42ba055a90e124837534ebfbb5ad529c05f76518f71432eb7228598fe1417c',
+  'src/view/profile.tsx': '48b261c476be5f1a5744bdf6bf01ff401b447199683d567b70d448473af2c12c',
+  'src/view/milestones.tsx': 'de2519120da338ae6ca49b8540b666c4052d33cfbeb3c37f8d268c398d478313',
   'src/view/conversation.tsx': '2cfa051078fe1bcfdec3806d675db4b7bb9f5cb19436f3b3703bc2f28e9ebe71',
 };
 

@@ -1,17 +1,11 @@
 'use client';
 import { useRef, useState } from 'react';
 import type { Profile } from './contracts';
+import { type Estimate, stages } from './provisional';
 import { Icon } from './sidebar';
 
-export const stages = [
-  'First Value',
-  'Production Confidence',
-  'Repeatable Delivery',
-  'Agentic Development Lifecycle',
-  'Software Factory',
-  'Business Automation Factory',
-  'Agentic Enterprise',
-];
+export { stages };
+
 const dimensions: Record<string, string> = {
   A: 'Value & Adoption',
   P: 'Production Delivery',
@@ -22,7 +16,16 @@ const dimensions: Record<string, string> = {
   L: 'Portfolio, Lifecycle & Ownership',
 };
 
-export function Milestones({ profile, assess }: { assess?: () => void; profile?: Profile }) {
+export function Milestones({
+  profile,
+  assess,
+  suggestions = [],
+}: {
+  suggestions?: Estimate[];
+  assess?: () => void;
+  profile?: Profile;
+}) {
+  const estimate = profile ? undefined : suggestions[0];
   const compact = Boolean(assess);
   const dialog = useRef<HTMLDialogElement>(null);
   const invoker = useRef<HTMLButtonElement>(null);
@@ -50,10 +53,13 @@ export function Milestones({ profile, assess }: { assess?: () => void; profile?:
             )}
             <p>{profile.label}</p>
           </>
+        ) : estimate ? (
+          <p>Limited confidence · Based on the reported work only. No verified attainment.</p>
         ) : (
-          <p>Public research does not include workload assessments.</p>
+          <p>Insufficient public evidence to estimate a workload stage.</p>
         )}
-        {compact && (
+        {estimate && <h3>{estimate.label}</h3>}
+        {compact && !estimate && (
           <h3>
             {profile?.stage
               ? stages[profile.stage - 1]
@@ -66,7 +72,7 @@ export function Milestones({ profile, assess }: { assess?: () => void; profile?:
           {stages.map((stage, index) => (
             <li
               key={stage}
-              data-current={profile?.stage === index + 1}
+              data-current={(profile?.stage ?? estimate?.stage) === index + 1}
               data-verified={index < (profile?.stage ?? 0)}
             >
               <button
@@ -75,7 +81,9 @@ export function Milestones({ profile, assess }: { assess?: () => void; profile?:
                 aria-label={
                   stage +
                   (!profile
-                    ? ' · Unknown'
+                    ? estimate?.stage === index + 1
+                      ? ' · Provisional'
+                      : ' · Unknown'
                     : index < (profile?.stage ?? 0)
                       ? ' · Verified'
                       : ' · Unverified')
@@ -89,7 +97,13 @@ export function Milestones({ profile, assess }: { assess?: () => void; profile?:
                 <span>{index + 1 < (profile?.stage ?? 0) ? '✓' : index + 1}</span>
                 {!compact && stage}
                 <small>
-                  {!profile ? 'Unknown' : index < (profile?.stage ?? 0) ? 'Verified' : 'Unverified'}
+                  {!profile
+                    ? estimate?.stage === index + 1
+                      ? 'Provisional'
+                      : 'Unknown'
+                    : index < (profile?.stage ?? 0)
+                      ? 'Verified'
+                      : 'Unverified'}
                 </small>
               </button>
             </li>
@@ -97,7 +111,8 @@ export function Milestones({ profile, assess }: { assess?: () => void; profile?:
         </ol>
         {compact && (
           <p className="cpNote">
-            {profile?.milestones.find((m) => m.next)?.next ??
+            {estimate?.next ??
+              profile?.milestones.find((m) => m.next)?.next ??
               'Select a stage to inspect its evidence.'}
           </p>
         )}
@@ -133,7 +148,15 @@ export function Milestones({ profile, assess }: { assess?: () => void; profile?:
           {profile?.label ?? 'Maturity Journey'} / Stage {selected + 1}
         </small>
         <h2 id="stage-name">{stages[selected]}</h2>
-        {!requirements.length && <p>No evidence available for this stage.</p>}
+        {estimate?.stage === selected + 1 ? (
+          <>
+            <p>{estimate.label} · Limited confidence</p>
+            <p>{estimate.evidence}</p>
+            <p>{estimate.next}</p>
+          </>
+        ) : (
+          !requirements.length && <p>No evidence available for this stage.</p>
+        )}
         {requirements.map((item) => (
           <div className="finding" key={item.code}>
             <h3>

@@ -166,7 +166,9 @@ export function Directory({
   items,
   date,
   href = link,
+  provisional,
 }: {
+  provisional?: (item: Tile) => string | undefined;
   items: Tile[];
   date?: string;
   href?: (item: Tile, tab: Tab) => string;
@@ -260,7 +262,9 @@ export function Directory({
               </div>
               {workloads.map((row) => (
                 <a
-                  aria-label={row.customer + ' · ' + row.label}
+                  aria-label={[row.customer, row.label, provisional?.(row)]
+                    .filter(Boolean)
+                    .join(' · ')}
                   id={row.selection}
                   key={row.selection}
                   href={href(row, 'Overview')}
@@ -274,7 +278,7 @@ export function Directory({
                       ? stages[row.stage - 1]
                       : row.stage === null
                         ? 'No Verified Stage'
-                        : 'Assessment unavailable'}
+                        : (provisional?.(row) ?? 'Assessment unavailable')}
                   </strong>
                 </a>
               ))}
@@ -481,7 +485,7 @@ export function ProductPanel({
   products,
   open,
 }: {
-  products: readonly { name: string; useCase?: string; adoption?: number }[];
+  products: readonly { name: string; useCase?: string; adoption?: number; provisional?: boolean }[];
   open?: () => void;
 }) {
   return (
@@ -516,6 +520,8 @@ export function ProductPanel({
                       <progress aria-label={item.name} value={item.adoption} max={100} />
                       {item.adoption}%
                     </>
+                  ) : item.provisional ? (
+                    'Provisional'
                   ) : (
                     'Unknown'
                   )}
