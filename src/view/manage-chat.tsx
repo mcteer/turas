@@ -72,6 +72,13 @@ export function ManageChat({
   );
 }
 
+function pendingReviews(state: Awaited<ReturnType<typeof historyRequest>> | undefined) {
+  return (
+    (state?.queue?.filter((item) => item.id).length ?? 0) +
+    (state?.guidance?.filter((item) => !item.series).length ?? 0)
+  );
+}
+
 export function ReviewSources({
   close,
   inert,
@@ -130,10 +137,7 @@ export function ReviewSources({
       const data = await historyRequest({ action: 'queue' }, request.signal, binding);
       if (!request.signal.aborted && !document.hidden) {
         set(data);
-        pendingChanged(
-          (data.queue?.filter((item) => item.id).length ?? 0) +
-            (data.guidance?.filter((item) => !item.series).length ?? 0),
-        );
+        pendingChanged(pendingReviews(data));
         status(data.queue?.length || data.guidance?.length ? '' : 'No current sources.');
       }
     } catch {
@@ -146,7 +150,20 @@ export function ReviewSources({
     if (proposal && state) void load({ action, proposal, revision: state.revision });
   }
   const rows = state?.queue ?? [];
-  const pendingCount = rows.filter((item) => item.id).length;
+  const pendingCount = pendingReviews(state);
+  const guidance =
+    state?.guidance?.filter((item) => {
+      if (pendingOnly && item.series) return false;
+      if (category !== 'All' && category !== (item.series ? 'Reviewed' : 'Pending review'))
+        return false;
+      // A publication ballot has no source deadline of its own. URLs can
+      // belong to several organizations and cannot establish one.
+      if (until) return false;
+      return [item.product, item.recommendation, item.excerpt, item.source]
+        .join(' ')
+        .toLowerCase()
+        .includes(filter.toLowerCase());
+    }) ?? [];
   function resetChoice() {
     confirm(undefined);
     select(undefined);
@@ -255,7 +272,7 @@ export function ReviewSources({
               </label>
             )}
             <label>
-              Review by
+              Review by (sources only)
               <input
                 type="date"
                 value={until}
@@ -278,9 +295,8 @@ export function ReviewSources({
             </button>
           </div>
         )}
-        {state?.guidance
-          ?.filter((g) => !pendingOnly || !g.series)
-          .map((g) => (
+        {state &&
+          guidance.map((g) => (
             <section key={g.id} aria-label="Anonymous guidance">
               <h3>
                 {g.product} · {g.series ? 'Published' : 'Review technical guidance'}
@@ -348,7 +364,7 @@ export function ReviewSources({
           <p role="status">{notice}</p>
         ) : (
           !row &&
-          !state?.guidance?.some((g) => !pendingOnly || !g.series) && (
+          !guidance.length && (
             <p role="status">
               {pendingOnly && !pendingCount ? 'No pending submissions.' : 'No Results'}
             </p>

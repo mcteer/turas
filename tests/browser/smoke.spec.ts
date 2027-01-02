@@ -385,6 +385,10 @@ async function signedDelivery(
   const thread = crypto.randomUUID();
   let active = true;
   let binding = '';
+  let key: string | undefined;
+  const initial = crypto.randomUUID();
+  const work = 'Verify isolated restore';
+  let attempts = 0;
   // This page route can only fulfill, never forward requests. The origin
   // guard on its parent context still inspects documents and assets.
   await page.route(origin + '/public-research', async (route) => {
@@ -429,13 +433,36 @@ async function signedDelivery(
       if (!active) return route.fulfill({ json: { status: 'blocked' } });
       if (cmd.request.action === 'engagements')
         return route.fulfill({ json: { status: 'complete', engagements: [row] } });
-      if (cmd.request.action === 'engagement' && cmd.request.selection === selection)
+      const writing = cmd.request.action === 'saveEntry';
+      if (writing && cmd.request.selection === selection) {
+        const entry = cmd.request.entry;
+        if (
+          !entry?.key ||
+          entry.action !== 'activity' ||
+          entry.work !== work ||
+          entry.expected !== initial ||
+          entry.minutes !== 15 ||
+          entry.hours !== 0 ||
+          (key && key !== entry.key)
+        ) {
+          violation('invalid delivery retry');
+          return route.abort();
+        }
+        attempts++;
+        // Commit once, then simulate an interrupted acknowledgement.
+        if (!key) {
+          key = entry.key;
+          return route.abort();
+        }
+      }
+      if ((writing || cmd.request.action === 'engagement') && cmd.request.selection === selection)
         return route.fulfill({
           json: {
             status: 'complete',
+            ...(writing ? { receipt: key } : {}),
             engagement: {
               ...row,
-              head: crypto.randomUUID(),
+              head: key ?? initial,
               start: '2026-01-01',
               target: null,
               today: '2026-01-02',
@@ -450,10 +477,23 @@ async function signedDelivery(
               blocker: null,
               recovery: null,
               objectives: null,
-              log: [],
+              log: key
+                ? [
+                    {
+                      id: key,
+                      day: '2026-01-02',
+                      author: 'You',
+                      minutes: 15,
+                      work,
+                      diagnosis: '',
+                      solution: '',
+                      result: '',
+                    },
+                  ]
+                : [],
               notes: null,
               canNote: false,
-              canLog: false,
+              canLog: true,
             },
           },
         });
@@ -468,12 +508,24 @@ async function signedDelivery(
   assert.equal(await link.getAttribute('href'), '/engagement-details?selection=' + selection);
   await go('/engagement-details?selection=' + selection);
   await page.getByText('Transition', { exact: true }).first().waitFor();
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await click('Log Activity');
+  await page.getByLabel('Minutes', { exact: true }).fill('15');
+  await page.locator('[name=work]').fill(work);
+  await click('Save Activity');
+  await click('Check save');
+  await page.getByText('Activity saved.', { exact: true }).waitFor();
+  assert.equal(attempts, 2);
+  await go('/engagement-details?selection=' + selection);
+  await page.getByText(work, { exact: true }).waitFor();
+  assert.equal(await page.getByText(work, { exact: true }).count(), 1);
   await page.getByRole('button', { name: 'Saved delivery', exact: true }).first().click();
   await page.getByRole('log').getByText(row.summary).waitFor();
   active = false;
   await go('/engagement-details?selection=' + selection);
   await page.getByText('Current Engagements unavailable.').waitFor();
   assert.equal(await page.getByText(row.customer, { exact: true }).count(), 0);
+  assert.equal(await page.getByText(work, { exact: true }).count(), 0);
   await page.getByRole('button', { name: 'Open Turi' }).click();
   await page.getByRole('log').getByText('Access removed.').waitFor();
   assert.equal(await page.getByText(row.summary, { exact: true }).count(), 0);
@@ -970,6 +1022,8 @@ export async function reviewerJourney(account: { name: string; password: string 
     const id = crypto.randomUUID();
     const source = 'https://example.com/public';
     const decisions: unknown[] = [];
+    const practice = crypto.randomUUID();
+    let includePractice = false;
     let approved = false;
     let erased = false;
     let revision = '1';
@@ -1002,6 +1056,20 @@ export async function reviewerJourney(account: { name: string; password: string 
         json: {
           threads: [],
           revision,
+          guidance:
+            cmd.action === 'queue' && includePractice
+              ? [
+                  {
+                    id: practice,
+                    series: null,
+                    source,
+                    product: 'Vercel Sandbox',
+                    recommendation: 'Verify workload isolation.',
+                    excerpt: 'Run workloads separately and check isolation.',
+                    timecode: '01:04',
+                  },
+                ]
+              : [],
           queue: cmd.action === 'queue' ? (erased ? [] : [row]) : undefined,
         },
       });
@@ -1049,6 +1117,23 @@ export async function reviewerJourney(account: { name: string; password: string 
       confirm: source,
       revision: '2',
     });
+    await button('Close').click();
+    includePractice = true;
+    await button('Context Management').click();
+    await button('Approve and publish').waitFor();
+    await button('Pending Review 1').waitFor();
+    const search = page.getByRole('searchbox', { name: 'Search public sources' });
+    await search.fill('no matching practice');
+    await page.getByText('No Results', { exact: true }).waitFor();
+    assert.equal(await button('Approve and publish').count(), 0);
+    await search.fill('isolation');
+    await button('Approve and publish').waitFor();
+    await button('Filters').click();
+    await page.getByLabel('Review by (sources only)').fill('2027-03-01');
+    await page.getByText('No Results', { exact: true }).waitFor();
+    await button('Clear Filters').click();
+    await button('Approve and publish').waitFor();
+    assert.equal(decisions.length, 2);
   } finally {
     await browser.close();
   }
