@@ -785,8 +785,21 @@ export async function savedJourney(account: { name: string; password: string }) 
     await button('Confirm deletion').click();
     await button('Recovery').waitFor({ state: 'hidden' });
     assert.ok(deleted);
-    await page.reload();
+    // New Chat exists in the initial shell. Wait for the authenticated list
+    // and its render before asserting that deletion survived the reload.
+    const reloaded = page.waitForResponse((response) => {
+      const request = response.request();
+      return (
+        request.url() === localOrigin + '/public-research' &&
+        request.method() === 'POST' &&
+        request.postDataJSON().action === 'list'
+      );
+    });
+    const [response] = await Promise.all([reloaded, page.reload()]);
+    assert.equal(response.status(), 200);
     await button('New Chat').waitFor();
+    await log.getByText('Checking current evidence…', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await button('Recovery').count(), 0);
     assert.equal(await log.innerText(), '');
     assert.deepEqual(errors, []);
   } finally {
