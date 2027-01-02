@@ -429,7 +429,33 @@ async function signedDelivery(
           ],
         },
       });
+    if (cmd.action === 'archive' && cmd.id === thread)
+      return route.fulfill({
+        json: {
+          revision,
+          threads: [{ id: thread, title: 'Saved delivery', archived: cmd.archived }],
+        },
+      });
     if (cmd.action === 'workspace' && cmd.request.version === 1) {
+      if (
+        active &&
+        cmd.request.action === 'transfer' &&
+        cmd.request.selection === selection &&
+        cmd.request.transfer.expected === key &&
+        cmd.request.review.action === 'prepare' &&
+        cmd.request.review.chat === thread
+      )
+        return route.fulfill({
+          json: {
+            status: 'complete',
+            preview: {
+              token: crypto.randomUUID(),
+              summary: 'Pending handoff',
+              expires: Date.now() + 60000,
+            },
+          },
+        });
+
       if (!active) return route.fulfill({ json: { status: 'blocked' } });
       if (cmd.request.action === 'engagements')
         return route.fulfill({ json: { status: 'complete', engagements: [row] } });
@@ -519,6 +545,21 @@ async function signedDelivery(
   await go('/engagement-details?selection=' + selection);
   await page.getByText(work, { exact: true }).waitFor();
   assert.equal(await page.getByText(work, { exact: true }).count(), 1);
+  await page.getByRole('button', { name: 'Saved delivery', exact: true }).first().click();
+  await page.getByRole('log').getByText(row.summary).waitFor();
+  const editor = page.getByRole('textbox', { name: 'Message Turi' });
+  await editor.fill('Transfer responsibility for Trial workshop / Transition: accepted handoff');
+  await editor.press('Enter');
+  const confirm = page.getByRole('button', { name: 'Confirm change' });
+  await confirm.waitFor();
+  await click('Chat options');
+  await click('Archive');
+  await confirm.waitFor({ state: 'detached' });
+  assert.equal(await page.getByText('Pending handoff').count(), 0);
+  await click('Archived');
+  await click('Chat options');
+  await click('Restore');
+  await click('Recent Chats');
   await page.getByRole('button', { name: 'Saved delivery', exact: true }).first().click();
   await page.getByRole('log').getByText(row.summary).waitFor();
   active = false;

@@ -155,7 +155,7 @@ export async function savedChat(
     const request = workspaceInput(cmd.request);
     if (!request) return 400;
     const value = await run(
-      request.action === 'saveEntry' && request.review ? { ...request, session } : request,
+      'review' in request && request.review ? { ...request, session } : request,
       true,
     );
     return checkedView(

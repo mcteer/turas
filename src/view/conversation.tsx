@@ -293,6 +293,10 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
     [k: string]: unknown;
   }) {
     if (!binding) return;
+    // Never carry a confirmation into a different or archived conversation.
+    if (review) show([]);
+    offer(null);
+    chat.current = '';
     pending.current?.abort();
     const request = new AbortController();
     pending.current = request;
@@ -459,7 +463,10 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
   }
   async function ask(question: string) {
     if (pending.current) return;
-    const change = /^(add a note to|log \d+ minutes on) /i.test(question);
+    const change =
+      /^(add a note to|log \d+ minutes on|review outcome for|transfer responsibility for|change coverage for|(?:submit|approve|return) report for) /i.test(
+        question,
+      );
     if (saved && !(adapter && change)) {
       offer(null);
       await sync({
@@ -523,11 +530,7 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
     pending.current = current;
     const signal = AbortSignal.any([current.signal, AbortSignal.timeout(9000)]);
     try {
-      if (
-        /^(add a note to|log \d+ minutes on|review outcome for|transfer responsibility for|change coverage for|(?:submit|approve|return) report for) /i.test(
-          question,
-        )
-      ) {
+      if (change) {
         const draft = await draftEntry(adapter, question, chat.current, signal);
         if (signal.aborted) return;
         offer(draft?.review ?? null);

@@ -1084,3 +1084,45 @@ test('workspace resolves exact scoped intents and never persists customer detail
     assert.equal(workspaceInput({ ...req, [field]: true }), null);
   assert.deepEqual(checkedView(req, await read()), { status: 'unavailable' });
 });
+
+test('signed workspace accepts delivery commands only through the reviewed contract', async () => {
+  const { workspaceInput } = await import('../../src/app/public-research/workspace.ts');
+  const key = crypto.randomUUID(),
+    selection = crypto.randomUUID(),
+    expected = crypto.randomUUID();
+  const review = { action: 'prepare', chat: crypto.randomUUID() };
+  const due = '2027-01-02';
+  assert.ok(
+    workspaceInput({
+      version: 1,
+      action: 'reviewTarget',
+      customer: 'Synthetic',
+      title: 'North',
+      due,
+    }),
+  );
+  for (const [action, payload] of Object.entries({
+    coverage: { key, expected, contact: 'Contact', day: due, commitment: 'Observe' },
+    transfer: { key, expected },
+    outcome: { key, due, evidence: crypto.randomUUID(), followUp: null },
+    report: {
+      action: 'submit',
+      key,
+      expected,
+      baseline: crypto.randomUUID(),
+      day: due,
+      evidence: [crypto.randomUUID()],
+      summary: 'Progress',
+      next: 'Verify',
+      blocker: 'None',
+      complete: [],
+      health: 'On Track',
+      recovery: 'open',
+    },
+  })) {
+    const request = { version: 1, selection, action, [action]: payload };
+    assert.equal(workspaceInput(request), null);
+    assert.ok(workspaceInput({ ...request, review }), action);
+    assert.equal(workspaceInput({ ...request, review, session: 'forged' }), null);
+  }
+});

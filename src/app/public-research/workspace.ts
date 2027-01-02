@@ -10,6 +10,11 @@ export function workspaceInput(raw: unknown) {
   const request = parseRequest(raw);
   if (!request) return null;
   switch (request.action) {
+    case 'report':
+    case 'transfer':
+    case 'coverage':
+    case 'outcome':
+    case 'reviewTarget':
     case 'directory':
     case 'engagements':
     case 'engagement':
