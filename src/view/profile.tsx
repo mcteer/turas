@@ -30,7 +30,6 @@ type Screen = {
   tab: Tab;
 };
 const directory = '/customer-profiles';
-const period = { from: '2026-01-01T00:00:00Z', to: '2026-04-01T00:00:00Z' };
 function link(item: Tile, tab: Tab) {
   return '/customer-profile-details?' + new URLSearchParams({ selection: item.selection, tab });
 }
@@ -68,6 +67,11 @@ async function read(
   const selected = items.find((i) => i.selection === params.get('selection'));
   const tab = tabs.find((t) => t === (params.get('tab') ?? 'Overview'));
   if (!selected || !tab) return null;
+  const now = Date.now();
+  const period = adapter.profilePeriod ?? {
+    from: new Date(now - 90 * 86400000).toISOString(),
+    to: new Date(now).toISOString(),
+  };
   const result = await adapter(
     { version: 1, action: 'profile', selection: selected.selection, period, tab },
     signal,
@@ -87,7 +91,9 @@ async function read(
     return { items, selected, tab, result, engagements: result.engagements };
   }
   if (!('profile' in result || 'delivery' in result)) return null;
-  return { items, selected, tab, result };
+  // Detail data has been reauthorized since the directory request.
+  const health = 'profile' in result ? result.profile?.healthHistory?.at(-1)?.score : undefined;
+  return { items, selected: { ...selected, health }, tab, result };
 }
 
 function Mark({ name }: { name: string }) {

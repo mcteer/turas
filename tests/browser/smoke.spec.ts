@@ -678,8 +678,35 @@ export async function savedJourney(account: { name: string; password: string }) 
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await button('Sign in').click();
     await button(title).click();
+    assert.equal(await button('Context Management').count(), 0);
     assert.equal(await page.locator('[data-binding]').count(), 0);
     const log = page.getByRole('log');
+    await log.getByText('Previous context.').waitFor();
+    assert.equal(
+      await page.evaluate(() => sessionStorage.getItem('turas.currentThread')),
+      thread.id,
+    );
+    await page.goto(localOrigin + '/current-engagements');
+    await button(title).waitFor();
+    await button('Open Turi').click();
+    await log.getByText('Previous context.').waitFor();
+    await button('Close Turi').click();
+    await button('Open Turi').click();
+    await log.getByText('Previous context.').waitFor();
+    await page.goto(localOrigin + '/');
+    await log.getByText('Previous context.').waitFor();
+    await page.locator('#chatAccount').click();
+    await button('Sign out').click();
+    await page.waitForURL(localOrigin + '/login');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('turas.currentThread')), null);
+    assert.equal((await page.request.get(localOrigin + '/', { maxRedirects: 0 })).status(), 303);
+    await page.getByLabel('Username').fill(account.name);
+    await page.locator('input[name=password]').fill(account.password);
+    await button('Sign in').click();
+    await button(title).waitFor();
+    assert.equal(await log.innerText(), '');
+    await button(title).click();
+    assert.equal(await button('Context Management').count(), 0);
     await log.getByText('Previous context.').waitFor();
     await button('Chat options').click();
     await page.getByLabel('Conversation title').fill('Recovery');
@@ -687,6 +714,16 @@ export async function savedJourney(account: { name: string; password: string }) 
     await button('Recovery').waitFor();
     revision = '2';
     await page.reload();
+    // Reopen automatically through the server, without replaying stale content.
+    await log.getByText('This context was replaced by updated information.').waitFor();
+    await button('New Chat').click();
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('turas.currentThread')), null);
+    // A previous account's hint must never trigger an open request.
+    await page.evaluate(() => sessionStorage.setItem('turas.currentThread', crypto.randomUUID()));
+    await page.reload();
+    await button('Recovery').waitFor();
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('turas.currentThread')), null);
+    assert.equal(await log.innerText(), '');
     await button('Recovery').click();
     await log.getByText('An earlier version.').waitFor();
     await log.getByText('This context was replaced by updated information.').waitFor();
@@ -709,7 +746,104 @@ export async function savedJourney(account: { name: string; password: string }) 
     await button('Confirm deletion').click();
     await button('Recovery').waitFor({ state: 'hidden' });
     assert.ok(deleted);
+    await page.reload();
+    await button('New Chat').waitFor();
+    assert.equal(await log.innerText(), '');
     assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+/** Queue decisions stay inside a synthetic browser context. */
+export async function reviewerJourney(account: { name: string; password: string }) {
+  const { webkit } = await import('playwright');
+  const browser = await webkit.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    page.setDefaultTimeout(5000);
+    const id = crypto.randomUUID();
+    const source = 'https://example.com/public';
+    const decisions: unknown[] = [];
+    let approved = false;
+    let erased = false;
+    let revision = '1';
+    await page.route('**/*', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (url.origin !== localOrigin) return route.abort();
+      if (url.pathname !== '/public-research') return route.continue();
+      if (req.method() === 'GET') return route.fulfill({ json: { revision } });
+      const cmd = req.postDataJSON();
+      if (cmd.action === 'pendingCount')
+        return route.fulfill({ json: { pendingCount: approved ? 0 : 1, revision } });
+      if (!['list', 'queue'].includes(cmd.action)) {
+        decisions.push(cmd);
+        if (cmd.revision !== revision) return route.fulfill({ status: 409 });
+        revision = String(Number(revision) + 1);
+      }
+      if (cmd.action === 'eraseSource') erased = true;
+      if (cmd.action === 'approve') approved = true;
+      const row = {
+        organization: 'Browserbase',
+        source,
+        id: approved ? null : id,
+        product: 'Sandbox',
+        finding: approved ? 'Sandbox in use' : null,
+        published: '2026-03-01',
+        review_by: '2027-03-01',
+      };
+      return route.fulfill({
+        json: {
+          threads: [],
+          revision,
+          queue: cmd.action === 'queue' ? (erased ? [] : [row]) : undefined,
+        },
+      });
+    });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await page.goto(localOrigin + '/');
+    await page.getByLabel('Username').fill(account.name);
+    await page.locator('input[name=password]').fill(account.password);
+    await button('Sign in').click();
+    await button('Context Management, 1 submission pending review').click();
+    await page.getByRole('heading', { name: 'Context Management', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Proposed Context' }).waitFor();
+    await button('Context Management, 1 submission pending review').waitFor();
+    await button('Verify and approve').click();
+    await page.getByText('No pending submissions.', { exact: true }).waitFor();
+    assert.deepEqual(decisions, [{ action: 'approve', proposal: id, revision: '1' }]);
+    await button('Context Management').waitFor();
+    await button('Search Context').click();
+    await page.getByText('Sandbox in use', { exact: true }).waitFor();
+    await button('Retire and erase').click();
+    await page.getByRole('searchbox', { name: 'Search public sources' }).fill('missing');
+    await page.getByText('No Results', { exact: true }).waitFor();
+    await page.getByRole('searchbox', { name: 'Search public sources' }).fill('Browserbase');
+    await button('Retire and erase').waitFor();
+    assert.equal(await button('Confirm erasure').count(), 0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(
+      await page.locator('#contextAdmin').evaluate((el) => el.scrollWidth <= el.clientWidth),
+    );
+    await button('Retire and erase').click();
+    assert.equal(decisions.length, 1);
+    await button('Confirm erasure').click();
+    await page.getByText('No current sources.').waitFor();
+    await button('Close').click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await button('Context Management').click();
+    await page.getByText('No current sources.').waitFor();
+    assert.equal(await button('Retire and erase').count(), 0);
+    assert.equal(await page.getByText('Sandbox in use').count(), 0);
+    assert.equal(decisions.length, 2);
+    assert.deepEqual(decisions[1], {
+      action: 'eraseSource',
+      organization: 'Browserbase',
+      source,
+      confirm: source,
+      revision: '2',
+    });
   } finally {
     await browser.close();
   }

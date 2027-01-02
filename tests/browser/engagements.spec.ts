@@ -337,8 +337,11 @@ export async function deliveryChanges(page: Page, step: (id: string) => void) {
     .getByRole('log')
     .getByText(/Submit for review.*Drill pending/)
     .waitFor();
+  step('del-confirm');
   await page.getByRole('button', { name: 'Confirm change' }).press('Enter');
+  step('del-submitted');
   await page.getByText('Report submitted for review.', { exact: true }).waitFor();
+  step('del-self-review');
   await editor.fill('Approve report for Alder / Release readiness: Looks good');
   await editor.press('Enter');
   await page

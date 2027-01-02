@@ -5,7 +5,6 @@ import { Directory, HealthPanel, ProductPanel, ProfileHeader } from './profile';
 import {
   type Answer,
   citationAddress,
-  companyName,
   formatResearch,
   type PublicReport,
   type PublicResult,
@@ -181,7 +180,8 @@ export function PublicProfiles({
     if (refresh || generation) status('Updating public research…');
     const controller = new AbortController();
     change(tabs.find((t) => t === new URLSearchParams(location.search).get('tab')) ?? 'Overview');
-    select(companyName(new URLSearchParams(location.search).get('company')));
+    const requested = new URLSearchParams(location.search).get('company')?.toLowerCase();
+    select(null);
     fetch(endpoint, {
       headers: binding ? { ...headers, 'x-turas-binding': binding } : headers,
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
@@ -194,6 +194,10 @@ export function PublicProfiles({
         if (controller.signal.aborted || document.hidden) return;
         if (!data.revision) throw Error();
         track(data.revision);
+        select(
+          data.reports.find((row) => row.organization.toLowerCase() === requested)?.organization ??
+            null,
+        );
         set(data.reports);
         status(data.reports.length ? '' : 'No public evidence yet.');
       })
