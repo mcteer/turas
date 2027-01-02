@@ -767,6 +767,7 @@ export function postureMeasure(data: DatedRecord['data'], period: { from: string
     });
   const { scopeRevisionId, windowRule, ...details } = definition;
   return {
+    ...(typeof data.current_head === 'boolean' ? { currentHead: data.current_head } : {}),
     parent_id: data.parent_id,
     number: data.number,
     scope_revision_id: scopeRevisionId,

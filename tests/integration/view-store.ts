@@ -6,7 +6,7 @@ import {
 import { validateRequest } from '../../src/server/data-policy.ts';
 import { deliverySkill, type RunMessage } from '../../src/server/run-session.ts';
 import { type Access, directory, subjectOf } from '../../src/server/view-directory.ts';
-import { directoryStage, projectProfile } from '../../src/server/view-profile.ts';
+import { directoryIndicators, projectProfile } from '../../src/server/view-profile.ts';
 import { scriptedTurns } from '../../src/server/view-turn.ts';
 import type { ViewRequest, ViewResult } from '../../src/view/contracts.ts';
 import type { sessionFor } from './run-postgres.ts';
@@ -119,8 +119,8 @@ export function viewStore(
               items: page.items.map((tile) => {
                 const scope = list.resolve(access, tile.selection);
                 if (!scope || scope.deliveryOnly) return tile;
-                const stage = directoryStage(result, scope, period);
-                return stage === undefined ? tile : { ...tile, stage };
+                const indicators = directoryIndicators(result, scope, period);
+                return indicators ? { ...tile, ...indicators } : tile;
               }),
             });
           },

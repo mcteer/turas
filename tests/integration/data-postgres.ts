@@ -1722,7 +1722,7 @@ function outcomes(report: Reconstruction, fixture: Fixture) {
   const transfer = Date.parse('2026-02-02T12:00:00Z');
   function change(name: string) {
     const m = of('measure').find((r) => r.definition === name);
-    ensure(m && Array.isArray(m.points));
+    ensure(m && m.current_head === true && Array.isArray(m.points));
     const points = m.points;
     const point = (kind: string) => {
       const p = points.find((x: { kind: string }) => x.kind === kind);

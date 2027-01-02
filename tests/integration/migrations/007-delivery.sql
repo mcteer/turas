@@ -1629,3 +1629,24 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION customer_data.review_schedule FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION customer_data.review_schedule TO turas_service;
+
+-- Annotate only already-visible readings. A withheld correction must never
+-- cause the last visible historical value to become the current measurement.
+ALTER FUNCTION customer_data.record_page(uuid,timestamptz,uuid) RENAME TO record_page_base;
+REVOKE ALL ON FUNCTION customer_data.record_page_base FROM turas_service;
+-- The base query is capped at 16. Avoid planning a cartesian product of
+-- two set-returning functions for each page of the authorized history.
+ALTER FUNCTION customer_data.record_page_base(uuid,timestamptz,uuid) ROWS 16;
+CREATE FUNCTION customer_data.record_page(c uuid,after_time timestamptz,after_id uuid)
+RETURNS TABLE(stamp text,id uuid,kind text,data jsonb)
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,customer_data AS $$
+    SELECT p.stamp,p.id,p.kind,
+        CASE WHEN p.kind='measure' THEN p.data || jsonb_build_object('current_head',EXISTS (
+            SELECT FROM measure m WHERE (m.workspace_id,m.customer_id,m.id,m.head_revision_id)=
+                ((SELECT b.workspace FROM account_bindings(ARRAY[c],NULL) b),c,(p.data->>'parent_id')::uuid,p.id)
+        )) ELSE p.data END
+    FROM record_page_base(c,after_time,after_id) p
+    ORDER BY p.stamp,p.id
+$$;
+REVOKE ALL ON FUNCTION customer_data.record_page FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION customer_data.record_page TO turas_service;
