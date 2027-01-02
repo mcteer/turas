@@ -1126,3 +1126,34 @@ test('signed workspace accepts delivery commands only through the reviewed contr
     assert.equal(workspaceInput({ ...request, review, session: 'forged' }), null);
   }
 });
+
+test('research preflight rejects malformed or ambiguous thread state and normalizes UUIDs', async () => {
+  const { command, writableThread } = await import('../../src/app/public-research/history.ts');
+  const id = 'aa56ff10-fb6c-4321-9c52-576258ba7811';
+  const request = command.parse({
+    action: 'ask',
+    create: false,
+    id: id.toUpperCase(),
+    turn: crypto.randomUUID(),
+    question: 'Example',
+  });
+  assert.ok(request.action === 'ask');
+  assert.equal(request.id, id);
+  const thread = { id, archived: false };
+  assert.ok(writableThread([thread], request));
+  assert.ok(!writableThread([{ ...thread, archived: true }], request));
+  assert.ok(!writableThread([], request));
+  assert.ok(!writableThread([thread], { ...request, create: true }));
+  assert.ok(writableThread([], { ...request, create: true }));
+  for (const malformed of [
+    undefined,
+    null,
+    {},
+    [{}],
+    [{ id, archived: 0 }],
+    [thread, { ...thread, id: id.toUpperCase() }],
+  ]) {
+    assert.equal(writableThread(malformed, request), false);
+    assert.equal(writableThread(malformed, { ...request, create: true }), false);
+  }
+});

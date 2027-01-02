@@ -18,7 +18,19 @@ import {
   workspaceInput,
 } from './workspace.ts';
 
-const id = z.uuidv4();
+const id = z.uuidv4().toLowerCase();
+const threadList = z.array(z.object({ id, archived: z.boolean() })).max(1000);
+
+// This is a spending preflight only. public_research.history independently
+// enforces session_user ownership, archive state and unique turns on append.
+export function writableThread(raw: unknown, request: { id: string; create: boolean }) {
+  const threads = threadList.safeParse(raw);
+  if (!threads.success) return false;
+  const byId = new Map(threads.data.map((t) => [t.id, t.archived]));
+  if (byId.size !== threads.data.length) return false;
+  return request.create ? !byId.has(request.id) : byId.get(request.id) === false;
+}
+
 const revision = z.string().regex(/^[0-9]{1,19}$/);
 const source = {
   revision,
@@ -198,9 +210,9 @@ export async function savedChat(
   }
   if (cmd.action !== 'ask') return run(cmd);
   const state = await run(cmd.create ? { action: 'list' } : { action: 'open', id: cmd.id });
-  // Check writability before spending. The transaction rechecks it after discovery.
-  const current = state.threads.find((t) => t.id === cmd.id);
-  if (cmd.create ? !!current : !current || current.archived) return 409;
+  if (!revision.safeParse(state.revision).success || !writableThread(state.threads, cmd))
+    return 409;
+  if (!(await allowed())) return 401;
   if (deliveryRequest(cmd.question)) {
     const ref = await domainReference(
       cmd.question,
