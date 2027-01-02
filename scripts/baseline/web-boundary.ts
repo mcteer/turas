@@ -15,7 +15,7 @@ const homeGraph = {
     '32bea94dd3bcc9e5a18a45967d8f87614cd5afb156688e0ac36526968993e947',
   'src/app/public-research/history.ts':
     'f90ad6fbb5029cc74acf5d324eb0ae9d8285d7fa25e0032f43732aef56244589',
-  'src/view/manage-chat.tsx': 'b83caadec9a7636f131c7320ed9eed12731bd679ae3e43d0c9f536ee1d305208',
+  'src/view/manage-chat.tsx': 'bae23bb3afa498358c0556a739b9f90c89be0f986e0f40411e90857ece67cd3c',
   'src/app/public-research/route.ts':
     'b94495807be4cf14aad75bfd341fcb8c3a35e73523ea6dca48d86f73aed431a4',
   'src/app/public-research/search.ts':
