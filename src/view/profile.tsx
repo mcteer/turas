@@ -37,6 +37,7 @@ async function read(
   adapter: ViewAdapter,
   signal: AbortSignal,
   detail: boolean,
+  connected: boolean,
 ): Promise<Screen | null> {
   const items: Tile[] = [];
   let cursor: string | undefined;
@@ -75,10 +76,20 @@ async function read(
     from: new Date(now - 90 * 86400000).toISOString(),
     to: new Date(now).toISOString(),
   };
-  const result = await adapter(
-    { version: 1, action: 'profile', selection: selected.selection, period, tab },
-    signal,
-  );
+  const request = { version: 1, action: 'profile', selection: selected.selection, period } as const;
+  const [result, active] = await Promise.all([
+    adapter({ ...request, tab }, signal),
+    connected && tab === 'Overview'
+      ? adapter({ ...request, tab: 'Engagements' }, signal)
+      : undefined,
+  ]);
+  if (
+    active &&
+    (!('engagements' in active) ||
+      active.status !== 'complete' ||
+      active.engagements.some((row) => row.profile !== selected.selection))
+  )
+    return null;
   if (signal.aborted) return null;
   if (tab === 'Engagements' && 'engagements' in result) {
     // One scoped service response. Reject mixed projections instead of
@@ -96,7 +107,13 @@ async function read(
   if (!('profile' in result || 'delivery' in result)) return null;
   // Detail data has been reauthorized since the directory request.
   const health = 'profile' in result ? result.profile?.healthHistory?.at(-1)?.score : undefined;
-  return { items, selected: { ...selected, health }, tab, result };
+  return {
+    items,
+    selected: { ...selected, health },
+    tab,
+    result,
+    engagements: active?.engagements,
+  };
 }
 
 function Mark({ name }: { name: string }) {
@@ -547,7 +564,17 @@ export function ProductPanel({
     </section>
   );
 }
-function Content({ profile: p, tab, go }: { profile: Profile; tab: Tab; go: (tab: Tab) => void }) {
+function Content({
+  profile: p,
+  tab,
+  go,
+  engagements,
+}: {
+  engagements?: EngagementSummary[];
+  profile: Profile;
+  tab: Tab;
+  go: (tab: Tab) => void;
+}) {
   function latest(kind: string, fallback: string) {
     const value = p.timeline
       .filter((row) => row.kind === kind)
@@ -630,7 +657,26 @@ function Content({ profile: p, tab, go }: { profile: Profile; tab: Tab; go: (tab
             <h2>
               <Icon name="engagements" /> Services Engagements
             </h2>
-            <p>{p.handoffs.map((item) => item.progress).join(', ') || 'No delivery recorded.'}</p>
+            {engagements?.map((row) => (
+              <article key={row.selection}>
+                <div className="ceBetween">
+                  <a
+                    href={
+                      '/engagement-details?' + new URLSearchParams({ selection: row.selection })
+                    }
+                  >
+                    {row.title}
+                  </a>
+                  <EngagementStatus health={row.health} />
+                </div>
+                <p>{row.summary}</p>
+              </article>
+            ))}
+            {p.handoffs.length > 0 && <p>{p.handoffs.map((item) => item.progress).join(', ')}</p>}
+            {!engagements?.length && !p.handoffs.length && <p>No handoff recorded.</p>}
+            <button type="button" className="ceButton" onClick={() => go('Engagements')}>
+              View engagements
+            </button>
           </section>
           <section>
             <h2>
@@ -670,10 +716,12 @@ function Content({ profile: p, tab, go }: { profile: Profile; tab: Tab; go: (tab
 }
 
 export function Profiles({
+  connected = false,
   adapter,
   detail,
   prepareReview,
 }: {
+  connected?: boolean;
   adapter?: ViewAdapter;
   detail: boolean;
   prepareReview?: (text: string) => void;
@@ -696,7 +744,7 @@ export function Profiles({
     };
     window.addEventListener('pagehide', clear);
     window.addEventListener('pageshow', resume);
-    read(adapter, signal, detail).then(
+    read(adapter, signal, detail, connected).then(
       (value) => {
         if (!controller.signal.aborted)
           set(signal.aborted || (currentTab && value?.tab !== currentTab) ? null : value);
@@ -710,7 +758,7 @@ export function Profiles({
       window.removeEventListener('pagehide', clear);
       window.removeEventListener('pageshow', resume);
     };
-  }, [adapter, detail, currentTab]);
+  }, [adapter, detail, currentTab, connected]);
   if (!adapter || screen === null)
     return (
       <section className="profiles">
@@ -866,7 +914,12 @@ export function Profiles({
                 ))}
               </section>
             ) : 'profile' in result && result.profile ? (
-              <Content go={go} profile={result.profile} tab={tab} />
+              <Content
+                engagements={screen.engagements}
+                go={go}
+                profile={result.profile}
+                tab={tab}
+              />
             ) : (
               <p>Incomplete evidence for this workload.</p>
             )}

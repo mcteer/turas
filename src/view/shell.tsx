@@ -146,7 +146,7 @@ export function Shell({
   // The screen can only prepare visible text. Sending and confirming remain
   // separate user actions and the server resolves the target again.
   const prepareReview =
-    adapter && !busy && !draft && !conversation.review
+    (adapter || workspace) && !busy && !draft && !conversation.review
       ? (text: string) => {
           setDraft(text);
           toggle(true);
@@ -388,9 +388,12 @@ export function Shell({
         {workspace && profiles && !delivery && !reviewing && (
           <a
             className="ceBack"
+            aria-label={internal ? 'Public research' : 'Delivery workloads'}
+            title={internal ? 'Public research' : 'Delivery workloads'}
             href={internal ? '/customer-profiles' : '/customer-profiles?scope=delivery'}
           >
-            {internal ? 'Public research' : 'Delivery workloads'}
+            <Icon name={internal ? 'search' : 'engagements'} />
+            <span>{internal ? 'Public research' : 'Delivery workloads'}</span>
           </a>
         )}
         <Appearance />
@@ -440,6 +443,7 @@ export function Shell({
           ) : (
             <>
               <Profiles
+                connected={!!workspace}
                 detail={path === '/customer-profile-details'}
                 adapter={adapter ?? workspace}
                 prepareReview={prepareReview}

@@ -7,14 +7,14 @@ import ts from 'typescript';
 // complete web graph. Keep the inert BASE02 graph for rollback qualification.
 const homeGraph = {
   'src/app/public-research/workspace.ts':
-    '96134885904436e9ea708aa2c3ec83ecb7c1d6664684d95dbe366c35905b8857',
+    '26a91b53f41b91dcea12f2ede9c534f6e63b4cc53717e6ef8f127593e7e514c7',
   'src/view/provisional.ts': '5410f261bdbb80a571a3cc70a8f07a38d3277713e37f221596c153c4572417a6',
   'src/app/public-research/embedding.ts':
     '78a9da68ebfa5a0463f78f0f3b61000eb032b96f4db18374549416ab901d87e4',
   'src/app/public-research/retrieve.ts':
     '32bea94dd3bcc9e5a18a45967d8f87614cd5afb156688e0ac36526968993e947',
   'src/app/public-research/history.ts':
-    'f90ad6fbb5029cc74acf5d324eb0ae9d8285d7fa25e0032f43732aef56244589',
+    'e9e74f30a6092d0c8c6e01d9bc0e5d8c8b7a9815638343bf7581f48df89a378d',
   'src/view/manage-chat.tsx': 'bae23bb3afa498358c0556a739b9f90c89be0f986e0f40411e90857ece67cd3c',
   'src/app/public-research/route.ts':
     'b94495807be4cf14aad75bfd341fcb8c3a35e73523ea6dca48d86f73aed431a4',
@@ -28,7 +28,7 @@ const homeGraph = {
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/engagement-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/engagements.tsx': '9ba546710ebccf400db1f2be65f7303f608d51ec5092df29c373b1510917b27a',
+  'src/view/engagements.tsx': '1e4279064eaf02291e7cb268cfbac56c6ad8a1ef5fada9232ca224dc3e11e1a3',
   'src/app/login/page.tsx': 'e4011310d69e46156d0812f2e8703246ffa75c9a934ef1ffa25d70c7d9a6674d',
   'src/app/session/route.ts': 'db8ba5d47276709545d13d62693eb4de05e19de3e1e9e506238e0de62b958783',
   'src/view/password.tsx': '7df6036d1bda7a44958b0b57a190164097abb312a0d6c0ba2a137554ee3a4503',
@@ -39,16 +39,16 @@ const homeGraph = {
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'a54e3b9783e866ab0af3225537a097765471bfde3f48296fdb0d4cb2f9cf3047',
   'src/view/contracts.ts': 'c7cf80e5359ddf0576f6433234fbf1fd04531204c4dcf7fa48fa7e8583feede5',
-  'src/view/shell.tsx': '5cc56316030ba1a2841d510335f5946bd10b4f57255b543aff84ad82856f99ef',
+  'src/view/shell.tsx': '4c7ff22ae8c47893c691318d1142332404239ecacd9d3213d2c2b49e05ebb271',
   'src/view/sidebar.tsx': 'e3720e65a97ff657328148b2b4bb16c0b77178e9a7f0f9871718641113d09ef4',
-  'src/app/profile.css': 'aca3fff5def920d78a1c308d6ae2566e809f9d317bbb8f5985b8c3c89801f57c',
+  'src/app/profile.css': '37744a6f028607dd25435c7e352d75432890bb893963c7b9ff5935e39ee35c8d',
   'src/app/customer-profiles/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/profile.tsx': '83b934de0904d5bc52ca5e47503a6ed26ebb429650a4df5b0ee56c4f71140057',
+  'src/view/profile.tsx': '02d2a02424887aee5355d8740c121d1f4b3570cc0f60629dad425bd47a61e429',
   'src/view/milestones.tsx': 'de2519120da338ae6ca49b8540b666c4052d33cfbeb3c37f8d268c398d478313',
-  'src/view/conversation.tsx': '254d48fb8bc7a403d5c1bf6fbffddb0c984f81afff8edb09b05312ee06f9bee5',
+  'src/view/conversation.tsx': '8e2bb51bc1c3dacb6581b555a548aedb5d6592a519566c2235001f94c6a9cfeb',
 };
 
 function verifyHome(root: string, fail: () => never) {

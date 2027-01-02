@@ -1084,3 +1084,76 @@ test('workspace resolves exact scoped intents and never persists customer detail
     assert.equal(workspaceInput({ ...req, [field]: true }), null);
   assert.deepEqual(checkedView(req, await read()), { status: 'unavailable' });
 });
+
+test('signed workspace accepts delivery commands only through the reviewed contract', async () => {
+  const { workspaceInput } = await import('../../src/app/public-research/workspace.ts');
+  const key = crypto.randomUUID(),
+    selection = crypto.randomUUID(),
+    expected = crypto.randomUUID();
+  const review = { action: 'prepare', chat: crypto.randomUUID() };
+  const due = '2027-01-02';
+  assert.ok(
+    workspaceInput({
+      version: 1,
+      action: 'reviewTarget',
+      customer: 'Synthetic',
+      title: 'North',
+      due,
+    }),
+  );
+  for (const [action, payload] of Object.entries({
+    coverage: { key, expected, contact: 'Contact', day: due, commitment: 'Observe' },
+    transfer: { key, expected },
+    outcome: { key, due, evidence: crypto.randomUUID(), followUp: null },
+    report: {
+      action: 'submit',
+      key,
+      expected,
+      baseline: crypto.randomUUID(),
+      day: due,
+      evidence: [crypto.randomUUID()],
+      summary: 'Progress',
+      next: 'Verify',
+      blocker: 'None',
+      complete: [],
+      health: 'On Track',
+      recovery: 'open',
+    },
+  })) {
+    const request = { version: 1, selection, action, [action]: payload };
+    assert.equal(workspaceInput(request), null);
+    assert.ok(workspaceInput({ ...request, review }), action);
+    assert.equal(workspaceInput({ ...request, review, session: 'forged' }), null);
+  }
+});
+
+test('research preflight rejects malformed or ambiguous thread state and normalizes UUIDs', async () => {
+  const { command, writableThread } = await import('../../src/app/public-research/history.ts');
+  const id = 'aa56ff10-fb6c-4321-9c52-576258ba7811';
+  const request = command.parse({
+    action: 'ask',
+    create: false,
+    id: id.toUpperCase(),
+    turn: crypto.randomUUID(),
+    question: 'Example',
+  });
+  assert.ok(request.action === 'ask');
+  assert.equal(request.id, id);
+  const thread = { id, archived: false };
+  assert.ok(writableThread([thread], request));
+  assert.ok(!writableThread([{ ...thread, archived: true }], request));
+  assert.ok(!writableThread([], request));
+  assert.ok(!writableThread([thread], { ...request, create: true }));
+  assert.ok(writableThread([], { ...request, create: true }));
+  for (const malformed of [
+    undefined,
+    null,
+    {},
+    [{}],
+    [{ id, archived: 0 }],
+    [thread, { ...thread, id: id.toUpperCase() }],
+  ]) {
+    assert.equal(writableThread(malformed, request), false);
+    assert.equal(writableThread(malformed, { ...request, create: true }), false);
+  }
+});

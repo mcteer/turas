@@ -611,12 +611,48 @@ function Detail({
                 )}
               </details>
             )}
+            {subject && item.reporting?.action === 'submit' && !item.reporting.pending && (
+              <details>
+                <summary>Submit an update</summary>
+                <p>
+                  Enter health (On Track, At Risk or Blocked), recovery (open, workaround, exception
+                  or verified), summary, blocker and next step. Separate each field with |.
+                </p>
+                <button
+                  className="ceButton"
+                  type="button"
+                  disabled={stale || !prepareReview}
+                  onClick={() => prepareReview?.('Submit report for ' + subject + ': ')}
+                >
+                  Draft in Turi
+                </button>
+              </details>
+            )}
             {item.reporting?.pending && (
               <details>
                 <summary>Pending review · {day(item.reporting.pending.day)}</summary>
                 <p>{item.reporting.pending.summary}</p>
                 <p>{item.reporting.pending.blocker}</p>
                 <p>{item.reporting.pending.next}</p>
+                <p>
+                  {item.reporting.pending.health} · {item.reporting.pending.recovery}
+                </p>
+                {subject && item.reporting.action === 'review' && (
+                  <>
+                    <p>Add your reason in Turi, then confirm the decision.</p>
+                    {['Approve', 'Return'].map((verb) => (
+                      <button
+                        type="button"
+                        className="ceButton"
+                        key={verb}
+                        disabled={stale || !prepareReview}
+                        onClick={() => prepareReview?.(verb + ' report for ' + subject + ': ')}
+                      >
+                        {verb} report
+                      </button>
+                    ))}
+                  </>
+                )}
               </details>
             )}
             <p>
@@ -629,12 +665,14 @@ function Detail({
               {item.minutes === null ? 'Lifetime effort unknown' : `${item.minutes} min lifetime`} ·
               {item.context?.forecast ?? 'Forecast unconfirmed'}
             </p>
-            {item.blocker && (
+            {item.blocker && !/^(?:none|no blockers?)[.]?$/i.test(item.blocker.trim()) ? (
               <div className="ceRisk ceBlocked">
                 <strong>Blocker</strong>
                 <p>{item.blocker}</p>
                 <p>{item.recovery}</p>
               </div>
+            ) : (
+              item.recovery && <p>Next step · {item.recovery}</p>
             )}
           </section>
           <section className="cePanel ceBox">

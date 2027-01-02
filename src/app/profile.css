@@ -2479,3 +2479,18 @@ a.report:hover {
     padding: 0 8px;
   }
 }
+
+header .ceCrumb + .ceBack {
+  margin-bottom: 0;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  header .ceCrumb + .ceBack span {
+    display: none;
+  }
+  header .ceCrumb + .ceBack {
+    min-width: 28px;
+    min-height: 32px;
+    justify-content: center;
+  }
+}
