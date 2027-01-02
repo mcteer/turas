@@ -177,6 +177,7 @@ test('view contract cannot open another runtime edge or hidden entry', (t) => {
     'src/app/public-research/route.ts',
     'src/app/public-research/search.ts',
     'src/view/public-companies.ts',
+    'src/app/public-research/workspace.ts',
     'src/view/provisional.ts',
     'src/view/public-reports.tsx',
     'src/app/login/page.tsx',
@@ -1017,4 +1018,69 @@ test('provisional context follows one scoped report at a time across the seven s
     ]).length,
     0,
   );
+});
+
+test('private maps admit exact reviewed server sources only', async () => {
+  const { inspectAsset, inspectServerMap } = await import('../../scripts/baseline/security.ts');
+  const name = 'src/server/data-command.ts';
+  const code = readFileSync(name, 'utf8');
+  const pack = (path: string, source: string, extra = '') =>
+    Buffer.from(JSON.stringify({ version: 3, sources: [path], sourcesContent: [source], extra }));
+  const path = '../../../' + name;
+  inspectServerMap(pack(path, code));
+  assert.throws(() => inspectAsset(pack(path, code)));
+  assert.throws(() => inspectServerMap(pack(path, code + ' ')));
+  assert.throws(() => inspectServerMap(pack('../../../src/server/unreviewed.ts', code)));
+  assert.throws(() => inspectServerMap(pack(path, code, 'customer_data.secret')));
+});
+
+test('workspace resolves exact scoped intents and never persists customer details', async () => {
+  const { domainReference, resolveDomain, workspaceInput, checkedView } = await import(
+    '../../src/app/public-research/workspace.ts'
+  );
+  const selection = crypto.randomUUID();
+  const row = {
+    selection,
+    profile: selection,
+    generation: crypto.randomUUID(),
+    customer: 'Workshop',
+    title: 'Transition',
+    lead: 'Lead',
+    team: 'FDE' as const,
+    health: null,
+    percent: null,
+    day: null,
+    summary: 'Handoff',
+    assigned: true,
+  };
+  const read = async () => ({ status: 'complete' as const, engagements: [row] });
+  for (const [text, intent] of [
+    ['Show my current engagements', 'assigned'],
+    ['Who owns recovery for Workshop Transition?', 'recovery'],
+    ['What are the incident roles for Transition?', 'roles'],
+    ['What changed for Workshop / Transition?', 'summary'],
+    ['What is the maturity stage for Workshop?', 'assessment'],
+  ]) {
+    const ref = await domainReference(text, read);
+    assert.equal(ref.intent, intent);
+    assert.doesNotMatch(JSON.stringify(ref), /Workshop|Transition|Handoff/);
+    assert.match(await resolveDomain(ref, async () => ({ status: 'blocked' })), /no access/);
+  }
+  assert.equal(
+    (await domainReference('What changed for Another Transition?', read)).intent,
+    undefined,
+  );
+  assert.equal(
+    (
+      await domainReference('What changed for Workshop?', async () => ({
+        status: 'complete',
+        engagements: [row, { ...row, selection: crypto.randomUUID() }],
+      }))
+    ).intent,
+    undefined,
+  );
+  const req = { version: 1, action: 'engagements' };
+  for (const field of ['role', 'scope', 'generation', 'session', 'employee', 'reference'])
+    assert.equal(workspaceInput({ ...req, [field]: true }), null);
+  assert.deepEqual(checkedView(req, await read()), { status: 'unavailable' });
 });

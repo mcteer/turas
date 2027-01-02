@@ -203,6 +203,15 @@ type StoredChat = {
   messages?: StoredMessage[];
   revision: string;
   pendingCount?: number;
+  guidance?: {
+    id: string;
+    series: string | null;
+    product: string;
+    excerpt: string | null;
+    timecode: string | null;
+    source: string | null;
+    recommendation: string;
+  }[];
   queue?: {
     id: string | null;
     organization: string;
@@ -214,11 +223,14 @@ type StoredChat = {
   }[];
 };
 
-export async function historyRequest(
+export function historyRequest(command: object, signal: AbortSignal, binding: string) {
+  return boundRequest<StoredChat>(command, signal, binding);
+}
+export async function boundRequest<T>(
   command: object,
   signal: AbortSignal,
   binding: string,
-): Promise<StoredChat> {
+): Promise<T> {
   const response = await fetch('/public-research', {
     method: 'POST',
     headers: {
@@ -315,7 +327,8 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
         rememberThread();
         select(undefined);
         show([]);
-      } else if (command.action === 'propose') notify('Submitted for review.');
+      } else if (command.action === 'propose' || command.action === 'suggestGuidance')
+        notify('Submitted for review.');
     } catch (error) {
       if (!request.signal.aborted) {
         show([]);
@@ -347,6 +360,7 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
   );
   const reloadHistory = useEffectEvent(() => {
     if (document.hidden) {
+      offer(null);
       pending.current?.abort();
       pending.current = null;
       waiting(false);
@@ -445,7 +459,9 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
   }
   async function ask(question: string) {
     if (pending.current) return;
-    if (saved) {
+    const change = /^(add a note to|log \d+ minutes on) /i.test(question);
+    if (saved && !(adapter && change)) {
+      offer(null);
       await sync({
         action: 'ask',
         question,
@@ -492,6 +508,7 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
       show((items) => [...items.slice(-19), { id, question, answer }]);
       return;
     }
+    if (saved) chat.current = selected ?? crypto.randomUUID();
     if (!chat.current) {
       chat.current = /^#chat-[a-f0-9-]{36}$/.test(location.hash)
         ? location.hash.slice(6)
@@ -566,6 +583,7 @@ export function useConversation(adapter?: ViewAdapter, publicResearch = false, b
     }
   }
   function reopen(id: string) {
+    offer(null);
     if (!threads.some((t) => t.id === id)) return;
     if (saved) {
       show([]);

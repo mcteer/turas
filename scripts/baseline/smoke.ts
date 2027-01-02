@@ -16,7 +16,7 @@ import {
   signedInResearch,
 } from '../../tests/browser/smoke.spec.ts';
 import { type Exit, report } from './command.ts';
-import { inspectAsset } from './security.ts';
+import { inspectAsset, inspectServerMap } from './security.ts';
 
 const host = '127.0.0.1';
 const next = 'node_modules/next/dist/bin/next';
@@ -34,7 +34,8 @@ function inspectBuild(path: string) {
   if (stat.isDirectory()) {
     for (const name of readdirSync(path)) inspectBuild(join(path, name));
   } else if (stat.isFile()) {
-    inspectAsset(readFileSync(path));
+    if (/^\.next\/server\/chunks\/[^/]+\.js\.map$/.test(path)) inspectServerMap(readFileSync(path));
+    else inspectAsset(readFileSync(path));
   } else {
     throw Error('unexpected build entry');
   }

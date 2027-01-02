@@ -986,7 +986,9 @@ export function Engagements({
                 : null
               : 'engagements' in r
                 ? r.engagements
-                : null,
+                : r.status === 'blocked'
+                  ? []
+                  : null,
         );
       },
       () => set(null),
@@ -1006,7 +1008,7 @@ export function Engagements({
     if (showingDetail && location.hash === '#latest-report')
       document.getElementById('latest-report')?.focus();
   }, [showingDetail]);
-  if (publicOnly && !adapter && !detail)
+  if (publicOnly && (!adapter || (Array.isArray(data) && !data.length)) && !detail)
     return (
       <div id="portfolio">
         <div className="ceWrap">

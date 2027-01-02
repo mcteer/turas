@@ -60,6 +60,39 @@ export function inspectAsset(bytes: Buffer) {
     throw Error('forbidden web asset');
 }
 
+// Private Turbopack maps include the source of the server-side projection.
+// Accept only these exact repository sources, and scan the rest of the map
+// including sourcesContent with the same exclusions as every served asset.
+export function inspectServerMap(bytes: Buffer) {
+  const map = JSON.parse(bytes.toString('utf8'));
+  const approved =
+    /^\.\.\/\.\.\/\.\.\/src\/server\/(?:research-contract|research-solution|run-binding|delivery-continuity|delivery-command|data-policy|delivery-policy|data-command|data-records|delivery-review|view-contract|view-directory|view-profile)\.ts$/;
+  for (const entry of [map, ...(map.sections ?? []).map((part: { map: unknown }) => part.map)]) {
+    if (!Array.isArray(entry.sources)) continue;
+    for (const [index, name] of entry.sources.entries()) {
+      if (typeof name !== 'string' || !approved.test(name)) continue;
+      if (entry.sourcesContent?.[index] !== readFileSync(name.slice(9), 'utf8'))
+        throw Error('server map drift');
+      // Two reviewed modules also contain the isolated database namespace.
+      // Verify their entire bytes before accepting that string in a private map.
+      const legacy: Record<string, string> = {
+        '../../../src/server/data-command.ts':
+          '8bf15be59c145e5c6eaf7d3f86e33a4214f9ee162ff59190bbc0c3316dfca3b3',
+        '../../../src/server/data-records.ts':
+          '29de046aafbfd173da79a4291983861065d4c3253da19a6d28b1c1e3bce08b0a',
+      };
+      if (Object.hasOwn(legacy, name)) {
+        const content = entry.sourcesContent[index];
+        if (createHash('sha256').update(content).digest('hex') !== legacy[name])
+          throw Error('unreviewed data source');
+        entry.sourcesContent[index] = content.replaceAll('customer_data.', 'reviewed namespace.');
+      }
+      entry.sources[index] = 'reviewed projection';
+    }
+  }
+  inspectAsset(Buffer.from(JSON.stringify(map)));
+}
+
 if (import.meta.main) {
   let remedy = 'maintainer: verify source boundaries and reviewed lock';
   try {

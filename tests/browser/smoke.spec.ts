@@ -331,6 +331,18 @@ export async function assertHomePage(
         .getByText(/General technical help/)
         .waitFor();
     }
+    if (!local) {
+      report?.('signed delivery');
+      await signedDelivery(
+        page,
+        origin,
+        async (path) => {
+          documentPath = path;
+          await page.goto(origin + path);
+        },
+        violation,
+      );
+    }
     assert.equal((await submit({ action: 'logout' })).status(), 303);
     assert.equal((await context.cookies()).length, 0);
     assert.equal((await context.request.get(origin + '/', { maxRedirects: 0 })).status(), 303);
@@ -348,6 +360,123 @@ export async function assertHomePage(
   } finally {
     await browser.close();
   }
+}
+
+async function signedDelivery(
+  page: import('playwright').Page,
+  origin: string,
+  go: (path: string) => Promise<void>,
+  violation: (reason: string) => void,
+) {
+  const selection = crypto.randomUUID();
+  const row = {
+    selection,
+    profile: selection,
+    customer: 'Trial workshop',
+    title: 'Transition',
+    team: 'FDE',
+    lead: 'Operator',
+    health: null,
+    percent: null,
+    day: null,
+    summary: 'Handoff rehearsal',
+    assigned: true,
+  };
+  const thread = crypto.randomUUID();
+  let active = true;
+  let binding = '';
+  // This page route can only fulfill, never forward requests. The origin
+  // guard on its parent context still inspects documents and assets.
+  await page.route(origin + '/public-research', async (route) => {
+    const req = route.request();
+    const headers = req.headers();
+    if (
+      req.method() !== 'POST' ||
+      headers.origin !== origin ||
+      headers['x-turas-research'] !== 'history' ||
+      !/^[a-f0-9]{64}$/.test(headers['x-turas-binding'])
+    ) {
+      violation('workspace request');
+      return route.abort();
+    }
+    binding ||= headers['x-turas-binding'];
+    if (binding !== headers['x-turas-binding']) {
+      violation('binding');
+      return route.abort();
+    }
+    const cmd = req.postDataJSON();
+    const revision = active ? '1' : '2';
+    if (cmd.action === 'list')
+      return route.fulfill({
+        json: { revision, threads: [{ id: thread, title: 'Saved delivery', archived: false }] },
+      });
+    if (cmd.action === 'open' && cmd.id === thread)
+      return route.fulfill({
+        json: {
+          revision,
+          threads: [{ id: thread, title: 'Saved delivery', archived: false }],
+          messages: [
+            {
+              id: 1,
+              question: 'Delivery request',
+              answer: active ? row.summary : 'Access removed.',
+              revision,
+            },
+          ],
+        },
+      });
+    if (cmd.action === 'workspace' && cmd.request.version === 1) {
+      if (!active) return route.fulfill({ json: { status: 'blocked' } });
+      if (cmd.request.action === 'engagements')
+        return route.fulfill({ json: { status: 'complete', engagements: [row] } });
+      if (cmd.request.action === 'engagement' && cmd.request.selection === selection)
+        return route.fulfill({
+          json: {
+            status: 'complete',
+            engagement: {
+              ...row,
+              head: crypto.randomUUID(),
+              start: '2026-01-01',
+              target: null,
+              today: '2026-01-02',
+              goal: 'Test the handoff',
+              report: '',
+              reportDay: null,
+              history: [],
+              context: null,
+              reviewedEffort: null,
+              minutes: null,
+              commitment: null,
+              blocker: null,
+              recovery: null,
+              objectives: null,
+              log: [],
+              notes: null,
+              canNote: false,
+              canLog: false,
+            },
+          },
+        });
+    }
+    violation('unexpected workspace action');
+    return route.abort();
+  });
+  await page.setExtraHTTPHeaders({ 'x-turas-journey': 'workspace' });
+  await go('/current-engagements');
+  const link = page.getByRole('link', { name: 'Trial workshop · Transition' });
+  await link.waitFor();
+  assert.equal(await link.getAttribute('href'), '/engagement-details?selection=' + selection);
+  await go('/engagement-details?selection=' + selection);
+  await page.getByText('Transition', { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: 'Saved delivery', exact: true }).first().click();
+  await page.getByRole('log').getByText(row.summary).waitFor();
+  active = false;
+  await go('/engagement-details?selection=' + selection);
+  await page.getByText('Current Engagements unavailable.').waitFor();
+  assert.equal(await page.getByText(row.customer, { exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Open Turi' }).click();
+  await page.getByRole('log').getByText('Access removed.').waitFor();
+  assert.equal(await page.getByText(row.summary, { exact: true }).count(), 0);
 }
 
 // Run the package entries under the runner's Node rather than another installation
@@ -688,6 +817,13 @@ export async function savedJourney(account: { name: string; password: string }) 
         return route.abort();
       }
       const cmd = req.postDataJSON();
+      if (cmd.action === 'workspace') {
+        assert.deepEqual(cmd, {
+          action: 'workspace',
+          request: { action: 'engagements', version: 1 },
+        });
+        return route.fulfill({ json: { status: 'blocked' } });
+      }
       if (cmd.action !== 'list' && cmd.id !== thread.id) errors.push('id');
       if (cmd.action === 'rename') title = cmd.title;
       if (cmd.action === 'archive') thread.archived = cmd.archived;
@@ -810,6 +946,14 @@ export async function savedJourney(account: { name: string; password: string }) 
     await log.getByText('Checking current evidence…', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(await button('Recovery').count(), 0);
     assert.equal(await log.innerText(), '');
+    await signedDelivery(
+      page,
+      localOrigin,
+      async (path) => {
+        await page.goto(localOrigin + path);
+      },
+      (reason) => errors.push(reason),
+    );
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

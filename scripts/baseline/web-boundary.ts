@@ -6,16 +6,18 @@ import ts from 'typescript';
 // A new client entry or change to its dependencies requires review of the
 // complete web graph. Keep the inert BASE02 graph for rollback qualification.
 const homeGraph = {
+  'src/app/public-research/workspace.ts':
+    '96134885904436e9ea708aa2c3ec83ecb7c1d6664684d95dbe366c35905b8857',
   'src/view/provisional.ts': '5410f261bdbb80a571a3cc70a8f07a38d3277713e37f221596c153c4572417a6',
   'src/app/public-research/embedding.ts':
     '78a9da68ebfa5a0463f78f0f3b61000eb032b96f4db18374549416ab901d87e4',
   'src/app/public-research/retrieve.ts':
     '32bea94dd3bcc9e5a18a45967d8f87614cd5afb156688e0ac36526968993e947',
   'src/app/public-research/history.ts':
-    'fe53799e45a4b1f14cdf713515abd02592400a8e336b093381d8d713f74ff852',
-  'src/view/manage-chat.tsx': '8990c7df8870f30b87c4c51b5b7d001af81f8b65ec04cd89b2da84ad1c5a0af7',
+    'f90ad6fbb5029cc74acf5d324eb0ae9d8285d7fa25e0032f43732aef56244589',
+  'src/view/manage-chat.tsx': 'b83caadec9a7636f131c7320ed9eed12731bd679ae3e43d0c9f536ee1d305208',
   'src/app/public-research/route.ts':
-    '3ba8536c2a5fdf260dc176c32d34d398b10021c0a34192821f5a3333a2ea5672',
+    'b94495807be4cf14aad75bfd341fcb8c3a35e73523ea6dca48d86f73aed431a4',
   'src/app/public-research/search.ts':
     'a7655b1b1f6d9faacc13cc8bb6a6925b4d05e1a0bdb49fa367548f8800a33cba',
   'src/view/public-companies.ts':
@@ -26,27 +28,27 @@ const homeGraph = {
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/engagement-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/engagements.tsx': '32487bd4bef29e8a1c8f00ce23f72fe1e2d69e9ff3fd2710e56bea0b036835e8',
+  'src/view/engagements.tsx': '9ba546710ebccf400db1f2be65f7303f608d51ec5092df29c373b1510917b27a',
   'src/app/login/page.tsx': 'e4011310d69e46156d0812f2e8703246ffa75c9a934ef1ffa25d70c7d9a6674d',
   'src/app/session/route.ts': 'db8ba5d47276709545d13d62693eb4de05e19de3e1e9e506238e0de62b958783',
   'src/view/password.tsx': '7df6036d1bda7a44958b0b57a190164097abb312a0d6c0ba2a137554ee3a4503',
   'src/view/appearance.tsx': 'a5a7eddbda66d3ccb9cbc31e6ede50979733bb14225d46fb2414f5d7106b9c1d',
   'src/access.ts': '298f573bbcf9ff605470d0c6c1c5ddaade69c305918954ebc61128fb3c521124',
   'src/proxy.ts': 'b681b0faef59b28bb208919506c423d49c7f3f9d17ae701e7d1a2dbdba72b24f',
-  'src/app/page.tsx': 'da5cb5b2e0b97e0bf4018eb45e902159ceec2beb9d6cb075660bae2b0d807f79',
+  'src/app/page.tsx': 'c817d0f1b2a6465fe27de1bf62be47b2b1333ff9f3e5dcce8838901c483d06ab',
   'src/app/layout.tsx': '5e55bae0309ffbf1f47e9d21e73c0e55039c36bad53f76c08372918d28cfac18',
   'src/app/shell.css': 'a54e3b9783e866ab0af3225537a097765471bfde3f48296fdb0d4cb2f9cf3047',
   'src/view/contracts.ts': 'c7cf80e5359ddf0576f6433234fbf1fd04531204c4dcf7fa48fa7e8583feede5',
-  'src/view/shell.tsx': '53039a81bfa9fd6d2c53a0feb6816e6bc41bc4d699af55875c5a1fff3424438c',
+  'src/view/shell.tsx': '5cc56316030ba1a2841d510335f5946bd10b4f57255b543aff84ad82856f99ef',
   'src/view/sidebar.tsx': 'e3720e65a97ff657328148b2b4bb16c0b77178e9a7f0f9871718641113d09ef4',
   'src/app/profile.css': 'aca3fff5def920d78a1c308d6ae2566e809f9d317bbb8f5985b8c3c89801f57c',
   'src/app/customer-profiles/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/profile.tsx': 'c7d91807dd5bb5f2b968976b02763097f475059742496181ddc40da74c6252b1',
+  'src/view/profile.tsx': '83b934de0904d5bc52ca5e47503a6ed26ebb429650a4df5b0ee56c4f71140057',
   'src/view/milestones.tsx': 'de2519120da338ae6ca49b8540b666c4052d33cfbeb3c37f8d268c398d478313',
-  'src/view/conversation.tsx': '2cfa051078fe1bcfdec3806d675db4b7bb9f5cb19436f3b3703bc2f28e9ebe71',
+  'src/view/conversation.tsx': '254d48fb8bc7a403d5c1bf6fbffddb0c984f81afff8edb09b05312ee06f9bee5',
 };
 
 function verifyHome(root: string, fail: () => never) {
