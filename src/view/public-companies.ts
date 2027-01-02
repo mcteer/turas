@@ -1,3 +1,4 @@
+import { estimates, reportedProducts } from './provisional.ts';
 // Reviewed public names, never a CRM directory. Search strings are rebuilt
 // on the server from the exact entry. Free-form chat never reaches public search.
 export const companies = [
@@ -74,6 +75,7 @@ export type PublicReport = {
   additional?: string[];
   latest?: string;
   captionTimes?: string[];
+  clip?: { product: string; time: string; reported: boolean; excerpt: string | null };
 };
 export function companyName(value: unknown): Company | null {
   return typeof value === 'string'
@@ -86,6 +88,9 @@ export function companyQuestion(input: string, resolve = companyName) {
   const specific = productQuestion(text, resolve);
   if (specific) return specific.company;
   const match =
+    /^how mature is (.+)$/i.exec(text) ??
+    /^what(?: is|['’]s) (.+?)['’]s (?:provisional |public )?maturity(?: level)?$/i.exec(text) ??
+    /^what is the provisional maturity of (.+)$/i.exec(text) ??
     /^(?:what|how) about (.+)$/i.exec(text) ??
     /^what (?:is|does) (.+?) (?:currently )?(?:use|using) vercel for$/i.exec(text) ??
     /^(?:tell me about|show me|research) (.+?)(?:'s)? (?:vercel )?(?:tech stack|stack|product usage|vercel usage)$/i.exec(
@@ -503,16 +508,45 @@ export function formatResearch(
         row.organization === company &&
         (!target || row.products.includes(target) || row.additional?.includes(target)),
     )
-    .slice(0, 6);
+    .slice(0, 6)
+    .map((row) =>
+      target && row.clip && row.clip.product !== target ? { ...row, clip: undefined } : row,
+    );
   // Describe only the returned references, so withdrawn sources cannot affect
   // a saved summary without also appearing in its redaction dependencies.
   const coverage = [
     `${reports.length} ${reports.length === 1 ? 'source' : 'sources'} shown`,
     reports.some((row) => row.story) ? 'verified Vercel story' : 'no verified Vercel story',
-    reports.some((row) => row.captionTimes?.length)
+    reports.some((row) => row.clip || row.captionTimes?.length)
       ? 'caption matches for review'
       : 'no caption matches',
   ].join(' · ');
+  const provisional = estimates(reports)[0];
+  const uses = reportedProducts(reports).filter((name) => !target || name === target);
+  const maturity = /\b(?:mature|maturity)\b/i.test(text);
+  const notes: string[] = [];
+  if (uses.length)
+    notes.push(
+      'Provisional product use · ' +
+        uses.join(', ') +
+        '. Confirm current use and the implementation with the customer.',
+    );
+  if (provisional) {
+    const { report, label, next } = provisional;
+    notes.push(
+      label +
+        ' for the reported work only. Limited confidence. Source ' +
+        (reports.indexOf(report) + 1) +
+        ' · ' +
+        (report.published ?? report.observed) +
+        (report.clip?.reported ? ' · ' + report.clip.time : '') +
+        '. ' +
+        next,
+    );
+  } else if (maturity)
+    notes.push(
+      'Insufficient public evidence to estimate a stage. Ask which workload uses the product and what changed.',
+    );
   const confirmed = reports.filter((r) => r.finding);
   const products = [...new Set(confirmed.flatMap((r) => r.products))].filter(
     (name) => !target || name === target,
@@ -525,9 +559,11 @@ export function formatResearch(
           ' has publicly reported use of ' +
           products.join(', ') +
           '. Current use is unconfirmed.'
-        : `I found no reviewed public evidence of ${target ?? 'product'} use by ${company}.`) +
+        : uses.length
+          ? company + ' has a public report of product use awaiting verification.'
+          : `I found no reviewed public evidence of ${target ?? 'product'} use by ${company}.`) +
       '\n\n' +
-      coverage,
+      [...notes, coverage].join('\n\n'),
     revision: data.revision,
     reports,
     matched: data.matched.filter((url) => reports.some((r) => r.source === url)),

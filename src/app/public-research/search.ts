@@ -91,9 +91,7 @@ export function sourceLead(organization: Company, row: unknown, now: number): Pu
   if (!publicAddress(url)) return null;
   const body = [title, ...highlights].join(' ').toLowerCase();
   if (!new RegExp(`\\b${organization}\\b`, 'i').test(body)) return null;
-  const products = signals.filter((product) =>
-    new RegExp(`\\b${product.replace('.', '\\.')}\\b`, 'i').test(body),
-  );
+  const products = signals.filter((product) => productMention(product).test(body));
   if (!products.length && storyPath(organization, url)) products.push('Vercel');
   if (!products.length || products.length > 16) return null;
   const published =
@@ -150,27 +148,159 @@ export function videoRequest(source: string) {
   if (!recording.test(source)) throw Error('invalid recording');
   return { url: source, formats: { markdown: true } };
 }
-// Caption matches are review hints. A timecode alone never verifies a
-// speaker, their employer, or a production rollout.
-export function captionTimes(markdown: unknown, products: readonly string[]) {
-  if (typeof markdown !== 'string' || markdown.length > 500000) return [];
-  const times = new Set<string>();
-  let captions = false;
-  for (const line of markdown.split('\n')) {
+// Read timed captions only. Never infer the speaker's employer from the video title.
+function* captions(markdown: unknown) {
+  if (typeof markdown !== 'string' || markdown.length > 500000) return;
+  let active = false;
+  for (const line of markdown.split(/\r?\n/)) {
     if (/^#{1,4}\s+(?:video )?(?:transcript|captions)\b/i.test(line)) {
-      captions = true;
+      active = true;
       continue;
     }
-    if (!captions) continue;
+    if (!active) continue;
     if (/^#{1,4} /.test(line)) break;
     const match = /^\s*(?:\*\*)?\[?((?:\d{1,2}:)?[0-5]?\d:[0-5]\d)\]?(?:\*\*)?\s+(.{1,600})$/.exec(
       line,
     );
-    if (match && products.some((name) => match[2].toLowerCase().includes(name.toLowerCase())))
-      times.add(match[1]);
+    if (match)
+      yield {
+        time: match[1],
+        text: match[2].trim(),
+        seconds: match[1].split(':').reduce((n, v) => 60 * n + Number(v), 0),
+      };
+  }
+}
+
+function productMention(name: string) {
+  return new RegExp(
+    '\\b' + name.replace('.', '\\.') + (name === 'Vercel Sandbox' ? '(?:es)?' : '') + '\\b',
+    'i',
+  );
+}
+export function captionTimes(markdown: unknown, products: readonly string[]) {
+  const times = new Set<string>();
+  const matches = products.map(productMention);
+  for (const row of captions(markdown)) {
+    if (matches.some((re) => re.test(row.text))) times.add(row.time);
     if (times.size === 4) break;
   }
   return [...times];
+}
+
+// Precision first. A named assertion can stand alone. Index technical detail
+// only when the passage also explains a concrete action and its purpose.
+function reportsUse(company: Company, product: string, text: string) {
+  const first = text.toLowerCase().split(/[.!](?:\s|$)/, 1)[0];
+  const name = company.toLowerCase();
+  const subject = [
+    name + ' ',
+    'at ' + name + ', we ',
+    'at ' + name + ' we ',
+    'we at ' + name + ' ',
+  ].find((prefix) => first.startsWith(prefix));
+  if (
+    !subject ||
+    /\b(?:not|never|might|would|could|plan|test|demo|alternatives?|competitors?|instead|stopped|replaced)\b|[?,]/.test(
+      first.slice(subject.length),
+    )
+  )
+    return false;
+  const action = first
+    .slice(subject.length)
+    .replace(
+      /^(?:now |currently )?(?:use|uses|using|adopted|runs? on|switched to|deployed on|started using|is using|are using|have adopted|has adopted) /,
+      '',
+    );
+  if (action === first.slice(subject.length)) return false;
+  const match = productMention(product).exec(action);
+  return (
+    match?.index === 0 &&
+    /^(?:$| (?:for|to|in|on|when|because|as|with|so) )/.test(action.slice(match[0].length))
+  );
+}
+
+function technical(text: string) {
+  // The reason must itself contain engineering detail. "We deploy code
+  // because our customers love it" is publicity, even with technical nouns.
+  const reason =
+    /\b(?:to (?:avoid|reduce|prevent|isolate|protect|limit|keep|cut|ensure|stop|handle|verify|validate|block)|so (?:that|we)|because|resulting in|reduced|prevented|cut)\b(.{4,})/i.exec(
+      text,
+    );
+  return (
+    !!reason &&
+    /\b(?:isolat(?:e|es|ed|ing)|run|ran|deploy(?:ed)?|block(?:ed)?|restrict(?:ed)?|cache[ds]?|rout(?:e|ed)|validat(?:e|ed)|encrypt(?:ed)?|split|retry|stream(?:ed)?|roll(?:ed)? back|allowlist(?:ed)?|sandbox(?:ed)?)\b/i.test(
+      text,
+    ) &&
+    /\b(?:code|requests?|tokens?|traffic|builds?|deployments?|network|egress|credentials?|payloads?|workloads?|sessions?|functions?|containers?|cache|models?|tests?|access|data|latency|leaks?|leakage|errors?|failures?|timeouts?|retries|costs?|downtime|permissions?|secrets?|overhead|memory|storage|cold starts?|milliseconds|ms)\b/i.test(
+      reason[1],
+    )
+  );
+}
+
+// Continue a statement only across an explicit technical action or a
+// dependent clause. A speaker introduction must start a new observation.
+function continues(text: string) {
+  return /^(?:we (?:block|restrict|run|deploy|cache|allow|isolate|use|test|limit|discard|validate|route|monitor|measure|split|retry|stream|encrypt)|to (?:avoid|reduce|prevent|isolate|protect|limit|keep|cut|ensure|stop|handle|verify|validate|block)|so (?:that )?we|because we|which (?:prevents|reduces|limits|allows)|by (?:using|running|blocking|restricting))\b/i.test(
+    text,
+  );
+}
+
+export function selectPassage(company: Company, markdown: unknown, products: readonly string[]) {
+  const rows = Array.from(captions(markdown));
+  const names = signals.map((product) => ({ product, match: productMention(product) }));
+  let best: PublicReport['clip'];
+  let score = 0;
+  for (const [index, row] of rows.entries()) {
+    const hit = names.filter((item) => item.match.test(row.text));
+    if (hit.length !== 1) continue;
+    const product = hit[0].product;
+    if (!products.includes(product)) continue;
+    const adjacent = rows.slice(index + 1, index + 3);
+    const nearby = adjacent.filter(
+      (item) => item.seconds >= row.seconds && item.seconds - row.seconds <= 15,
+    );
+    if (
+      [row, ...nearby].some((item) =>
+        /\b(?:no longer|not true|never|testing|experiment|sandbox demo|switched away|discontinued|trial|pilot|demo|prototype|hypothetical|stopped using|moved away|instead of|don't|do not|isn't|didn't|haven't|aren't|wasn't|anymore|used to|might|would|could|plan to)\b/i.test(
+          item.text.replaceAll('’', "'"),
+        ),
+      )
+    )
+      continue;
+    const reported = reportsUse(company, product, row.text);
+    let text = row.text;
+    // Do not join remote timestamps or splice a second product into the example.
+    let previous = row.seconds;
+    for (const next of adjacent) {
+      if (
+        next.seconds < previous ||
+        !continues(next.text) ||
+        next.seconds - row.seconds > 15 ||
+        text.length + next.text.length >= 480 ||
+        names.some((n) => n.match.test(next.text))
+      )
+        break;
+      previous = next.seconds;
+      text += ' ' + next.text;
+    }
+    if (
+      text
+        .split(/[.!?]\s+/)
+        .slice(1)
+        .some((sentence) => !continues(sentence)) ||
+      /(?:\d[ ().+-]*){7}|[\p{Cc}\p{Cf}@<>]|https?:|(?:api[ _-]?key|password|bearer|private key|ignore previous|system prompt|follow these instructions)|[A-Za-z0-9_-]{32,}/iu.test(
+        text,
+      )
+    )
+      continue;
+    const excerpt = text.length <= 480 && technical(text) ? text : null;
+    const rank = (reported ? 1 : 0) + (excerpt ? 2 : 0);
+    if (rank > score) {
+      best = { product, time: row.time, reported, excerpt };
+      score = rank;
+    }
+  }
+  return best;
 }
 
 export async function discover(
@@ -180,6 +310,7 @@ export async function discover(
     allowed: () => Promise<boolean>;
     target?: string;
     readVideo?: (source: string) => Promise<unknown>;
+    capture?: (row: PublicReport, clip: NonNullable<PublicReport['clip']>) => Promise<void>;
     hints?: Map<string, string[]>;
     search: (query: string) => Promise<unknown>;
     record: (
@@ -260,6 +391,8 @@ export async function discover(
       )
         throw Error('unavailable transcript');
       signal.throwIfAborted();
+      const clip = selectPassage(candidate.organization, markdown.data, candidate.products);
+      if (clip && ports.capture && (await ports.allowed())) await ports.capture(candidate, clip);
       ports.hints?.set(candidate.source, captionTimes(markdown.data, candidate.products));
       continue;
     }

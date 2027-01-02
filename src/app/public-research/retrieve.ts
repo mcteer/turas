@@ -6,13 +6,18 @@ import { embedPublic } from './embedding.ts';
 // both the evidence and its vectors through the foreign key.
 const scoped = `WITH evidence AS (
  SELECT organization,source,products,finding,published::text,
+ CASE WHEN c.product IS NOT NULL THEN jsonb_build_object('product',c.product,'time',c.timecode,
+   'reported',c.reported,'excerpt',c.excerpt) END AS clip,
+ organization||' | '||c.product||' | Public transcript | '||c.excerpt AS transcript,
  (observed AT TIME ZONE 'UTC')::date::text AS observed,
  organization||' | '||array_to_string(products,', ')||' | '||coalesce(finding,'unreviewed source') AS passage
- FROM public_research.evidence e
+ FROM public_research.evidence e LEFT JOIN public_research.excerpts c USING(organization,source)
  WHERE ($1::text IS NULL OR organization=$1) AND ($2::text IS NULL OR $2=ANY(products) OR EXISTS (
  SELECT FROM public_research.profile_observations o WHERE o.organization=e.organization AND o.source=e.source AND o.signal=$2))
 ), active AS (
- SELECT e.*,v.embedding FROM evidence e LEFT JOIN public_research.embeddings v USING(organization,source,passage)
+ SELECT e.*,v.embedding,t.embedding AS clip_vector FROM evidence e
+ LEFT JOIN public_research.embeddings v USING(organization,source,passage)
+ LEFT JOIN public_research.embeddings t ON (t.organization,t.source,t.passage)=(e.organization,e.source,e.transcript)
 )`;
 
 export async function retrieve(
@@ -34,10 +39,21 @@ export async function retrieve(
       }>(
         scoped +
           `
- SELECT organization,source,passage FROM active WHERE embedding IS NULL ORDER BY observed DESC,source LIMIT 30`,
+ SELECT organization,source,passage FROM (
+ SELECT organization,source,transcript AS passage,observed,0 AS priority FROM active
+ WHERE transcript IS NOT NULL AND clip_vector IS NULL
+ UNION ALL SELECT organization,source,passage,observed,1 FROM active WHERE embedding IS NULL
+ ) missing ORDER BY priority,observed DESC,source LIMIT 30`,
         scope,
       );
       if (!(await allowed())) throw Error('expired');
+      // Fit both transcript and fact vectors into the existing single bounded request.
+      let remaining = 12000 - query.length;
+      const limit = rows.findIndex((row) => {
+        remaining -= row.passage.length;
+        return remaining < 0;
+      });
+      if (limit >= 0) rows.splice(limit);
       const batch = await embedPublic(
         [query, ...rows.map((row) => row.passage)],
         AbortSignal.any([signal, AbortSignal.timeout(10000)]),
@@ -67,10 +83,10 @@ export async function retrieve(
    FROM public_research.profile_observations o WHERE o.organization=a.organization AND o.source=a.source
  ) signals
  ), ranked AS (
- SELECT *,row_number() OVER (PARTITION BY organization ORDER BY finding IS NULL,story DESC,latest DESC,published DESC NULLS LAST,source) AS position,
+ SELECT *,row_number() OVER (PARTITION BY organization ORDER BY finding IS NULL,story DESC,(clip IS NOT NULL) DESC,latest DESC,published DESC NULLS LAST,source) AS position,
  bool_or(finding IS NOT NULL OR story) OVER (PARTITION BY organization) AS established,
- embedding OPERATOR(public.<=>) $3::public.vector AS distance FROM enriched)
- SELECT organization,source,products,finding,published,observed,story,additional,latest FROM ranked
+ least(embedding OPERATOR(public.<=>) $3::public.vector,clip_vector OPERATOR(public.<=>) $3::public.vector) AS distance FROM enriched)
+ SELECT organization,source,products,finding,published,observed,story,additional,latest,clip FROM ranked
  WHERE position<=12 AND ($1::text IS NOT NULL OR established)
  ORDER BY CASE WHEN $1::text IS NULL THEN position END,finding IS NULL,story DESC,distance NULLS LAST,latest DESC,published DESC NULLS LAST,organization,source LIMIT 720`,
     [...scope, vector],

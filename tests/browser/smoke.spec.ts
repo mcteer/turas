@@ -485,8 +485,14 @@ export async function signedInResearch(
           products: ['Next.js'],
           published: null,
           observed: '2026-12-01',
-          source: 'https://vercel.com/public',
-          finding: 'Synthetic reviewed example',
+          source: 'https://www.youtube.com/watch?v=abcdefghijk',
+          finding: 'Notion reported using Next.js.',
+          clip: {
+            time: '01:04',
+            reported: true,
+            product: 'Next.js',
+            excerpt: 'Notion uses Next.js to cache requests to reduce latency.',
+          },
         },
         {
           organization: 'Notion',
@@ -514,12 +520,14 @@ export async function signedInResearch(
       );
       const unverified = {
         ...reports[0],
+        clip: undefined,
         organization: 'Ramp',
         finding: null,
         source: 'https://example.com/mention',
       };
       const customer = {
         ...reports[0],
+        clip: undefined,
         organization: 'Chatbase',
         finding: null,
         story: true,
@@ -553,19 +561,44 @@ export async function signedInResearch(
       input.press('Enter'),
     ]);
     step?.('answer');
-    await page.getByRole('log').getByText('Synthetic reviewed example').waitFor();
+    await page.getByRole('log').getByText('Notion reported using Next.js.').waitFor();
+    await page
+      .getByRole('log')
+      .getByText(/Provisional · Stage 1/)
+      .waitFor();
     assert.deepEqual(requests, ['Notion']);
     step?.('profiles');
     await page.getByRole('button', { name: 'Customer Profiles', exact: true }).click();
     await page.getByRole('link', { name: /^Chatbase · Vercel customer story/ }).waitFor();
     assert.equal(await page.getByRole('link', { name: /^Ramp ·/ }).count(), 0);
-    await page.getByRole('link', { name: /^Notion ·/ }).click();
+    const profileLink = page.getByRole('link', { name: /^Notion ·/ });
+    const tileColors = () =>
+      profileLink.evaluate((link) => {
+        const tile = link.closest('.cpTile');
+        if (!tile) throw Error('Missing customer tile');
+        const style = getComputedStyle(tile);
+        return {
+          border: style.borderTopColor,
+          tile: style.backgroundColor,
+          link: getComputedStyle(link).backgroundColor,
+        };
+      });
+    await page.mouse.move(0, 0);
+    const resting = await tileColors();
+    await profileLink.hover();
+    const hovered = await tileColors();
+    assert.notEqual(hovered.border, resting.border);
+    assert.equal(hovered.link, resting.link);
+    assert.equal(hovered.tile, resting.tile);
+    await profileLink.click();
     await page.locator('.overview').waitFor();
+    await page.locator('.cpAdoption').getByText('Provisional', { exact: true }).waitFor();
+    assert.equal(await page.locator('.cpAdoption progress').count(), 0);
     const brief = page.getByRole('button', { name: 'Account Brief' });
     await brief.click();
     assert.equal(
       await page.locator('dialog[open] a.source').getAttribute('href'),
-      'https://vercel.com/public',
+      'https://www.youtube.com/watch?v=abcdefghijk',
     );
     assert.equal(
       await page.locator('dialog[open] div.source').innerText(),
@@ -591,12 +624,19 @@ export async function signedInResearch(
       await page.locator('nav [aria-current=page]').filter({ hasText: name }).waitFor();
       assert.ok(await page.locator('#accounts').evaluate((el) => el.scrollWidth <= el.clientWidth));
     }
+    await page.getByRole('button', { name: /First Value · Provisional/ }).waitFor();
+    assert.equal(await page.locator('.journey [data-verified=true]').count(), 0);
     await page.getByRole('button', { name: /Production Confidence/ }).click();
     await page.getByRole('dialog', { name: 'Production Confidence' }).waitFor();
     await page.keyboard.press('Escape');
     step?.('back');
     await page.locator('.ceBack').click();
     await page.locator('.cpTile a:focus').waitFor();
+    await page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })),
+    );
+    await profileLink.waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('.cpTile').count(), 0);
     await page.getByRole('button', { name: 'Open Menu' }).click();
     step?.('account');
     await page.locator('#chatAccount').click();
@@ -754,8 +794,21 @@ export async function savedJourney(account: { name: string; password: string }) 
     await button('Confirm deletion').click();
     await button('Recovery').waitFor({ state: 'hidden' });
     assert.ok(deleted);
-    await page.reload();
+    // New Chat exists in the initial shell. Wait for the authenticated list
+    // and its render before asserting that deletion survived the reload.
+    const reloaded = page.waitForResponse((response) => {
+      const request = response.request();
+      return (
+        request.url() === localOrigin + '/public-research' &&
+        request.method() === 'POST' &&
+        request.postDataJSON().action === 'list'
+      );
+    });
+    const [response] = await Promise.all([reloaded, page.reload()]);
+    assert.equal(response.status(), 200);
     await button('New Chat').waitFor();
+    await log.getByText('Checking current evidence…', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await button('Recovery').count(), 0);
     assert.equal(await log.innerText(), '');
     assert.deepEqual(errors, []);
   } finally {

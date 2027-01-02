@@ -166,7 +166,9 @@ export function Directory({
   items,
   date,
   href = link,
+  provisional,
 }: {
+  provisional?: (item: Tile) => string | undefined;
   items: Tile[];
   date?: string;
   href?: (item: Tile, tab: Tab) => string;
@@ -260,7 +262,9 @@ export function Directory({
               </div>
               {workloads.map((row) => (
                 <a
-                  aria-label={row.customer + ' · ' + row.label}
+                  aria-label={[row.customer, row.label, provisional?.(row)]
+                    .filter(Boolean)
+                    .join(' · ')}
                   id={row.selection}
                   key={row.selection}
                   href={href(row, 'Overview')}
@@ -274,7 +278,7 @@ export function Directory({
                       ? stages[row.stage - 1]
                       : row.stage === null
                         ? 'No Verified Stage'
-                        : 'Assessment unavailable'}
+                        : (provisional?.(row) ?? 'Assessment unavailable')}
                   </strong>
                 </a>
               ))}
@@ -481,7 +485,8 @@ export function ProductPanel({
   products,
   open,
 }: {
-  products: readonly { name: string; useCase?: string; adoption?: number }[];
+  // Public reports can supply names only. Numeric readings require the scoped profile.
+  products: readonly string[] | Profile['products'];
   open?: () => void;
 }) {
   return (
@@ -506,22 +511,31 @@ export function ProductPanel({
             </tr>
           </thead>
           <tbody>
-            {products.map((item) => (
-              <tr key={item.name}>
-                <th scope="row">{item.name}</th>
-                <td>{item.useCase ?? 'Unknown'}</td>
-                <td>
-                  {item.adoption !== undefined && healthBand(item.adoption) !== 'Health unknown' ? (
-                    <>
-                      <progress aria-label={item.name} value={item.adoption} max={100} />
-                      {item.adoption}%
-                    </>
-                  ) : (
-                    'Unknown'
-                  )}
-                </td>
-              </tr>
-            ))}
+            {products.map((item) =>
+              typeof item === 'string' ? (
+                <tr key={item}>
+                  <th scope="row">{item}</th>
+                  <td>Awaiting verification</td>
+                  <td>Provisional</td>
+                </tr>
+              ) : (
+                <tr key={item.name}>
+                  <th scope="row">{item.name}</th>
+                  <td>{item.useCase ?? 'Unknown'}</td>
+                  <td>
+                    {item.adoption !== undefined &&
+                    healthBand(item.adoption) !== 'Health unknown' ? (
+                      <>
+                        <progress aria-label={item.name} value={item.adoption} max={100} />
+                        {item.adoption}%
+                      </>
+                    ) : (
+                      'Unknown'
+                    )}
+                  </td>
+                </tr>
+              ),
+            )}
           </tbody>
         </table>
       ) : (

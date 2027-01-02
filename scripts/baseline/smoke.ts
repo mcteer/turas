@@ -141,7 +141,9 @@ async function checkServer(
         throw Error('expired engagement session');
     }
     if (saved) {
+      stage('saved conversation');
       await savedJourney(accounts[1]);
+      stage('source review');
       await reviewerJourney(accounts[0]);
     } else if (research) await signedInResearch(accounts[0], stage);
     else await assertHomePage(inspectAsset, undefined, stage, accounts);

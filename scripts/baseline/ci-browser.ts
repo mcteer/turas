@@ -138,6 +138,8 @@ if (import.meta.main) {
                   'back',
                   'account',
                   'history',
+                  'saved conversation',
+                  'source review',
                 ].includes(phase)
               )
                 stage += ' ' + phase;

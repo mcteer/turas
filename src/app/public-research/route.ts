@@ -178,6 +178,17 @@ async function handle(
         matched = await discover(subject, signal, {
           allowed: async () => !disconnected && (await allowed()),
           hints,
+          capture: async (row, clip) => {
+            if (!company || company !== row.organization || !(await allowed()))
+              throw Error('expired');
+            // Let the parent policy and trigger arbitrate removal and competing corrections.
+            // Only a subsequent scoped read can expose or index a saved passage.
+            await client.query(
+              `INSERT INTO public_research.excerpts(organization,source,product,timecode,reported,excerpt)
+               VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+              [company, row.source, clip.product, clip.time, clip.reported, clip.excerpt],
+            );
+          },
           target,
           readVideo: async (source) => {
             const active = await client.query(
