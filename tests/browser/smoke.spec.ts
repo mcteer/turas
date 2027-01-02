@@ -520,12 +520,14 @@ export async function signedInResearch(
       );
       const unverified = {
         ...reports[0],
+        clip: undefined,
         organization: 'Ramp',
         finding: null,
         source: 'https://example.com/mention',
       };
       const customer = {
         ...reports[0],
+        clip: undefined,
         organization: 'Chatbase',
         finding: null,
         story: true,
@@ -590,6 +592,8 @@ export async function signedInResearch(
     assert.equal(hovered.tile, resting.tile);
     await profileLink.click();
     await page.locator('.overview').waitFor();
+    await page.locator('.cpAdoption').getByText('Provisional', { exact: true }).waitFor();
+    assert.equal(await page.locator('.cpAdoption progress').count(), 0);
     const brief = page.getByRole('button', { name: 'Account Brief' });
     await brief.click();
     assert.equal(
@@ -628,6 +632,11 @@ export async function signedInResearch(
     step?.('back');
     await page.locator('.ceBack').click();
     await page.locator('.cpTile a:focus').waitFor();
+    await page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })),
+    );
+    await profileLink.waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('.cpTile').count(), 0);
     await page.getByRole('button', { name: 'Open Menu' }).click();
     step?.('account');
     await page.locator('#chatAccount').click();

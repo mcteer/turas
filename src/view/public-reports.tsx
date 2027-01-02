@@ -181,18 +181,32 @@ export function PublicProfiles({
   const [tab, change] = useState<(typeof tabs)[number]>('Overview');
   const [company, select] = useState<string | null>(null);
   useEffect(() => {
-    function resume() {
-      if (!document.hidden) reload((n) => n + 1);
-    }
-    document.addEventListener('visibilitychange', resume);
-    return () => document.removeEventListener('visibilitychange', resume);
-  }, []);
-  useEffect(() => {
-    // A completed lookup can add sources without invalidating older answers.
-    // Refresh from Neon, never repeat a paid discovery.
-    if (document.hidden) return;
-    if (refresh || generation) status('Updating public research…');
+    // Revoke the pending read even before a first response establishes a lease.
+    // Back-forward caching can hide the page without unmounting this component.
     const controller = new AbortController();
+    function discard() {
+      controller.abort();
+      set([]);
+      select(null);
+      track(undefined);
+      status('Loading public research…');
+    }
+    function visibility() {
+      if (document.hidden) discard();
+      else reload((n) => n + 1);
+    }
+    window.addEventListener('pagehide', discard);
+    document.addEventListener('visibilitychange', visibility);
+    function cleanup() {
+      controller.abort();
+      window.removeEventListener('pagehide', discard);
+      document.removeEventListener('visibilitychange', visibility);
+    }
+    if (document.hidden) {
+      discard();
+      return cleanup;
+    }
+    if (refresh || generation) status('Updating public research…');
     change(tabs.find((t) => t === new URLSearchParams(location.search).get('tab')) ?? 'Overview');
     const requested = new URLSearchParams(location.search).get('company')?.toLowerCase();
     select(null);
@@ -222,7 +236,7 @@ export function PublicProfiles({
           status('Public profiles are unavailable. Try again in a minute.');
         }
       });
-    return () => controller.abort();
+    return cleanup;
   }, [refresh, generation, binding]);
 
   const groups = Map.groupBy(rows, (row) => row.organization);
@@ -271,7 +285,7 @@ export function PublicProfiles({
   };
   const adoption = (
     <ProductPanel
-      products={products.map((name) => ({ name, provisional: true }))}
+      products={products}
       open={tab === 'Overview' ? () => go('Products') : undefined}
     />
   );

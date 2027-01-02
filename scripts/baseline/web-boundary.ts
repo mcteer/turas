@@ -20,7 +20,7 @@ const homeGraph = {
     'a7655b1b1f6d9faacc13cc8bb6a6925b4d05e1a0bdb49fa367548f8800a33cba',
   'src/view/public-companies.ts':
     'e06e8eb959030b64a4e4e07d4d2d20965c75360297f0d7e0c62495b6b67a32ef',
-  'src/view/public-reports.tsx': '6258256cdeca119fb1af99f7569c1540322e6bd00c3846a4f98506a9a9662869',
+  'src/view/public-reports.tsx': '30975843a90478a904bf841c1c5eee45037e315389ad86063717ad5f92d364ae',
 
   'src/app/current-engagements/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
@@ -44,7 +44,7 @@ const homeGraph = {
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
   'src/app/customer-profile-details/page.tsx':
     '779fb1568e832468a4dcb06136fa3dfc9adea3e78c91ca1d88a9da50127a1e68',
-  'src/view/profile.tsx': '48b261c476be5f1a5744bdf6bf01ff401b447199683d567b70d448473af2c12c',
+  'src/view/profile.tsx': 'c7d91807dd5bb5f2b968976b02763097f475059742496181ddc40da74c6252b1',
   'src/view/milestones.tsx': 'de2519120da338ae6ca49b8540b666c4052d33cfbeb3c37f8d268c398d478313',
   'src/view/conversation.tsx': '2cfa051078fe1bcfdec3806d675db4b7bb9f5cb19436f3b3703bc2f28e9ebe71',
 };

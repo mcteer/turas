@@ -485,7 +485,8 @@ export function ProductPanel({
   products,
   open,
 }: {
-  products: readonly { name: string; useCase?: string; adoption?: number; provisional?: boolean }[];
+  // Public reports can supply names only. Numeric readings require the scoped profile.
+  products: readonly string[] | Profile['products'];
   open?: () => void;
 }) {
   return (
@@ -510,24 +511,31 @@ export function ProductPanel({
             </tr>
           </thead>
           <tbody>
-            {products.map((item) => (
-              <tr key={item.name}>
-                <th scope="row">{item.name}</th>
-                <td>{item.useCase ?? 'Unknown'}</td>
-                <td>
-                  {item.adoption !== undefined && healthBand(item.adoption) !== 'Health unknown' ? (
-                    <>
-                      <progress aria-label={item.name} value={item.adoption} max={100} />
-                      {item.adoption}%
-                    </>
-                  ) : item.provisional ? (
-                    'Provisional'
-                  ) : (
-                    'Unknown'
-                  )}
-                </td>
-              </tr>
-            ))}
+            {products.map((item) =>
+              typeof item === 'string' ? (
+                <tr key={item}>
+                  <th scope="row">{item}</th>
+                  <td>Awaiting verification</td>
+                  <td>Provisional</td>
+                </tr>
+              ) : (
+                <tr key={item.name}>
+                  <th scope="row">{item.name}</th>
+                  <td>{item.useCase ?? 'Unknown'}</td>
+                  <td>
+                    {item.adoption !== undefined &&
+                    healthBand(item.adoption) !== 'Health unknown' ? (
+                      <>
+                        <progress aria-label={item.name} value={item.adoption} max={100} />
+                        {item.adoption}%
+                      </>
+                    ) : (
+                      'Unknown'
+                    )}
+                  </td>
+                </tr>
+              ),
+            )}
           </tbody>
         </table>
       ) : (
