@@ -569,7 +569,26 @@ export async function signedInResearch(
     await page.getByRole('button', { name: 'Customer Profiles', exact: true }).click();
     await page.getByRole('link', { name: /^Chatbase · Vercel customer story/ }).waitFor();
     assert.equal(await page.getByRole('link', { name: /^Ramp ·/ }).count(), 0);
-    await page.getByRole('link', { name: /^Notion ·/ }).click();
+    const profileLink = page.getByRole('link', { name: /^Notion ·/ });
+    const tileColors = () =>
+      profileLink.evaluate((link) => {
+        const tile = link.closest('.cpTile');
+        if (!tile) throw Error('Missing customer tile');
+        const style = getComputedStyle(tile);
+        return {
+          border: style.borderTopColor,
+          tile: style.backgroundColor,
+          link: getComputedStyle(link).backgroundColor,
+        };
+      });
+    await page.mouse.move(0, 0);
+    const resting = await tileColors();
+    await profileLink.hover();
+    const hovered = await tileColors();
+    assert.notEqual(hovered.border, resting.border);
+    assert.equal(hovered.link, resting.link);
+    assert.equal(hovered.tile, resting.tile);
+    await profileLink.click();
     await page.locator('.overview').waitFor();
     const brief = page.getByRole('button', { name: 'Account Brief' });
     await brief.click();

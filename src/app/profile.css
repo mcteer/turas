@@ -1645,7 +1645,7 @@ a.report:hover {
 .capability span {
   color: var(--muted);
 }
-.profiles :is(button, a):hover {
+.profiles :is(button, a):hover:not(:where(.cpTile *)) {
   background: var(--hover);
 }
 .profiles button {
@@ -1784,7 +1784,6 @@ a.report:hover {
   outline: 2px solid var(--accent);
 }
 .cpTile:hover {
-  background: var(--ce-shade);
   border-color: var(--muted);
 }
 .cpTile a span {
