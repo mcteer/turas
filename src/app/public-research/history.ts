@@ -1,8 +1,13 @@
 import pg from 'pg';
 import { z } from 'zod';
 import type { historyAccount } from '../../access';
-import { formatResearch, type PublicResult, requestFor } from '../../view/public-companies.ts';
-import { boundedJson } from './search.ts';
+import {
+  deliveryRequest,
+  formatResearch,
+  type PublicResult,
+  type requestFor,
+} from '../../view/public-companies.ts';
+import { boundedJson, resolveResearch } from './search.ts';
 
 const id = z.uuidv4();
 const revision = z.string().regex(/^[0-9]{1,19}$/);
@@ -99,7 +104,8 @@ export async function savedChat(
   // Check writability before spending. The transaction rechecks it after discovery.
   const current = state.threads.find((t) => t.id === cmd.id);
   if (cmd.create ? !!current : !current || current.archived) return 409;
-  const subject = requestFor(cmd.question, state.messages?.at(-1)?.question);
+  const subject = await resolveResearch(cmd.question, state.messages?.at(-1)?.question, signal);
+  if (!(await allowed())) return 401;
   let reply: object;
   if (subject) {
     // Only the canonical selection can reach paid discovery. Never send the saved transcript.
@@ -127,9 +133,11 @@ export async function savedChat(
   } else {
     reply = {
       revision: state.revision,
-      answer: /^what is (a )?rollback\??$/i.test(cmd.question)
-        ? 'A rollback restores a previous working version after a change causes a problem.'
-        : 'Which public company or Vercel product should I research? Try “What does Notion use?” or “How should I isolate agent code?”',
+      answer: deliveryRequest(cmd.question)
+        ? 'This account has no access to engagement records or private maturity assessments. No changes were made.'
+        : /^what is (a )?rollback\??$/i.test(cmd.question)
+          ? 'A rollback restores a previous working version after a change causes a problem.'
+          : 'Which public company or Vercel product should I research? Try “What does Notion use?” or “How should I isolate agent code?”',
     };
   }
   return run({ ...cmd, action: 'append', reply });

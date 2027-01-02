@@ -611,6 +611,19 @@ test('research requests reject extra fields, mixed identities and stalled upload
     matched: reports.map((r) => r.source),
     reports,
   });
+  assert.match(saved.answer, /6 sources shown.*no verified Vercel story.*no caption matches/i);
+  const richer = formatResearch('What does Notion use?', subject, {
+    revision: '2',
+    indexed: true,
+    complete: true,
+    matched: [],
+    reports: [
+      { ...reports[0], story: true },
+      { ...reports[1], captionTimes: ['0:35'] },
+    ],
+  });
+  assert.match(richer.answer, /2 sources shown.*verified Vercel story.*caption match/i);
+  assert.match(richer.answer, /no reviewed public evidence/i);
   assert.equal(saved.matched?.length, 6);
   assert.ok(!saved.matched?.includes(reports[6].source));
   const { requestSchema, boundedJson } = await import('../../src/app/public-research/search.ts');
@@ -675,4 +688,148 @@ test('related approaches require compatible constraints and never qualify PCI gu
     )?.product,
     'AI SDK',
   );
+});
+
+test('saved research resolves public catalogue spellings without sending the question', async () => {
+  const { resolveResearch, requestSchema } = await import(
+    '../../src/app/public-research/search.ts'
+  );
+  const signal = AbortSignal.timeout(5000);
+  let reads = 0;
+  const read = async (url: string, init: RequestInit) => {
+    reads++;
+    assert.equal(url, 'https://vercel.com/customers');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.body, undefined);
+    assert.equal(init.headers, undefined);
+    return new Response(
+      '<img alt="Browserbase" data-slot="geist-logo"><a aria-label="Read New Org story"></a>' +
+        '<img alt="Internal" data-slot="other"><img alt="Bad+Name" data-slot="geist-logo">',
+      { headers: { 'content-type': 'text/html' } },
+    );
+  };
+  const lookup = (question: string, previous?: string) =>
+    resolveResearch(question, previous, signal, read);
+  assert.deepEqual(await lookup('What does Notion use?'), { company: 'Notion' });
+  assert.equal(await lookup('What is a rollback?'), undefined);
+  assert.equal(await lookup('What is a rollback?', 'Research Browserbase'), undefined);
+  assert.equal(
+    await lookup('Research Browserbase with internal notes', 'Research Browserbase'),
+    undefined,
+  );
+  assert.equal(reads, 0);
+  assert.deepEqual(await lookup('Which products does browserbase use?'), {
+    company: 'Browserbase',
+  });
+  assert.deepEqual(await lookup('Show me the sources', 'Does New Org use Next.js?'), {
+    company: 'New Org',
+    target: 'Next.js',
+  });
+  assert.equal(await lookup('What does Browser use?'), undefined);
+  assert.equal(await lookup('What does our private Browserbase use?'), undefined);
+  assert.equal(await lookup('Research Browserbase with internal notes'), undefined);
+  assert.equal(await lookup('Research Bad+Name'), undefined);
+  assert.equal(await lookup('Research Secret'), undefined);
+  assert.ok(!requestSchema.safeParse({ company: 'Browserbase', id: crypto.randomUUID() }).success);
+  assert.equal(
+    await resolveResearch('Research Browserbase', undefined, signal, async () => {
+      throw Error('offline');
+    }),
+    undefined,
+  );
+});
+
+test('dynamic company discovery isolates public terms, captions and independent reports', async () => {
+  const { discover, resolveResearch, schemaForSelection, storyPath } = await import(
+    '../../src/app/public-research/search.ts'
+  );
+  const signal = AbortSignal.timeout(5000);
+  const read = async () =>
+    new Response('<img alt="Browserbase" data-slot="geist-logo">', {
+      headers: { 'content-type': 'text/html' },
+    });
+  const result = await resolveResearch(
+    'Does Browserbase use Vercel Sandbox?',
+    'private note',
+    signal,
+    read,
+  );
+  assert.ok(result?.company);
+  const schema = schemaForSelection(result.company);
+  const id = crypto.randomUUID();
+  assert.ok(schema.safeParse({ ...result, id }).success);
+  assert.ok(!schema.safeParse({ ...result, id, company: 'Other' }).success);
+  assert.ok(!schema.safeParse({ ...result, id, context: 'private note' }).success);
+  const company = result.company;
+  assert.equal(
+    storyPath(company, 'https://vercel.com/customers/how-browserbase-builds'),
+    'how-browserbase-builds',
+  );
+  assert.equal(storyPath(company, 'https://vercel.com/customers/browserbaseplus'), undefined);
+  const queries: string[] = [];
+  const video = 'https://www.youtube.com/watch?v=abcdefghijk';
+  const hints = new Map<string, string[]>();
+  const records: string[] = [];
+  const receipt = { key_metadata: { credits_consumed: 1 } };
+  const found = await discover(company, signal, {
+    target: result.target,
+    hints,
+    allowed: async () => true,
+    search: async (query) => {
+      queries.push(query);
+      return {
+        ...receipt,
+        request_id: 'search' + queries.length,
+        results: [
+          { url: video, title: 'Browserbase Vercel Sandbox', highlights: [] },
+          {
+            url: 'https://conference.example.org/presentation',
+            title: 'Browserbase Vercel Sandbox',
+            highlights: [],
+          },
+        ],
+      };
+    },
+    readVideo: async (url) => {
+      assert.equal(url, video);
+      return {
+        ...receipt,
+        request_id: 'video',
+        url,
+        markdown: { data: '## Transcript\n00:10 Vercel Sandbox' },
+      };
+    },
+    record: async (_step, receipt, _credits, leads) => {
+      records.push(receipt);
+      for (const row of leads) assert.equal(row.finding, null);
+    },
+  });
+  assert.deepEqual(records, ['search1', 'search2', 'video']);
+  assert.equal(found.size, 2);
+  assert.equal(hints.get(video)?.length, 1);
+  assert.deepEqual(queries, [
+    'Browserbase Vercel Sandbox conference talk YouTube Vercel',
+    'Browserbase Vercel Sandbox Vercel migration alternatives moved away customer infrastructure',
+  ]);
+});
+
+test('private delivery commands take precedence over a public product match', async () => {
+  const { deliveryRequest, requestFor } = await import('../../src/view/public-companies.ts');
+  for (const question of [
+    'What changed for Alder Next.js?',
+    'What changed for Alder Next.js in the latest release?',
+    'Who owns recovery for Notion Vercel Sandbox?',
+    'What are the incident roles for Alder Release readiness?',
+    'Show my current engagements',
+    'Log 45 minutes on Alder / Next.js: work completed',
+    'What is the maturity score for Notion?',
+  ]) {
+    assert.ok(deliveryRequest(question));
+    assert.equal(requestFor(question), undefined);
+    assert.equal(requestFor('What are the risks?', question), undefined);
+  }
+  assert.equal(requestFor('What changed for Next.js in the latest release?')?.product, 'Next.js');
+  assert.ok(!deliveryRequest('Which products does Notion use?'));
+  assert.ok(!deliveryRequest('How should I isolate agent code?'));
 });

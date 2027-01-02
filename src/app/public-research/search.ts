@@ -2,25 +2,32 @@ import { z } from 'zod';
 import {
   type Company,
   companies,
+  companyName,
   contexts,
   type PublicReport,
   publicAddress,
+  requestFor,
   topics,
 } from '../../view/public-companies.ts';
 
-export const requestSchema = z.union([
-  z.strictObject({
-    id: z.uuidv4(),
-    company: z.enum(companies),
-    target: z.enum([...topics.map((t) => t.product), 'v0', 'Turborepo', 'Vercel Agent']).optional(),
-  }),
-  z.strictObject({
-    id: z.uuidv4(),
-    product: z.enum(topics.map((topic) => topic.product)),
-    context: z.enum(contexts).optional(),
-    focus: z.enum(['general', 'banking', 'pci']),
-  }),
-]);
+export function schemaForSelection(label?: Company) {
+  return z.union([
+    z.strictObject({
+      id: z.uuidv4(),
+      company: label ? z.literal(label) : z.enum(companies),
+      target: z
+        .enum([...topics.map((t) => t.product), 'v0', 'Turborepo', 'Vercel Agent'])
+        .optional(),
+    }),
+    z.strictObject({
+      id: z.uuidv4(),
+      product: z.enum(topics.map((topic) => topic.product)),
+      context: z.enum(contexts).optional(),
+      focus: z.enum(['general', 'banking', 'pci']),
+    }),
+  ]);
+}
+export const requestSchema = schemaForSelection();
 
 // Convert fresh public signals to a fixed vocabulary before ranking. No
 // company identifiers, excerpts, model instructions or URLs cross this seam.
@@ -355,7 +362,7 @@ async function referencePage(url: string, signal: AbortSignal, read: ReadPage) {
 // without cookies, redirects, query strings or any caller-selected origin.
 export function storyPath(company: Company, source: string) {
   const slug = /^https:\/\/vercel\.com\/customers\/([a-z0-9-]{2,180})$/.exec(source)?.[1];
-  if (!slug || !companies.includes(company)) return;
+  if (!slug || !publicLabel.test(company)) return;
   const name = company.toLowerCase().replaceAll(' ', '-');
   if (('-' + slug + '-').includes('-' + name + '-')) return slug;
 }
@@ -382,5 +389,44 @@ export async function verifyStory(lead: PublicReport, parent: AbortSignal, read:
     );
   } catch {
     return false;
+  }
+}
+
+// This is vocabulary for matching only. A logo cannot establish customer status.
+const publicLabel = /^[A-Za-z0-9][A-Za-z0-9 ]{0,62}[A-Za-z0-9]$/;
+export async function resolveResearch(
+  text: string,
+  prior: string | undefined,
+  parent: AbortSignal,
+  read: ReadPage = fetch,
+) {
+  const known = requestFor(text, prior);
+  if (known || parent.aborted) return known;
+  let candidate = false;
+  const inspect = (value: unknown) => {
+    if (typeof value === 'string' && publicLabel.test(value)) candidate = true;
+    return companyName(value);
+  };
+  requestFor(text, prior, inspect);
+  if (!candidate) return;
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(4500)]);
+  try {
+    const page = await referencePage('https://vercel.com/customers', signal, read);
+    if (!page || signal.aborted) return;
+    const names = new Set<string>();
+    for (const match of page.matchAll(
+      /<img alt="([A-Za-z0-9 ]{2,64})" data-slot="geist-logo"|<a aria-label="Read ([A-Za-z0-9 ]{2,64}) story"/g,
+    )) {
+      const label = match[1] ?? match[2];
+      if (publicLabel.test(label)) names.add(label);
+    }
+    return requestFor(text, prior, (value) => {
+      const reviewed = companyName(value);
+      if (reviewed || typeof value !== 'string') return reviewed;
+      const matches = [...names].filter((name) => name.toLowerCase() === value.toLowerCase());
+      return matches.length === 1 ? (matches[0] as Company) : null;
+    });
+  } catch {
+    return;
   }
 }

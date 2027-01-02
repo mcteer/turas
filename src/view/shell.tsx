@@ -200,20 +200,27 @@ export function Shell({
             query={query}
             navigation={{
               items: isReviewer
-                ? ['Customer Profiles', 'Context Management']
-                : ['Customer Profiles'],
+                ? ['Current Engagements', 'Customer Profiles', 'Context Management']
+                : saved
+                  ? ['Current Engagements', 'Customer Profiles']
+                  : ['Customer Profiles'],
               pendingContext,
               active: reviewing
                 ? 'Context Management'
-                : profiles && !delivery
-                  ? 'Customer Profiles'
-                  : undefined,
+                : delivery && saved
+                  ? 'Current Engagements'
+                  : profiles && !delivery
+                    ? 'Customer Profiles'
+                    : undefined,
               select: (item) => {
                 if (item === 'Context Management') {
                   setMenu(false);
                   toggle(false);
                   review(true);
-                } else location.assign('/customer-profiles');
+                } else
+                  location.assign(
+                    item === 'Current Engagements' ? '/current-engagements' : '/customer-profiles',
+                  );
               },
               account: {
                 name: 'Turas',
@@ -384,6 +391,7 @@ export function Shell({
           {delivery ? (
             <Engagements
               detail={path === '/engagement-details'}
+              publicOnly={!!saved}
               adapter={adapter}
               prepareReview={prepareReview}
             />
