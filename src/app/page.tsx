@@ -17,6 +17,10 @@ export default async function Home() {
   if (process.env.VERCEL_ENV === 'preview') {
     if (!(await previewSession(ticket, (await headers()).get('host') ?? undefined)))
       redirect('/login');
+    // The existing CI-only Preview ticket grants no database access. CI
+    // intercepts the history transport in WebKit with disposable responses.
+    if (ticket && (await headers()).get('x-turas-journey') === 'workspace')
+      return <Shell binding={sessionBinding(ticket)} saved="member" publicResearch />;
     return <Shell />;
   }
   const { bundle, secret } = await configuration();

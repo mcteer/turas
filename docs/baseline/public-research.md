@@ -1,6 +1,12 @@
 # Public research operations
 
-The signed-in build site can discover public reports and consult approved technical practices. Build accounts have no authority to approve, replace or remove them. Use a protected database operator with an independently reviewed change. Never copy production evidence into Git, prompts, tickets, test fixtures or logs.
+The signed-in build site can discover public reports and consult approved technical practices. Members can propose an excerpt from their own saved research. ADMIN can approve, reject or explicitly withdraw a different account’s proposed practice in Context Management. Only the protected operator may replace existing practices. Never copy production evidence into Git, prompts, tickets, test fixtures or logs.
+
+## Release and recovery
+
+Apply workspace.sql and guidance.sql together after excerpts.sql in a reviewed owner transaction. Verify no membership, assignment, assessment or engagement rows and no table rights for application logins. Build sign-in alone never grants delivery access. Leave these tables empty until an approved source supplies verified identities, scope and dated evidence. Use the existing isolated rehearsal for synthetic data. To roll back, restore the previous application and revoke execution on the two new functions from the three build logins. Preserve records and withdrawal triggers.
+
+Check the timecoded excerpt against the proposed recommendation. Reject mismatches and marketing claims. Only controlled recommendations for five supported products can be published. The owner-only ballot links the source to the dependent series for erasure. Anonymous retrieval has no access to the ballot. A correction or removal invalidates the dependent guidance, its vector and affected saved answers. Approval reserves a single embedding call before transmission. If interrupted, reconcile the Gateway receipt before further action. A reserved proposal cannot make another paid request. An existing practice requires the measured replacement process below.
 
 ## Decide what to keep
 
@@ -23,6 +29,6 @@ Use `review_by` as a hard deadline. Initial windows are 30 days for leads and va
 
 - Reads exclude expired content immediately. The next admitted request calls `public_research.purge_expired()`. An operator can call it directly during idle periods. There is no background timer. When a practice series ends its decisions are removed with it.
 - For inaccurate or irrelevant material, verify the exact target and known aliases before deletion. Delete the evidence row or the practice series in a protected transaction. Verify affected row counts, absent vectors and absent dependent decisions before commit. Remove separately known aliases too. The URL marker prevents rediscovery of common equivalent forms. It contains no readable locator. It is an equality check and can be tested against a known URL.
-- Review affected generic controls separately. There is intentionally no customer join. Remove unsupported guidance and any affected series, including its decision history. Do not keep a withdrawn example in a revised description.
+- Review affected generic controls separately. Anonymous retrieval has no customer join. Remove unsupported guidance and any affected series, including its decision history. Do not keep a withdrawn example in a revised description.
 - Confirm omission in search, profiles and active answers. Visible clients recheck the revision every 45 seconds. Hidden tabs discard their results. In-flight changes invalidate the response. Boundaries apply to application data. Existing Git history, previously downloaded copies and infrastructure backups require separate handling. After any restore, reconcile withdrawals and deadlines before enabling reads.
 - For recovery, disable research access and roll forward from reviewed schema and application code. Do not roll back to an application containing retired static guidance or replay historic seeds.

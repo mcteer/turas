@@ -213,7 +213,7 @@ for (const missing of [
   });
 }
 
-test('only the seven reviewed public research SQL files are operator inputs', (t) => {
+test('only the nine reviewed public research SQL files are operator inputs', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'public-research-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   checkout(root, []);
@@ -227,6 +227,8 @@ test('only the seven reviewed public research SQL files are operator inputs', (t
     'history',
     'profiles',
     'excerpts',
+    'workspace',
+    'guidance',
   ]) {
     writeFileSync(join(root, 'ops/public-research', name + '.sql'), name);
   }

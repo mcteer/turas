@@ -103,6 +103,7 @@ async function handle(
       database,
       allowed,
       (input) => handle(request, input),
+      binding ?? undefined,
     ).catch((error: unknown) => {
       const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
       return code === '42501'

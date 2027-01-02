@@ -1,9 +1,9 @@
 'use client';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Appearance } from './appearance';
-import type { ViewAdapter } from './contracts';
-import { historyRequest, useConversation } from './conversation';
+import type { ViewAdapter, ViewResult } from './contracts';
+import { boundRequest, historyRequest, useConversation } from './conversation';
 import { Engagements } from './engagements';
 import { ManageChat, ReviewSources } from './manage-chat';
 import { Profiles } from './profile';
@@ -48,7 +48,33 @@ export function Shell({
   const [draft, setDraft] = useState('');
   const enabled = publicResearch && !adapter;
   const saved = enabled && binding ? mode : undefined;
-  const conversation = useConversation(adapter, enabled, saved ? binding : undefined);
+  const workspace = useMemo<ViewAdapter | undefined>(
+    () =>
+      saved && binding
+        ? (request, signal) =>
+            boundRequest<ViewResult>({ action: 'workspace', request }, signal, binding)
+        : undefined,
+    [saved, binding],
+  );
+  const [hidden, hideWorkspace] = useState(false);
+  useEffect(() => {
+    if (!workspace) return;
+    const visibility = () => hideWorkspace(document.hidden);
+    visibility();
+    document.addEventListener('visibilitychange', visibility);
+    return () => document.removeEventListener('visibilitychange', visibility);
+  }, [workspace]);
+  const [internal, setInternal] = useState(false);
+  useEffect(() => {
+    if (!profiles) return;
+    const params = new URLSearchParams(location.search);
+    setInternal(
+      params.has('selection') ||
+        params.get('scope') === 'delivery' ||
+        location.hash.startsWith('#workload-'),
+    );
+  }, [profiles]);
+  const conversation = useConversation(adapter ?? workspace, enabled, saved ? binding : undefined);
   const [manageId, edit] = useState<string>();
   const manage = conversation.threads.find((t) => t.id === manageId);
   useEffect(() => {
@@ -359,6 +385,14 @@ export function Shell({
           )}
         </span>
         {navigation && adapter && <small className="cpSample">Sample Data</small>}
+        {workspace && profiles && !delivery && !reviewing && (
+          <a
+            className="ceBack"
+            href={internal ? '/customer-profiles' : '/customer-profiles?scope=delivery'}
+          >
+            {internal ? 'Public research' : 'Delivery workloads'}
+          </a>
+        )}
         <Appearance />
         {!navigation && !enabled && (
           <form className="logout" method="post" action="/session">
@@ -386,27 +420,31 @@ export function Shell({
           </form>
         )}
       </header>
-      {!reviewing && profiles && (
+      {!reviewing && profiles && !hidden && (
         <div className="profileViewport" inert={menu}>
           {delivery ? (
             <Engagements
               detail={path === '/engagement-details'}
               publicOnly={!!saved}
-              adapter={adapter}
+              adapter={adapter ?? workspace}
               prepareReview={prepareReview}
             />
-          ) : enabled ? (
-            <PublicProfiles
-              refresh={conversation.profileRefresh}
-              binding={binding}
-              detail={path === '/customer-profile-details'}
-            />
+          ) : enabled && !(workspace && internal) ? (
+            <>
+              <PublicProfiles
+                refresh={conversation.profileRefresh}
+                binding={binding}
+                detail={path === '/customer-profile-details'}
+              />
+            </>
           ) : (
-            <Profiles
-              detail={path === '/customer-profile-details'}
-              adapter={adapter}
-              prepareReview={prepareReview}
-            />
+            <>
+              <Profiles
+                detail={path === '/customer-profile-details'}
+                adapter={adapter ?? workspace}
+                prepareReview={prepareReview}
+              />
+            </>
           )}
         </div>
       )}
@@ -468,6 +506,36 @@ export function Shell({
                     View updated information
                   </a>
                 )}
+                {saved === 'member' &&
+                  sources.reports
+                    ?.filter(
+                      (r) =>
+                        r.clip?.excerpt &&
+                        [
+                          'Vercel Sandbox',
+                          'Next.js',
+                          'Edge Config',
+                          'AI SDK',
+                          'Instant Rollback',
+                        ].includes(r.clip.product),
+                    )
+                    .map((r) => (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        key={r.source}
+                        onClick={() =>
+                          void conversation.sync({
+                            action: 'suggestGuidance',
+                            revision: sources.revision,
+                            organization: r.organization,
+                            source: r.source,
+                          })
+                        }
+                      >
+                        Suggest anonymous guidance · {r.clip?.product} · {r.clip?.time}
+                      </button>
+                    ))}
                 {saved === 'member' &&
                   sources.reports
                     ?.filter((r) => !r.finding && publicAddress(r.source))

@@ -85,7 +85,7 @@ export function publicInput(path: string) {
     setupInputs.includes(path) ||
     (path.split('/').every(sourcePart) &&
       (buildInput(path) ||
-        /^ops\/public-research\/(schema|lifecycle|vectors|patterns|history|profiles|excerpts)\.sql$/.test(
+        /^ops\/public-research\/(schema|lifecycle|vectors|patterns|history|profiles|excerpts|workspace|guidance)\.sql$/.test(
           path,
         ) ||
         /^ops\/(review|orbstack)\/.+\.(ts|py|sh)$/.test(path) ||

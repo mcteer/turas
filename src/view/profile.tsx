@@ -57,7 +57,10 @@ async function read(
     )
       return null;
     items.push(...result.items);
-    if (items.length > 20 || new Set(items.map((i) => i.selection)).size !== items.length)
+    if (
+      items.length > (adapter.assessedDirectory ? 20 : 100) ||
+      new Set(items.map((i) => i.selection)).size !== items.length
+    )
       return null;
     cursor = result.cursor;
   } while (cursor && !signal.aborted);

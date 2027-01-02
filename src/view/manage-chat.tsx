@@ -99,6 +99,8 @@ export function ReviewSources({
   useResearchLease(state?.revision, close, binding);
   async function load(
     command?:
+      | { action: 'publishGuidance' | 'rejectGuidance'; proposal: string; revision: string }
+      | { action: 'withdrawGuidance'; proposal: string; revision: string; confirm: string }
       | { action: 'approve' | 'reject'; proposal: string; revision: string }
       | {
           action: 'eraseSource';
@@ -128,8 +130,11 @@ export function ReviewSources({
       const data = await historyRequest({ action: 'queue' }, request.signal, binding);
       if (!request.signal.aborted && !document.hidden) {
         set(data);
-        pendingChanged(data.queue?.filter((item) => item.id).length ?? 0);
-        status(data.queue?.length ? '' : 'No current sources.');
+        pendingChanged(
+          (data.queue?.filter((item) => item.id).length ?? 0) +
+            (data.guidance?.filter((item) => !item.series).length ?? 0),
+        );
+        status(data.queue?.length || data.guidance?.length ? '' : 'No current sources.');
       }
     } catch {
       if (!request.signal.aborted) status('Close and reopen to check the latest decision.');
@@ -273,10 +278,77 @@ export function ReviewSources({
             </button>
           </div>
         )}
+        {state?.guidance
+          ?.filter((g) => !pendingOnly || !g.series)
+          .map((g) => (
+            <section key={g.id} aria-label="Anonymous guidance">
+              <h3>
+                {g.product} · {g.series ? 'Published' : 'Review technical guidance'}
+              </h3>
+              {!g.series && (
+                <p>
+                  {g.timecode} · {g.excerpt}
+                </p>
+              )}
+              <p>{g.recommendation}</p>
+              {g.series ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (
+                      g.series &&
+                      window.confirm('Remove this guidance, its vector and its saved answers?')
+                    )
+                      void load({
+                        action: 'withdrawGuidance',
+                        revision: state.revision,
+                        proposal: g.id,
+                        confirm: g.series,
+                      });
+                  }}
+                >
+                  Withdraw guidance
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void load({
+                        action: 'rejectGuidance',
+                        revision: state.revision,
+                        proposal: g.id,
+                      })
+                    }
+                  >
+                    Reject guidance
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Does the excerpt support this exact de-identified recommendation?',
+                        )
+                      )
+                        void load({
+                          action: 'publishGuidance',
+                          revision: state.revision,
+                          proposal: g.id,
+                        });
+                    }}
+                  >
+                    Approve and publish
+                  </button>
+                </>
+              )}
+            </section>
+          ))}
         {notice ? (
           <p role="status">{notice}</p>
         ) : (
-          !row && (
+          !row &&
+          !state?.guidance?.some((g) => !pendingOnly || !g.series) && (
             <p role="status">
               {pendingOnly && !pendingCount ? 'No pending submissions.' : 'No Results'}
             </p>

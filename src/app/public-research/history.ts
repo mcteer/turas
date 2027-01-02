@@ -1,13 +1,22 @@
 import pg from 'pg';
 import { z } from 'zod';
 import type { historyAccount } from '../../access';
+import type { ViewResult } from '../../view/contracts.ts';
 import {
   deliveryRequest,
   formatResearch,
   type PublicResult,
   type requestFor,
 } from '../../view/public-companies.ts';
+import { embedPublic } from './embedding.ts';
 import { boundedJson, resolveResearch } from './search.ts';
+import {
+  checkedView,
+  domainReference,
+  projectWorkspace,
+  resolveDomain,
+  workspaceInput,
+} from './workspace.ts';
 
 const id = z.uuidv4();
 const revision = z.string().regex(/^[0-9]{1,19}$/);
@@ -17,6 +26,11 @@ const source = {
   source: z.string().max(512),
 };
 export const command = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('workspace'), request: z.unknown() }),
+  z.strictObject({ action: z.literal('suggestGuidance'), ...source }),
+  z.strictObject({ action: z.literal('publishGuidance'), revision, proposal: id }),
+  z.strictObject({ action: z.literal('rejectGuidance'), revision, proposal: id }),
+  z.strictObject({ action: z.literal('withdrawGuidance'), revision, proposal: id, confirm: id }),
   z.strictObject({ action: z.literal('list') }),
   z.strictObject({ action: z.literal('open'), id, before: z.number().int().positive().optional() }),
   z.strictObject({
@@ -46,6 +60,7 @@ export async function savedChat(
   database: string,
   allowed: () => Promise<boolean>,
   search: (body: NonNullable<ReturnType<typeof requestFor>> & { id: string }) => Promise<Response>,
+  session?: string,
 ) {
   const parsed = command.safeParse(
     await boundedJson(stream, 24576, AbortSignal.any([signal, AbortSignal.timeout(3000)])).catch(
@@ -55,12 +70,22 @@ export async function savedChat(
   if (!parsed.success) return 400;
   const cmd = parsed.data;
   if (
-    ['pendingCount', 'queue', 'approve', 'reject', 'eraseSource'].includes(cmd.action) &&
+    [
+      'publishGuidance',
+      'rejectGuidance',
+      'withdrawGuidance',
+      'pendingCount',
+      'queue',
+      'approve',
+      'reject',
+      'eraseSource',
+    ].includes(cmd.action) &&
     !account.reviewer
   )
     return 403;
-  if (cmd.action === 'propose' && account.reviewer) return 403;
-  async function run(input: object) {
+  if ((cmd.action === 'propose' || cmd.action === 'suggestGuidance') && account.reviewer)
+    return 403;
+  async function run(input: object, workspace = false, guidance = false) {
     const client = new pg.Client({
       host,
       database,
@@ -79,31 +104,115 @@ export async function savedChat(
     try {
       await client.connect();
       if (lost || !(await allowed())) throw Error('expired');
-      const { rows } = await client.query('SELECT public_research.history($1::jsonb) AS result', [
-        input,
-      ]);
+      await client.query('BEGIN');
+      const { rows } = await client.query(
+        guidance
+          ? 'SELECT public_research.guidance($1::jsonb) AS result'
+          : workspace
+            ? 'SELECT delivery.workspace($1::jsonb) AS result'
+            : 'SELECT public_research.history($1::jsonb) AS result',
+        [input],
+      );
+      if (!workspace && rows[0].result.messages) {
+        const cache = new Map<string, ViewResult>();
+        for (const message of rows[0].result.messages) {
+          if (!message.intent) continue;
+          message.answer = await resolveDomain(message, async (request) => {
+            const key = JSON.stringify(request);
+            const cached = cache.get(key);
+            if (cached) return cached;
+
+            const value = (
+              await client.query('SELECT delivery.workspace($1::jsonb) AS result', [request])
+            ).rows[0].result;
+            const scoped = projectWorkspace(request, value);
+            cache.set(key, scoped);
+            return scoped;
+          });
+          delete message.generation;
+          delete message.intent;
+          delete message.selection;
+        }
+      }
       if (lost || !(await allowed())) throw Error('expired');
+      const failure =
+        workspace && rows[0].result.status !== 'complete' && rows[0].result.status !== 'partial';
+      await client.query(failure ? 'ROLLBACK' : 'COMMIT');
       return rows[0].result as {
         threads: { id: string; archived: boolean }[];
         revision: string;
         messages?: { question: string }[];
         queue?: { id: string | null }[];
+        reservation?: string;
+        recommendation?: string;
+        guidance?: { id: string; series: string | null; recommendation: string }[];
       };
     } finally {
       await client.end();
     }
   }
-  if (cmd.action === 'pendingCount') {
-    // Reuse the reviewer's scoped queue without sending source details to unrelated pages.
-    const { queue, revision } = await run({ action: 'queue' });
-    if (!queue) return 503;
-    return { pendingCount: queue.filter((item) => item.id).length, revision };
+  if (cmd.action === 'workspace') {
+    const request = workspaceInput(cmd.request);
+    if (!request) return 400;
+    const value = await run(
+      request.action === 'saveEntry' && request.review ? { ...request, session } : request,
+      true,
+    );
+    return checkedView(
+      cmd.request as object,
+      projectWorkspace(cmd.request as object, value as unknown as ViewResult),
+    );
+  }
+  if (cmd.action === 'publishGuidance') {
+    const proposal = await run({ ...cmd, action: 'reserveGuidance' }, false, true);
+    if (!proposal.reservation || !proposal.recommendation) return 409;
+    if (!(await allowed())) return 401;
+    const batch = await embedPublic(
+      [proposal.recommendation],
+      AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+    );
+    if (!(await allowed())) return 401;
+    return run(
+      { ...cmd, reservation: proposal.reservation, embedding: batch.vectors[0] },
+      false,
+      true,
+    );
+  }
+  if (cmd.action === 'withdrawGuidance' || cmd.action === 'rejectGuidance')
+    return run(cmd, false, true);
+  if (cmd.action === 'suggestGuidance') {
+    await run(cmd, false, true);
+    return run({ action: 'list' });
+  }
+  if (cmd.action === 'pendingCount' || cmd.action === 'queue') {
+    const state = await run({ action: 'queue' });
+    const extra = await run({ action: 'guidanceQueue' }, false, true);
+    if (!state.queue || !extra.guidance || extra.revision !== state.revision) return 409;
+    if (cmd.action === 'queue') return { ...state, guidance: extra.guidance };
+    return {
+      pendingCount:
+        state.queue.filter((item) => item.id).length +
+        extra.guidance.filter((item) => !item.series).length,
+      revision: state.revision,
+    };
   }
   if (cmd.action !== 'ask') return run(cmd);
   const state = await run(cmd.create ? { action: 'list' } : { action: 'open', id: cmd.id });
   // Check writability before spending. The transaction rechecks it after discovery.
   const current = state.threads.find((t) => t.id === cmd.id);
   if (cmd.create ? !!current : !current || current.archived) return 409;
+  if (deliveryRequest(cmd.question)) {
+    const ref = await domainReference(
+      cmd.question,
+      async (request) => (await run(request, true)) as unknown as ViewResult,
+    );
+    return run({
+      ...cmd,
+      action: 'append',
+      question: ref.intent === 'assessment' ? 'Maturity assessment' : 'Delivery request',
+      reply: { ...ref, revision: state.revision },
+    });
+  }
   const subject = await resolveResearch(cmd.question, state.messages?.at(-1)?.question, signal);
   if (!(await allowed())) return 401;
   let reply: object;
@@ -133,11 +242,9 @@ export async function savedChat(
   } else {
     reply = {
       revision: state.revision,
-      answer: deliveryRequest(cmd.question)
-        ? 'This account has no access to engagement records or private maturity assessments. No changes were made.'
-        : /^what is (a )?rollback\??$/i.test(cmd.question)
-          ? 'A rollback restores a previous working version after a change causes a problem.'
-          : 'Which public company or Vercel product should I research? Try “What does Notion use?” or “How should I isolate agent code?”',
+      answer: /^what is (a )?rollback\??$/i.test(cmd.question)
+        ? 'A rollback restores a previous working version after a change causes a problem.'
+        : 'Which public company or Vercel product should I research? Try “What does Notion use?” or “How should I isolate agent code?”',
     };
   }
   return run({ ...cmd, action: 'append', reply });
